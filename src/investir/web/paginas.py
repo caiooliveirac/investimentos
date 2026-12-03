@@ -1,0 +1,378 @@
+"""HTML do painel. Renderização no servidor, sem JavaScript, sem recursos externos."""
+
+from __future__ import annotations
+
+import json
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+from html import escape
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from ..models import Policy
+from .dados import Resumo
+
+TZ = ZoneInfo("America/Bahia")
+TIPOS = {
+    "estado": "Estado",
+    "macro": "Macro",
+    "proposta": "Proposta",
+    "tese": "Tese",
+    "contestacao": "Contestação",
+    "decisao": "Decisão",
+    "politica": "Política",
+    "resultado": "Resultado",
+}
+REGRAS = {
+    "1-divida-cara": ("1", "Dívida cara"),
+    "2-reserva": ("2", "Reserva"),
+    "3-nucleo": ("3", "Núcleo"),
+    "4-aguardar": ("4", "Aguardar"),
+}
+MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+DIAS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
+
+
+# ---------- formatação ----------
+
+def D(x: Any) -> Decimal:
+    try:
+        return Decimal(str(x))
+    except (InvalidOperation, TypeError):
+        return Decimal(0)
+
+
+def brl(x: Any, cents: bool = True) -> str:
+    v = D(x)
+    s = f"{abs(v):,.2f}" if cents else f"{abs(v):,.0f}"
+    s = s.replace(",", "§").replace(".", ",").replace("§", ".")
+    return f"{'−' if v < 0 else ''}R$ {s}"
+
+
+def pct(x: Any, casas: int = 1) -> str:
+    return f"{D(x) * 100:.{casas}f}".replace(".", ",") + "%"
+
+
+def data_longa(d: date) -> str:
+    return f"{DIAS[d.weekday()]}, {d.day} de {MESES[d.month - 1]} de {d.year}"
+
+
+def data_curta(d: date) -> str:
+    return f"{d.day:02d} {MESES[d.month - 1]} {d.year}"
+
+
+def quando(ts: str | None) -> str:
+    if not ts:
+        return "—"
+    t = datetime.fromisoformat(ts).astimezone(TZ)
+    return f"{t.day:02d} {MESES[t.month - 1]}, {t:%H:%M}"
+
+
+def e(x: Any) -> str:
+    return escape(str(x), quote=True)
+
+
+# ---------- moldura ----------
+
+def _layout(titulo: str, ativo: str, email: str, corpo: str, selo: str = "") -> str:
+    nav = "".join(
+        f'<a href="{href}"{" aria-current=page" if ativo == key else ""}>{nome}</a>'
+        for key, href, nome in (("hoje", "/", "Hoje"), ("memoria", "/memoria", "Memória"), ("politica", "/politica", "Política"))
+    )
+    return f"""<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>{e(titulo)} · Investir</title>
+<link rel="icon" href="/static/icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/painel.css">
+</head>
+<body>
+<header class="topo">
+  <div class="topo-in">
+    <a class="marca" href="/"><span class="marca-sinal" aria-hidden="true"></span>Investir</a>
+    <nav class="nav">{nav}</nav>
+    <div class="quem">{selo}<span class="email">{e(email)}</span></div>
+  </div>
+</header>
+<main class="pagina">
+{corpo}
+</main>
+<footer class="rodape">
+  <p>Somente leitura. O Investir propõe; quem executa é você. Nenhuma ordem sai daqui.</p>
+</footer>
+</body>
+</html>"""
+
+
+def selo(integ) -> str:
+    if integ.integra:
+        return (
+            f'<span class="selo ok" title="Cadeia de hashes íntegra · {integ.eventos} eventos · '
+            f'último {e(integ.ultimo_hash[:12])}">Memória íntegra</span>'
+        )
+    return '<span class="selo ruim">Memória adulterada</span>'
+
+
+# ---------- Hoje ----------
+
+def hoje(r: Resumo, email: str) -> str:
+    partes = [_cabecalho(r), _cascata(r)]
+    partes.append('<div class="grade">')
+    partes.append(_macro(r))
+    partes.append(_reserva(r))
+    partes.append("</div>")
+    partes.append(_dividas(r))
+    return _layout("Hoje", "hoje", email, "\n".join(partes), selo(r.integridade))
+
+
+def _cabecalho(r: Resumo) -> str:
+    p = r.proposta
+    if p is None:
+        manchete = "Ainda não há proposta registrada."
+        sub = (
+            "O ritual das 7h roda assim que existir o arquivo de estado com dívidas, reserva e aporte do mês. "
+            "Até lá, o painel mostra só os dados do Banco Central."
+        )
+        status = '<span class="pilula neutra">Aguardando seus dados</span>'
+    else:
+        total = sum((D(a["amount"]) for a in p.get("allocations", [])), Decimal(0))
+        if p.get("status") == "alerta":
+            manchete = "A cascata parou por segurança."
+            sub = " ".join(e(a) for a in p.get("alerts", []))
+            status = '<span class="pilula alerta">Alerta</span>'
+        elif p.get("allocations"):
+            principal = max(p["allocations"], key=lambda a: D(a["amount"]))
+            manchete = f'{brl(total)} com destino definido. O maior pedaço vai para <em>{e(_destino(principal["destination"]))}</em>.'
+            sub = f"Proposta de {quando(r.proposta_ts)} · política v{e(p.get('policy_version', '?'))} · entradas {e(p.get('inputs_hash', ''))}"
+            status = _status_decisao(r)
+        else:
+            manchete = "Nada a fazer hoje."
+            sub = " ".join(e(n) for n in p.get("notes", []))
+            status = _status_decisao(r)
+    return f"""<section class="cabeca">
+  <p class="data">{data_longa(r.hoje)}</p>
+  <h1>{manchete}</h1>
+  <div class="cabeca-meta">{status}<p class="sub">{sub}</p></div>
+</section>"""
+
+
+def _status_decisao(r: Resumo) -> str:
+    if not r.decisao:
+        return '<span class="pilula pendente">Sua decisão: pendente</span>'
+    acao = r.decisao["payload"].get("acao", "")
+    rotulo = {"executei": "Executada", "ignorei": "Ignorada", "modifiquei": "Modificada"}.get(acao, acao)
+    return f'<span class="pilula feita">{e(rotulo)} em {quando(r.decisao["ts"])}</span>'
+
+
+def _destino(s: str) -> str:
+    for pref in ("amortizar: ", "núcleo: "):
+        if s.startswith(pref):
+            return s[len(pref):]
+    return s.split(" (")[0]
+
+
+def _cascata(r: Resumo) -> str:
+    allocs = (r.proposta or {}).get("allocations", [])
+    por_regra: dict[str, list[dict]] = {}
+    for a in allocs:
+        por_regra.setdefault(a["rule"], []).append(a)
+    total = sum((D(a["amount"]) for a in allocs), Decimal(0))
+    descr = {
+        "1-divida-cara": "CET acima do Tesouro Selic líquido, ou rotativo e cheque especial.",
+        "2-reserva": f"Até {e(r.politica.reserve_target_months)} meses de despesas essenciais.",
+        "3-nucleo": "Classes abaixo do peso-alvo recebem primeiro, sem vender nada.",
+        "4-aguardar": f"Sobras abaixo de {brl(r.politica.min_ticket, False)} esperam rendendo.",
+    }
+    linhas = []
+    for regra, (num, nome) in REGRAS.items():
+        itens = por_regra.get(regra, [])
+        soma = sum((D(a["amount"]) for a in itens), Decimal(0))
+        largura = f"{(soma / total * 100):.1f}" if total else "0"
+        ativo = " ativo" if itens else ""
+        detalhes = "".join(
+            f'<li><span class="dest">{e(_destino(a["destination"]))}</span>'
+            f'<span class="valor">{brl(a["amount"])}</span>'
+            f'<p class="porque">{e(a["rationale"])}</p></li>'
+            for a in itens
+        )
+        linhas.append(f"""<li class="degrau{ativo}">
+  <div class="degrau-num" aria-hidden="true">{num}</div>
+  <div class="degrau-corpo">
+    <div class="degrau-linha"><h3>{nome}</h3><span class="valor">{brl(soma) if itens else "—"}</span></div>
+    <p class="regra">{descr[regra]}</p>
+    <div class="trilho" aria-hidden="true"><span class="barra w-{_w(largura)}"></span></div>
+    {f'<ul class="itens">{detalhes}</ul>' if detalhes else ''}
+  </div>
+</li>""")
+    notas = (r.proposta or {}).get("notes", [])
+    notas_html = "".join(f"<li>{e(n)}</li>" for n in notas)
+    return f"""<section class="bloco cascata">
+  <header class="bloco-topo"><h2>Cascata</h2><p>Ordem fixa. O dinheiro só desce um degrau quando o de cima está resolvido.</p></header>
+  <ol class="degraus">{"".join(linhas)}</ol>
+  {f'<ul class="notas">{notas_html}</ul>' if notas_html else ''}
+</section>"""
+
+
+def _w(largura: str) -> int:
+    """Largura arredondada para múltiplos de 5 (classes CSS w-0..w-100, sem estilo inline por causa da CSP)."""
+    v = float(largura)
+    return 0 if v <= 0 else max(5, min(100, int(round(v / 5) * 5)))
+
+
+def _macro(r: Resumo) -> str:
+    if not r.macro:
+        return '<section class="bloco"><header class="bloco-topo"><h2>Juros e inflação</h2></header><p class="vazio">Sem leitura do Banco Central ainda.</p></section>'
+    idade = r.idade_macro or 0
+    velho = idade > r.politica.max_data_age_days
+    real = (1 + D(r.macro["selic_annual"])) / (1 + D(r.macro.get("ipca_12m") or 0)) - 1
+    return f"""<section class="bloco">
+  <header class="bloco-topo"><h2>Juros e inflação</h2><p>Banco Central (SGS), lido em {quando(r.macro_ts)}</p></header>
+  <dl class="numeros">
+    <div><dt>Selic meta</dt><dd>{pct(r.macro["selic_annual"], 2)}</dd></div>
+    <div><dt>IPCA 12 meses</dt><dd>{pct(r.macro.get("ipca_12m") or 0, 2)}</dd></div>
+    <div><dt>Tesouro Selic líquido</dt><dd>{pct(r.selic_liquida or 0, 2)}</dd><small>após IR de {pct(r.politica.safe_asset_ir_rate, 0)}</small></div>
+    <div><dt>Juro real bruto</dt><dd>{pct(real, 2)}</dd><small>Selic descontada do IPCA</small></div>
+  </dl>
+  <p class="rodape-bloco {"ruim" if velho else ""}">Referência {data_curta(date.fromisoformat(r.macro["reference_date"]))} · {idade} {"dia" if idade == 1 else "dias"}{" · velho demais para decidir" if velho else ""}</p>
+</section>"""
+
+
+def _reserva(r: Resumo) -> str:
+    est = r.estado
+    titulo = '<header class="bloco-topo"><h2>Reserva de emergência</h2>'
+    if not est:
+        return f'<section class="bloco">{titulo}</header><p class="vazio">Informe despesas essenciais e saldo da reserva no arquivo de estado.</p></section>'
+    alvo = r.politica.reserve_target_months * D(est.get("monthly_essential_expenses"))
+    saldo = D(est.get("reserve_balance"))
+    frac = min(Decimal(1), saldo / alvo) if alvo else Decimal(1)
+    meses = saldo / D(est.get("monthly_essential_expenses")) if D(est.get("monthly_essential_expenses")) else Decimal(0)
+    return f"""<section class="bloco">
+  {titulo}<p>Alvo: {e(r.politica.reserve_target_months)} meses de despesas essenciais</p></header>
+  <div class="reserva">
+    <p class="grande">{brl(saldo, False)}<span> de {brl(alvo, False)}</span></p>
+    <div class="trilho alto" role="img" aria-label="{pct(frac, 0)} do alvo"><span class="barra w-{_w(str(frac * 100))}"></span></div>
+    <p class="rodape-bloco">{f"{meses:.1f}".replace(".", ",")} meses cobertos · faltam {brl(max(Decimal(0), alvo - saldo), False)}</p>
+  </div>
+</section>"""
+
+
+def _dividas(r: Resumo) -> str:
+    debts = [d for d in (r.estado or {}).get("debts", []) if D(d.get("balance")) > 0]
+    topo = '<header class="bloco-topo"><h2>Dívidas</h2><p>Custo efetivo anual contra o Tesouro Selic líquido. Acima da linha, amortizar vence investir.</p></header>'
+    if not r.estado:
+        return f'<section class="bloco">{topo}<p class="vazio">Sem retrato de dívidas ainda.</p></section>'
+    if not debts:
+        return f'<section class="bloco">{topo}<p class="vazio">Nenhuma dívida em aberto. A cascata pula direto para a reserva.</p></section>'
+    hurdle = r.selic_liquida or Decimal(0)
+    rates = [(d, (1 + D(d["monthly_rate"])) ** 12 - 1) for d in debts]
+    # Escala limitada a 4x a linha de corte: um rotativo de 300% a.a. não esmaga as demais barras.
+    escala = min(max([hurdle * Decimal("1.5"), *[a for _, a in rates]]), hurdle * 4) if hurdle else max(a for _, a in rates) or Decimal(1)
+    linhas = []
+    for d, anual in sorted(rates, key=lambda x: -x[1]):
+        cara = anual > hurdle or d.get("kind") in ("cartao_rotativo", "cheque_especial")
+        linhas.append(f"""<tr class="{"cara" if cara else "barata"}">
+  <th scope="row">{e(d["name"])}<small>{e(str(d.get("kind", "")).replace("_", " "))}</small></th>
+  <td class="num saldo">{brl(d["balance"], False)}</td>
+  <td class="num cet">{pct(D(d["monthly_rate"]), 2)} a.m.</td>
+  <td class="escala"><div class="trilho"><span class="barra w-{_w(str(min(Decimal(1), anual / escala) * 100))}"></span><span class="marco m-{_w(str(hurdle / escala * 100))}" title="Tesouro Selic líquido"></span></div></td>
+  <td class="num forte">{pct(anual, 1)} a.a.</td>
+</tr>""")
+    return f"""<section class="bloco">
+  {topo}
+  <div class="tabela-rolagem"><table class="dividas">
+    <thead><tr><th scope="col">Dívida</th><th scope="col" class="num">Saldo</th><th scope="col" class="num">CET</th><th scope="col">vs. Tesouro Selic líquido ({pct(hurdle, 1)})</th><th scope="col" class="num">Anual</th></tr></thead>
+    <tbody>{"".join(linhas)}</tbody>
+  </table></div>
+</section>"""
+
+
+# ---------- Memória ----------
+
+def memoria(evs: list[dict], tipo: str | None, contagem: dict[str, int], email: str, selo: str = "") -> str:
+    total = sum(contagem.values())
+    filtros = [f'<a href="/memoria"{" aria-current=true" if tipo is None else ""}>Tudo <span>{total}</span></a>']
+    for k, nome in TIPOS.items():
+        if contagem.get(k):
+            filtros.append(f'<a href="/memoria?tipo={k}"{" aria-current=true" if tipo == k else ""}>{nome} <span>{contagem[k]}</span></a>')
+    itens = "".join(_evento(ev) for ev in evs) or '<p class="vazio">Nenhum evento ainda.</p>'
+    corpo = f"""<section class="cabeca curta">
+  <p class="data">Memória só de acréscimo</p>
+  <h1>Tudo o que o sistema viu, propôs e você decidiu.</h1>
+  <p class="sub">Cada evento carrega o hash do anterior. Nada é apagado ou reescrito.</p>
+</section>
+<nav class="filtros" aria-label="Filtrar por tipo">{"".join(filtros)}</nav>
+<ol class="linha-tempo">{itens}</ol>"""
+    return _layout("Memória", "memoria", email, corpo, selo)
+
+
+def _evento(ev: dict) -> str:
+    p = ev["payload"]
+    tipo = ev["type"]
+    resumo = _resumo_evento(tipo, p)
+    ref = f' <a class="ref" href="#ev-{ev["ref"]}">re: #{ev["ref"]}</a>' if ev.get("ref") else ""
+    bruto = escape(json.dumps(p, ensure_ascii=False, indent=2, sort_keys=True))
+    return f"""<li class="evento t-{e(tipo)}" id="ev-{ev["id"]}">
+  <div class="evento-meta"><span class="tipo">{TIPOS.get(tipo, e(tipo))}</span><span>#{ev["id"]}</span><time datetime="{e(ev["ts"])}">{quando(ev["ts"])}</time><span class="autor">{e(ev["author"])}</span>{ref}</div>
+  <div class="evento-corpo">{resumo}</div>
+  <details><summary>Registro bruto · hash {e(ev["hash"][:12])}</summary><pre>{bruto}</pre></details>
+</li>"""
+
+
+def _resumo_evento(tipo: str, p: dict) -> str:
+    if tipo == "macro":
+        return f"Selic {pct(p.get('selic_annual'), 2)} · IPCA 12m {pct(p.get('ipca_12m') or 0, 2)} · ref. {e(p.get('reference_date'))}"
+    if tipo == "proposta":
+        if p.get("status") == "alerta":
+            return "Alerta: " + " ".join(e(a) for a in p.get("alerts", []))
+        partes = [f"{brl(a['amount'])} → {e(_destino(a['destination']))}" for a in p.get("allocations", [])]
+        return " · ".join(partes) or "Nada a fazer."
+    if tipo == "estado":
+        n = len([d for d in p.get("debts", []) if D(d.get("balance")) > 0])
+        return f"Dinheiro novo {brl(p.get('available_cash'))} · reserva {brl(p.get('reserve_balance'), False)} · {n} dívida(s) em aberto"
+    if tipo == "tese":
+        return f"<strong>{e(p.get('tema', ''))}</strong>: {e(p.get('tese', ''))} <span class='mudo'>({pct(p.get('probabilidade', 0), 0)} em {e(p.get('horizonte_meses'))} meses)</span>"
+    if tipo == "contestacao":
+        return f"{e(p.get('objecao', ''))} <span class='mudo'>Evidência: {e(p.get('evidencia', ''))}</span>"
+    if tipo == "decisao":
+        return f"<strong>{e(p.get('acao', ''))}</strong> {e(p.get('detalhes', ''))}"
+    return e(json.dumps(p, ensure_ascii=False))[:240]
+
+
+# ---------- Política ----------
+
+def politica(pol: Policy, email: str, selo: str = "") -> str:
+    total = sum((c.current_value for c in pol.core), Decimal(0))
+    classes = "".join(
+        f"""<li>
+  <div class="degrau-linha"><h3>{e(c.name.replace("_", " "))}</h3><span class="valor">{pct(c.target_weight, 0)}</span></div>
+  <p class="regra">Aporte via {e(c.instrument)} · hoje {brl(c.current_value, False)}{f" ({pct(c.current_value / total, 1)})" if total else ""}</p>
+  <div class="trilho"><span class="barra w-{_w(str(c.target_weight * 100))}"></span></div>
+</li>"""
+        for c in pol.core
+    ) or '<p class="vazio">Nenhuma classe de núcleo configurada.</p>'
+    corpo = f"""<section class="cabeca curta">
+  <p class="data">Política v{e(pol.version)}</p>
+  <h1>As regras que o motor segue, escritas antes de qualquer decisão.</h1>
+  <p class="sub">Mudar a política gera nova versão. Toda proposta guarda a versão que a gerou.</p>
+</section>
+<div class="grade">
+<section class="bloco">
+  <header class="bloco-topo"><h2>Parâmetros</h2></header>
+  <dl class="numeros">
+    <div><dt>Reserva-alvo</dt><dd>{e(pol.reserve_target_months)} meses</dd></div>
+    <div><dt>Aporte mínimo</dt><dd>{brl(pol.min_ticket, False)}</dd></div>
+    <div><dt>IR assumido no Tesouro Selic</dt><dd>{pct(pol.safe_asset_ir_rate, 1)}</dd></div>
+    <div><dt>Margem para dívida</dt><dd>{pct(pol.debt_margin, 1)} a.a.</dd></div>
+    <div><dt>Idade máxima dos dados</dt><dd>{pol.max_data_age_days} dias</dd></div>
+  </dl>
+</section>
+<section class="bloco">
+  <header class="bloco-topo"><h2>Núcleo</h2><p>Pesos-alvo. O aporte vai para quem está mais abaixo do alvo.</p></header>
+  <ul class="classes">{classes}</ul>
+</section>
+</div>"""
+    return _layout("Política", "politica", email, corpo, selo)

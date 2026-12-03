@@ -1,7 +1,7 @@
 [project]
 name = "investir"
 version = "0.1.0"
-description = "Add your description here"
+description = "Sistema pessoal de inteligência financeira: propõe, nunca executa"
 readme = "README.md"
 authors = [
     { name = "Claude", email = "noreply@anthropic.com" }
@@ -11,6 +11,9 @@ dependencies = [
     "httpx>=0.29.0",
     "mcp>=1.20,<2",
     "pydantic>=2.14.4",
+    "pyjwt[crypto]>=2.10",
+    "starlette>=0.47",
+    "uvicorn>=0.35",
 ]
 
 [build-system]
@@ -20,11 +23,13 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "httpx>=0.29.0",
 ]
 
 [project.scripts]
 investir-mcp = "investir.server:main"
 investir-ritual = "investir.cli:main"
+investir-web = "investir.web.app:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

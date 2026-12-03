@@ -1,0 +1,36 @@
+[Unit]
+Description=Investir: painel web somente leitura (127.0.0.1:8410, atrás do Cloudflare Tunnel + Access)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=investir
+Group=investir
+Environment=INVESTIR_HOME=/var/lib/investir
+Environment=INVESTIR_WEB_HOST=127.0.0.1
+Environment=INVESTIR_WEB_PORT=8410
+# INVESTIR_ACCESS_TEAM, INVESTIR_ACCESS_AUD e INVESTIR_ACCESS_EMAILS (root:investir 640)
+EnvironmentFile=/etc/investir/web.env
+WorkingDirectory=/opt/investir
+ExecStart=/opt/investir/.venv/bin/investir-web
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+# O painel só lê: a memória fica somente leitura para este serviço.
+ReadOnlyPaths=/var/lib/investir
+
+[Install]
+WantedBy=multi-user.target
