@@ -202,3 +202,67 @@ def pontuar_fiis(dados: dict[str, dict]) -> list[Nota]:
             n.alertas.append("DY acima de 25% em 12 meses: verificar distribuição não recorrente")
         notas.append(n)
     return notas
+
+
+# ---------------------------------------------------------------- a partir de indicadores prontos
+# (Fundamentus hoje; CVM depois). Recebem métricas já calculadas por ticker.
+
+REGRAS_ACAO = {
+    "roe": True, "margem_liquida": True, "roic": True, "divida_pl": False,
+    "earnings_yield": True, "ebit_ev": True, "book_to_market": True,
+}
+GRUPOS_ACAO = {
+    "qualidade": ("roe", "margem_liquida", "roic", "divida_pl"),
+    "valor": ("earnings_yield", "ebit_ev", "book_to_market"),
+}
+NAO_COMPARAVEIS_FINANCEIRAS = ("margem_liquida", "roic", "divida_pl", "ebit_ev")
+
+REGRAS_FII = {
+    "p_vp": False, "dy_12m": True, "ffo_yield": True, "vacancia": False, "qtd_imoveis": True, "valor_mercado": True,
+}
+GRUPOS_FII = {
+    "valor": ("p_vp", "dy_12m"),
+    "qualidade": ("ffo_yield", "vacancia", "qtd_imoveis"),
+    "escala": ("valor_mercado",),
+}
+
+
+def _pontuar_metricas(classe, mets, grupo_de, regras, grupos, ajuste=None) -> list[Nota]:
+    mets = {t: dict(m) for t, m in mets.items()}
+    alertas: dict[str, list[str]] = defaultdict(list)
+    if ajuste:
+        ajuste(mets, grupo_de, alertas)
+    pct = {m: _por_grupo(mets, grupo_de, m, mb) for m, mb in regras.items()}
+    notas = []
+    for t in mets:
+        n = Nota(ticker=t, classe=classe, componentes=mets[t], alertas=alertas[t])
+        n.percentis = {m: pct[m][t] for m in regras}
+        for g, ms in grupos.items():
+            n.notas[g] = _media(n.percentis[m] for m in ms)
+        notas.append(n)
+    return notas
+
+
+def _ajuste_financeiras(mets, setor, alertas):
+    for t in mets:
+        if eh_financeira(setor.get(t)):
+            for k in NAO_COMPARAVEIS_FINANCEIRAS:
+                mets[t][k] = None
+            alertas[t].append("financeira: avaliada só por ROE, earnings yield e book-to-market")
+
+
+def _ajuste_fiis(mets, segmento, alertas):
+    for t, m in mets.items():
+        if m.get("dy_12m") is not None and m["dy_12m"] > 0.25:
+            alertas[t].append("DY acima de 25% em 12 meses: verificar distribuição não recorrente")
+        if m.get("p_vp") is not None and m["p_vp"] <= 0:
+            m["p_vp"] = None
+
+
+def pontuar_acoes_metricas(mets: dict[str, dict], setor: dict[str, str]) -> list[Nota]:
+    return _pontuar_metricas("acao", mets, setor, REGRAS_ACAO, GRUPOS_ACAO, _ajuste_financeiras)
+
+
+def pontuar_fiis_metricas(mets: dict[str, dict], segmento: dict[str, str]) -> list[Nota]:
+    seg = {t: (s or "?").lower() for t, s in segmento.items()}
+    return _pontuar_metricas("fii", mets, seg, REGRAS_FII, GRUPOS_FII, _ajuste_fiis)
