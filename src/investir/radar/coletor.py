@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sqlite3
 import sys
@@ -113,9 +114,9 @@ def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
 
 
 def rodar_13f(c: sqlite3.Connection, cfg: dict) -> dict:
-    ua = cfg.get("sec_user_agent", "")
+    ua = os.environ.get("INVESTIR_SEC_UA") or cfg.get("sec_user_agent", "")
     if not re.search(r"\S+@\S+\.\S+", ua) or "exemplo" in ua:
-        registrar_coleta(c, "13f", "vazio", "configure sec_user_agent (nome e e-mail) em radar.json")
+        registrar_coleta(c, "13f", "vazio", "configure INVESTIR_SEC_UA (nome e e-mail) em /etc/investir/radar.env")
         return {"status": "vazio", "detalhe": "sec_user_agent não configurado"}
     res = {}
     with httpx.Client(timeout=60, headers={"User-Agent": ua}, follow_redirects=True) as cli:

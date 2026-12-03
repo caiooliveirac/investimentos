@@ -54,6 +54,6 @@ de triagem gravam só no `radar.sqlite`. Pelo Claude: `radar_feed`, `radar_ideia
 `radar_vincular`, `radar_registrar` (tweets e artigos colados à mão), `radar_triar`.
 
 Fontes padrão em `src/investir/radar/padrao.json`; para mudar, copie para `$INVESTIR_HOME/radar.json`.
-O 13F só roda com `sec_user_agent` contendo nome e e-mail (exigência da SEC).
+O 13F só roda com `INVESTIR_SEC_UA` (nome e e-mail, exigência da SEC) em `/etc/investir/radar.env`.
 Servidor: `install -d -o investir -g investir -m 700 /var/lib/investir/radar`, copie
 `deploy/investir-radar.{service,timer}` para `/etc/systemd/system/` e ative o timer.
