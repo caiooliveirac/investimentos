@@ -159,6 +159,10 @@ def verificar_integridade() -> dict:
     return {"integra": _store().verify_chain()}
 
 
+# Ferramentas do radar (feed de ideias) registram-se neste mesmo servidor.
+from .radar import ferramentas as _radar  # noqa: E402,F401
+
+
 def main() -> None:
     mcp.run()
 

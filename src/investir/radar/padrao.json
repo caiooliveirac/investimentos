@@ -1,0 +1,35 @@
+{
+  "_leia": "Padrão do radar. Para mudar, copie para $INVESTIR_HOME/radar.json e edite. Tudo aqui é público e grátis. 'padroes' casa com o nome do fundo na CVM (sem acento, maiúsculas). CIKs da SEC: confira em https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&type=13F-HR.",
+  "sec_user_agent": "Investir radar pessoal contato@exemplo.com.br",
+  "gestoras": [
+    {"nome": "Dynamo", "padroes": ["DYNAMO COUGAR"]},
+    {"nome": "Atmos", "padroes": ["ATMOS MASTER", "ATMOS INSTITUCIONAL"]},
+    {"nome": "Squadra", "padroes": ["SQUADRA MASTER", "SQUADRA LONG"]},
+    {"nome": "Alaska", "padroes": ["ALASKA BLACK", "ALASKA INSTITUCIONAL"]},
+    {"nome": "Real Investor", "padroes": ["REAL INVESTOR"]},
+    {"nome": "Charles River", "padroes": ["CHARLES RIVER"]},
+    {"nome": "Velt", "padroes": ["VELT MASTER", "VELT INSTITUCIONAL"]},
+    {"nome": "Truxt", "padroes": ["TRUXT LONG", "TRUXT VALOR"]},
+    {"nome": "SPX", "padroes": ["SPX FALCON", "SPX PATRIOT"]},
+    {"nome": "Verde", "padroes": ["VERDE AM ACOES", "VERDE AM LONG"]},
+    {"nome": "Bogari", "padroes": ["BOGARI VALUE"]},
+    {"nome": "Organon", "padroes": ["ORGANON MASTER", "ORGANON INSTITUCIONAL"]},
+    {"nome": "IP Capital", "padroes": ["IP PARTICIPACOES", "IP VALUE HEDGE"]},
+    {"nome": "Encore", "padroes": ["ENCORE LONG BIASED", "ENCORE ACOES"]},
+    {"nome": "Moat", "padroes": ["MOAT CAPITAL"]}
+  ],
+  "gurus": [
+    {"nome": "Berkshire Hathaway (Buffett)", "cik": "0001067983"},
+    {"nome": "Pershing Square (Ackman)", "cik": "0001336528"},
+    {"nome": "Scion (Burry)", "cik": "0001649339"},
+    {"nome": "Baupost (Klarman)", "cik": "0001061768"},
+    {"nome": "Himalaya (Li Lu)", "cik": "0001709323"},
+    {"nome": "Duquesne (Druckenmiller)", "cik": "0001536411"},
+    {"nome": "Appaloosa (Tepper)", "cik": "0001656456"}
+  ],
+  "feeds": [
+    {"nome": "Howard Marks (Oaktree)", "tipo": "pagina", "url": "https://www.oaktreecapital.com/insights/memos", "padrao_link": "/insights/memo"},
+    {"nome": "Berkshire (cartas anuais)", "tipo": "pagina", "url": "https://www.berkshirehathaway.com/letters/letters.html", "padrao_link": "\\.pdf$"},
+    {"nome": "Dynamo (cartas)", "tipo": "pagina", "url": "https://www.dynamo.com.br/pt/cartas-dynamo", "padrao_link": "\\.pdf"}
+  ]
+}

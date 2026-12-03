@@ -25,7 +25,7 @@ from starlette.staticfiles import StaticFiles
 import re
 from contextlib import closing
 
-from . import auth, dados, mercado as mdados, paginas, paginas_mercado
+from . import auth, dados, mercado as mdados, paginas, paginas_mercado, radar
 
 log = logging.getLogger("investir.web")
 
@@ -48,7 +48,9 @@ class Guarda(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next) -> Response:
         if request.method not in ("GET", "HEAD"):
-            return PlainTextResponse("Somente leitura.", status_code=405)
+            # Única escrita: triagem do radar (radar.sqlite), vinda de uma página do próprio painel.
+            if not (request.method == "POST" and radar.ROTA_POST.match(request.url.path) and radar.mesma_origem(request)):
+                return PlainTextResponse("Somente leitura.", status_code=405)
         if request.url.path != "/saude":
             if self.verifier is not None:
                 try:
@@ -154,6 +156,9 @@ def create_app(verifier: auth.Verifier | None = None, *, require_auth: bool = Tr
             Route("/mercado", tela_mercado),
             Route("/ativo/{ticker}", tela_ativo),
             Route("/api/serie/{ticker}", api_serie),
+            Route("/radar", radar.tela),
+            Route("/radar/ideia/{id}", radar.ideia),
+            Route("/radar/{id}/triagem", radar.triagem, methods=["POST"]),
             Route("/memoria", memoria),
             Route("/politica", politica),
             Route("/api/resumo", api_resumo),

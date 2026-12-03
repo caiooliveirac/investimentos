@@ -31,6 +31,8 @@ MemoryDenyWriteExecute=true
 CapabilityBoundingSet=
 # O painel só lê: a memória fica somente leitura para este serviço.
 ReadOnlyPaths=/var/lib/investir
+# Exceção: a triagem do radar (botões descartar/guardar/virar tese) grava só aqui.
+ReadWritePaths=-/var/lib/investir/radar
 
 [Install]
 WantedBy=multi-user.target

@@ -1,0 +1,134 @@
+"""Ideias tiradas do mercado.sqlite (coletado pela thread do painel): fatos relevantes, negociação de
+administradores e anomalias de preço/volume. Nada aqui acessa a rede."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import date, timedelta
+
+from .base import Item
+
+LIQ_MIN = 2_000_000  # R$/dia de volume médio para um sinal de mercado valer a pena
+
+
+def tickers_validos(m: sqlite3.Connection) -> set[str]:
+    return {r[0] for r in m.execute("SELECT ticker FROM ativos")}
+
+
+def _tem(m: sqlite3.Connection, tabela: str) -> bool:
+    return m.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tabela,)).fetchone() is not None
+
+
+def de_noticias(m: sqlite3.Connection, dias: int = 30, hoje: date | None = None) -> list[Item]:
+    if not _tem(m, "noticias"):
+        return []
+    desde = ((hoje or date.today()) - timedelta(days=dias)).isoformat()
+    grupos: dict[str, dict] = {}
+    for r in m.execute(
+        "SELECT ticker, data, tipo, titulo, fonte, url FROM noticias WHERE tipo IN ('fato_relevante','negociacao_adm')"
+        " AND data >= ? ORDER BY data DESC", (desde,)
+    ):
+        g = grupos.setdefault(r["url"], {"r": r, "tickers": set()})  # mesmo documento para ON e PN
+        g["tickers"].add(r["ticker"])
+    out = []
+    for url, g in grupos.items():
+        r = g["r"]
+        insider = r["tipo"] == "negociacao_adm"
+        tks = sorted(g["tickers"])
+        out.append(Item(
+            chave=f"cvm:{url}", tipo="insider" if insider else "fato", fonte=r["fonte"] or "CVM",
+            titulo=(f"Administradores de {'/'.join(tks)} informaram negociação" if insider else r["titulo"]),
+            resumo=r["titulo"] if insider else "", url=url, data_evento=str(r["data"])[:10], tickers=tks,
+            forca=0.45 if insider else 0.5, payload={"tipo_cvm": r["tipo"]},
+        ))
+    return out
+
+
+def de_tecnico(m: sqlite3.Connection) -> list[Item]:
+    """Anomalias no último pregão: volume 3x a média, nova máxima de 52 semanas com volume,
+    e empresas bem pontuadas que caíram muito (a 'promoção' que precisa de tese, não de impulso)."""
+    if not _tem(m, "tecnico"):
+        return []
+    ult = m.execute("SELECT MAX(data) FROM tecnico").fetchone()[0]
+    if not ult:
+        return []
+    notas: dict[str, float] = {}
+    if _tem(m, "pontuacao"):
+        dn = m.execute("SELECT MAX(data) FROM pontuacao").fetchone()[0]
+        notas = {r["ticker"]: r["fundamentalista"] for r in m.execute(
+            "SELECT ticker, fundamentalista FROM pontuacao WHERE data=? AND fundamentalista IS NOT NULL", (dn,))}
+    out = []
+    q = """SELECT t.*, p.volume_fin AS vol_dia, a.classe FROM tecnico t
+           JOIN precos p ON p.ticker=t.ticker AND p.data=t.data
+           LEFT JOIN ativos a ON a.ticker=t.ticker
+           WHERE t.data=? AND t.volume_fin_med_60d >= ?"""
+    for r in m.execute(q, (ult, LIQ_MIN)):
+        tk, base = r["ticker"], {"fechamento": r["fechamento"], "classe": r["classe"]}
+        if r["vol_dia"] and r["vol_dia"] >= 3 * r["volume_fin_med_60d"]:
+            x = r["vol_dia"] / r["volume_fin_med_60d"]
+            out.append(Item(
+                chave=f"mercado:{ult}:{tk}:volume", tipo="mercado", fonte="Pregão B3", data_evento=ult, tickers=[tk],
+                titulo=f"{tk} negociou {x:.1f}x o volume médio", forca=min(0.8, 0.3 + x / 20),
+                resumo="Volume financeiro do dia contra a média de 60 pregões.",
+                payload={**base, "movimento": "volume", "multiplo": x, "ret_1m": r["ret_1m"]},
+            ))
+        if r["drawdown_52s"] is not None and r["drawdown_52s"] >= -0.001 and (r["pregoes"] or 0) >= 252:
+            out.append(Item(
+                chave=f"mercado:{ult}:{tk}:maxima", tipo="mercado", fonte="Pregão B3", data_evento=ult, tickers=[tk],
+                titulo=f"{tk} renovou a máxima de 52 semanas", forca=0.35,
+                resumo="Momentum é um fator com evidência, mas comprar topo sem tese é perseguir preço.",
+                payload={**base, "movimento": "maxima", "ret_12m": r["ret_12m"]},
+            ))
+        nota = notas.get(tk)
+        if nota is not None and nota >= 0.7 and r["drawdown_52s"] is not None and r["drawdown_52s"] <= -0.25:
+            out.append(Item(
+                chave=f"mercado:{ult[:7]}:{tk}:qualidade-em-queda", tipo="mercado", fonte="Metodologia rv",
+                data_evento=ult, tickers=[tk], forca=min(0.9, 0.4 + nota * 0.4 - r["drawdown_52s"] * 0.3),
+                titulo=f"{tk}: fundamentos bem pontuados, {r['drawdown_52s']:.0%} da máxima",
+                resumo="Boa nota fundamentalista e preço muito abaixo da máxima de 52 semanas. Por que o mercado discorda?",
+                payload={**base, "movimento": "qualidade_em_queda", "nota_fund": nota, "drawdown": r["drawdown_52s"]},
+            ))
+    return out
+
+
+def contexto(m: sqlite3.Connection | None, tickers: list[str]) -> dict[str, dict]:
+    """Preço, técnico e nota da metodologia por ticker, para o advogado do diabo do cartão."""
+    if m is None or not tickers:
+        return {}
+    out: dict[str, dict] = {}
+    for tk in tickers:
+        d: dict = {}
+        if _tem(m, "tecnico"):
+            r = m.execute("SELECT * FROM tecnico WHERE ticker=? ORDER BY data DESC LIMIT 1", (tk,)).fetchone()
+            if r:
+                d.update({k: r[k] for k in ("data", "fechamento", "mm200", "ret_12m", "drawdown_52s", "volume_fin_med_60d")})
+        if _tem(m, "pontuacao"):
+            r = m.execute("SELECT * FROM pontuacao WHERE ticker=? ORDER BY data DESC LIMIT 1", (tk,)).fetchone()
+            if r:
+                d["nota"] = {k: r[k] for k in ("fundamentalista", "tecnica", "total", "metodologia_versao")}
+                try:
+                    d["alertas"] = json.loads(r["justificativa"] or "{}").get("alertas", [])
+                except (TypeError, ValueError):
+                    pass
+        if _tem(m, "ativos"):
+            r = m.execute("SELECT nome, setor, classe FROM ativos WHERE ticker=?", (tk,)).fetchone()
+            if r:
+                d.update({"nome": r["nome"], "setor": r["setor"], "classe": r["classe"]})
+        out[tk] = d
+    return out
+
+
+def preco_em(m: sqlite3.Connection | None, ticker: str, dia: str) -> tuple[str, float] | None:
+    """Primeiro fechamento a partir de `dia` (sem ajuste de proventos)."""
+    if m is None:
+        return None
+    r = m.execute("SELECT data, fechamento FROM precos WHERE ticker=? AND data>=? ORDER BY data LIMIT 1", (ticker, dia)).fetchone()
+    return (r["data"], r["fechamento"]) if r else None
+
+
+def preco_ultimo(m: sqlite3.Connection | None, ticker: str) -> tuple[str, float] | None:
+    if m is None:
+        return None
+    r = m.execute("SELECT data, fechamento FROM precos WHERE ticker=? ORDER BY data DESC LIMIT 1", (ticker,)).fetchone()
+    return (r["data"], r["fechamento"]) if r else None

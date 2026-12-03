@@ -1,0 +1,20 @@
+[Unit]
+Description=Investir: radar de ideias (CVM carteiras de fundos, SEC 13F, cartas, sinais do mercado.sqlite)
+After=network-online.target investir-mercado.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=investir
+Group=investir
+Environment=INVESTIR_HOME=/var/lib/investir
+WorkingDirectory=/opt/investir
+ExecStart=/opt/investir/.venv/bin/investir-radar
+TimeoutStartSec=60min
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+# Só escreve no próprio diretório; lê mercado.sqlite e a memória.
+ReadOnlyPaths=/var/lib/investir
+ReadWritePaths=/var/lib/investir/radar
+PrivateTmp=true

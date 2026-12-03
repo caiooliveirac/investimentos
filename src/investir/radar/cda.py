@@ -1,0 +1,148 @@
+"""Carteiras mensais de fundos (CVM, CDA): o que gestoras conhecidas compraram, zeraram, aumentaram.
+
+Fonte: https://dados.cvm.gov.br/dados/FI/DOC/CDA/DADOS/cda_fi_AAAAMM.zip (grátis, sem chave).
+Lemos só o bloco 4 (ações), arquivo cda_fi_BLC_4_AAAAMM.csv, separador ';', latin-1.
+Desde a Resolução CVM 175 as colunas CNPJ_FUNDO/TP_FUNDO viraram CNPJ_FUNDO_CLASSE/TP_FUNDO_CLASSE;
+aceitamos os dois nomes.
+
+Ressalva que vai para o cartão: a CVM permite omitir posições por até 90 dias (às vezes mais), e a
+carteira é publicada com atraso. O sinal é "o que a gestora fazia", não "o que faz hoje".
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+import sqlite3
+import zipfile
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+
+from .base import Item, sem_acento
+
+BASE_URL = "https://dados.cvm.gov.br/dados/FI/DOC/CDA/DADOS/"
+ZIP_RE = re.compile(r'href="(cda_fi_(\d{6})\.zip)"')
+
+# Mudança mínima para virar ideia.
+PESO_MIN_NOVA = 0.01  # posição nova com ao menos 1% da carteira de ações
+VARIACAO_MIN = 0.5  # quantidade subiu/caiu 50% ou mais
+PESO_MIN_VARIACAO = 0.02
+
+
+@dataclass
+class Posicao:
+    ticker: str
+    nome: str
+    quantidade: float
+    valor: float
+
+
+def meses_disponiveis(indice_html: str) -> list[str]:
+    return sorted({m for _, m in ZIP_RE.findall(indice_html)})
+
+
+def _col(row: dict, *nomes: str) -> str:
+    for n in nomes:
+        if n in row and row[n] is not None:
+            return row[n]
+    return ""
+
+
+def _num(s: str) -> float:
+    try:
+        return float((s or "0").replace(",", "."))
+    except ValueError:
+        return 0.0
+
+
+def ler_blc4(conteudo_zip: bytes | Path, gestoras: list[dict]) -> tuple[dict[str, dict[str, Posicao]], dict[str, set[str]]]:
+    """Posições em ações por gestora (somando os fundos que casam com os padrões).
+
+    Devolve ({gestora: {ticker: Posicao}}, {gestora: {nomes de fundos considerados}}).
+    """
+    padroes = [(g["nome"], [sem_acento(p) for p in g["padroes"]]) for g in gestoras]
+    por_gestora: dict[str, dict[str, Posicao]] = defaultdict(dict)
+    fundos: dict[str, set[str]] = defaultdict(set)
+    zf = zipfile.ZipFile(conteudo_zip if isinstance(conteudo_zip, Path) else io.BytesIO(conteudo_zip))
+    membro = next((n for n in zf.namelist() if "BLC_4" in n.upper()), None)
+    if membro is None:
+        raise ValueError("zip da CDA sem o bloco 4 (ações)")
+    with zf.open(membro) as f:
+        for row in csv.DictReader(io.TextIOWrapper(f, encoding="latin-1", newline=""), delimiter=";"):
+            nome_fundo = sem_acento(_col(row, "DENOM_SOCIAL"))
+            dono = next((g for g, ps in padroes if any(p in nome_fundo for p in ps)), None)
+            if dono is None:
+                continue
+            if "ACOES" not in sem_acento(_col(row, "TP_APLIC")):
+                continue
+            ticker = (_col(row, "CD_ATIVO") or "").strip().upper()
+            if not ticker:
+                continue
+            fundos[dono].add(nome_fundo)
+            atual = por_gestora[dono].get(ticker)
+            q, v = _num(_col(row, "QT_POS_FINAL")), _num(_col(row, "VL_MERC_POS_FINAL"))
+            if atual:
+                atual.quantidade += q
+                atual.valor += v
+            else:
+                por_gestora[dono][ticker] = Posicao(ticker, _col(row, "DS_ATIVO").strip(), q, v)
+    return dict(por_gestora), dict(fundos)
+
+
+def gravar_retrato(c: sqlite3.Connection, gestora: str, periodo: str, posicoes: dict[str, Posicao]) -> None:
+    total = sum(p.valor for p in posicoes.values()) or 1.0
+    fonte = f"cda:{gestora}"
+    c.execute("DELETE FROM carteiras WHERE fonte=? AND periodo=?", (fonte, periodo))
+    c.executemany(
+        "INSERT INTO carteiras (fonte, periodo, ativo, nome, quantidade, valor, peso) VALUES (?,?,?,?,?,?,?)",
+        [(fonte, periodo, p.ticker, p.nome, p.quantidade, p.valor, p.valor / total) for p in posicoes.values()],
+    )
+    c.commit()
+
+
+def _retrato(c: sqlite3.Connection, fonte: str, periodo: str) -> dict[str, sqlite3.Row]:
+    return {r["ativo"]: r for r in c.execute("SELECT * FROM carteiras WHERE fonte=? AND periodo=?", (fonte, periodo))}
+
+
+def comparar(c: sqlite3.Connection, gestora: str, anterior: str, atual: str) -> list[Item]:
+    """Mudanças relevantes entre dois meses já gravados em `carteiras`."""
+    fonte = f"cda:{gestora}"
+    a, b = _retrato(c, fonte, anterior), _retrato(c, fonte, atual)
+    if not a or not b:
+        return []
+    ano, mes = int(atual[:4]), int(atual[4:])
+    data_ref = f"{ano:04d}-{mes:02d}-28"
+    mes_txt = f"{mes:02d}/{ano}"
+    itens: list[Item] = []
+
+    def item(ticker: str, movimento: str, titulo: str, forca: float, extra: dict) -> None:
+        itens.append(
+            Item(
+                chave=f"cda:{gestora}:{atual}:{ticker}:{movimento}",
+                tipo="gestora", fonte=gestora, titulo=titulo, data_evento=data_ref, tickers=[ticker], forca=forca,
+                url="https://dados.cvm.gov.br/dataset/fi-doc-cda",
+                resumo=f"Carteira de {mes_txt} comparada com {anterior[4:]}/{anterior[:4]} (CVM, CDA).",
+                payload={"movimento": movimento, "periodo": atual, "periodo_anterior": anterior, **extra},
+            )
+        )
+
+    for t, r in b.items():
+        if t not in a:
+            if r["peso"] >= PESO_MIN_NOVA:
+                item(t, "nova", f"{gestora} abriu posição em {t} ({r['peso']:.1%} da carteira)",
+                     min(1.0, 0.45 + r["peso"] * 5), {"peso": r["peso"], "valor": r["valor"]})
+            continue
+        qa, qb = a[t]["quantidade"] or 0, r["quantidade"] or 0
+        if qa > 0 and qb / qa - 1 >= VARIACAO_MIN and r["peso"] >= PESO_MIN_VARIACAO:
+            item(t, "aumento", f"{gestora} aumentou {t} em {qb / qa - 1:.0%} (agora {r['peso']:.1%})",
+                 min(1.0, 0.35 + r["peso"] * 4), {"peso": r["peso"], "peso_anterior": a[t]["peso"], "variacao_qtd": qb / qa - 1})
+        elif qa > 0 and qb / qa - 1 <= -VARIACAO_MIN and a[t]["peso"] >= PESO_MIN_VARIACAO:
+            item(t, "reducao", f"{gestora} cortou {t} em {1 - qb / qa:.0%} (era {a[t]['peso']:.1%})",
+                 min(1.0, 0.3 + a[t]["peso"] * 3), {"peso": r["peso"], "peso_anterior": a[t]["peso"], "variacao_qtd": qb / qa - 1})
+    for t, r in a.items():
+        if t not in b and r["peso"] >= PESO_MIN_VARIACAO:
+            item(t, "zerou", f"{gestora} zerou {t} (era {r['peso']:.1%} da carteira)",
+                 min(1.0, 0.3 + r["peso"] * 3), {"peso_anterior": r["peso"]})
+    return itens
