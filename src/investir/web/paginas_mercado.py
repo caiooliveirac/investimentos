@@ -7,7 +7,7 @@ from typing import Any, Callable
 from urllib.parse import urlencode
 
 from .mercado import CLASSES, Linha
-from .paginas import MESES, _layout, data_curta, e, quando
+from .paginas import MESES, TIPOS, _layout, _resumo_evento, data_curta, e, pilula_tese, quando
 
 # ---------- formatação ----------
 
@@ -281,7 +281,7 @@ COMPONENTES = {"qualidade": "Qualidade", "valor": "Valor", "tecnico": "Técnico"
                "escala": "Escala", "fundamentalista": "Fundamentalista", "tecnica": "Técnica", "setorial": "Setorial"}
 
 
-def ativo(l: Linha, noticias: list[dict], email: str, selo: str) -> str:
+def ativo(l: Linha, noticias: list[dict], email: str, selo: str, acomp: dict | None = None) -> str:
     t = l.t
     p = l.valor("preco")
     tags = "".join(f'<a class="chip mudo" href="/mercado{_qs({"classe": l.classe, "interesse": i})}">{e(i)}</a>' for i in l.interesse)
@@ -320,11 +320,44 @@ def ativo(l: Linha, noticias: list[dict], email: str, selo: str) -> str:
         f'<a href="{e(u.format(t=l.ticker, tl=l.ticker.lower()))}" target="_blank" rel="noopener noreferrer">{e(n)}<span aria-hidden="true">↗</span></a>'
         for n, u in LINKS.get(l.classe, [])
     )
-    corpo = cab + grafico + grade + _bloco_noticias(noticias) + f"""<section class="bloco"><header class="bloco-topo"><h2>Ver em outros lugares</h2>
+    corpo = cab + _bloco_tese(acomp) + grafico + grade + _bloco_noticias(noticias) + f"""<section class="bloco"><header class="bloco-topo"><h2>Ver em outros lugares</h2>
   <p>Abre em nova aba. Esses sites não recebem nada deste painel.</p></header><nav class="externos">{links}</nav></section>"""
     scripts = ('<script src="/static/vendor/lightweight-charts.standalone.production.js" defer></script>\n'
                '<script src="/static/grafico.js" defer></script>')
     return _layout(l.ticker, "mercado", email, corpo, selo, scripts)
+
+
+def _bloco_tese(a: dict | None) -> str:
+    """Memória do ativo: estado das teses, posição, gatilhos abertos e linha do tempo."""
+    if not a or not (a.get("estado_teses") or a.get("posicao") or a.get("linha_do_tempo")):
+        return ""
+    teses = []
+    for tid, st in sorted(a["estado_teses"].items(), reverse=True):
+        t = (a.get("teses") or {}).get(tid, {}).get("payload", {})
+        motivos = st.get("motivos") or []
+        teses.append(f"""<li><div class="tese-linha"><span class="tese-tema">{e(t.get('tema') or f'Tese #{tid}')}</span>{pilula_tese(st['estado'])}</div>
+<p class="regra">{e(t.get('tese', ''))}</p>
+{f'<p class="invalida"><span>Invalida se</span> {e(t.get("criterio_invalidacao", ""))}</p>' if t.get("criterio_invalidacao") else ''}
+{('<p class="motivos">' + ' · '.join(e(m) for m in motivos) + '</p>') if motivos else ''}
+<p class="mudo"><a href="/memoria?tipo=tese#ev-{tid}">#{tid}</a> · {round((t.get('probabilidade') or 0) * 100)}% em {e(t.get('horizonte_meses'))} meses</p></li>""")
+    pos = a.get("posicao")
+    pos_html = ""
+    if pos:
+        var = pos["preco_atual"] / pos["preco_medio"] - 1 if pos.get("preco_atual") and pos.get("preco_medio") else None
+        pos_html = _dl([("Quantidade", e(f"{pos['quantidade']:g}"), ""), ("Preço médio", f_preco(pos["preco_medio"]), ""),
+                        ("Valor hoje", f_compacto(pos["valor"]), ""), ("Desde a compra", f_var(var), "Sem proventos")])
+    gat = "".join(f"<li>{e(g.detalhe)}</li>" for g in a.get("gatilhos_abertos") or [])
+    eventos = [ev for ev in a.get("linha_do_tempo") or [] if ev["type"] != "tese"][-6:]
+    linha = "".join(
+        f'<li><span class="tipo">{e(TIPOS.get(ev["type"], ev["type"]))}</span><time datetime="{e(ev["ts"])}">{quando(ev["ts"])}</time> '
+        f'{_resumo_evento(ev["type"], ev["payload"])}</li>' for ev in reversed(eventos))
+    return f"""<section class="bloco tese-bloco">
+  <header class="bloco-topo"><h2>Tese e posição</h2><p>Da memória. Nada aqui é ordem: comprar e vender é com você.</p></header>
+  {f'<ul class="alertas">{gat}</ul>' if gat else ''}
+  {f'<ul class="teses">{"".join(teses)}</ul>' if teses else '<p class="vazio">Sem tese registrada para este ativo.</p>'}
+  {pos_html}
+  {f'<ul class="linha-tempo">{linha}</ul>' if linha else ''}
+</section>"""
 
 
 def _dl(itens: list[tuple[str, str, str]]) -> str:

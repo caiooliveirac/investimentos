@@ -211,3 +211,31 @@ def test_mercado_e_ativo(cliente, chave, mercado_demo):
 def test_mercado_sem_banco(cliente, chave):
     r = cliente.get("/mercado", headers=h(token(chave)))
     assert r.status_code == 200 and "Aguardando a primeira coleta" in r.text
+
+
+def test_renda_variavel_na_politica_memoria_e_ativo(cliente, chave, mercado_demo):
+    t = h(token(chave))
+    tese = server.registrar_tese(
+        "analista", "modelo", "petróleo", "Petrobras paga dividendos altos com Brent acima de 60.", ["Brent > 60"],
+        12, 0.6, "Brent abaixo de 50 por um trimestre", tickers=["PETR4"])["evento_id"]
+    server.registrar_operacao("PETR4", "compra", 10, 30.0, "2026-11-10", tese_id=tese, nota="primeira compra")
+    db = mercado_demo / "investir.sqlite"
+    antes = db.read_bytes()
+
+    p = cliente.get("/politica", headers=t).text
+    assert "Regras da renda variável" in p and "Bloqueada" in p and "contestação" in p and 'href="/ativo/PETR4"' in p
+    assert "Carteira de renda variável" in p and "R$ 30,00" in p
+
+    a = cliente.get("/ativo/PETR4", headers=t).text
+    assert "Tese e posição" in a and "Bloqueada" in a and "Brent abaixo de 50" in a
+    assert "Comprei 10" in a and "Preço médio" in a
+
+    m = cliente.get("/memoria?tipo=operacao", headers=t).text
+    assert "Comprei 10" in m and "PETR4" in m
+    assert "Tese e posição" not in cliente.get("/ativo/HGLG11", headers=t).text
+    assert db.read_bytes() == antes  # o painel não grava, nem gatilhos
+
+
+def test_politica_sem_banco_mostra_regras(cliente, chave):
+    p = cliente.get("/politica", headers=h(token(chave))).text
+    assert "Regras da renda variável" in p and "Nenhuma compra registrada" in p

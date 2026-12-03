@@ -367,3 +367,21 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
   .nav::-webkit-scrollbar { display: none; }
   .nav a { flex: none; padding: 6px 10px; }
 }
+
+/* Renda variável: teses, carteira, linha do tempo */
+.teses { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.teses li { padding-bottom: 14px; border-bottom: 1px solid var(--linha); }
+.teses li:last-child { border-bottom: 0; padding-bottom: 0; }
+.tese-linha { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.tese-linha a, .tese-tema { font-weight: 600; }
+.invalida { margin: 6px 0 0; font-size: 13px; color: var(--tinta-2); }
+.invalida span { font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--tinta-3); margin-right: 6px; }
+.motivos { margin: 6px 0 0; font-size: 13px; color: var(--ocre); }
+.tese-bloco { margin-bottom: 18px; }
+.tese-bloco .metricas { margin-top: 14px; }
+.linha-tempo { list-style: none; margin: 14px 0 0; padding: 12px 0 0; border-top: 1px solid var(--linha); display: grid; gap: 6px; font-size: 13px; }
+.linha-tempo .tipo { font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--tinta-3); margin-right: 8px; }
+.linha-tempo time { color: var(--tinta-3); margin-right: 8px; }
+.triagem.estreita { min-width: 640px; }
+.triagem .num { text-align: right; font-variant-numeric: tabular-nums; }
+.tabela-rolagem.rolavel { overflow-x: auto; margin: 0 -6px; }
