@@ -20,15 +20,32 @@ def _tem(m: sqlite3.Connection, tabela: str) -> bool:
     return m.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tabela,)).fetchone() is not None
 
 
+def liquidos(m: sqlite3.Connection, minimo: float = LIQ_MIN) -> set[str]:
+    """Tickers com volume médio acima do mínimo ou que estão no universo do usuário."""
+    out: set[str] = set()
+    if _tem(m, "tecnico"):
+        out |= {r[0] for r in m.execute(
+            "SELECT ticker FROM tecnico t WHERE data=(SELECT MAX(data) FROM tecnico WHERE ticker=t.ticker)"
+            " AND volume_fin_med_60d >= ?", (minimo,))}
+    if _tem(m, "ativos"):
+        out |= {r[0] for r in m.execute("SELECT ticker FROM ativos WHERE no_universo=1")}
+    return out
+
+
 def de_noticias(m: sqlite3.Connection, dias: int = 30, hoje: date | None = None) -> list[Item]:
+    """Fatos relevantes e negociação de administradores de papéis líquidos (ou do seu universo).
+    Sem o filtro, são centenas por mês de empresas que você não conseguiria comprar."""
     if not _tem(m, "noticias"):
         return []
+    ok = liquidos(m)
     desde = ((hoje or date.today()) - timedelta(days=dias)).isoformat()
     grupos: dict[str, dict] = {}
     for r in m.execute(
         "SELECT ticker, data, tipo, titulo, fonte, url FROM noticias WHERE tipo IN ('fato_relevante','negociacao_adm')"
         " AND data >= ? ORDER BY data DESC", (desde,)
     ):
+        if r["ticker"] not in ok:
+            continue
         g = grupos.setdefault(r["url"], {"r": r, "tickers": set()})  # mesmo documento para ON e PN
         g["tickers"].add(r["ticker"])
     out = []

@@ -5,8 +5,9 @@ Lemos só o bloco 4 (ações), arquivo cda_fi_BLC_4_AAAAMM.csv, separador ';', l
 Desde a Resolução CVM 175 as colunas CNPJ_FUNDO/TP_FUNDO viraram CNPJ_FUNDO_CLASSE/TP_FUNDO_CLASSE;
 aceitamos os dois nomes.
 
-Ressalva que vai para o cartão: a CVM permite omitir posições por até 90 dias (às vezes mais), e a
-carteira é publicada com atraso. O sinal é "o que a gestora fazia", não "o que faz hoje".
+Ressalva que vai para o cartão: gestoras pedem sigilo da carteira por meses (as posições vão para o
+arquivo CONFID, sem ticker, e reaparecem quando o sigilo acaba). Por isso o coletor compara uma janela
+de meses, não só os dois últimos. O sinal é "o que a gestora fazia", não "o que faz hoje".
 """
 
 from __future__ import annotations
@@ -41,6 +42,20 @@ class Posicao:
 
 def meses_disponiveis(indice_html: str) -> list[str]:
     return sorted({m for _, m in ZIP_RE.findall(indice_html)})
+
+
+def tamanho_blc4(conteudo_zip: bytes | Path) -> int:
+    zf = zipfile.ZipFile(conteudo_zip if isinstance(conteudo_zip, Path) else io.BytesIO(conteudo_zip))
+    return sum(i.file_size for i in zf.infolist() if "BLC_4" in i.filename.upper())
+
+
+def meses_completos(tamanhos: dict[str, int], fracao: float = 0.5) -> list[str]:
+    """Meses cujo bloco 4 tem pelo menos `fracao` do maior da janela. A CVM publica o mês mais recente
+    aos poucos (um arquivo de 60 KB contra 41 MB do anterior); compará-lo geraria 'zerou' em tudo."""
+    if not tamanhos:
+        return []
+    maior = max(tamanhos.values())
+    return sorted(m for m, t in tamanhos.items() if t >= fracao * maior)
 
 
 def _col(row: dict, *nomes: str) -> str:

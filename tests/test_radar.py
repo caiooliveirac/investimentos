@@ -233,3 +233,23 @@ def test_retorno_ajusta_desdobramento(home):
     m.commit()
     assert rk.retorno_desde(m, "PRIO3", d0) == pytest.approx(0.3)
     assert rk.retorno_desde(m, "PRIO3", d1) is None
+
+
+def test_cda_ignora_mes_incompleto():
+    assert cda.meses_completos({"202609": 40_000_000, "202610": 41_000_000, "202611": 60_000}) == ["202609", "202610"]
+    assert cda.tamanho_blc4(_zip_cda([_l("X", "PRIO3", 1, 1)], "202609")) > 0
+
+
+def test_noticias_filtra_iliquidos_e_limpa_fila(home, monkeypatch):
+    m = _mercado(home)
+    agora = mbase.agora()
+    m.execute("INSERT INTO noticias VALUES ('XPTO3', ?, 'negociacao_adm', 'Valores negociados', 'CVM', 'https://cvm/3', ?)",
+              ((HOJE - timedelta(days=1)).isoformat(), agora))
+    m.commit()
+    assert all("XPTO3" not in i.tickers for i in rk.de_noticias(m))
+    c = rb.abrir()
+    rb.gravar(c, [rb.Item(chave="cvm:https://cvm/3", tipo="insider", fonte="CVM", titulo="x", tickers=["XPTO3"], data_evento=HOJE)])
+    c.close()
+    from investir.radar import coletor
+    out = coletor.rodar(["mercado"])
+    assert out["mercado"]["fora_do_filtro_de_liquidez"] == 1

@@ -46,7 +46,15 @@ def rodar_mercado(c: sqlite3.Connection) -> dict:
         return {"status": "vazio", "detalhe": "sem mercado.sqlite"}
     with m:
         n = gravar(c, mk.de_noticias(m)) + gravar(c, mk.de_tecnico(m))
-    return {"status": "ok", "novos": n}
+        ok = mk.liquidos(m)
+    # Documentos da CVM que entraram antes do filtro de liquidez saem da fila (sem contar pontos).
+    limpos = 0
+    for r in c.execute("SELECT id, tickers FROM itens WHERE estado='novo' AND tipo IN ('fato','insider')").fetchall():
+        if not set(json.loads(r["tickers"])) & ok:
+            c.execute("UPDATE itens SET estado='descartado', nota='filtro de liquidez' WHERE id=?", (r["id"],))
+            limpos += 1
+    c.commit()
+    return {"status": "ok", "novos": n, "fora_do_filtro_de_liquidez": limpos}
 
 
 def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
@@ -93,24 +101,43 @@ def _baixar(cli: httpx.Client, url: str, destino: Path) -> Path:
 
 
 def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
+    """Compara pares de meses consecutivos numa janela (padrão 8 meses): posições sob sigilo só
+    aparecem nos meses antigos depois que o sigilo acaba e a CVM republica o arquivo."""
+    janela = int(cfg.get("cda_meses", 8))
     indice = cli.get(cda.BASE_URL).text
-    meses = cda.meses_disponiveis(indice)[-2:]
+    meses = cda.meses_disponiveis(indice)[-janela:]
     if len(meses) < 2:
         return {"status": "vazio"}
-    fundos_vistos: dict[str, list[str]] = {}
+    tamanhos: dict[str, int] = {}
+    zips: dict[str, Path] = {}
     for mes in meses:
-        z = _baixar(cli, f"{cda.BASE_URL}cda_fi_{mes}.zip", cache_dir() / f"cda_fi_{mes}.zip")
-        por, fundos = cda.ler_blc4(z, cfg.get("gestoras", []))
+        zips[mes] = _baixar(cli, f"{cda.BASE_URL}cda_fi_{mes}.zip", cache_dir() / f"cda_fi_{mes}.zip")
+        tamanhos[mes] = cda.tamanho_blc4(zips[mes])
+    completos = cda.meses_completos(tamanhos)
+    fundos_vistos: dict[str, list[str]] = {}
+    for mes in completos:
+        por, fundos = cda.ler_blc4(zips[mes], cfg.get("gestoras", []))
+        c.execute("DELETE FROM carteiras WHERE fonte LIKE 'cda:%' AND periodo=?", (mes,))
         for g, pos in por.items():
             cda.gravar_retrato(c, g, mes, pos)
-        fundos_vistos = {g: sorted(f) for g, f in fundos.items()}
+        for g, f in fundos.items():
+            fundos_vistos.setdefault(g, [])
+            fundos_vistos[g] = sorted(set(fundos_vistos[g]) | f)
+    c.commit()
     n = 0
-    for g in cfg.get("gestoras", []):
-        n += gravar(c, cda.comparar(c, g["nome"], meses[0], meses[1]))
-    for velho in sorted(cache_dir().glob("cda_fi_*.zip"))[:-2]:
-        velho.unlink(missing_ok=True)
-    registrar_coleta(c, "cda", "ok", {"meses": meses, "novos": n, "fundos": fundos_vistos})
-    return {"meses": meses, "novos": n, "gestoras_achadas": sorted(fundos_vistos)}
+    for a, b in zip(completos, completos[1:]):
+        for g in cfg.get("gestoras", []):
+            n += gravar(c, cda.comparar(c, g["nome"], a, b))
+    manter = {f"cda_fi_{m}.zip" for m in meses}
+    for velho in cache_dir().glob("cda_fi_*.zip"):
+        if velho.name not in manter:
+            velho.unlink(missing_ok=True)
+    ignorados = sorted(set(meses) - set(completos))
+    sem_dados = sorted(g["nome"] for g in cfg.get("gestoras", []) if g["nome"] not in fundos_vistos)
+    det = {"meses": completos, "ignorados_incompletos": ignorados, "novos": n, "fundos": fundos_vistos,
+           "gestoras_sem_posicao_aberta": sem_dados}
+    registrar_coleta(c, "cda", "ok" if n else "vazio", det)
+    return det
 
 
 def rodar_13f(c: sqlite3.Connection, cfg: dict) -> dict:

@@ -128,7 +128,7 @@ def sinal(it: dict, conv: dict[str, set[str]], por_tk: dict[str, list[Tese]], ho
 # ---------- advogado do diabo ----------
 
 RESSALVA_TIPO = {
-    "gestora": "Carteira da CVM sai com atraso e pode omitir posições por até 90 dias. 'Zerou' pode ser só sigilo.",
+    "gestora": "Carteira da CVM sai com atraso e gestoras pedem sigilo por meses. Este movimento pode ser antigo, e 'zerou' pode ser só sigilo.",
     "guru": "13F sai até 45 dias após o trimestre, só mostra ações americanas compradas. Aqui só via BDR.",
     "fato": "Fato relevante é a empresa falando de si. Leia o documento, não a manchete.",
     "insider": "O formulário não diz no título se foi compra ou venda, nem o motivo. Abra o documento.",
