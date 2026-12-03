@@ -24,12 +24,12 @@ https://claude.ai/artifact/VDrV3aB673QWXUAxYzLijC
 ## Memória (`store.Store`)
 
 SQLite só de acréscimo (triggers bloqueiam UPDATE/DELETE) com cadeia de hashes.
-Tipos: `estado`, `macro`, `proposta`, `tese`, `contestacao`, `decisao`, `politica`, `resultado`.
+Tipos: `estado`, `macro`, `proposta`, `tese`, `contestacao`, `decisao`, `politica`, `resultado`, `revisao`.
 Contestações e decisões referenciam o evento-alvo (`ref`).
 
 ## Ferramentas MCP (fase 1)
 
-`macro_atual`, `ver_politica`, `ritual_diario`, `registrar_tese`, `contestar`, `debate`,
+`macro_atual`, `ver_politica`, `ritual_diario`, `registrar_tese`, `contestar`, `revisar_tese`, `debate`,
 `registrar_decisao`, `historico`, `verificar_integridade`.
 
 ## Critérios de aceitação da fase 1

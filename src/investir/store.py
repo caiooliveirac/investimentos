@@ -21,7 +21,8 @@ EVENT_TYPES = {
     "contestacao",  # objeção a uma tese
     "decisao",  # o que o humano fez: executei / ignorei / modifiquei
     "politica",  # nova versão da política
-    "resultado",  # resultado observado de uma tese/decisão
+    "resultado",  # resultado observado de uma tese/decisão (entra na calibração)
+    "revisao",  # tese reafirmada / enfraquecida / invalidada, com nota (ref = tese)
 }
 
 SCHEMA = """

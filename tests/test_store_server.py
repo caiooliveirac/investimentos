@@ -98,3 +98,16 @@ def test_tese_com_tickers_normalizados(home):
         horizonte_meses=12, probabilidade=0.5, criterio_invalidacao="y", tickers=["itsa4 ", "BBAS3", "ITSA4"],
     )["evento_id"]
     assert server.historico("tese")[0]["payload"]["tickers"] == ["BBAS3", "ITSA4"]
+
+
+def test_revisao_e_origem(home):
+    t = server.registrar_tese(
+        agente="a", modelo="m", tema="t", tese="t", premissas=[], horizonte_meses=6, probabilidade=0.5,
+        criterio_invalidacao="x", tickers=["HGLG11"], origem={"radar_id": 3, "fonte": "feed"},
+    )["evento_id"]
+    server.revisar_tese(t, agente="risco", modelo="gpt", veredito="enfraquecida", nota="vacância subiu para 12%")
+    d = server.debate(t)
+    assert d[0]["payload"]["origem"] == {"radar_id": 3, "fonte": "feed"}
+    assert [e["type"] for e in d] == ["tese", "revisao"]
+    with pytest.raises(ValueError):
+        server.revisar_tese(999, agente="a", modelo="m", veredito="invalidada", nota="x")
