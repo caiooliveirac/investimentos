@@ -77,9 +77,11 @@ def registrar_tese(
     probabilidade: float,
     criterio_invalidacao: str,
     rodada_cega: bool = True,
+    tickers: list[str] | None = None,
 ) -> dict:
     """Registra a tese de um agente. Toda tese precisa ser falsificável: premissas, horizonte,
-    probabilidade (0 a 1) e o critério que a invalida. Em rodada cega, escreva antes de ler as outras."""
+    probabilidade (0 a 1) e o critério que a invalida. Em rodada cega, escreva antes de ler as outras.
+    `tickers` liga a tese aos ativos (ex.: ["ITSA4", "HGLG11"]) para aparecer na página de cada um."""
     if not 0 <= probabilidade <= 1:
         raise ValueError("probabilidade deve estar entre 0 e 1")
     payload = {
@@ -92,6 +94,7 @@ def registrar_tese(
         "probabilidade": probabilidade,
         "criterio_invalidacao": criterio_invalidacao,
         "rodada_cega": rodada_cega,
+        "tickers": sorted({t.strip().upper() for t in (tickers or []) if t.strip()}),
     }
     return {"evento_id": _store().append("tese", payload, author=f"{agente}/{modelo}")}
 

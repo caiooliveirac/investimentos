@@ -90,3 +90,11 @@ def test_macro_com_data_de_vigencia_futura_usa_hoje(monkeypatch):
     m = bcb.macro_snapshot()
     assert m.reference_date == date.today()
     assert m.selic_annual == D("0.1375")
+
+
+def test_tese_com_tickers_normalizados(home):
+    t = server.registrar_tese(
+        agente="fundamentalista", modelo="claude", tema="bancos", tese="x", premissas=[],
+        horizonte_meses=12, probabilidade=0.5, criterio_invalidacao="y", tickers=["itsa4 ", "BBAS3", "ITSA4"],
+    )["evento_id"]
+    assert server.historico("tese")[0]["payload"]["tickers"] == ["BBAS3", "ITSA4"]
