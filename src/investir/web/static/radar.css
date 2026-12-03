@@ -36,7 +36,7 @@
 .rd-card:hover { transform: translateY(-2px); border-color: var(--linha-forte); box-shadow: 0 8px 24px -16px rgb(0 0 0 / .35); }
 .rd-card::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0; background: var(--cor); }
 .t-gestora { --cor: var(--verde); } .t-guru { --cor: #6b4fa3; } .t-fato { --cor: var(--tijolo); }
-.t-insider { --cor: var(--ocre); } .t-carta { --cor: #2f6a8a; } .t-mercado { --cor: var(--tinta-2); } .t-manual { --cor: #a3487a; }
+.t-insider { --cor: var(--ocre); } .t-carta { --cor: #2f6a8a; } .t-mercado { --cor: var(--tinta-2); } .t-manual { --cor: #a3487a; } .t-discussao { --cor: #1185fe; }
 .rd-card header { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--tinta-3); }
 .rd-ico { color: var(--cor); font-size: 14px; width: 16px; text-align: center; }
 .rd-tipo { text-transform: uppercase; letter-spacing: .06em; color: var(--cor); font-weight: 600; }

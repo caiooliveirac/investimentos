@@ -157,5 +157,9 @@
       "url": "https://www.dynamo.com.br/pt/cartas-dynamo",
       "padrao_link": "\\.pdf"
     }
-  ]
+  ],
+  "bluesky": true,
+  "discussoes_max_papeis": 25,
+  "youtube": [],
+  "_youtube": "Canais do YouTube: {\"nome\": \"...\", \"channel_id\": \"UC...\"}. Só entram vídeos que citam um ticker."
 }

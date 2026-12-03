@@ -27,6 +27,7 @@ TIPOS = {
     "insider": "Administradores",  # negociação de administradores (CVM IPE)
     "carta": "Carta",  # carta de gestora, memo, análise publicada (RSS ou página)
     "mercado": "Mercado",  # anomalia de preço/volume no mercado.sqlite
+    "discussao": "Discussão",  # Bluesky e YouTube citando o papel
     "manual": "Você",  # tweet, artigo ou dica registrada à mão pelo Claude
 }
 ESTADOS = ("novo", "guardado", "descartado", "promovido")

@@ -20,7 +20,7 @@ import httpx
 
 from .. import config
 from ..mercado import base as mbase
-from . import cda, feeds, sec13f
+from . import cda, discussoes, feeds, sec13f
 from . import mercado as mk
 from .base import abrir, gravar, registrar_coleta
 
@@ -116,7 +116,7 @@ def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
         tamanhos[mes] = cda.tamanho_blc4(zips[mes])
     completos = cda.meses_completos(tamanhos)
     # Se a lista de gestoras mudou, refaz os retratos e tira da fila as ideias ainda não triadas.
-    assinatura = hashlib.sha1(json.dumps([cfg.get("gestoras", []), cda.EXCLUIR, cda.MAX_POR_MES, "sigilo-v1"], sort_keys=True).encode()).hexdigest()
+    assinatura = hashlib.sha1(json.dumps([cfg.get("gestoras", []), cda.EXCLUIR, cda.MAX_POR_MES, "sigilo-v2"], sort_keys=True).encode()).hexdigest()
     c.execute("CREATE TABLE IF NOT EXISTS ajustes (chave TEXT PRIMARY KEY, valor TEXT)")
     antiga = c.execute("SELECT valor FROM ajustes WHERE chave='cda_gestoras'").fetchone()
     refeitos = 0
@@ -126,10 +126,12 @@ def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
         c.execute("INSERT OR REPLACE INTO ajustes VALUES ('cda_gestoras', ?)", (assinatura,))
         c.commit()
     fundos_vistos: dict[str, list[str]] = {}
-    sigilo: dict[str, set[str]] = {}
+    sigilo: dict[str, dict[str, set[str]]] = {}
+    retratos: dict[str, dict] = {}
     for mes in completos:
-        sigilo[mes] = cda.gestoras_em_sigilo(zips[mes], cfg.get("gestoras", []))
+        sigilo[mes] = cda.fundos_em_sigilo(zips[mes], cfg.get("gestoras", []))
         por, fundos = cda.ler_blc4(zips[mes], cfg.get("gestoras", []))
+        retratos[mes] = por
         c.execute("DELETE FROM carteiras WHERE fonte LIKE 'cda:%' AND periodo=?", (mes,))
         for g, pos in por.items():
             cda.gravar_retrato(c, g, mes, pos)
@@ -140,7 +142,9 @@ def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
     n = 0
     for a, b in zip(completos, completos[1:]):
         for g in cfg.get("gestoras", []):
-            n += gravar(c, cda.comparar(c, g["nome"], a, b, sigilo=g["nome"] in sigilo.get(b, set())))
+            nome = g["nome"]
+            prot = cda.protegidos(retratos[a].get(nome, {}), sigilo[b].get(nome, set()))
+            n += gravar(c, cda.comparar(c, nome, a, b, protegidos=prot, saiu_de_sigilo=bool(sigilo[a].get(nome))))
     manter = {f"cda_fi_{m}.zip" for m in meses}
     for velho in cache_dir().glob("cda_fi_*.zip"):
         if velho.name not in manter:
@@ -148,7 +152,7 @@ def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
     ignorados = sorted(set(meses) - set(completos))
     sem_dados = sorted(g["nome"] for g in cfg.get("gestoras", []) if g["nome"] not in fundos_vistos)
     fundos_vistos = {g: f[:6] + ([f"... +{len(f) - 6}"] if len(f) > 6 else []) for g, f in fundos_vistos.items()}
-    det = {"refeitos": refeitos, "meses": completos, "sigilo": {m: sorted(g) for m, g in sigilo.items()}, "ignorados_incompletos": ignorados, "novos": n, "fundos": fundos_vistos,
+    det = {"refeitos": refeitos, "meses": completos, "sigilo": {m: {g: len(f) for g, f in gs.items()} for m, gs in sigilo.items()}, "ignorados_incompletos": ignorados, "novos": n, "fundos": fundos_vistos,
            "gestoras_sem_posicao_aberta": sem_dados}
     registrar_coleta(c, "cda", "ok" if n else "vazio", det)
     return det
@@ -173,8 +177,63 @@ def rodar_13f(c: sqlite3.Connection, cfg: dict) -> dict:
     return res
 
 
+def _cliente_bluesky() -> httpx.Client:
+    """Busca pública; se a Bluesky exigir login, usa uma conta grátis (INVESTIR_BSKY_HANDLE e
+    INVESTIR_BSKY_APP_PASSWORD, senha de app) em /etc/investir/radar.env."""
+    h, senha = os.environ.get("INVESTIR_BSKY_HANDLE"), os.environ.get("INVESTIR_BSKY_APP_PASSWORD")
+    if not (h and senha):
+        return httpx.Client(timeout=30, headers=UA_PADRAO)
+    s = httpx.post("https://bsky.social/xrpc/com.atproto.server.createSession",
+                   json={"identifier": h, "password": senha}, timeout=30).json()
+    discussoes.BSKY_BUSCA = "https://bsky.social/xrpc/app.bsky.feed.searchPosts"
+    return httpx.Client(timeout=30, headers={**UA_PADRAO, "Authorization": f"Bearer {s['accessJwt']}"})
+
+
+def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
+    from ..web import dados as wdados
+
+    m = mbase.abrir_leitura()
+    validos = mk.tickers_validos(m) if m else None
+    universo = {r[0] for r in m.execute("SELECT ticker FROM ativos WHERE no_universo=1")} if m else set()
+    mem = wdados._conn()
+    alvos = discussoes.alvos(c, mem, universo, int(cfg.get("discussoes_max_papeis", 25)))
+    res: dict = {"papeis": len(alvos)}
+    if cfg.get("bluesky", True) and alvos:
+        itens, erros = [], []
+        with _cliente_bluesky() as bc:
+            for tk in alvos:
+                try:
+                    it = discussoes.bluesky(bc, tk)
+                except Exception as e:  # noqa: BLE001
+                    erros.append(f"{tk}: {e}")
+                    if len(erros) >= 3:
+                        break
+                    continue
+                if it:
+                    b = discussoes.barulho(c, tk, it.payload["posts"])
+                    if b is not None:
+                        it.payload["barulho"] = b
+                        if b >= 3:
+                            it.titulo = f"{tk}: barulho {b:.0f}x a média no Bluesky ({it.payload['posts']} posts em 24h)"
+                    itens.append(it)
+        n = gravar(c, itens)
+        res["bluesky"] = {"novos": n, "erros": erros[:3]}
+        registrar_coleta(c, "bluesky", "erro" if erros and not itens else ("ok" if itens else "vazio"), res["bluesky"])
+    for canal in cfg.get("youtube", []):
+        try:
+            r = cli.get(discussoes.YT_RSS.format(cid=canal["channel_id"]))
+            r.raise_for_status()
+            n = gravar(c, discussoes.youtube(r.content, canal, validos))
+            res[f"youtube:{canal['nome']}"] = n
+            registrar_coleta(c, f"youtube:{canal['nome']}", "ok", {"novos": n})
+        except Exception as e:  # noqa: BLE001
+            registrar_coleta(c, f"youtube:{canal['nome']}", "erro", str(e))
+            res[f"youtube:{canal['nome']}"] = f"erro: {e}"
+    return res
+
+
 def rodar(fontes: list[str] | None = None) -> dict:
-    fontes = fontes or ["mercado", "feeds", "cda", "13f"]
+    fontes = fontes or ["mercado", "feeds", "cda", "13f", "discussoes"]
     cfg = carregar_config()
     c = abrir()
     out: dict = {}
@@ -189,6 +248,8 @@ def rodar(fontes: list[str] | None = None) -> dict:
                     out[f] = rodar_cda(c, cfg, cli)
                 elif f == "13f":
                     out[f] = rodar_13f(c, cfg)
+                elif f == "discussoes":
+                    out[f] = rodar_discussoes(c, cfg, cli)
                 else:
                     out[f] = "fonte desconhecida"
             except Exception as e:  # noqa: BLE001

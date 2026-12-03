@@ -9,7 +9,8 @@ User=investir
 Group=investir
 Environment=INVESTIR_HOME=/var/lib/investir
 WorkingDirectory=/opt/investir
-# INVESTIR_SEC_UA="Investir radar pessoal <e-mail>" (exigência da SEC para o 13F), root:investir 640
+# INVESTIR_SEC_UA="Investir radar pessoal <e-mail>" (exigência da SEC para o 13F); opcional:
+# INVESTIR_BSKY_HANDLE e INVESTIR_BSKY_APP_PASSWORD (conta grátis, se a busca pública da Bluesky exigir login). root:investir 640
 EnvironmentFile=-/etc/investir/radar.env
 ExecStart=/opt/investir/.venv/bin/investir-radar
 TimeoutStartSec=60min

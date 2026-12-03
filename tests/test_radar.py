@@ -280,13 +280,41 @@ def test_cda_limita_movimentos_por_mes_e_exclui_fife(home):
     assert cda.ler_blc4(z, [{"nome": "Alaska", "padroes": ["^ALASKA"]}])[0] == {}
 
 
-def test_cda_sigilo_nao_vira_zerou(home):
+def test_cda_sigilo_por_fundo(home):
     c = rb.abrir()
-    cda.gravar_retrato(c, "Guepardo", "202604", {"UGPA3": cda.Posicao("UGPA3", "", 10, 50), "VULC3": cda.Posicao("VULC3", "", 10, 50)})
-    cda.gravar_retrato(c, "Guepardo", "202608", {"UGPA3": cda.Posicao("UGPA3", "", 10, 50), "ALOS3": cda.Posicao("ALOS3", "", 1, 50)})
-    assert {i.payload["movimento"] for i in cda.comparar(c, "Guepardo", "202604", "202608")} == {"nova", "zerou"}
-    assert {i.payload["movimento"] for i in cda.comparar(c, "Guepardo", "202604", "202608", sigilo=True)} == {"nova"}
+    a = {"UGPA3": cda.Posicao("UGPA3", "", 10, 50, {"GUEPARDO MASTER"}), "VULC3": cda.Posicao("VULC3", "", 10, 50, {"GUEPARDO LONG BIAS"})}
+    cda.gravar_retrato(c, "Guepardo", "202604", a)
+    cda.gravar_retrato(c, "Guepardo", "202608", {"ALOS3": cda.Posicao("ALOS3", "", 1, 50)})
+    prot = cda.protegidos(a, {"GUEPARDO MASTER"})
+    assert prot == {"UGPA3"}
+    movs = {(i.tickers[0], i.payload["movimento"]) for i in cda.comparar(c, "Guepardo", "202604", "202608", protegidos=prot)}
+    assert movs == {("ALOS3", "nova"), ("VULC3", "zerou")}
+    revel = cda.comparar(c, "Guepardo", "202604", "202608", protegidos=prot, saiu_de_sigilo=True)
+    assert any("pode ser fim de sigilo" in i.titulo for i in revel)
     b = io.BytesIO()
     with zipfile.ZipFile(b, "w") as z:
-        z.writestr("cda_fi_CONFID_202608.csv", "DENOM_SOCIAL;TP_APLIC;VL_MERC_POS_FINAL\nGUEPARDO MASTER FIA;Ações;100\n".encode("latin-1"))
-    assert cda.gestoras_em_sigilo(b.getvalue(), [{"nome": "Guepardo", "padroes": ["^GUEPARDO"]}]) == {"Guepardo"}
+        z.writestr("cda_fi_CONFID_202608.csv", "DENOM_SOCIAL;TP_APLIC\nGUEPARDO MASTER FIA;Ações\nGUEPARDO PREV FIA;Ações\n".encode("latin-1"))
+    assert cda.fundos_em_sigilo(b.getvalue(), [{"nome": "Guepardo", "padroes": ["^GUEPARDO"]}]) == {"Guepardo": {"GUEPARDO MASTER FIA"}}
+
+
+def test_discussoes_bluesky_youtube_e_alvos(home):
+    from investir.radar import discussoes as ds
+    posts = [
+        {"uri": "at://did/app.bsky.feed.post/abc", "author": {"handle": "ana.bsky.social"}, "record": {"text": "VULC3 barata?"}, "likeCount": 10, "repostCount": 2},
+        {"uri": "at://did/app.bsky.feed.post/def", "author": {"handle": "bia.bsky.social"}, "record": {"text": "vendi VULC3"}, "likeCount": 1},
+    ]
+    it = ds.de_posts_bluesky("VULC3", posts, HOJE)
+    assert it.tipo == "discussao" and it.url == "https://bsky.app/profile/ana.bsky.social/post/abc" and it.payload["posts"] == 2
+    assert ds.de_posts_bluesky("VULC3", [], HOJE) is None
+    yt = b"""<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">
+    <entry><yt:videoId>v1</yt:videoId><title>Tese de PRIO3 explicada</title><link href="https://youtu.be/v1"/><published>2026-12-01T10:00:00Z</published></entry>
+    <entry><yt:videoId>v2</yt:videoId><title>Vlog de viagem</title><link href="https://youtu.be/v2"/><published>2026-12-01T10:00:00Z</published></entry></feed>"""
+    vs = ds.youtube(yt, {"nome": "Canal"}, {"PRIO3"})
+    assert [v.tickers for v in vs] == [["PRIO3"]]
+    _tese(["VULC3"])
+    c = rb.abrir()
+    mem = __import__("investir.web.dados", fromlist=["x"])._conn()
+    assert ds.alvos(c, mem, {"BOVA11"})[:2] == ["VULC3", "BOVA11"]
+    rb.gravar(c, [it])
+    f = jogo.feed(c, mem, None)
+    assert f["itens"][0]["tipo"] == "discussao"

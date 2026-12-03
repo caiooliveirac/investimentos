@@ -18,7 +18,7 @@ import re
 import sqlite3
 import zipfile
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .base import Item, sem_acento
@@ -42,6 +42,7 @@ class Posicao:
     nome: str
     quantidade: float
     valor: float
+    fundos: set[str] = field(default_factory=set)
 
 
 def meses_disponiveis(indice_html: str) -> list[str]:
@@ -108,29 +109,38 @@ def ler_blc4(conteudo_zip: bytes | Path, gestoras: list[dict]) -> tuple[dict[str
             if atual:
                 atual.quantidade += q
                 atual.valor += v
+                atual.fundos.add(nome_fundo)
             else:
-                por_gestora[dono][ticker] = Posicao(ticker, _col(row, "DS_ATIVO").strip(), q, v)
+                por_gestora[dono][ticker] = Posicao(ticker, _col(row, "DS_ATIVO").strip(), q, v, {nome_fundo})
     return dict(por_gestora), dict(fundos)
 
 
-def gestoras_em_sigilo(conteudo_zip: bytes | Path, gestoras: list[dict]) -> set[str]:
-    """Gestoras com ações no arquivo de sigilo (CONFID) do mês. Nesses meses a carteira publicada é parcial:
-    uma posição que some pode só ter ido para o sigilo, então 'zerou' e 'reduziu' não valem."""
+def fundos_em_sigilo(conteudo_zip: bytes | Path, gestoras: list[dict]) -> dict[str, set[str]]:
+    """Por gestora, os fundos com ações no arquivo de sigilo (CONFID) do mês. A CVM não diz quais papéis
+    estão ali; só que aquele fundo escondeu ações. O sigilo é por fundo, não pela gestora inteira."""
     padroes = [(g["nome"], [re.compile(sem_acento(p)) for p in g["padroes"]]) for g in gestoras]
+    excluir = re.compile("|".join(EXCLUIR))
     zf = zipfile.ZipFile(conteudo_zip if isinstance(conteudo_zip, Path) else io.BytesIO(conteudo_zip))
     membro = next((n for n in zf.namelist() if "CONFID" in n.upper()), None)
+    out: dict[str, set[str]] = defaultdict(set)
     if membro is None:
-        return set()
-    out: set[str] = set()
+        return {}
     with zf.open(membro) as f:
         for row in csv.DictReader(io.TextIOWrapper(f, encoding="latin-1", newline=""), delimiter=";"):
             if "ACOES" not in sem_acento(_col(row, "TP_APLIC")):
                 continue
             nome = sem_acento(_col(row, "DENOM_SOCIAL"))
+            if excluir.search(nome):
+                continue
             dono = next((g for g, ps in padroes if any(p.search(nome) for p in ps)), None)
             if dono:
-                out.add(dono)
-    return out
+                out[dono].add(nome)
+    return dict(out)
+
+
+def protegidos(posicoes_antes: dict[str, Posicao], sigilo_depois: set[str]) -> set[str]:
+    """Papéis que estavam em fundos que, no mês seguinte, esconderam ações: sumir não prova venda."""
+    return {t for t, p in posicoes_antes.items() if p.fundos & sigilo_depois}
 
 
 def gravar_retrato(c: sqlite3.Connection, gestora: str, periodo: str, posicoes: dict[str, Posicao]) -> None:
@@ -148,7 +158,11 @@ def _retrato(c: sqlite3.Connection, fonte: str, periodo: str) -> dict[str, sqlit
     return {r["ativo"]: r for r in c.execute("SELECT * FROM carteiras WHERE fonte=? AND periodo=?", (fonte, periodo))}
 
 
-def comparar(c: sqlite3.Connection, gestora: str, anterior: str, atual: str, sigilo: bool = False) -> list[Item]:
+def comparar(c: sqlite3.Connection, gestora: str, anterior: str, atual: str,
+             protegidos: set[str] | None = None, saiu_de_sigilo: bool = False) -> list[Item]:
+    """`protegidos`: papéis cuja queda/sumiço pode ser sigilo (não viram 'zerou'/'reduziu').
+    `saiu_de_sigilo`: a gestora tinha fundos em sigilo no mês anterior, então 'nova' pode ser só revelação."""
+    protegidos = protegidos or set()
     """Mudanças relevantes entre dois meses já gravados em `carteiras`."""
     fonte = f"cda:{gestora}"
     a, b = _retrato(c, fonte, anterior), _retrato(c, fonte, atual)
@@ -173,18 +187,22 @@ def comparar(c: sqlite3.Connection, gestora: str, anterior: str, atual: str, sig
     for t, r in b.items():
         if t not in a:
             if r["peso"] >= PESO_MIN_NOVA:
-                item(t, "nova", f"{gestora} abriu posição em {t} ({r['peso']:.1%} da carteira)",
-                     min(1.0, 0.45 + r["peso"] * 5), {"peso": r["peso"], "valor": r["valor"]})
+                if saiu_de_sigilo:
+                    item(t, "nova", f"{t} apareceu na carteira da {gestora} ({r['peso']:.1%}; pode ser fim de sigilo)",
+                         min(1.0, 0.3 + r["peso"] * 4), {"peso": r["peso"], "valor": r["valor"], "talvez_sigilo": True})
+                else:
+                    item(t, "nova", f"{gestora} abriu posição em {t} ({r['peso']:.1%} da carteira)",
+                         min(1.0, 0.45 + r["peso"] * 5), {"peso": r["peso"], "valor": r["valor"]})
             continue
         qa, qb = a[t]["quantidade"] or 0, r["quantidade"] or 0
         if qa > 0 and qb / qa - 1 >= VARIACAO_MIN and r["peso"] >= PESO_MIN_VARIACAO:
             item(t, "aumento", f"{gestora} aumentou {t} em {qb / qa - 1:.0%} (agora {r['peso']:.1%})",
                  min(1.0, 0.35 + r["peso"] * 4), {"peso": r["peso"], "peso_anterior": a[t]["peso"], "variacao_qtd": qb / qa - 1})
-        elif not sigilo and qa > 0 and qb / qa - 1 <= -VARIACAO_MIN and a[t]["peso"] >= PESO_MIN_VARIACAO:
+        elif t not in protegidos and qa > 0 and qb / qa - 1 <= -VARIACAO_MIN and a[t]["peso"] >= PESO_MIN_VARIACAO:
             item(t, "reducao", f"{gestora} cortou {t} em {1 - qb / qa:.0%} (era {a[t]['peso']:.1%})",
                  min(1.0, 0.3 + a[t]["peso"] * 3), {"peso": r["peso"], "peso_anterior": a[t]["peso"], "variacao_qtd": qb / qa - 1})
     for t, r in a.items():
-        if not sigilo and t not in b and r["peso"] >= PESO_MIN_VARIACAO:
+        if t not in protegidos and t not in b and r["peso"] >= PESO_MIN_VARIACAO:
             item(t, "zerou", f"{gestora} zerou {t} (era {r['peso']:.1%} da carteira)",
                  min(1.0, 0.3 + r["peso"] * 3), {"peso_anterior": r["peso"]})
     itens.sort(key=lambda i: -i.forca)

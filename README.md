@@ -48,7 +48,9 @@ Local: `INVESTIR_WEB_DEV=1 uv run investir-web` e abra http://127.0.0.1:8410.
 
 `investir-radar` junta ideias de fontes grátis em `$INVESTIR_HOME/radar/radar.sqlite`: carteiras mensais
 de gestoras (CVM CDA), 13F de investidores americanos (SEC), cartas e memos (RSS ou páginas), fatos
-relevantes e negociação de administradores (lidos do `mercado.sqlite`) e anomalias de preço e volume.
+relevantes e negociação de administradores (lidos do `mercado.sqlite`), anomalias de preço e volume, e
+discussões abertas (busca pública da Bluesky e RSS de canais do YouTube) sobre os papéis das suas teses.
+X e Reddit ficam de fora: API do X paga; RSS e API pública do Reddit encerrados (nov/2026 a mar/2027).
 A tela `/radar` do painel mostra os cartões com sinal, advogado do diabo e as teses ligadas; os botões
 de triagem gravam só no `radar.sqlite`. Pelo Claude: `radar_feed`, `radar_ideia`, `radar_promover`,
 `radar_vincular`, `radar_registrar` (tweets e artigos colados à mão), `radar_triar`.

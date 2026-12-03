@@ -22,7 +22,7 @@ from ..radar import mercado as rk
 from . import dados, paginas
 from .paginas import MESES, e, quando
 
-ICONE = {"gestora": "◆", "guru": "★", "fato": "!", "insider": "◎", "carta": "✉", "mercado": "↯", "manual": "✎"}
+ICONE = {"gestora": "◆", "guru": "★", "fato": "!", "insider": "◎", "carta": "✉", "mercado": "↯", "manual": "✎", "discussao": "❝"}
 MOV = {"nova": "Nova posição", "aumento": "Aumentou", "reducao": "Reduziu", "zerou": "Zerou",
        "volume": "Volume", "maxima": "Máxima 52s", "qualidade_em_queda": "Qualidade em queda"}
 ACOES = {"descartar": "Descartar", "guardar": "Guardar", "promover": "Virar tese"}
@@ -107,7 +107,7 @@ def _cartao(it: dict, ctx: dict, m, volta: str, detalhe: bool = False) -> str:
     contra = jogo.advogado(it, ctx, m)
     contra_html = "".join(f"<li>{e(x)}</li>" for x in (contra if detalhe else contra[:2]))
     url = f'<a class="rd-fonte-link" href="{e(it["url"])}" rel="noopener noreferrer" target="_blank">abrir fonte ↗</a>' if it.get("url") else ""
-    resumo = f'<p class="rd-resumo">{e(it["resumo"])}</p>' if it.get("resumo") and (detalhe or it["tipo"] in ("carta", "manual", "mercado")) else ""
+    resumo = f'<p class="rd-resumo">{e(it["resumo"])}</p>' if it.get("resumo") and (detalhe or it["tipo"] in ("carta", "manual", "mercado", "discussao")) else ""
     nota = f'<p class="rd-nota">Sua nota: {e(it["nota"])}</p>' if it.get("nota") else ""
     return f"""<article class="rd-card t-{e(it['tipo'])}">
   <header>

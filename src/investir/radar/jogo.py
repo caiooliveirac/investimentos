@@ -22,7 +22,7 @@ from . import mercado as mk
 from .base import linha
 
 TZ = ZoneInfo("America/Bahia")
-MEIA_VIDA = {"mercado": 5, "fato": 10, "insider": 20, "carta": 30, "manual": 30, "gestora": 45, "guru": 45}
+MEIA_VIDA = {"mercado": 5, "fato": 10, "insider": 20, "carta": 30, "manual": 30, "discussao": 2, "gestora": 45, "guru": 45}
 BENCH = "BOVA11"
 
 XP = {"descartar": 1, "guardar": 1, "vincular": 2, "promover": 3, "tese": 5, "contestacao": 5,
@@ -134,12 +134,16 @@ RESSALVA_TIPO = {
     "insider": "O formulário não diz no título se foi compra ou venda, nem o motivo. Abra o documento.",
     "carta": "Gestor fala do que já comprou. Carta é argumento, não prova.",
     "mercado": "Preço e volume dizem o que aconteceu, não por quê. Pode ser rebalanceamento de índice.",
+    "discussao": "Rede social amplifica quem já ganhou. Leia o argumento, ignore a convicção, e veja se alguém discorda.",
     "manual": "Dica de rede social tem viés de sobrevivência: você vê quem acertou, não quem errou.",
 }
 
 
 def advogado(it: dict, ctx: dict[str, dict], m: sqlite3.Connection | None) -> list[str]:
     out = [RESSALVA_TIPO.get(it["tipo"], "")]
+    b = it["payload"].get("barulho")
+    if b and b >= 3:
+        out.append(f"Barulho {b:.0f}x acima do normal: atenção costuma chegar depois do preço.")
     for tk in it["tickers"][:3]:
         c = ctx.get(tk, {})
         r = mk.retorno_desde(m, tk, it["data_evento"])
