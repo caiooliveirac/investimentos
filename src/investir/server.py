@@ -6,6 +6,8 @@ As únicas escritas são no banco local (teses, contestações, decisões).
 
 from __future__ import annotations
 
+import re
+from dataclasses import asdict
 from datetime import date
 from typing import Literal
 
@@ -15,9 +17,20 @@ from . import config
 from .cascade import propose
 from .models import MacroSnapshot
 from .sources import bcb
+from .rv.servico import Mercado, RendaVariavel
 from .store import Store
 
 mcp = FastMCP("investir")
+TICKER = re.compile(r"\b[A-Z]{4}\d{1,2}\b")
+
+
+def _rv(store: Store | None = None) -> tuple[RendaVariavel, float]:
+    """Serviço de renda variável e o valor investido no núcleo (da política)."""
+    pol = config.load_policy()
+    nucleo = {t for c in pol.core for t in TICKER.findall(c.instrument)}
+    investido_nucleo = float(sum(c.current_value for c in pol.core))
+    rv = RendaVariavel(store or _store(), Mercado(config.home() / "mercado.sqlite"), pol.renda_variavel, nucleo)
+    return rv, investido_nucleo
 
 
 def _store() -> Store:
@@ -57,12 +70,18 @@ def ritual_diario(registrar: bool = True) -> dict:
     Nunca executa nada; a execução é sempre humana.
     """
     store = _store()
-    state = config.build_state(config.load_state_file() | {"as_of": date.today().isoformat()}, _macro(store))
+    rv, investido_nucleo = _rv(store)
+    raw = config.load_state_file() | {"as_of": date.today().isoformat()}
+    raw["satelite"] = rv.satelite(investido_nucleo).model_dump()
+    state = config.build_state(raw, _macro(store))
     proposal = propose(state, config.load_policy())
     out = proposal.model_dump(mode="json")
+    gs = rv.verificar(investido_nucleo)
+    out["gatilhos_rv"] = [asdict(g) | {"chave": g.chave} for g in gs]
     if registrar:
         store.append("estado", state.model_dump(mode="json"))
         out["evento_id"] = store.append("proposta", out, author="motor-cascata")
+        out["gatilhos_novos"] = rv.registrar_gatilhos_novos(gs)
     return out
 
 
@@ -148,8 +167,80 @@ def registrar_decisao(
 
 
 @mcp.tool()
+def registrar_operacao(
+    ticker: str,
+    lado: Literal["compra", "venda"],
+    quantidade: float,
+    preco: float,
+    data: str,
+    custos: float = 0.0,
+    tese_id: int | None = None,
+    nota: str = "",
+) -> dict:
+    """Registra uma compra ou venda que o HUMANO já executou na corretora (nada é enviado a corretora).
+    Ligue à tese que motivou a operação (tese_id); posição sem tese gera gatilho de revisão."""
+    store = _store()
+    if tese_id is not None and (not (t := store.get(tese_id)) or t["type"] != "tese"):
+        raise ValueError(f"evento {tese_id} não é uma tese")
+    if quantidade <= 0 or preco <= 0:
+        raise ValueError("quantidade e preço devem ser positivos")
+    date.fromisoformat(data)
+    payload = {"ticker": ticker.strip().upper(), "lado": lado, "quantidade": quantidade, "preco": preco,
+               "data": data, "custos": custos, "tese_id": tese_id, "nota": nota}
+    return {"evento_id": store.append("operacao", payload, author="humano", ref=tese_id)}
+
+
+@mcp.tool()
+def carteira_rv() -> dict:
+    """Posições de renda variável a partir das operações registradas: quantidade, preço médio,
+    preço atual, valor, peso no investido, classe, setor/segmento e teses ligadas."""
+    rv, investido_nucleo = _rv()
+    pos = rv.posicoes()
+    total = investido_nucleo + sum(p.valor for t, p in pos.items() if t not in rv.tickers_nucleo)
+    return {
+        "investido_total": total,
+        "posicoes": [
+            {"ticker": t, "quantidade": p.quantidade, "preco_medio": p.preco_medio, "preco_atual": p.preco_atual,
+             "valor": p.valor, "peso": p.valor / total if total else None, "classe": p.classe, "grupo": p.grupo,
+             "nucleo": t in rv.tickers_nucleo, "teses": sorted(p.tese_ids)}
+            for t, p in sorted(pos.items())
+        ],
+    }
+
+
+@mcp.tool()
+def estado_tese(tese_id: int | None = None) -> list[dict]:
+    """Estado de cada tese pela política: em_reflexao, apta (pode virar compra), bloqueada (com motivos),
+    invalidada ou encerrada. Sem tese_id, devolve todas."""
+    rv, _ = _rv()
+    est = rv.estados()
+    sel = [est[tese_id]] if tese_id is not None else list(est.values())
+    return [asdict(e) for e in sel]
+
+
+@mcp.tool()
+def acompanhamento(ticker: str) -> dict:
+    """Memória longitudinal de um ativo: teses, contestações, revisões, operações, gatilhos,
+    posição atual e histórico de notas da pontuação."""
+    rv, _ = _rv()
+    return rv.acompanhamento(ticker)
+
+
+@mcp.tool()
+def verificar_politica_rv(registrar: bool = False) -> dict:
+    """Confere a carteira e as teses contra a política de renda variável e lista os gatilhos
+    (limite de posição/setor, queda, nota baixa, revisão periódica, horizonte vencido, posição sem tese)."""
+    rv, investido_nucleo = _rv()
+    gs = rv.verificar(investido_nucleo)
+    out = {"politica": rv.pol.model_dump(), "gatilhos": [asdict(g) | {"chave": g.chave} for g in gs]}
+    if registrar:
+        out["gatilhos_novos"] = rv.registrar_gatilhos_novos(gs)
+    return out
+
+
+@mcp.tool()
 def historico(tipo: str | None = None, limite: int = 20) -> list[dict]:
-    """Eventos mais recentes da memória (tipos: estado, macro, proposta, tese, contestacao, decisao, politica, resultado)."""
+    """Eventos mais recentes da memória (tipos: estado, macro, proposta, tese, contestacao, revisao, decisao, operacao, gatilho, politica, resultado)."""
     return _store().list(tipo, limit=limite)
 
 
