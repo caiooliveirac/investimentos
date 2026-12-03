@@ -30,9 +30,10 @@ ZIP_RE = re.compile(r'href="(cda_fi_(\d{6})\.zip)"')
 PESO_MIN_NOVA = 0.01  # posição nova com ao menos 1% da carteira de ações
 VARIACAO_MIN = 0.5  # quantidade subiu/caiu 50% ou mais
 PESO_MIN_VARIACAO = 0.02
+MAX_POR_MES = 5  # por gestora: só os movimentos mais fortes, para nenhuma gestora dominar o feed
 
 # Fundos que não refletem a carteira de ações da gestora (previdência, macro, crédito...).
-EXCLUIR = [r"\bPREV", r"PREVIDENC", r"\bMACRO\b", r"CREDITO", r"RENDA FIXA", r"\bINFRA", r"\bCAMBIAL"]
+EXCLUIR = [r"\bPREV", r"PREVIDENC", r"\bMACRO\b", r"CREDITO", r"RENDA FIXA", r"\bINFRA", r"\bCAMBIAL", r"\bFIFE\b", r"SEGUROS", r"ADVISORY"]
 
 
 @dataclass
@@ -166,4 +167,5 @@ def comparar(c: sqlite3.Connection, gestora: str, anterior: str, atual: str) -> 
         if t not in b and r["peso"] >= PESO_MIN_VARIACAO:
             item(t, "zerou", f"{gestora} zerou {t} (era {r['peso']:.1%} da carteira)",
                  min(1.0, 0.3 + r["peso"] * 3), {"peso_anterior": r["peso"]})
-    return itens
+    itens.sort(key=lambda i: -i.forca)
+    return itens[:MAX_POR_MES]

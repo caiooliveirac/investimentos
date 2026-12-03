@@ -269,3 +269,12 @@ def test_cda_padroes_padrao_evitam_falsos_positivos():
     ], "202606")
     por, _ = cda.ler_blc4(z, g)
     assert {k: sorted(v) for k, v in por.items()} == {"Truxt": ["VALE3"], "IP Capital": ["ITSA4"]}
+
+
+def test_cda_limita_movimentos_por_mes_e_exclui_fife(home):
+    c = rb.abrir()
+    cda.gravar_retrato(c, "SPX", "202607", {"A": cda.Posicao("A", "", 1, 1)})
+    cda.gravar_retrato(c, "SPX", "202608", {t: cda.Posicao(t, "", 1, 10 + i) for i, t in enumerate("BCDEFGHI")})
+    assert len(cda.comparar(c, "SPX", "202607", "202608")) == cda.MAX_POR_MES
+    z = _zip_cda([_l("ALASKA LONG ONLY ADVISORY XP SEGUROS FIFE", "PRIO3", 1, 1)], "202606")
+    assert cda.ler_blc4(z, [{"nome": "Alaska", "padroes": ["^ALASKA"]}])[0] == {}

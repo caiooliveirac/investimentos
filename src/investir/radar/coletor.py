@@ -116,7 +116,7 @@ def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
         tamanhos[mes] = cda.tamanho_blc4(zips[mes])
     completos = cda.meses_completos(tamanhos)
     # Se a lista de gestoras mudou, refaz os retratos e tira da fila as ideias ainda não triadas.
-    assinatura = hashlib.sha1(json.dumps(cfg.get("gestoras", []), sort_keys=True).encode()).hexdigest()
+    assinatura = hashlib.sha1(json.dumps([cfg.get("gestoras", []), cda.EXCLUIR, cda.MAX_POR_MES], sort_keys=True).encode()).hexdigest()
     c.execute("CREATE TABLE IF NOT EXISTS ajustes (chave TEXT PRIMARY KEY, valor TEXT)")
     antiga = c.execute("SELECT valor FROM ajustes WHERE chave='cda_gestoras'").fetchone()
     refeitos = 0
