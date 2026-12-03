@@ -3,6 +3,7 @@
   investir-mercado                 cotações + fundamentos + setores (se vencidos) + técnicos
   investir-mercado --so-tecnico    recalcula só os indicadores
   investir-mercado --setores       força a atualização de setores
+  investir-mercado --fii           força o informe mensal de FIIs da CVM (normalmente semanal)
 
 Nada aqui envia ordens: só baixa dados públicos e grava em mercado.sqlite.
 """
@@ -19,7 +20,7 @@ from datetime import date, datetime, timedelta
 import httpx
 
 from .. import config
-from . import base, cotahist, fundamentus, indicadores, noticias
+from . import base, cotahist, cvm_fii, fundamentus, indicadores, noticias
 
 log = logging.getLogger("investir.mercado")
 
@@ -46,7 +47,7 @@ def importar_pregoes(c: sqlite3.Connection, pregoes: Iterable[cotahist.Pregao], 
                ON CONFLICT(ticker) DO UPDATE SET nome=excluded.nome, especificacao=excluded.especificacao,
                isin=excluded.isin, atualizado_em=excluded.atualizado_em,
                classe=CASE WHEN ativos.classe='fii' THEN 'fii' ELSE excluded.classe END""",
-            (t, cotahist.classe(p, fiis), p.nome, p.especi, p.isin, ts),
+            (t, cotahist.classe(p, fiis), p.nome, " ".join(p.especi.split()) or None, p.isin, ts),
         )
     c.commit()
     return n
@@ -99,7 +100,7 @@ def gravar_fundamentos(c: sqlite3.Connection, linhas: list[dict], classe: str, d
         if classe == "fii":
             c.execute(
                 """INSERT INTO ativos (ticker, classe, setor, atualizado_em) VALUES (?,?,?,?)
-                   ON CONFLICT(ticker) DO UPDATE SET classe='fii', setor=COALESCE(excluded.setor, ativos.setor),
+                   ON CONFLICT(ticker) DO UPDATE SET classe='fii', setor=COALESCE(ativos.setor, excluded.setor),
                    atualizado_em=excluded.atualizado_em""",
                 (t, "fii", d.get("segmento") or None, ts),
             )
@@ -208,6 +209,13 @@ def rodar(argv: list[str] | None = None) -> dict:
         except Exception as e:
             log.exception("cotahist")
             base.registrar_coleta(c, "cotahist", "erro", repr(e))
+        try:
+            if "--fii" in argv or cvm_fii.vencido(c):
+                out["cvm_fii"] = cvm_fii.coletar(c, noticias.cliente())
+                base.registrar_coleta(c, "cvm-fii", "ok", out["cvm_fii"])
+        except Exception as e:
+            log.exception("cvm-fii")
+            base.registrar_coleta(c, "cvm-fii", "erro", repr(e))
         try:
             pend = setores_vencidos(c, hoje, forcar="--setores" in argv)
             if pend:
