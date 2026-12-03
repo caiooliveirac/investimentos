@@ -1,0 +1,9 @@
+[Unit]
+Description=Investir: ritual diario as 07:00 (America/Bahia)
+
+[Timer]
+OnCalendar=*-*-* 07:00:00 America/Bahia
+Persistent=true
+
+[Install]
+WantedBy=timers.target

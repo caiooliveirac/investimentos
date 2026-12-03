@@ -24,6 +24,7 @@ dev = [
 
 [project.scripts]
 investir-mcp = "investir.server:main"
+investir-ritual = "investir.cli:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
