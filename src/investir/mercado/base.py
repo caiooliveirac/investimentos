@@ -79,6 +79,26 @@ CREATE TABLE IF NOT EXISTS tecnico (
     PRIMARY KEY (ticker, data)
 );
 
+-- Notícias (Google News RSS) e documentos oficiais (CVM IPE: fatos relevantes, comunicados).
+CREATE TABLE IF NOT EXISTS noticias (
+    ticker TEXT NOT NULL,
+    data TEXT NOT NULL,            -- ISO com hora quando houver
+    tipo TEXT NOT NULL CHECK (tipo IN ('noticia', 'fato_relevante', 'comunicado', 'resultado', 'aviso', 'negociacao_adm')),
+    titulo TEXT NOT NULL,
+    fonte TEXT,
+    url TEXT NOT NULL,
+    coletado_em TEXT NOT NULL,
+    PRIMARY KEY (ticker, url)
+);
+CREATE INDEX IF NOT EXISTS noticias_data ON noticias(ticker, data);
+
+-- Ticker -> CNPJ (CVM FCA, valores mobiliários), para ligar documentos da CVM aos papéis.
+CREATE TABLE IF NOT EXISTS emissores (
+    ticker TEXT PRIMARY KEY,
+    cnpj TEXT NOT NULL,
+    nome TEXT
+);
+
 CREATE TABLE IF NOT EXISTS coletas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL,

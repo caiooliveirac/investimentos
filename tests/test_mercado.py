@@ -5,7 +5,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from investir.mercado import base, coletor, cotahist, fundamentus, indicadores
+from investir.mercado import base, coletor, cotahist, fundamentus, indicadores, noticias
 
 
 def linha_cotahist(d: date, ticker: str, fech: float, codbdi="02", especi="ON NM", tpmerc="010", vol=1_000_000.0, fatcot=1):
@@ -167,3 +167,43 @@ def test_precos_diarios_pulam_fim_de_semana_e_ausentes(conn):
     out = coletor.atualizar_precos(conn, set(), hoje=date(2026, 12, 2), client=Cli())
     assert pedidos == ["COTAHIST_D30112026.ZIP", "COTAHIST_D01122026.ZIP", "COTAHIST_D02122026.ZIP"]
     assert out == {"modo": "diario", "arquivos": []}
+
+
+RSS = """<?xml version="1.0"?><rss><channel>
+<item><title>Rede D'Or compra hospital - Valor Econômico</title><link>https://news.google.com/x1</link>
+<pubDate>Tue, 02 Dec 2026 14:30:00 GMT</pubDate><source url="https://valor.globo.com">Valor Econômico</source></item>
+<item><title>sem link</title></item></channel></rss>"""
+
+
+def test_rss_google_news():
+    (n,) = noticias.parse_rss(RSS)
+    assert n == {"titulo": "Rede D'Or compra hospital", "url": "https://news.google.com/x1",
+                 "fonte": "Valor Econômico", "data": "2026-12-02T14:30+00:00"}
+
+
+def test_ipe_filtra_categorias_e_datas():
+    linhas = [
+        {"CNPJ_Companhia": "1", "Categoria": "Fato Relevante", "Assunto": "Aquisição", "Data_Entrega": "2026-11-30", "Link_Download": "u1"},
+        {"CNPJ_Companhia": "1", "Categoria": "Assembleia", "Assunto": "AGO", "Data_Entrega": "2026-11-30", "Link_Download": "u2"},
+        {"CNPJ_Companhia": "1", "Categoria": "Fato Relevante", "Assunto": "Velho", "Data_Entrega": "2025-01-01", "Link_Download": "u3"},
+        {"CNPJ_Companhia": "2", "Categoria": "Valores Mobiliários negociados e detidos (art. 11 da Resolução CVM nº 44)",
+         "Assunto": "", "Data_Entrega": "2026-11-29", "Link_Download": "u4"},
+    ]
+    out = noticias.parse_ipe(linhas, date(2026, 6, 1))
+    assert [(d["url"], d["tipo"]) for d in out] == [("u1", "fato_relevante"), ("u4", "negociacao_adm")]
+    assert out[0]["titulo"] == "Fato Relevante: Aquisição"
+
+
+def test_cvm_liga_ticker_e_amplia_fato_relevante(conn, monkeypatch):
+    conn.executemany("INSERT INTO emissores VALUES (?,?,?)", [("RDOR3", "1", "REDE"), ("PETR3", "2", "PB"), ("PETR4", "2", "PB")])
+    conn.commit()
+    monkeypatch.setattr(noticias, "google_news", lambda t, c: [])
+    monkeypatch.setattr(noticias, "ipe", lambda c, ano, desde: [
+        {"cnpj": "1", "data": "2026-11-30", "tipo": "comunicado", "titulo": "Comunicado", "url": "a", "fonte": "CVM"},
+        {"cnpj": "2", "data": "2026-11-30", "tipo": "comunicado", "titulo": "Comunicado", "url": "b", "fonte": "CVM"},
+        {"cnpj": "2", "data": "2026-11-30", "tipo": "fato_relevante", "titulo": "FR", "url": "c", "fonte": "CVM"},
+    ])
+    out = noticias.coletar(conn, ["RDOR3"], hoje=date(2026, 12, 2), client=object())
+    got = sorted((r["ticker"], r["url"]) for r in conn.execute("SELECT * FROM noticias"))
+    assert got == [("PETR3", "c"), ("PETR4", "c"), ("RDOR3", "a")]
+    assert out["cvm"] == 3 and not out["erros"]

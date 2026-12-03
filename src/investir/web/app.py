@@ -22,13 +22,16 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import auth, dados, paginas
+import re
+from contextlib import closing
+
+from . import auth, dados, mercado as mdados, paginas, paginas_mercado
 
 log = logging.getLogger("investir.web")
 
 SECURITY_HEADERS = {
-    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
-    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
+    "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
@@ -92,6 +95,50 @@ async def api_resumo(request: Request) -> Response:
     )
 
 
+TICKER = re.compile(r"^[A-Z0-9]{4,12}$")
+
+
+def _selo() -> str:
+    return paginas.selo(dados.integridade())
+
+
+async def tela_mercado(request: Request) -> Response:
+    c = mdados.conectar()
+    todas, datas, coletas = {}, {}, []
+    if c is not None:
+        with closing(c):
+            todas = {k: mdados.linhas(c, k) for k in mdados.CLASSES}
+            datas = mdados.datas(c)
+            coletas = mdados.ultimas_coletas(c)
+    return HTMLResponse(paginas_mercado.mercado(todas, dict(request.query_params), datas, coletas, request.state.email, _selo()))
+
+
+async def tela_ativo(request: Request) -> Response:
+    t = request.path_params["ticker"].upper()
+    if not TICKER.match(t):
+        return PlainTextResponse("Ticker inválido.", status_code=400)
+    c = mdados.conectar()
+    linha, noticias = None, []
+    if c is not None:
+        with closing(c):
+            linha = mdados.ativo(c, t)
+            noticias = mdados.noticias(c, t) if linha else []
+    if linha is None:
+        return HTMLResponse(paginas_mercado.nao_encontrado(t, request.state.email, _selo()), status_code=404)
+    return HTMLResponse(paginas_mercado.ativo(linha, noticias, request.state.email, _selo()))
+
+
+async def api_serie(request: Request) -> Response:
+    t = request.path_params["ticker"].upper()
+    if not TICKER.match(t):
+        return JSONResponse({"erro": "ticker inválido"}, status_code=400)
+    c = mdados.conectar()
+    if c is None:
+        return JSONResponse({"ticker": t, "velas": [], "volume": [], "eventos": []})
+    with closing(c):
+        return JSONResponse(mdados.serie(c, t))
+
+
 async def saude(request: Request) -> Response:
     return PlainTextResponse("ok")
 
@@ -104,6 +151,9 @@ def create_app(verifier: auth.Verifier | None = None, *, require_auth: bool = Tr
     return Starlette(
         routes=[
             Route("/", hoje),
+            Route("/mercado", tela_mercado),
+            Route("/ativo/{ticker}", tela_ativo),
+            Route("/api/serie/{ticker}", api_serie),
             Route("/memoria", memoria),
             Route("/politica", politica),
             Route("/api/resumo", api_resumo),
