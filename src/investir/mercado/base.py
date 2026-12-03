@@ -1,4 +1,4 @@
-"""Banco de mercado (SQLite, modo WAL). Contrato lido pelo painel e pela análise.
+"""Banco de mercado (SQLite, journal em modo rollback). Contrato lido pelo painel e pela análise.
 
 Convenções: datas ISO (AAAA-MM-DD), valores em reais, taxas em fração (0,06 = 6%).
 Preços do COTAHIST não são ajustados por proventos; desdobramentos e grupamentos detectados
@@ -16,7 +16,9 @@ from typing import Any
 from .. import config
 
 SCHEMA = """
-PRAGMA journal_mode = WAL;
+-- Modo rollback (não WAL): leitores em modo ro funcionam mesmo com o diretório somente leitura
+-- (ReadOnlyPaths no painel e no radar). Em WAL o SQLite precisaria criar -wal/-shm.
+PRAGMA journal_mode = DELETE;
 
 -- Um ativo negociado à vista na B3.
 CREATE TABLE IF NOT EXISTS ativos (

@@ -207,3 +207,23 @@ def test_cvm_liga_ticker_e_amplia_fato_relevante(conn, monkeypatch):
     got = sorted((r["ticker"], r["url"]) for r in conn.execute("SELECT * FROM noticias"))
     assert got == [("PETR3", "c"), ("PETR4", "c"), ("RDOR3", "a")]
     assert out["cvm"] == 3 and not out["erros"]
+
+
+def test_leitura_em_diretorio_somente_leitura(tmp_path, monkeypatch):
+    import os
+    import stat
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    c = base.abrir()
+    c.execute("INSERT INTO precos VALUES ('PETR4','2026-12-02',1,1,1,1,1,1)")
+    c.commit()
+    c.close()
+    modo = tmp_path.stat().st_mode
+    os.chmod(tmp_path, stat.S_IRUSR | stat.S_IXUSR)
+    os.chmod(base.caminho(), stat.S_IRUSR)
+    try:
+        r = base.abrir_leitura()
+        assert r.execute("SELECT COUNT(*) FROM precos").fetchone()[0] == 1
+        assert r.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    finally:
+        os.chmod(base.caminho(), stat.S_IRUSR | stat.S_IWUSR)
+        os.chmod(tmp_path, modo)
