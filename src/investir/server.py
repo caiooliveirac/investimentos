@@ -77,9 +77,13 @@ def registrar_tese(
     probabilidade: float,
     criterio_invalidacao: str,
     rodada_cega: bool = True,
+    tickers: list[str] | None = None,
+    origem: dict | None = None,
 ) -> dict:
     """Registra a tese de um agente. Toda tese precisa ser falsificável: premissas, horizonte,
-    probabilidade (0 a 1) e o critério que a invalida. Em rodada cega, escreva antes de ler as outras."""
+    probabilidade (0 a 1) e o critério que a invalida. Em rodada cega, escreva antes de ler as outras.
+    `tickers` liga a tese aos ativos (ex.: ["ITSA4", "HGLG11"]) para aparecer na página de cada um.
+    `origem` (opcional) registra de onde veio a ideia, ex.: {"radar_id": 12, "fonte": "..."}."""
     if not 0 <= probabilidade <= 1:
         raise ValueError("probabilidade deve estar entre 0 e 1")
     payload = {
@@ -92,7 +96,10 @@ def registrar_tese(
         "probabilidade": probabilidade,
         "criterio_invalidacao": criterio_invalidacao,
         "rodada_cega": rodada_cega,
+        "tickers": sorted({t.strip().upper() for t in (tickers or []) if t.strip()}),
     }
+    if origem:
+        payload["origem"] = origem
     return {"evento_id": _store().append("tese", payload, author=f"{agente}/{modelo}")}
 
 
@@ -107,8 +114,25 @@ def contestar(tese_id: int, agente: str, modelo: str, objecao: str, evidencia: s
 
 
 @mcp.tool()
+def revisar_tese(
+    tese_id: int,
+    agente: str,
+    modelo: str,
+    veredito: Literal["reafirmada", "enfraquecida", "invalidada"],
+    nota: str,
+) -> dict:
+    """Registra a revisão de uma tese à luz de dados novos. A nota deve citar o dado que motivou o veredito.
+    Não substitui 'resultado', que é o desfecho observado usado na calibração."""
+    store = _store()
+    if not (t := store.get(tese_id)) or t["type"] != "tese":
+        raise ValueError(f"evento {tese_id} não é uma tese")
+    payload = {"agente": agente, "modelo": modelo, "veredito": veredito, "nota": nota}
+    return {"evento_id": store.append("revisao", payload, author=f"{agente}/{modelo}", ref=tese_id)}
+
+
+@mcp.tool()
 def debate(tese_id: int) -> list[dict]:
-    """Uma tese e todas as contestações, lado a lado, sem resumo nem consenso."""
+    """Uma tese e todas as contestações e revisões, lado a lado, sem resumo nem consenso."""
     return _store().thread(tese_id)
 
 
