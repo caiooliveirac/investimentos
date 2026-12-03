@@ -362,3 +362,8 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
   .componentes li { grid-template-columns: 96px 1fr 28px; }
 }
 @media (max-width: 760px) { .triagem .setor { max-width: 110px; } }
+@media (max-width: 760px) {
+  .nav { order: 3; width: 100%; overflow-x: auto; scrollbar-width: none; margin: 0 -4px; }
+  .nav::-webkit-scrollbar { display: none; }
+  .nav a { flex: none; padding: 6px 10px; }
+}
