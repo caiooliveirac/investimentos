@@ -1,0 +1,83 @@
+import json
+import sqlite3
+from datetime import date
+from decimal import Decimal as D
+
+import pytest
+
+from investir import server
+from investir.models import MacroSnapshot
+from investir.sources.bcb import parse_sgs
+from investir.store import Store
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    (tmp_path / "estado.json").write_text(open("exemplos/estado.exemplo.json").read())
+    (tmp_path / "politica.json").write_text(open("exemplos/politica.exemplo.json").read())
+    monkeypatch.setattr(
+        server.bcb, "macro_snapshot",
+        lambda: MacroSnapshot(selic_annual=D("0.15"), ipca_12m=D("0.045"), reference_date=date.today()),
+    )
+    return tmp_path
+
+
+def test_store_e_so_de_acrescimo(tmp_path):
+    s = Store(tmp_path / "db.sqlite")
+    eid = s.append("tese", {"x": 1})
+    with pytest.raises(sqlite3.IntegrityError):
+        s.conn.execute("UPDATE events SET payload='{}' WHERE id=?", (eid,))
+    with pytest.raises(sqlite3.IntegrityError):
+        s.conn.execute("DELETE FROM events WHERE id=?", (eid,))
+    assert s.verify_chain()
+
+
+def test_cadeia_detecta_adulteracao(tmp_path):
+    s = Store(tmp_path / "db.sqlite")
+    s.append("tese", {"x": 1})
+    s.append("tese", {"x": 2})
+    s.conn.execute("DROP TRIGGER events_no_update")
+    s.conn.execute("UPDATE events SET payload='{\"x\": 9}' WHERE id=1")
+    assert not s.verify_chain()
+
+
+def test_parse_sgs():
+    rows = [{"data": "03/12/2026", "valor": "15.00"}]
+    assert parse_sgs(rows) == [(date(2026, 12, 3), D("15.00"))]
+
+
+def test_ritual_registra_proposta(home):
+    out = server.ritual_diario()
+    assert out["status"] == "ok"
+    # financiamento a 1,8% a.m. (~23,9% a.a.) > Selic líquida 12,75% -> amortizar
+    assert out["allocations"][0]["rule"] == "1-divida-cara"
+    assert server.historico("proposta")[0]["id"] == out["evento_id"]
+
+
+def test_tese_contestacao_e_debate(home):
+    t = server.registrar_tese(
+        agente="analista-macro", modelo="claude", tema="juros", tese="Selic cai 2 p.p. em 12 meses",
+        premissas=["IPCA converge"], horizonte_meses=12, probabilidade=0.6,
+        criterio_invalidacao="IPCA 12m acima de 5,5%",
+    )["evento_id"]
+    server.contestar(t, agente="advogado-do-diabo", modelo="gpt", objecao="Fiscal pressiona", evidencia="Focus")
+    d = server.debate(t)
+    assert [e["type"] for e in d] == ["tese", "contestacao"]
+
+
+def test_decisao_exige_proposta(home):
+    t = server.registrar_tese(
+        agente="a", modelo="m", tema="t", tese="t", premissas=[], horizonte_meses=1,
+        probabilidade=0.5, criterio_invalidacao="x",
+    )["evento_id"]
+    with pytest.raises(ValueError):
+        server.registrar_decisao(t, "executei")
+    p = server.ritual_diario()["evento_id"]
+    assert server.registrar_decisao(p, "executei", "amortizei R$ 300")["evento_id"] > p
+
+
+def test_nenhuma_ferramenta_de_ordem():
+    proibidas = ("ordem", "order", "comprar", "vender", "buy", "sell", "trade")
+    nomes = [t.name for t in server.mcp._tool_manager.list_tools()]
+    assert nomes and not [n for n in nomes if any(p in n.lower() for p in proibidas)]

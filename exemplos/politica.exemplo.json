@@ -1,0 +1,13 @@
+{
+  "version": "0.1.0",
+  "reserve_target_months": "6",
+  "safe_asset_ir_rate": "0.15",
+  "debt_margin": "0",
+  "min_ticket": "30",
+  "max_data_age_days": 7,
+  "core": [
+    {"name": "renda_fixa_ipca", "target_weight": "0.5", "current_value": "0", "instrument": "Tesouro IPCA+"},
+    {"name": "acoes_brasil", "target_weight": "0.25", "current_value": "0", "instrument": "BOVA11"},
+    {"name": "acoes_global", "target_weight": "0.25", "current_value": "0", "instrument": "IVVB11"}
+  ]
+}

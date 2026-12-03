@@ -1,0 +1,7 @@
+__pycache__/
+.venv/
+*.sqlite
+.env
+estado.json
+politica.json
+.pytest_cache/

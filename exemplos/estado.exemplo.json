@@ -1,0 +1,9 @@
+{
+  "available_cash": "300.00",
+  "monthly_essential_expenses": "6000.00",
+  "reserve_balance": "10000.00",
+  "debts": [
+    {"name": "cartão (rotativo)", "kind": "cartao_rotativo", "balance": "0", "monthly_rate": "0.12"},
+    {"name": "financiamento do carro", "kind": "financiamento", "balance": "25000", "monthly_rate": "0.018"}
+  ]
+}
