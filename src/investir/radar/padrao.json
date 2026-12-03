@@ -94,6 +94,18 @@
       "padroes": [
         "^MOAT CAPITAL .*(ACOES|FIA|LONG)"
       ]
+    },
+    {
+      "nome": "Genoa",
+      "padroes": [
+        "^GENOA CAPITAL .*(ACOES|ARPA)"
+      ]
+    },
+    {
+      "nome": "Guepardo",
+      "padroes": [
+        "^GUEPARDO"
+      ]
     }
   ],
   "gurus": [

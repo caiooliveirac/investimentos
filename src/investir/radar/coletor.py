@@ -116,7 +116,7 @@ def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
         tamanhos[mes] = cda.tamanho_blc4(zips[mes])
     completos = cda.meses_completos(tamanhos)
     # Se a lista de gestoras mudou, refaz os retratos e tira da fila as ideias ainda não triadas.
-    assinatura = hashlib.sha1(json.dumps([cfg.get("gestoras", []), cda.EXCLUIR, cda.MAX_POR_MES], sort_keys=True).encode()).hexdigest()
+    assinatura = hashlib.sha1(json.dumps([cfg.get("gestoras", []), cda.EXCLUIR, cda.MAX_POR_MES, "sigilo-v1"], sort_keys=True).encode()).hexdigest()
     c.execute("CREATE TABLE IF NOT EXISTS ajustes (chave TEXT PRIMARY KEY, valor TEXT)")
     antiga = c.execute("SELECT valor FROM ajustes WHERE chave='cda_gestoras'").fetchone()
     refeitos = 0
@@ -126,7 +126,9 @@ def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
         c.execute("INSERT OR REPLACE INTO ajustes VALUES ('cda_gestoras', ?)", (assinatura,))
         c.commit()
     fundos_vistos: dict[str, list[str]] = {}
+    sigilo: dict[str, set[str]] = {}
     for mes in completos:
+        sigilo[mes] = cda.gestoras_em_sigilo(zips[mes], cfg.get("gestoras", []))
         por, fundos = cda.ler_blc4(zips[mes], cfg.get("gestoras", []))
         c.execute("DELETE FROM carteiras WHERE fonte LIKE 'cda:%' AND periodo=?", (mes,))
         for g, pos in por.items():
@@ -138,7 +140,7 @@ def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
     n = 0
     for a, b in zip(completos, completos[1:]):
         for g in cfg.get("gestoras", []):
-            n += gravar(c, cda.comparar(c, g["nome"], a, b))
+            n += gravar(c, cda.comparar(c, g["nome"], a, b, sigilo=g["nome"] in sigilo.get(b, set())))
     manter = {f"cda_fi_{m}.zip" for m in meses}
     for velho in cache_dir().glob("cda_fi_*.zip"):
         if velho.name not in manter:
@@ -146,7 +148,7 @@ def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
     ignorados = sorted(set(meses) - set(completos))
     sem_dados = sorted(g["nome"] for g in cfg.get("gestoras", []) if g["nome"] not in fundos_vistos)
     fundos_vistos = {g: f[:6] + ([f"... +{len(f) - 6}"] if len(f) > 6 else []) for g, f in fundos_vistos.items()}
-    det = {"refeitos": refeitos, "meses": completos, "ignorados_incompletos": ignorados, "novos": n, "fundos": fundos_vistos,
+    det = {"refeitos": refeitos, "meses": completos, "sigilo": {m: sorted(g) for m, g in sigilo.items()}, "ignorados_incompletos": ignorados, "novos": n, "fundos": fundos_vistos,
            "gestoras_sem_posicao_aberta": sem_dados}
     registrar_coleta(c, "cda", "ok" if n else "vazio", det)
     return det

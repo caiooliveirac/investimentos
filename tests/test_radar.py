@@ -278,3 +278,15 @@ def test_cda_limita_movimentos_por_mes_e_exclui_fife(home):
     assert len(cda.comparar(c, "SPX", "202607", "202608")) == cda.MAX_POR_MES
     z = _zip_cda([_l("ALASKA LONG ONLY ADVISORY XP SEGUROS FIFE", "PRIO3", 1, 1)], "202606")
     assert cda.ler_blc4(z, [{"nome": "Alaska", "padroes": ["^ALASKA"]}])[0] == {}
+
+
+def test_cda_sigilo_nao_vira_zerou(home):
+    c = rb.abrir()
+    cda.gravar_retrato(c, "Guepardo", "202604", {"UGPA3": cda.Posicao("UGPA3", "", 10, 50), "VULC3": cda.Posicao("VULC3", "", 10, 50)})
+    cda.gravar_retrato(c, "Guepardo", "202608", {"UGPA3": cda.Posicao("UGPA3", "", 10, 50), "ALOS3": cda.Posicao("ALOS3", "", 1, 50)})
+    assert {i.payload["movimento"] for i in cda.comparar(c, "Guepardo", "202604", "202608")} == {"nova", "zerou"}
+    assert {i.payload["movimento"] for i in cda.comparar(c, "Guepardo", "202604", "202608", sigilo=True)} == {"nova"}
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("cda_fi_CONFID_202608.csv", "DENOM_SOCIAL;TP_APLIC;VL_MERC_POS_FINAL\nGUEPARDO MASTER FIA;Ações;100\n".encode("latin-1"))
+    assert cda.gestoras_em_sigilo(b.getvalue(), [{"nome": "Guepardo", "padroes": ["^GUEPARDO"]}]) == {"Guepardo"}

@@ -113,6 +113,26 @@ def ler_blc4(conteudo_zip: bytes | Path, gestoras: list[dict]) -> tuple[dict[str
     return dict(por_gestora), dict(fundos)
 
 
+def gestoras_em_sigilo(conteudo_zip: bytes | Path, gestoras: list[dict]) -> set[str]:
+    """Gestoras com ações no arquivo de sigilo (CONFID) do mês. Nesses meses a carteira publicada é parcial:
+    uma posição que some pode só ter ido para o sigilo, então 'zerou' e 'reduziu' não valem."""
+    padroes = [(g["nome"], [re.compile(sem_acento(p)) for p in g["padroes"]]) for g in gestoras]
+    zf = zipfile.ZipFile(conteudo_zip if isinstance(conteudo_zip, Path) else io.BytesIO(conteudo_zip))
+    membro = next((n for n in zf.namelist() if "CONFID" in n.upper()), None)
+    if membro is None:
+        return set()
+    out: set[str] = set()
+    with zf.open(membro) as f:
+        for row in csv.DictReader(io.TextIOWrapper(f, encoding="latin-1", newline=""), delimiter=";"):
+            if "ACOES" not in sem_acento(_col(row, "TP_APLIC")):
+                continue
+            nome = sem_acento(_col(row, "DENOM_SOCIAL"))
+            dono = next((g for g, ps in padroes if any(p.search(nome) for p in ps)), None)
+            if dono:
+                out.add(dono)
+    return out
+
+
 def gravar_retrato(c: sqlite3.Connection, gestora: str, periodo: str, posicoes: dict[str, Posicao]) -> None:
     total = sum(p.valor for p in posicoes.values()) or 1.0
     fonte = f"cda:{gestora}"
@@ -128,7 +148,7 @@ def _retrato(c: sqlite3.Connection, fonte: str, periodo: str) -> dict[str, sqlit
     return {r["ativo"]: r for r in c.execute("SELECT * FROM carteiras WHERE fonte=? AND periodo=?", (fonte, periodo))}
 
 
-def comparar(c: sqlite3.Connection, gestora: str, anterior: str, atual: str) -> list[Item]:
+def comparar(c: sqlite3.Connection, gestora: str, anterior: str, atual: str, sigilo: bool = False) -> list[Item]:
     """Mudanças relevantes entre dois meses já gravados em `carteiras`."""
     fonte = f"cda:{gestora}"
     a, b = _retrato(c, fonte, anterior), _retrato(c, fonte, atual)
@@ -160,11 +180,11 @@ def comparar(c: sqlite3.Connection, gestora: str, anterior: str, atual: str) -> 
         if qa > 0 and qb / qa - 1 >= VARIACAO_MIN and r["peso"] >= PESO_MIN_VARIACAO:
             item(t, "aumento", f"{gestora} aumentou {t} em {qb / qa - 1:.0%} (agora {r['peso']:.1%})",
                  min(1.0, 0.35 + r["peso"] * 4), {"peso": r["peso"], "peso_anterior": a[t]["peso"], "variacao_qtd": qb / qa - 1})
-        elif qa > 0 and qb / qa - 1 <= -VARIACAO_MIN and a[t]["peso"] >= PESO_MIN_VARIACAO:
+        elif not sigilo and qa > 0 and qb / qa - 1 <= -VARIACAO_MIN and a[t]["peso"] >= PESO_MIN_VARIACAO:
             item(t, "reducao", f"{gestora} cortou {t} em {1 - qb / qa:.0%} (era {a[t]['peso']:.1%})",
                  min(1.0, 0.3 + a[t]["peso"] * 3), {"peso": r["peso"], "peso_anterior": a[t]["peso"], "variacao_qtd": qb / qa - 1})
     for t, r in a.items():
-        if t not in b and r["peso"] >= PESO_MIN_VARIACAO:
+        if not sigilo and t not in b and r["peso"] >= PESO_MIN_VARIACAO:
             item(t, "zerou", f"{gestora} zerou {t} (era {r['peso']:.1%} da carteira)",
                  min(1.0, 0.3 + r["peso"] * 3), {"peso_anterior": r["peso"]})
     itens.sort(key=lambda i: -i.forca)
