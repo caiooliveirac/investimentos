@@ -14,6 +14,7 @@ from mcp.server.fastmcp import FastMCP
 from . import config
 from .cascade import propose
 from .models import MacroSnapshot
+from .research import EquityThesis, register_equity_thesis
 from .sources import bcb
 from .store import Store
 
@@ -94,6 +95,14 @@ def registrar_tese(
         "rodada_cega": rodada_cega,
     }
     return {"evento_id": _store().append("tese", payload, author=f"{agente}/{modelo}")}
+
+
+@mcp.tool()
+def registrar_tese_empresa(tese: EquityThesis) -> dict:
+    """Registra dossiê estruturado de stock picking v2. Valida estrutura, não veracidade.
+    Estado inicial: pending_verification. Não autoriza alocação ou execução financeira.
+    """
+    return register_equity_thesis(_store(), tese)
 
 
 @mcp.tool()
