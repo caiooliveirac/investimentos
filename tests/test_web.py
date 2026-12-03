@@ -163,3 +163,44 @@ def test_dividas_seguem_regua_do_motor(cliente, chave, home):
     html = cliente.get("/", headers=h(token(chave))).text
     assert 'class="barata"' in _linha(html, "pessoal 14")
     assert 'class="barata"' in _linha(html, "travada")
+
+
+@pytest.fixture
+def mercado_demo(home):
+    from investir.mercado import base, coletor, cotahist
+    from test_mercado import linha_cotahist, HTML_ACOES
+    from investir.mercado import fundamentus
+    c = base.abrir()
+    from datetime import timedelta
+    d0 = date(2025, 6, 2)
+    dias = [d0 + timedelta(days=i) for i in range(300) if (d0 + timedelta(days=i)).weekday() < 5]
+    coletor.importar_pregoes(c, cotahist.parse(
+        [linha_cotahist(d, "PETR4", 30 + i * 0.01, vol=5e7) for i, d in enumerate(dias)]
+        + [linha_cotahist(d, "HGLG11", 160, codbdi="12", especi="CI", vol=2e7) for d in dias]), set())
+    coletor.gravar_fundamentos(c, fundamentus.parse_resultado(HTML_ACOES, fundamentus.ACOES), "acao", dias[-1].isoformat())
+    coletor.calcular_tecnicos(c)
+    c.execute("INSERT INTO noticias VALUES ('PETR4','2026-03-01','fato_relevante','FR <b>x</b>','CVM','https://x.invalid/1','t')")
+    c.commit()
+    c.close()
+    return home
+
+
+def test_mercado_e_ativo(cliente, chave, mercado_demo):
+    t = h(token(chave))
+    r = cliente.get("/mercado", headers=t)
+    assert r.status_code == 200 and "PETR4" in r.text and "XPTO3" not in r.text  # sem liquidez
+    r = cliente.get("/mercado?classe=acao&liq=0&ordem=pl&dir=asc", headers=t)
+    assert "XPTO3" in r.text and 'aria-sort="ascending"' in r.text
+    assert "HGLG11" in cliente.get("/mercado?classe=fii", headers=t).text
+    a = cliente.get("/ativo/petr4", headers=t)
+    assert a.status_code == 200 and "FR &lt;b&gt;x&lt;/b&gt;" in a.text and "grafico.js" in a.text
+    s = cliente.get("/api/serie/PETR4", headers=t).json()
+    assert len(s["velas"]) == 215 and s["velas"][-1]["close"] > s["velas"][0]["close"]
+    assert cliente.get("/ativo/NAOEXISTE3", headers=t).status_code == 404
+    assert cliente.get("/ativo/../etc", headers=t).status_code in (400, 404)
+    assert cliente.get("/api/serie/PETR4").status_code == 403
+
+
+def test_mercado_sem_banco(cliente, chave):
+    r = cliente.get("/mercado", headers=h(token(chave)))
+    assert r.status_code == 200 and "Aguardando a primeira coleta" in r.text

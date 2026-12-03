@@ -74,10 +74,10 @@ def e(x: Any) -> str:
 
 # ---------- moldura ----------
 
-def _layout(titulo: str, ativo: str, email: str, corpo: str, selo: str = "") -> str:
+def _layout(titulo: str, ativo: str, email: str, corpo: str, selo: str = "", scripts: str = "") -> str:
     nav = "".join(
         f'<a href="{href}"{" aria-current=page" if ativo == key else ""}>{nome}</a>'
-        for key, href, nome in (("hoje", "/", "Hoje"), ("memoria", "/memoria", "Memória"), ("politica", "/politica", "Política"))
+        for key, href, nome in (("hoje", "/", "Hoje"), ("mercado", "/mercado", "Mercado"), ("memoria", "/memoria", "Memória"), ("politica", "/politica", "Política"))
     )
     return f"""<!doctype html>
 <html lang="pt-BR">
@@ -89,6 +89,7 @@ def _layout(titulo: str, ativo: str, email: str, corpo: str, selo: str = "") -> 
 <title>{e(titulo)} · Investir</title>
 <link rel="icon" href="/static/icone.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/painel.css">
+{scripts}
 </head>
 <body>
 <header class="topo">

@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta
 import httpx
 
 from .. import config
-from . import base, cotahist, fundamentus, indicadores
+from . import base, cotahist, fundamentus, indicadores, noticias
 
 log = logging.getLogger("investir.mercado")
 
@@ -103,6 +103,8 @@ def gravar_fundamentos(c: sqlite3.Connection, linhas: list[dict], classe: str, d
                    atualizado_em=excluded.atualizado_em""",
                 (t, "fii", d.get("segmento") or None, ts),
             )
+        else:
+            c.execute("INSERT OR IGNORE INTO ativos (ticker, classe, atualizado_em) VALUES (?,?,?)", (t, "acao", ts))
     c.commit()
     return len(linhas)
 
@@ -218,6 +220,10 @@ def rodar(argv: list[str] | None = None) -> dict:
 
     out["universo"] = aplicar_universo(c)
     out["tecnicos"] = calcular_tecnicos(c)
+    if "--so-tecnico" not in argv and "--sem-noticias" not in argv:
+        universo = [r["ticker"] for r in c.execute("SELECT ticker FROM ativos WHERE no_universo=1 ORDER BY ticker")]
+        out["noticias"] = noticias.coletar(c, universo)
+        base.registrar_coleta(c, "noticias", "erro" if out["noticias"]["erros"] else "ok", out["noticias"])
     base.registrar_coleta(c, "tecnico", "ok", {"ativos": out["tecnicos"]})
     out["fim"] = base.agora()
     return out
