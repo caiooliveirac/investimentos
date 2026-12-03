@@ -384,3 +384,4 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
 .linha-tempo time { color: var(--tinta-3); margin-right: 8px; }
 .triagem.estreita { min-width: 640px; }
 .triagem .num { text-align: right; font-variant-numeric: tabular-nums; }
+.tabela-rolagem.rolavel { overflow-x: auto; margin: 0 -6px; }

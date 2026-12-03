@@ -398,12 +398,14 @@ def _rv(rv) -> str:
     if rv is None:
         return ""
     p = rv.politica
-    lim = " · ".join(f"{ {'acao': 'ação', 'fii': 'FII', 'etf': 'ETF'}.get(k, k)} {pct(v, 0)}" for k, v in p.max_posicao.items())
+    nomes = {"acao": "ação", "fii": "FII", "etf": "ETF"}
+    lim_rot = " · ".join(nomes.get(k, k) for k in p.max_posicao)
+    lim = " · ".join(pct(v, 0) for v in p.max_posicao.values())
     regras = f"""<section class="bloco">
   <header class="bloco-topo"><h2>Regras da renda variável</h2><p>Política {e(p.versao)}</p></header>
   <dl class="numeros">
     <div><dt>Satélite (seleção ativa)</dt><dd>até {pct(p.fatia_satelite_max, 0)}</dd></div>
-    <div><dt>Limite por ativo</dt><dd>{e(lim)}</dd></div>
+    <div><dt>Limite por ativo ({e(lim_rot)})</dt><dd>{e(lim)}</dd></div>
     <div><dt>Limite por setor de ações</dt><dd>{pct(p.max_setor, 0)} do satélite</dd></div>
     <div><dt>Limite por tipo de FII</dt><dd>{pct(p.max_segmento_fii, 0)} do satélite</dd></div>
     <div><dt>Nota mínima para entrar</dt><dd>{round(p.nota_minima_entrada * 100)}</dd></div>
@@ -419,7 +421,7 @@ def _rv(rv) -> str:
 <td class="num">{brl(x['preco_atual']) if x['preco_atual'] is not None else '—'}</td><td class="num">{brl(x['valor'], False)}</td>
 <td class="num">{pct(x['peso'], 1) if x['peso'] is not None else '—'}</td></tr>"""
             for x in rv.posicoes)
-        carteira = f"""<div class="tabela-rolagem"><table class="triagem estreita"><thead><tr><th>Ativo</th><th>Setor</th><th class="num">Qtd.</th>
+        carteira = f"""<div class="tabela-rolagem rolavel"><table class="triagem estreita"><thead><tr><th>Ativo</th><th>Setor</th><th class="num">Qtd.</th>
 <th class="num">Preço médio</th><th class="num">Atual</th><th class="num">Valor</th><th class="num">Peso</th></tr></thead><tbody>{linhas}</tbody></table></div>"""
     else:
         carteira = '<p class="vazio">Nenhuma compra registrada. Quando você comprar, registre a operação com a tese que a motivou.</p>'
