@@ -32,6 +32,12 @@ def fetch_series(code: int, last: int = 1, client: httpx.Client | None = None) -
 
 
 def macro_snapshot(client: httpx.Client | None = None) -> MacroSnapshot:
+    # A série 432 publica a meta com a data de vigência, que pode ser futura. A meta vale até
+    # mudar, então a data de referência do retrato é a data da coleta (limitada a hoje).
     selic_date, selic = fetch_series(SERIES["selic_meta"], client=client)[-1]
     _, ipca12 = fetch_series(SERIES["ipca_12m"], client=client)[-1]
-    return MacroSnapshot(selic_annual=selic / 100, ipca_12m=ipca12 / 100, reference_date=selic_date)
+    return MacroSnapshot(
+        selic_annual=selic / 100,
+        ipca_12m=ipca12 / 100,
+        reference_date=min(selic_date, date.today()),
+    )

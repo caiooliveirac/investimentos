@@ -81,3 +81,12 @@ def test_nenhuma_ferramenta_de_ordem():
     proibidas = ("ordem", "order", "comprar", "vender", "buy", "sell", "trade")
     nomes = [t.name for t in server.mcp._tool_manager.list_tools()]
     assert nomes and not [n for n in nomes if any(p in n.lower() for p in proibidas)]
+
+
+def test_macro_com_data_de_vigencia_futura_usa_hoje(monkeypatch):
+    from investir.sources import bcb
+    futuro = date(2099, 1, 1)
+    monkeypatch.setattr(bcb, "fetch_series", lambda code, last=1, client=None: [(futuro, D("13.75"))])
+    m = bcb.macro_snapshot()
+    assert m.reference_date == date.today()
+    assert m.selic_annual == D("0.1375")
