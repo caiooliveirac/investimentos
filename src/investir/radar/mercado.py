@@ -132,3 +132,16 @@ def preco_ultimo(m: sqlite3.Connection | None, ticker: str) -> tuple[str, float]
         return None
     r = m.execute("SELECT data, fechamento FROM precos WHERE ticker=? ORDER BY data DESC LIMIT 1", (ticker,)).fetchone()
     return (r["data"], r["fechamento"]) if r else None
+
+
+def retorno_desde(m: sqlite3.Connection | None, ticker: str, dia: str) -> float | None:
+    """Retorno de preço do primeiro pregão a partir de `dia` até o último, ajustado por desdobramentos e
+    grupamentos de `eventos_preco` (o fator multiplica os preços anteriores à data do evento). Sem proventos."""
+    ini, fim = preco_em(m, ticker, dia), preco_ultimo(m, ticker)
+    if not ini or not fim or not ini[1] or fim[0] <= ini[0]:
+        return None
+    fator = 1.0
+    if _tem(m, "eventos_preco"):
+        for r in m.execute("SELECT fator FROM eventos_preco WHERE ticker=? AND data>? AND data<=?", (ticker, ini[0], fim[0])):
+            fator *= r["fator"]
+    return fim[1] / (ini[1] * fator) - 1

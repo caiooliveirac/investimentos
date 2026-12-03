@@ -142,9 +142,8 @@ def advogado(it: dict, ctx: dict[str, dict], m: sqlite3.Connection | None) -> li
     out = [RESSALVA_TIPO.get(it["tipo"], "")]
     for tk in it["tickers"][:3]:
         c = ctx.get(tk, {})
-        ini, fim = mk.preco_em(m, tk, it["data_evento"]), mk.preco_ultimo(m, tk)
-        if ini and fim and ini[1] and fim[0] > ini[0]:
-            r = fim[1] / ini[1] - 1
+        r = mk.retorno_desde(m, tk, it["data_evento"])
+        if r is not None:
             if r >= 0.15:
                 out.append(f"{tk} já subiu {r:.0%} desde o evento. Você chegaria atrasado?")
             elif r <= -0.15:
@@ -244,18 +243,17 @@ def placar_fontes(itens: list[dict], m: sqlite3.Connection | None, min_dias: int
     if m is None:
         return []
     lim = ((hoje or date.today()) - timedelta(days=min_dias)).isoformat()
-    bench_fim = mk.preco_ultimo(m, BENCH)
     agg: dict[str, list[float]] = defaultdict(list)
     for it in itens:
-        if it["data_evento"] > lim or not it["tickers"] or not bench_fim:
+        if it["data_evento"] > lim or not it["tickers"]:
             continue
         mov = it["payload"].get("movimento", "")
         lado = -1 if mov in ("zerou", "reducao") else 1
-        b0 = mk.preco_em(m, BENCH, it["data_evento"])
+        rb = mk.retorno_desde(m, BENCH, it["data_evento"])
         for tk in it["tickers"][:1]:
-            p0, p1 = mk.preco_em(m, tk, it["data_evento"]), mk.preco_ultimo(m, tk)
-            if p0 and p1 and b0 and p0[1] and b0[1]:
-                excesso = (p1[1] / p0[1] - 1) - (bench_fim[1] / b0[1] - 1)
+            r = mk.retorno_desde(m, tk, it["data_evento"])
+            if r is not None and rb is not None:
+                excesso = r - rb
                 agg[f"{it['tipo']}|{it['fonte']}"].append(lado * excesso)
     out = []
     for k, xs in agg.items():

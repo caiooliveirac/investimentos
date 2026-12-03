@@ -223,3 +223,13 @@ def test_painel_radar_e_triagem(home):
     assert "Compramos PRIO3" not in cli.get("/radar").text
     assert "Compramos PRIO3" in cli.get("/radar?estado=guardado").text
     assert cli.post(f"/radar/{iid}/triagem", data={"acao": "comprar"}, headers={"sec-fetch-site": "same-origin"}).status_code == 400
+
+
+def test_retorno_ajusta_desdobramento(home):
+    m = _mercado(home)
+    d0, d1 = (HOJE - timedelta(days=40)).isoformat(), (HOJE - timedelta(days=1)).isoformat()
+    m.execute("UPDATE precos SET fechamento=6.5 WHERE ticker='PRIO3' AND data=?", (d1,))  # 2 por 1: 13 -> 6,5
+    m.execute("INSERT INTO eventos_preco VALUES ('PRIO3', ?, 'desdobramento', 0.5)", ((HOJE - timedelta(days=10)).isoformat(),))
+    m.commit()
+    assert rk.retorno_desde(m, "PRIO3", d0) == pytest.approx(0.3)
+    assert rk.retorno_desde(m, "PRIO3", d1) is None
