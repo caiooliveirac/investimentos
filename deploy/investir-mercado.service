@@ -1,0 +1,18 @@
+[Unit]
+Description=Investir: coleta de renda variável (COTAHIST B3 + Fundamentus) e indicadores técnicos
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=investir
+Group=investir
+Environment=INVESTIR_HOME=/var/lib/investir
+WorkingDirectory=/opt/investir
+ExecStart=/opt/investir/.venv/bin/investir-mercado
+TimeoutStartSec=45min
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/investir
+PrivateTmp=true
