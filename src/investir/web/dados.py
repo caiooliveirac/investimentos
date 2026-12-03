@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date
@@ -17,6 +18,8 @@ from typing import Any
 
 from .. import config
 from ..models import Policy
+from ..rv.servico import Mercado, RendaVariavel
+from ..store import Store
 
 
 def _conn() -> sqlite3.Connection | None:
@@ -149,3 +152,60 @@ def resumo() -> Resumo:
         integridade=integridade(),
         contagem=contagem(),
     )
+
+
+# ---------- Renda variável (política e memória por ativo) ----------
+
+class _StoreLeitura(Store):
+    """O Store do MCP, aberto em modo ro: append falha em vez de gravar."""
+
+    def __init__(self, path: Path):  # noqa: D107 - não roda o SCHEMA
+        self.conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        self.conn.row_factory = sqlite3.Row
+
+
+TICKER_NUCLEO = re.compile(r"\b[A-Z]{4}\d{1,2}\b")
+
+
+@dataclass
+class RV:
+    politica: Any
+    investido_total: float
+    posicoes: list[dict[str, Any]]
+    estados: dict[int, Any]
+    teses: dict[int, dict[str, Any]]
+    gatilhos: list[Any]
+
+
+def _servico() -> tuple[RendaVariavel, float]:
+    pol = config.load_policy()
+    p = config.db_path()
+    store = _StoreLeitura(p) if p.exists() else Store(":memory:")
+    nucleo = {t for c in pol.core for t in TICKER_NUCLEO.findall(c.instrument)}
+    rv = RendaVariavel(store, Mercado(config.home() / "mercado.sqlite"), pol.renda_variavel, nucleo)
+    return rv, float(sum(c.current_value for c in pol.core))
+
+
+def rv() -> RV:
+    s, nucleo = _servico()
+    pos = s.posicoes()
+    total = nucleo + sum(p.valor for t, p in pos.items() if t not in s.tickers_nucleo)
+    teses, _ = s.teses()
+    return RV(
+        politica=s.pol,
+        investido_total=total,
+        posicoes=[{"ticker": t, "quantidade": p.quantidade, "preco_medio": p.preco_medio, "preco_atual": p.preco_atual,
+                   "valor": p.valor, "peso": p.valor / total if total else None, "classe": p.classe, "grupo": p.grupo,
+                   "nucleo": t in s.tickers_nucleo, "teses": sorted(p.tese_ids)} for t, p in sorted(pos.items())],
+        estados=s.estados(),
+        teses=teses,
+        gatilhos=s.verificar(nucleo),
+    )
+
+
+def acompanhamento(ticker: str) -> dict[str, Any]:
+    s, nucleo = _servico()
+    a = s.acompanhamento(ticker)
+    a["gatilhos_abertos"] = [g for g in s.verificar(nucleo) if g.ticker == ticker.upper()]
+    a["teses"] = {tid: t for tid, t in s.teses()[0].items() if tid in a["estado_teses"]}
+    return a

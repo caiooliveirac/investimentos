@@ -19,7 +19,10 @@ TIPOS = {
     "proposta": "Proposta",
     "tese": "Tese",
     "contestacao": "Contestação",
+    "revisao": "Revisão",
     "decisao": "Decisão",
+    "operacao": "Operação",
+    "gatilho": "Gatilho",
     "politica": "Política",
     "resultado": "Resultado",
 }
@@ -28,6 +31,22 @@ REGRAS = {
     "2-reserva": ("2", "Reserva"),
     "3-nucleo": ("3", "Núcleo"),
     "4-aguardar": ("4", "Aguardar"),
+}
+ESTADOS_TESE = {
+    "em_reflexao": ("Em reflexão", "pendente"),
+    "apta": ("Apta", "feita"),
+    "bloqueada": ("Bloqueada", "alerta"),
+    "invalidada": ("Invalidada", "neutra"),
+    "encerrada": ("Encerrada", "neutra"),
+}
+GATILHOS = {
+    "limite_posicao": "Posição acima do limite",
+    "limite_setor": "Setor acima do limite",
+    "queda_preco": "Queda sobre o preço médio",
+    "nota_baixa": "Nota baixa",
+    "revisao_periodica": "Revisão periódica",
+    "horizonte_vencido": "Horizonte vencido",
+    "sem_tese": "Posição sem tese",
 }
 MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
 DIAS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
@@ -356,12 +375,82 @@ def _resumo_evento(tipo: str, p: dict) -> str:
         return f"{e(p.get('objecao', ''))} <span class='mudo'>Evidência: {e(p.get('evidencia', ''))}</span>"
     if tipo == "decisao":
         return f"<strong>{e(p.get('acao', ''))}</strong> {e(p.get('detalhes', ''))}"
+    if tipo == "revisao":
+        return f"<strong>{e(p.get('veredito', ''))}</strong>: {e(p.get('nota', ''))}"
+    if tipo == "operacao":
+        lado = "Comprei" if p.get("lado") == "compra" else "Vendi"
+        return (f"<strong>{lado} {e(p.get('quantidade'))} {e(p.get('ticker', ''))}</strong> a {brl(p.get('preco', 0))} "
+                f"em {e(p.get('data', ''))}" + (f" <span class='mudo'>{e(p.get('nota'))}</span>" if p.get("nota") else ""))
+    if tipo == "gatilho":
+        return f"<strong>{e(GATILHOS.get(p.get('tipo'), p.get('tipo', '')))}</strong> {e(p.get('ticker') or '')}: {e(p.get('detalhe', ''))}"
     return e(json.dumps(p, ensure_ascii=False))[:240]
 
 
 # ---------- Política ----------
 
-def politica(pol: Policy, email: str, selo: str = "") -> str:
+def pilula_tese(estado: str) -> str:
+    nome, tom = ESTADOS_TESE.get(estado, (estado, "neutra"))
+    return f'<span class="pilula {tom}">{e(nome)}</span>'
+
+
+def _rv(rv) -> str:
+    """Renda variável: regras da política, carteira registrada, teses e gatilhos abertos."""
+    if rv is None:
+        return ""
+    p = rv.politica
+    lim = " · ".join(f"{ {'acao': 'ação', 'fii': 'FII', 'etf': 'ETF'}.get(k, k)} {pct(v, 0)}" for k, v in p.max_posicao.items())
+    regras = f"""<section class="bloco">
+  <header class="bloco-topo"><h2>Regras da renda variável</h2><p>Política {e(p.versao)}</p></header>
+  <dl class="numeros">
+    <div><dt>Satélite (seleção ativa)</dt><dd>até {pct(p.fatia_satelite_max, 0)}</dd></div>
+    <div><dt>Limite por ativo</dt><dd>{e(lim)}</dd></div>
+    <div><dt>Limite por setor de ações</dt><dd>{pct(p.max_setor, 0)} do satélite</dd></div>
+    <div><dt>Limite por tipo de FII</dt><dd>{pct(p.max_segmento_fii, 0)} do satélite</dd></div>
+    <div><dt>Nota mínima para entrar</dt><dd>{round(p.nota_minima_entrada * 100)}</dd></div>
+    <div><dt>Antes de comprar</dt><dd>{p.contestacoes_minimas} contestação e {p.reflexao_horas} h</dd></div>
+    <div><dt>Queda que obriga revisão</dt><dd>{pct(p.queda_revisao, 0)} do preço médio</dd></div>
+    <div><dt>Revisão periódica</dt><dd>a cada {p.revisao_periodica_dias} dias</dd></div>
+  </dl>
+</section>"""
+    if rv.posicoes:
+        linhas = "".join(
+            f"""<tr><td><a href="/ativo/{e(x['ticker'])}">{e(x['ticker'])}</a>{' <span class="mudo">núcleo</span>' if x['nucleo'] else ''}</td>
+<td>{e(x['grupo'] or '')}</td><td class="num">{e(f"{x['quantidade']:g}")}</td><td class="num">{brl(x['preco_medio'])}</td>
+<td class="num">{brl(x['preco_atual']) if x['preco_atual'] is not None else '—'}</td><td class="num">{brl(x['valor'], False)}</td>
+<td class="num">{pct(x['peso'], 1) if x['peso'] is not None else '—'}</td></tr>"""
+            for x in rv.posicoes)
+        carteira = f"""<div class="tabela-rolagem"><table class="triagem estreita"><thead><tr><th>Ativo</th><th>Setor</th><th class="num">Qtd.</th>
+<th class="num">Preço médio</th><th class="num">Atual</th><th class="num">Valor</th><th class="num">Peso</th></tr></thead><tbody>{linhas}</tbody></table></div>"""
+    else:
+        carteira = '<p class="vazio">Nenhuma compra registrada. Quando você comprar, registre a operação com a tese que a motivou.</p>'
+    teses = "".join(
+        f"""<li><div class="tese-linha"><a href="/ativo/{e((rv.teses[tid]['payload'].get('tickers') or [''])[0])}">{e(', '.join(rv.teses[tid]['payload'].get('tickers') or []) or '#' + str(tid))}</a>
+{pilula_tese(st.estado)}</div><p class="regra">{e(rv.teses[tid]['payload'].get('tese', ''))}</p>
+{('<p class="motivos">' + ' · '.join(e(m) for m in st.motivos) + '</p>') if st.motivos else ''}</li>"""
+        for tid, st in sorted(rv.estados.items(), reverse=True) if tid in rv.teses
+    ) or '<p class="vazio">Nenhuma tese registrada.</p>'
+    gat = "".join(
+        f"<li><strong>{e(GATILHOS.get(g.tipo, g.tipo))}</strong> {e(g.ticker or '')}: {e(g.detalhe)}</li>" for g in rv.gatilhos
+    )
+    gat = f'<ul class="alertas">{gat}</ul>' if gat else '<p class="vazio">Nenhum gatilho aberto.</p>'
+    return f"""<div class="grade">
+{regras}
+<section class="bloco">
+  <header class="bloco-topo"><h2>Gatilhos abertos</h2><p>Pedem revisão, nunca uma ordem.</p></header>
+  {gat}
+</section>
+</div>
+<section class="bloco">
+  <header class="bloco-topo"><h2>Carteira de renda variável</h2><p>Montada a partir das operações registradas na memória.</p></header>
+  {carteira}
+</section>
+<section class="bloco">
+  <header class="bloco-topo"><h2>Teses</h2><p>Uma tese só fica apta depois de contestada, com nota mínima e 24 h de reflexão.</p></header>
+  <ul class="teses">{teses}</ul>
+</section>"""
+
+
+def politica(pol: Policy, email: str, selo: str = "", rv=None) -> str:
     total = sum((c.current_value for c in pol.core), Decimal(0))
     classes = "".join(
         f"""<li>
@@ -391,5 +480,5 @@ def politica(pol: Policy, email: str, selo: str = "") -> str:
   <header class="bloco-topo"><h2>Núcleo</h2><p>Pesos-alvo. O aporte vai para quem está mais abaixo do alvo.</p></header>
   <ul class="classes">{classes}</ul>
 </section>
-</div>"""
+</div>""" + _rv(rv)
     return _layout("Política", "politica", email, corpo, selo)

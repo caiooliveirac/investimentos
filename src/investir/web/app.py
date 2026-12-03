@@ -75,8 +75,18 @@ async def memoria(request: Request) -> Response:
     return HTMLResponse(paginas.memoria(dados.eventos(tipo, 200), tipo, dados.contagem(), request.state.email, paginas.selo(dados.integridade())))
 
 
+def _tentar(f, *args):
+    """Renda variável é um acréscimo: se falhar, a página sai sem ela (e o erro vai para o log)."""
+    try:
+        return f(*args)
+    except Exception:
+        log.exception("renda variável")
+        return None
+
+
 async def politica(request: Request) -> Response:
-    return HTMLResponse(paginas.politica(dados.politica(), request.state.email, paginas.selo(dados.integridade())))
+    return HTMLResponse(paginas.politica(dados.politica(), request.state.email, paginas.selo(dados.integridade()),
+                                         _tentar(dados.rv)))
 
 
 async def api_resumo(request: Request) -> Response:
@@ -125,7 +135,8 @@ async def tela_ativo(request: Request) -> Response:
             noticias = mdados.noticias(c, t) if linha else []
     if linha is None:
         return HTMLResponse(paginas_mercado.nao_encontrado(t, request.state.email, _selo()), status_code=404)
-    return HTMLResponse(paginas_mercado.ativo(linha, noticias, request.state.email, _selo()))
+    return HTMLResponse(paginas_mercado.ativo(linha, noticias, request.state.email, _selo(),
+                                              _tentar(dados.acompanhamento, t)))
 
 
 async def api_serie(request: Request) -> Response:
