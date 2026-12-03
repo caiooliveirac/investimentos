@@ -18,19 +18,23 @@ https://claude.ai/artifact/VDrV3aB673QWXUAxYzLijC
 | 0 | dados velhos | idade dos dados macro > `max_data_age_days` | alerta, nenhuma alocação |
 | 1 | `1-divida-cara` | rotativo/cheque especial, ou CET anual > Selic × (1 − IR) + margem | amortizar, maior CET primeiro |
 | 2 | `2-reserva` | reserva < meses-alvo × despesas essenciais | completar reserva |
+| 3a | `3a-satelite` | tese apta (contestada, 24h, nota ≥ 0,70, sem alerta bloqueante) e satélite abaixo de 20% | até 30% do aporte, dentro dos limites de posição e setor |
 | 3 | `3-nucleo` | sobra ≥ aporte mínimo | classes abaixo do alvo, proporcional ao déficit |
 | 4 | `4-aguardar` | sobra < aporte mínimo ou sem núcleo | Tesouro Selic / conta remunerada |
 
 ## Memória (`store.Store`)
 
 SQLite só de acréscimo (triggers bloqueiam UPDATE/DELETE) com cadeia de hashes.
-Tipos: `estado`, `macro`, `proposta`, `tese`, `contestacao`, `decisao`, `politica`, `resultado`.
+Tipos: `estado`, `macro`, `proposta`, `tese`, `contestacao`, `decisao`, `politica`, `resultado`, `revisao`, `operacao`, `gatilho`.
 Contestações e decisões referenciam o evento-alvo (`ref`).
 
 ## Ferramentas MCP (fase 1)
 
-`macro_atual`, `ver_politica`, `ritual_diario`, `registrar_tese`, `contestar`, `debate`,
+`macro_atual`, `ver_politica`, `ritual_diario`, `registrar_tese`, `contestar`, `revisar_tese`, `debate`,
 `registrar_decisao`, `historico`, `verificar_integridade`.
+
+Renda variável (ver `docs/politica-renda-variavel.md`): `registrar_operacao`, `carteira_rv`, `estado_tese`,
+`acompanhamento`, `verificar_politica_rv`. A cascata ganhou a regra `3a-satelite` antes do núcleo.
 
 ## Critérios de aceitação da fase 1
 

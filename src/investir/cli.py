@@ -12,6 +12,23 @@ import sys
 from . import server
 
 
+def pontuar() -> int:
+    """investir-pontuar [AAAA-MM-DD]: calcula a pontuação de renda variável no mercado.sqlite."""
+    from datetime import date
+
+    from . import config
+    from .analise import adaptador
+
+    data = sys.argv[1] if len(sys.argv) > 1 else date.today().isoformat()
+    caminho = config.home() / "mercado.sqlite"
+    if not caminho.exists():
+        print(json.dumps({"status": "sem-mercado", "erro": f"{caminho} não existe"}, ensure_ascii=False))
+        return 2
+    n = adaptador.executar(caminho, data)
+    print(json.dumps({"status": "ok", "data": data, "ativos_pontuados": n}, ensure_ascii=False))
+    return 0
+
+
 def main() -> int:
     try:
         if "--macro" in sys.argv:

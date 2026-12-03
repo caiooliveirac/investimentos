@@ -21,7 +21,10 @@ EVENT_TYPES = {
     "contestacao",  # objeção a uma tese
     "decisao",  # o que o humano fez: executei / ignorei / modifiquei
     "politica",  # nova versão da política
-    "resultado",  # resultado observado de uma tese/decisão
+    "resultado",  # resultado observado de uma tese/decisão (entra na calibração)
+    "revisao",  # tese reafirmada / enfraquecida / invalidada, com nota (ref = tese)
+    "operacao",  # compra/venda EXECUTADA pelo humano, registrada depois (ref = tese, opcional)
+    "gatilho",  # gatilho de revisão disparado pela política de renda variável
 }
 
 SCHEMA = """
@@ -75,6 +78,13 @@ class Store:
         q += " ORDER BY id DESC LIMIT ?"
         args.append(limit)
         return [self._row(r) for r in self.conn.execute(q, args)]
+
+    def todos(self, *types: str) -> list[dict[str, Any]]:
+        """Todos os eventos dos tipos pedidos, em ordem cronológica."""
+        q = "SELECT * FROM events"
+        if types:
+            q += f" WHERE type IN ({','.join('?' * len(types))})"
+        return [self._row(r) for r in self.conn.execute(q + " ORDER BY id", types)]
 
     def get(self, event_id: int) -> dict[str, Any] | None:
         r = self.conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()

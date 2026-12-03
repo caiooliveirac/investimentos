@@ -8,6 +8,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field, field_validator
 
+from .rv.politica import PoliticaRV
+
 
 class DebtKind(StrEnum):
     CARTAO_ROTATIVO = "cartao_rotativo"
@@ -62,6 +64,7 @@ class Policy(BaseModel):
     min_ticket: Decimal = Field(default=Decimal(30), description="Aporte mínimo prático em reais")
     max_data_age_days: int = Field(default=7, description="Idade máxima (dias corridos) dos dados macro")
     core: list[AssetClass] = Field(default_factory=list)
+    renda_variavel: PoliticaRV = Field(default_factory=PoliticaRV)
 
     @field_validator("core")
     @classmethod
@@ -73,6 +76,23 @@ class Policy(BaseModel):
         return v
 
 
+class CandidatoSatelite(BaseModel):
+    ticker: str
+    tese_id: int
+    nota: float
+    classe: str
+    grupo: str | None = None
+    valor_atual: float = 0.0
+
+
+class SateliteState(BaseModel):
+    """Retrato do satélite (seleção ativa) montado a partir da memória e do mercado.sqlite."""
+
+    valor_satelite: float = 0.0
+    valor_grupo: dict[str, float] = Field(default_factory=dict)
+    candidatos: list[CandidatoSatelite] = Field(default_factory=list, description="Somente teses aptas")
+
+
 class FinancialState(BaseModel):
     as_of: date
     available_cash: Decimal = Field(ge=0, description="Dinheiro novo disponível para destinar")
@@ -80,6 +100,7 @@ class FinancialState(BaseModel):
     reserve_balance: Decimal = Field(ge=0)
     debts: list[Debt] = Field(default_factory=list)
     macro: MacroSnapshot
+    satelite: SateliteState | None = None
 
 
 class Allocation(BaseModel):
