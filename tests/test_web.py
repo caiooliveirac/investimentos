@@ -180,6 +180,10 @@ def mercado_demo(home):
     coletor.gravar_fundamentos(c, fundamentus.parse_resultado(HTML_ACOES, fundamentus.ACOES), "acao", dias[-1].isoformat())
     coletor.calcular_tecnicos(c)
     c.execute("INSERT INTO noticias VALUES ('PETR4','2026-03-01','fato_relevante','FR <b>x</b>','CVM','https://x.invalid/1','t')")
+    import json
+    c.execute("INSERT INTO fundamentos VALUES ('2026-10-01','HGLG11','cvm-fii',?)", (json.dumps(
+        {"tipo": "Tijolo", "composicao": {"papel": 0.02, "tijolo": 0.95, "fof": 0}, "segmento_declarado": "Multicategoria",
+         "data_referencia": "2026-10-01", "cotistas": 500000, "vp_cota": 150.0}),))
     c.commit()
     c.close()
     return home
@@ -196,6 +200,9 @@ def test_mercado_e_ativo(cliente, chave, mercado_demo):
     assert a.status_code == 200 and "FR &lt;b&gt;x&lt;/b&gt;" in a.text and "grafico.js" in a.text
     s = cliente.get("/api/serie/PETR4", headers=t).json()
     assert len(s["velas"]) == 215 and s["velas"][-1]["close"] > s["velas"][0]["close"]
+    f = cliente.get("/ativo/HGLG11", headers=t).text
+    assert "Informe mensal da CVM 10/2026" in f and "Multicategoria" in f and "95,0%" in f
+    assert "Informe mensal da CVM" not in a.text
     assert cliente.get("/ativo/NAOEXISTE3", headers=t).status_code == 404
     assert cliente.get("/ativo/../etc", headers=t).status_code in (400, 404)
     assert cliente.get("/api/serie/PETR4").status_code == 403

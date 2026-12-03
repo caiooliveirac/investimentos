@@ -314,7 +314,7 @@ def ativo(l: Linha, noticias: list[dict], email: str, selo: str) -> str:
   </div>
 </section>"""
 
-    blocos = [_bloco_nota(l, p), _bloco_fund(l), _bloco_tec(l)]
+    blocos = [_bloco_nota(l, p), _bloco_fund(l), _bloco_cvm(l), _bloco_tec(l)]
     grade = '<div class="grade">' + "".join(b for b in blocos if b) + "</div>"
     links = "".join(
         f'<a href="{e(u.format(t=l.ticker, tl=l.ticker.lower()))}" target="_blank" rel="noopener noreferrer">{e(n)}<span aria-hidden="true">↗</span></a>'
@@ -355,6 +355,27 @@ def _bloco_fund(l: Linha) -> str:
                  ("Liquidez corrente", f_mult(f.get("liquidez_corrente")), ""),
                  ("Receita 5 anos", f_var(f.get("cresc_receita_5a")), "Crescimento anual composto")]
     return f'<section class="bloco"><header class="bloco-topo"><h2>Fundamentos</h2><p>Fundamentus</p></header>{_dl(itens)}</section>'
+
+
+def _bloco_cvm(l: Linha) -> str:
+    v = l.cvm
+    if not v:
+        return ""
+    comp = v.get("composicao") or {}
+    ref = v.get("data_referencia") or ""
+    quando = f"{ref[5:7]}/{ref[:4]}" if len(ref) >= 7 else ""
+    itens = [("Tipo pela carteira", e(v.get("tipo") or "—"), "Classificado pela composição do ativo, não pelo segmento declarado"),
+             ("Em CRI, CRA, LCI", f_pct(comp.get("papel")), "Fração do total investido"),
+             ("Em imóveis", f_pct(comp.get("tijolo")), "Imóveis, terrenos e sociedades imobiliárias"),
+             ("Em outros FIIs", f_pct(comp.get("fof")), "Fração do total investido"),
+             ("Segmento declarado", e(v.get("segmento_declarado") or "—"), "Como o administrador informa à CVM"),
+             ("VP por cota", f_preco(v.get("vp_cota")), ""),
+             ("Patrimônio líquido", f_compacto(v.get("patrimonio_liquido")), ""),
+             ("Cotistas", f_int(v.get("cotistas")), ""),
+             ("DY do mês", f_pct(v.get("dy_mensal")), "Sobre o valor patrimonial"),
+             ("DY 12 informes", f_pct(v.get("dy_12m")), "Soma dos 12 últimos meses, sobre o valor patrimonial")]
+    return (f'<section class="bloco"><header class="bloco-topo"><h2>Carteira</h2><p>Informe mensal da CVM {e(quando)}</p></header>'
+            f'{_dl(itens)}</section>')
 
 
 def _bloco_tec(l: Linha) -> str:

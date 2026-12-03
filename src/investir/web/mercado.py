@@ -35,6 +35,7 @@ class Linha:
     f: dict[str, Any] = field(default_factory=dict)       # fundamentos
     t: dict[str, Any] = field(default_factory=dict)       # técnico
     nota: dict[str, Any] | None = None                    # pontuação (outra thread)
+    cvm: dict[str, Any] = field(default_factory=dict)     # FII: informe mensal da CVM
 
     def valor(self, chave: str) -> Any:
         if chave == "ticker":
@@ -104,7 +105,12 @@ def ativo(c: sqlite3.Connection, ticker: str) -> Linha | None:
     a = c.execute("SELECT classe FROM ativos WHERE ticker=?", (ticker,)).fetchone()
     if not a:
         return None
-    return next((l for l in linhas(c, a["classe"]) if l.ticker == ticker), None)
+    l = next((l for l in linhas(c, a["classe"]) if l.ticker == ticker), None)
+    if l is not None and l.classe == "fii":
+        r = c.execute("SELECT payload FROM fundamentos WHERE ticker=? AND fonte='cvm-fii' ORDER BY data DESC LIMIT 1",
+                      (ticker,)).fetchone()
+        l.cvm = json.loads(r["payload"]) if r else {}
+    return l
 
 
 def serie(c: sqlite3.Connection, ticker: str, dias: int = 520) -> dict:
