@@ -150,7 +150,9 @@ def pontuar(itens: dict[str, dict]) -> list[tuple[Nota, dict]]:
                 n.alertas.append("técnico usa retorno de preço, sem proventos")
             fund_parciais = [v for k, v in n.notas.items() if k not in ("tecnico", "final")]
             n.notas["fundamentalista"] = _media(fund_parciais)
-            n.notas["final"] = _media([n.notas["fundamentalista"], nt]) if classe != "etf" else nt
+            # Pesos iguais por nota parcial (metodologia rv-0.1.0), como em ranking.ranquear:
+            # ações = (qualidade + valor + técnico) / 3; FIIs = (valor + qualidade + escala + técnico) / 4.
+            n.notas["final"] = _media([*fund_parciais, nt])
 
         # setorial: percentil da nota final dentro do setor (>= 5 pares), senão dentro da classe
         finais = {t: n.notas["final"] for t, n in notas.items()}

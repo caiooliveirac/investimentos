@@ -28,21 +28,23 @@ Lido em 3/12/2026: [metodologia](https://aportou.com.br/metodologia), [preço-te
 
 ## Ações
 
-- **Qualidade**: ROE, margem líquida, lucro bruto / ativo total (Novy-Marx, 2013), dívida bruta / PL (menor melhor).
-- **Valor**: lucro 12m / valor de mercado, PL / valor de mercado.
+- **Qualidade**: ROE, margem líquida, ROIC (ou lucro bruto / ativo total, Novy-Marx 2013, com dados da CVM), dívida bruta / PL (menor melhor).
+- **Valor**: lucro 12m / valor de mercado, EBIT / EV, PL / valor de mercado.
 - **Financeiras** (bancos, seguradoras, holdings): só ROE, earnings yield e book-to-market.
 - Percentis dentro do setor CVM quando há ao menos 5 empresas.
 - **Técnico**: momentum 12-1, tendência (acima da MM200), volatilidade 1 ano (menor melhor), drawdown 1 ano.
-- Nota final = média de qualidade, valor e técnico.
+- Nota final = média simples de qualidade, valor e técnico (pesos iguais por nota parcial).
+- A nota "fundamentalista" exibida no painel é a média das parciais não técnicas; "setorial" é o percentil da nota final dentro do setor.
 
 ## FIIs
 
 - **Valor**: P/VP (menor melhor), DY 12m.
-- **Consistência**: meses com distribuição em 12, estabilidade do DY mensal.
-- **Escala**: patrimônio líquido, número de cotistas.
+- **Qualidade** (dados do Fundamentus): FFO yield, vacância (menor melhor), quantidade de imóveis.
+- **Escala**: valor de mercado.
+- **Consistência** (quando o informe mensal da CVM estiver coletado): meses com distribuição em 12, estabilidade do DY mensal, número de cotistas.
 - Alertas: menos de 100 cotistas (isenção de IR, Lei 11.033/2004); DY 12m acima de 25%.
 - Percentis dentro do segmento (tijolo, papel, híbrido, FoF).
-- Nota final = média de valor, consistência, escala e técnico.
+- Nota final = média simples das notas parciais disponíveis (valor, qualidade, escala, técnico).
 
 ## ETFs
 

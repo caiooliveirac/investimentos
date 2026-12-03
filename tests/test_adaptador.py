@@ -60,3 +60,12 @@ def test_pontuacao_ponta_a_ponta(tmp_path):
     # idempotente
     assert adaptador.executar(tmp_path / "mercado.sqlite", "2026-12-03") == 6
     assert conn.execute("SELECT COUNT(*) FROM pontuacao").fetchone()[0] == 6
+
+
+def test_nota_final_tem_pesos_iguais_por_parcial(tmp_path):
+    conn = banco(tmp_path)
+    itens = adaptador.carregar(conn)
+    for n, _ in adaptador.pontuar(itens):
+        parciais = [v for k, v in n.notas.items() if k not in ("final", "fundamentalista") and v is not None]
+        if parciais:
+            assert n.notas["final"] == sum(parciais) / len(parciais)
