@@ -267,24 +267,40 @@ def _dividas(r: Resumo) -> str:
         return f'<section class="bloco">{topo}<p class="vazio">Sem retrato de dívidas ainda.</p></section>'
     if not debts:
         return f'<section class="bloco">{topo}<p class="vazio">Nenhuma dívida em aberto. A cascata pula direto para a reserva.</p></section>'
-    hurdle = r.selic_liquida or Decimal(0)
     rates = [(d, (1 + D(d["monthly_rate"])) ** 12 - 1) for d in debts]
-    # Escala limitada a 4x a linha de corte: um rotativo de 300% a.a. não esmaga as demais barras.
-    escala = min(max([hurdle * Decimal("1.5"), *[a for _, a in rates]]), hurdle * 4) if hurdle else max(a for _, a in rates) or Decimal(1)
+    # Mesma régua do motor (cascade.expensive_debts): Selic líquida + margem, só dívidas pré-pagáveis.
+    corte = r.selic_liquida + r.politica.debt_margin if r.selic_liquida is not None else None
+    if corte is None:
+        escala = max(a for _, a in rates) or Decimal(1)
+        cabec_escala = "vs. Tesouro Selic líquido (sem leitura do BCB)"
+    else:
+        # Escala limitada a 4x a linha de corte: um rotativo de 300% a.a. não esmaga as demais barras.
+        escala = min(max([corte * Decimal("1.5"), *[a for _, a in rates]]), corte * 4) if corte else max(a for _, a in rates) or Decimal(1)
+        margem = f" + margem {pct(r.politica.debt_margin, 1)}" if r.politica.debt_margin else ""
+        cabec_escala = f"vs. Tesouro Selic líquido ({pct(r.selic_liquida, 1)}{margem})"
     linhas = []
     for d, anual in sorted(rates, key=lambda x: -x[1]):
-        cara = anual > hurdle or d.get("kind") in ("cartao_rotativo", "cheque_especial")
-        linhas.append(f"""<tr class="{"cara" if cara else "barata"}">
-  <th scope="row">{e(d["name"])}<small>{e(str(d.get("kind", "")).replace("_", " "))}</small></th>
+        sempre = d.get("kind") in ("cartao_rotativo", "cheque_especial")
+        if not d.get("prepayable", True):
+            classe = "barata"
+        elif sempre:
+            classe = "cara"
+        elif corte is None:
+            classe = "indefinida"
+        else:
+            classe = "cara" if anual > corte else "barata"
+        marco = "" if corte is None else f'<span class="marco m-{_w(str(min(Decimal(1), corte / escala) * 100))}" title="Linha de corte da cascata"></span>'
+        linhas.append(f"""<tr class="{classe}">
+  <th scope="row">{e(d["name"])}<small>{e(str(d.get("kind", "")).replace("_", " "))}{" · sem amortização antecipada" if not d.get("prepayable", True) else ""}</small></th>
   <td class="num saldo">{brl(d["balance"], False)}</td>
   <td class="num cet">{pct(D(d["monthly_rate"]), 2)} a.m.</td>
-  <td class="escala"><div class="trilho"><span class="barra w-{_w(str(min(Decimal(1), anual / escala) * 100))}"></span><span class="marco m-{_w(str(hurdle / escala * 100))}" title="Tesouro Selic líquido"></span></div></td>
+  <td class="escala"><div class="trilho"><span class="barra w-{_w(str(min(Decimal(1), anual / escala) * 100))}"></span>{marco}</div></td>
   <td class="num forte">{pct(anual, 1)} a.a.</td>
 </tr>""")
     return f"""<section class="bloco">
   {topo}
   <div class="tabela-rolagem"><table class="dividas">
-    <thead><tr><th scope="col">Dívida</th><th scope="col" class="num">Saldo</th><th scope="col" class="num">CET</th><th scope="col">vs. Tesouro Selic líquido ({pct(hurdle, 1)})</th><th scope="col" class="num">Anual</th></tr></thead>
+    <thead><tr><th scope="col">Dívida</th><th scope="col" class="num">Saldo</th><th scope="col" class="num">CET</th><th scope="col">{cabec_escala}</th><th scope="col" class="num">Anual</th></tr></thead>
     <tbody>{"".join(linhas)}</tbody>
   </table></div>
 </section>"""

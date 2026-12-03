@@ -134,3 +134,32 @@ def test_painel_nao_grava_no_banco(cliente, chave, home):
     cliente.get("/", headers=h(token(chave)))
     cliente.get("/memoria", headers=h(token(chave)))
     assert db.read_bytes() == antes
+
+
+def _linha(html, nome):
+    i = html.index(nome, html.index('<table class="dividas"'))
+    return html[html.rindex("<tr", 0, i): i]
+
+
+def test_dividas_sem_macro_nao_comparam_com_zero(cliente, chave):
+    r = cliente.get("/", headers=h(token(chave)))
+    assert "sem leitura do BCB" in r.text
+    assert 'class="cara"' not in _linha(r.text, "financiamento do carro")
+
+
+def test_dividas_seguem_regua_do_motor(cliente, chave, home):
+    import json
+    pol = json.loads((home / "politica.json").read_text())
+    pol["debt_margin"] = "0.02"
+    (home / "politica.json").write_text(json.dumps(pol))
+    est = json.loads((home / "estado.json").read_text())
+    # 1,1% a.m. = 14,0% a.a.: acima da Selic líquida (12,75%), abaixo do corte com margem (14,75%).
+    est["debts"] = [
+        {"name": "pessoal 14", "kind": "pessoal", "balance": "1000", "monthly_rate": "0.011"},
+        {"name": "travada", "kind": "pessoal", "balance": "1000", "monthly_rate": "0.05", "prepayable": False},
+    ]
+    (home / "estado.json").write_text(json.dumps(est))
+    server.ritual_diario()
+    html = cliente.get("/", headers=h(token(chave))).text
+    assert 'class="barata"' in _linha(html, "pessoal 14")
+    assert 'class="barata"' in _linha(html, "travada")

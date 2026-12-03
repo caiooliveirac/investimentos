@@ -244,3 +244,4 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
   .dividas td.cet { grid-column: 2; grid-row: 2; color: var(--tinta-3); }
   .dividas td.escala { grid-column: 1 / -1; grid-row: 3; width: auto; padding: 8px 0 0; }
 }
+.dividas tr.indefinida .barra { background: var(--tinta-3); }
