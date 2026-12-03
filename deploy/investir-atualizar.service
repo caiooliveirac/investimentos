@@ -1,0 +1,9 @@
+[Unit]
+Description=Investir: atualiza a partir do branch de produção no GitHub (só se os testes passarem)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/investir-atualizar
+TimeoutStartSec=20min
