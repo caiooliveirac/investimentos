@@ -148,7 +148,7 @@ def test_fundamentos_e_setores(conn):
     assert coletor.setores_vencidos(conn, "2026-12-03") == ["PETR4"]  # XPTO3 sem liquidez
     coletor.gravar_setores(conn, {"PETR4": {"setor": "Petróleo, Gás e Biocombustíveis", "subsetor": "Petróleo", "empresa": "PETROBRAS PN"}})
     assert coletor.setores_vencidos(conn, "2026-12-03") == []
-    assert conn.execute("SELECT setor FROM ativos WHERE ticker='HGLG11'").fetchone()[0] == "Logística"
+    assert conn.execute("SELECT setor FROM ativos WHERE ticker='HGLG11'").fetchone()[0] == "Tijolo"
 
 
 def test_precos_diarios_pulam_fim_de_semana_e_ausentes(conn):

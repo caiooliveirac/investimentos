@@ -102,7 +102,7 @@ def gravar_fundamentos(c: sqlite3.Connection, linhas: list[dict], classe: str, d
                 """INSERT INTO ativos (ticker, classe, setor, atualizado_em) VALUES (?,?,?,?)
                    ON CONFLICT(ticker) DO UPDATE SET classe='fii', setor=COALESCE(ativos.setor, excluded.setor),
                    atualizado_em=excluded.atualizado_em""",
-                (t, "fii", d.get("segmento") or None, ts),
+                (t, "fii", cvm_fii.tipo_pelo_segmento(d.get("segmento"))[0], ts),
             )
         else:
             c.execute("INSERT OR IGNORE INTO ativos (ticker, classe, atualizado_em) VALUES (?,?,?)", (t, "acao", ts))

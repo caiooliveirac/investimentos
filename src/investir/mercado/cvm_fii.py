@@ -84,9 +84,12 @@ def ticker_do_isin(isin: str, por_isin: dict[str, str], por_raiz: dict[str, list
         return por_isin[isin]
     # BRMXRFCTF008 -> MXRF; só aceita se houver um único FII negociado com essa raiz.
     if len(isin) == 12 and isin[6:9] == "CTF":
-        cands = por_raiz.get(isin[2:6], [])
+        raiz = isin[2:6]
+        cands = por_raiz.get(raiz, [])
         if len(cands) == 1:
             return cands[0]
+        if raiz + "11" in cands:  # KNCR11 ao lado de recibos e direitos (KNCR12, KNCR13)
+            return raiz + "11"
     return None
 
 
@@ -100,7 +103,15 @@ def montar(arquivos: dict[str, bytes], por_isin: dict[str, str], por_raiz: dict[
             comp += _csv(raw)
         elif "_ativo_passivo_" in nome:
             ap += _csv(raw)
-    g, c, a = _ultimas(geral), _ultimas(comp), _ultimas(ap)
+    g, c = _ultimas(geral), _ultimas(comp)
+    # Carteira: a última entrega com total investido; algumas reapresentações vêm zeradas.
+    a = _ultimas([r for r in ap if (_num(r.get("Total_Investido")) or 0) > 0])
+    # ISIN: muitas entregas vêm sem ele; vale o último informado pelo fundo.
+    isins: dict[str, str] = {}
+    for r in sorted(geral, key=lambda r: (r.get("Data_Referencia", ""), int(r.get("Versao") or 0))):
+        v = (r.get("Codigo_ISIN") or "").strip().upper()
+        if v:
+            isins[r["CNPJ_Fundo_Classe"]] = v
 
     # DY dos últimos 12 informes de cada fundo (a reapresentação de maior versão prevalece).
     dys: dict[str, dict[str, tuple[int, Decimal]]] = defaultdict(dict)
@@ -112,7 +123,7 @@ def montar(arquivos: dict[str, bytes], por_isin: dict[str, str], por_raiz: dict[
 
     out = []
     for cnpj, rg in g.items():
-        isin = (rg.get("Codigo_ISIN") or "").strip().upper()
+        isin = isins.get(cnpj, "")
         t = ticker_do_isin(isin, por_isin, por_raiz) if isin else None
         if not t:
             continue
@@ -147,6 +158,37 @@ def montar(arquivos: dict[str, bytes], por_isin: dict[str, str], por_raiz: dict[
 def subsetor(r: dict) -> str | None:
     seg = r.get("segmento_declarado") or ""
     return seg if r.get("tipo") == "Tijolo" and seg.lower() not in VAGOS else None
+
+
+TIPOS = ("Papel", "Tijolo", "Fundo de fundos", "Híbrido")
+# Segmento do Fundamentus (cópia do declarado) -> tipo, para FIIs que a CVM não cobre.
+SEGMENTO_TIPO = {
+    "títulos e val. mob.": "Papel", "títulos e valores mobiliários": "Papel", "híbrido": "Híbrido",
+    "logística": "Tijolo", "shoppings": "Tijolo", "escritórios": "Tijolo", "lajes corporativas": "Tijolo",
+    "residencial": "Tijolo", "hotel": "Tijolo", "hospital": "Tijolo", "varejo": "Tijolo", "educacional": "Tijolo",
+}
+
+
+def tipo_pelo_segmento(seg: str | None) -> tuple[str | None, str | None]:
+    """Fallback grosseiro: (tipo, subsetor). Multicategoria e Outros não dizem nada."""
+    if not seg:
+        return None, None
+    s = seg.strip()
+    t = SEGMENTO_TIPO.get(s.lower())
+    return t, (s if t == "Tijolo" else None)
+
+
+def normalizar_legado(c: sqlite3.Connection) -> int:
+    """FIIs fora da CVM com rótulo antigo do Fundamentus passam para a mesma taxonomia (ou ficam sem setor)."""
+    n = 0
+    for r in c.execute("SELECT ticker, setor, subsetor FROM ativos WHERE classe='fii' AND setor IS NOT NULL").fetchall():
+        if r["setor"] in TIPOS:
+            continue
+        t, sub = tipo_pelo_segmento(r["setor"])
+        c.execute("UPDATE ativos SET setor=?, subsetor=COALESCE(?, subsetor) WHERE ticker=?", (t, sub, r["ticker"]))
+        n += 1
+    c.commit()
+    return n
 
 
 def gravar(c: sqlite3.Connection, registros: list[dict]) -> int:
@@ -195,7 +237,8 @@ def vencido(c: sqlite3.Connection, dias: int = 7) -> bool:
 def coletar(c: sqlite3.Connection, client: httpx.Client) -> dict:
     regs = montar(baixar(client), *indices(c))
     gravar(c, regs)
+    legado = normalizar_legado(c)
     tipos: dict[str, int] = defaultdict(int)
     for r in regs:
         tipos[r["tipo"] or "sem carteira"] += 1
-    return {"fundos": len(regs), "tipos": dict(tipos)}
+    return {"fundos": len(regs), "tipos": dict(tipos), "legado_normalizado": legado}

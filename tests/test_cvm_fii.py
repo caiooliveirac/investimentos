@@ -54,8 +54,31 @@ def test_classifica_pela_carteira_e_nao_pelo_segmento_declarado():
 
 
 def test_raiz_ambigua_nao_casa():
-    assert cvm_fii.ticker_do_isin("BRABCDCTF000", {}, {"ABCD": ["ABCD11", "ABCD12"]}) is None
+    assert cvm_fii.ticker_do_isin("BRABCDCTF000", {}, {"ABCD": ["ABCD12", "ABCD13"]}) is None
     assert cvm_fii.ticker_do_isin("BRABCDACNOR0", {}, {"ABCD": ["ABCD11"]}) is None
+    assert cvm_fii.ticker_do_isin("BRABCDCTF000", {}, {"ABCD": ["ABCD12", "ABCD11"]}) == "ABCD11"
+
+
+def test_isin_de_entrega_anterior_e_carteira_zerada_ignorada():
+    arq = arquivos()
+    geral = arq["inf_mensal_fii_geral_2026.csv"].decode("latin1").replace(
+        "2026-10-01;1;x;KINEA RENDIMENTOS;2012-10-15;INVESTIDORES EM GERAL;BRKNCRCTF000",
+        "2026-10-01;1;x;KINEA RENDIMENTOS;2012-10-15;INVESTIDORES EM GERAL;")
+    geral += f"Classe;{KN};2026-09-01;1;x;KINEA RENDIMENTOS;2012-10-15;INVESTIDORES EM GERAL;BRKNCRCTF000;1;N;N;;Multicategoria;Ativa\n"
+    arq["inf_mensal_fii_geral_2026.csv"] = geral.encode("latin1")
+    arq["inf_mensal_fii_ativo_passivo_2026.csv"] += f"{KN};2026-11-01;1;0;0;0;0;;0;0\n".encode("latin1")
+    regs = {r["ticker"]: r for r in cvm_fii.montar(arq, {}, {"KNCR": ["KNCR11", "KNCR13"]})}
+    assert regs["KNCR11"]["tipo"] == "Papel"
+
+
+def test_legado_do_fundamentus_vira_mesma_taxonomia(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    c = base.abrir()
+    for t, s in (("AAAA11", "Títulos e Val. Mob."), ("BBBB11", "Shoppings"), ("CCCC11", "Multicategoria"), ("DDDD11", "Papel")):
+        c.execute("INSERT INTO ativos (ticker, classe, setor, atualizado_em) VALUES (?, 'fii', ?, 'x')", (t, s))
+    assert cvm_fii.normalizar_legado(c) == 3
+    got = {r[0]: (r[1], r[2]) for r in c.execute("SELECT ticker, setor, subsetor FROM ativos")}
+    assert got == {"AAAA11": ("Papel", None), "BBBB11": ("Tijolo", "Shoppings"), "CCCC11": (None, None), "DDDD11": ("Papel", None)}
 
 
 def test_grava_setor_e_fundamentus_nao_sobrescreve(tmp_path, monkeypatch):
