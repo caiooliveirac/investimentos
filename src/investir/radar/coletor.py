@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -114,6 +115,16 @@ def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
         zips[mes] = _baixar(cli, f"{cda.BASE_URL}cda_fi_{mes}.zip", cache_dir() / f"cda_fi_{mes}.zip")
         tamanhos[mes] = cda.tamanho_blc4(zips[mes])
     completos = cda.meses_completos(tamanhos)
+    # Se a lista de gestoras mudou, refaz os retratos e tira da fila as ideias ainda não triadas.
+    assinatura = hashlib.sha1(json.dumps(cfg.get("gestoras", []), sort_keys=True).encode()).hexdigest()
+    c.execute("CREATE TABLE IF NOT EXISTS ajustes (chave TEXT PRIMARY KEY, valor TEXT)")
+    antiga = c.execute("SELECT valor FROM ajustes WHERE chave='cda_gestoras'").fetchone()
+    refeitos = 0
+    if antiga is None or antiga[0] != assinatura:
+        c.execute("DELETE FROM carteiras WHERE fonte LIKE 'cda:%'")
+        refeitos = c.execute("DELETE FROM itens WHERE tipo='gestora' AND estado='novo' AND triado_em IS NULL").rowcount
+        c.execute("INSERT OR REPLACE INTO ajustes VALUES ('cda_gestoras', ?)", (assinatura,))
+        c.commit()
     fundos_vistos: dict[str, list[str]] = {}
     for mes in completos:
         por, fundos = cda.ler_blc4(zips[mes], cfg.get("gestoras", []))
@@ -134,7 +145,8 @@ def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
             velho.unlink(missing_ok=True)
     ignorados = sorted(set(meses) - set(completos))
     sem_dados = sorted(g["nome"] for g in cfg.get("gestoras", []) if g["nome"] not in fundos_vistos)
-    det = {"meses": completos, "ignorados_incompletos": ignorados, "novos": n, "fundos": fundos_vistos,
+    fundos_vistos = {g: f[:6] + ([f"... +{len(f) - 6}"] if len(f) > 6 else []) for g, f in fundos_vistos.items()}
+    det = {"refeitos": refeitos, "meses": completos, "ignorados_incompletos": ignorados, "novos": n, "fundos": fundos_vistos,
            "gestoras_sem_posicao_aberta": sem_dados}
     registrar_coleta(c, "cda", "ok" if n else "vazio", det)
     return det

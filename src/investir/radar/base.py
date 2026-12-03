@@ -141,7 +141,9 @@ def gravar(c: sqlite3.Connection, itens: list[Item]) -> int:
 def registrar_coleta(c: sqlite3.Connection, fonte: str, status: str, detalhe: Any = "") -> None:
     if not isinstance(detalhe, str):
         detalhe = json.dumps(detalhe, ensure_ascii=False, default=str)
-    c.execute("INSERT INTO coletas (ts, fonte, status, detalhe) VALUES (?,?,?,?)", (agora(), fonte, status, detalhe[:4000]))
+    if len(detalhe) > 20000:  # nunca cortar JSON no meio: guarda um aviso válido
+        detalhe = json.dumps({"truncado": True, "inicio": detalhe[:19000]}, ensure_ascii=False)
+    c.execute("INSERT INTO coletas (ts, fonte, status, detalhe) VALUES (?,?,?,?)", (agora(), fonte, status, detalhe))
     c.commit()
 
 

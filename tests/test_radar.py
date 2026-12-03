@@ -253,3 +253,19 @@ def test_noticias_filtra_iliquidos_e_limpa_fila(home, monkeypatch):
     from investir.radar import coletor
     out = coletor.rodar(["mercado"])
     assert out["mercado"]["fora_do_filtro_de_liquidez"] == 1
+
+
+def test_cda_padroes_padrao_evitam_falsos_positivos():
+    import json
+    from importlib.resources import files
+    g = json.loads((files("investir.radar") / "padrao.json").read_text())["gestoras"]
+    z = _zip_cda([
+        _l("VERDE AM LONG BIAS 70 FIC FIM PREV", "PRIO3", 1, 1),
+        _l("SANTANDER RIO VERDE FIA", "PRIO3", 1, 1),
+        _l("LANX IPÊ FIA", "PRIO3", 1, 1),
+        _l("TRUXT MACRO MASTER FIF MULTIMERCADO", "PRIO3", 1, 1),
+        _l("TRUXT LONG BIAS MASTER FIF MULTIMERCADO", "VALE3", 1, 1),
+        _l("IP PARTICIPAÇÕES IPG FIA", "ITSA4", 1, 1),
+    ], "202606")
+    por, _ = cda.ler_blc4(z, g)
+    assert {k: sorted(v) for k, v in por.items()} == {"Truxt": ["VALE3"], "IP Capital": ["ITSA4"]}

@@ -31,6 +31,9 @@ PESO_MIN_NOVA = 0.01  # posição nova com ao menos 1% da carteira de ações
 VARIACAO_MIN = 0.5  # quantidade subiu/caiu 50% ou mais
 PESO_MIN_VARIACAO = 0.02
 
+# Fundos que não refletem a carteira de ações da gestora (previdência, macro, crédito...).
+EXCLUIR = [r"\bPREV", r"PREVIDENC", r"\bMACRO\b", r"CREDITO", r"RENDA FIXA", r"\bINFRA", r"\bCAMBIAL"]
+
 
 @dataclass
 class Posicao:
@@ -77,7 +80,8 @@ def ler_blc4(conteudo_zip: bytes | Path, gestoras: list[dict]) -> tuple[dict[str
 
     Devolve ({gestora: {ticker: Posicao}}, {gestora: {nomes de fundos considerados}}).
     """
-    padroes = [(g["nome"], [sem_acento(p) for p in g["padroes"]]) for g in gestoras]
+    padroes = [(g["nome"], [re.compile(sem_acento(p)) for p in g["padroes"]]) for g in gestoras]
+    excluir = re.compile("|".join(EXCLUIR))
     por_gestora: dict[str, dict[str, Posicao]] = defaultdict(dict)
     fundos: dict[str, set[str]] = defaultdict(set)
     zf = zipfile.ZipFile(conteudo_zip if isinstance(conteudo_zip, Path) else io.BytesIO(conteudo_zip))
@@ -87,7 +91,9 @@ def ler_blc4(conteudo_zip: bytes | Path, gestoras: list[dict]) -> tuple[dict[str
     with zf.open(membro) as f:
         for row in csv.DictReader(io.TextIOWrapper(f, encoding="latin-1", newline=""), delimiter=";"):
             nome_fundo = sem_acento(_col(row, "DENOM_SOCIAL"))
-            dono = next((g for g, ps in padroes if any(p in nome_fundo for p in ps)), None)
+            if excluir.search(nome_fundo):
+                continue
+            dono = next((g for g, ps in padroes if any(p.search(nome_fundo) for p in ps)), None)
             if dono is None:
                 continue
             if "ACOES" not in sem_acento(_col(row, "TP_APLIC")):
