@@ -749,3 +749,45 @@ def test_painel_nao_chama_banco_conectar():
             if isinstance(no, ast.Call) and isinstance(no.func, ast.Attribute):
                 if isinstance(no.func.value, ast.Name) and no.func.value.id == "banco" and no.func.attr == "conectar":
                     pytest.fail(f"{arq.name} chama banco.conectar()")
+
+
+def test_desk_pedir_concorrente_nao_duplica_nem_estoura_limite(home, monkeypatch):
+    """Cliques simultâneos (várias abas/conexões): dedupe e limite diário valem sob concorrência real."""
+    from concurrent.futures import ThreadPoolExecutor
+    from investir.terminal import fila
+
+    monkeypatch.delenv("INVESTIR_LLM", raising=False)
+    monkeypatch.setenv("INVESTIR_DESK_PEDIDOS_DIA", "3")
+    app = create_app(require_auth=False)
+
+    def enviar(pergunta):
+        with TestClient(app) as cli:
+            return cli.post("/desk/pedir", data={"pergunta": pergunta, "universo": "br", "profundidade": "triagem"},
+                            headers=MESMA_ORIGEM, follow_redirects=False).status_code
+
+    with ThreadPoolExecutor(8) as pool:
+        iguais = list(pool.map(enviar, ["mesma pergunta repetida em paralelo"] * 8))
+    assert iguais.count(303) == 8  # todos redirecionam: um grava, os outros caem em ?repetido=
+    with closing_(fila.abrir_leitura()) as cf:
+        assert len(fila.listar_recentes(cf)) == 1
+
+    with ThreadPoolExecutor(8) as pool:
+        distintas = list(pool.map(enviar, [f"pergunta distinta em paralelo {i}" for i in range(8)]))
+    assert distintas.count(303) == 2 and distintas.count(429) == 6
+    with closing_(fila.abrir_leitura()) as cf:
+        assert fila.contar_no_dia(cf, "painel") == 3
+
+
+def test_desk_pedir_pergunta_com_html_sai_escapada(painel, home):
+    malicioso = '<script>alert(1)</script>"><img src=x onerror=alert(2)>'
+    r = painel.post("/desk/pedir", data={"pergunta": malicioso, "universo": "br", "profundidade": "triagem"},
+                    headers=MESMA_ORIGEM, follow_redirects=False)
+    assert r.status_code == 303
+    pid = r.headers["location"].split("=")[-1]
+    for pagina in (painel.get("/desk").text, painel.get(f"/desk/{pid}").text):
+        assert "<script>alert" not in pagina and "<img src=x" not in pagina
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in pagina
+    # erro de validação devolve o formulário com o valor escapado no atributo
+    r = painel.post("/desk/pedir", data={"pergunta": malicioso, "universo": "x", "profundidade": "triagem"},
+                    headers=MESMA_ORIGEM)
+    assert r.status_code == 400 and 'value="&lt;script&gt;' in r.text and "<img src=x" not in r.text

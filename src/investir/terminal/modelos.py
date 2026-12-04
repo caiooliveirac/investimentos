@@ -58,6 +58,10 @@ class OrcamentoEsgotado(RuntimeError):
     pass
 
 
+class TetoDiario(OrcamentoEsgotado):
+    """Teto diário (UTC) de custo/chamadas atingido: a investigação segue sem modelo (caminho determinístico)."""
+
+
 def sha(texto: str | bytes) -> str:
     return hashlib.sha256(texto.encode() if isinstance(texto, str) else texto).hexdigest()
 
@@ -151,8 +155,12 @@ def gasto_hoje(c, data_utc: str | None = None) -> dict:
 def _verificar_teto_diario(c) -> str | None:
     if c is None:
         return None
-    teto_usd = teto_usd_dia()
-    teto_chamadas = teto_chamadas_dia()
+    try:
+        teto_usd = teto_usd_dia()
+        teto_chamadas = teto_chamadas_dia()
+    except ValueError as exc:
+        # Configuração inválida falha fechada: sem teto confiável, nenhum modelo é chamado.
+        return f"teto diário indisponível (configuração inválida): {exc}"
     hoje = gasto_hoje(c)
     if round(hoje["custo_lista_usd"], 6) >= round(teto_usd, 6):
         return (f"teto diário atingido (UTC {hoje['data_utc']}): custo de lista "
@@ -192,7 +200,7 @@ def chamar(c, investigacao: int | None, agente: str, prompt: str, esquema: dict,
             "valida": 0, "erro": motivo_teto,
         }
         gravar_chamada(c, registro, False)
-        raise OrcamentoEsgotado(motivo_teto)
+        raise TetoDiario(motivo_teto)
     conta.chamadas += 1
     t0 = time.monotonic()
     inicio = agora()
@@ -246,6 +254,10 @@ def custos(c, desde: str | None = None) -> dict:
            GROUP BY executor, agente, modelo ORDER BY executor, agente, modelo""", (desde, desde))]
     total = {"chamadas": sum(l["chamadas"] for l in linhas), "tokens": sum(l["tokens"] or 0 for l in linhas),
              "custo_lista_usd": round(sum(l["custo_lista_usd"] or 0 for l in linhas), 6)}
-    return {"desde": desde, "total": total, "hoje": gasto_hoje(c), "tetos": tetos_diarios(),
+    try:
+        tetos = tetos_diarios()
+    except ValueError as exc:
+        tetos = {"erro": str(exc), "efeito": "nenhum modelo é chamado até corrigir", "fuso": "UTC"}
+    return {"desde": desde, "total": total, "hoje": gasto_hoje(c), "tetos": tetos,
             "por_executor_agente": linhas,
             "cobranca": "CLIs de assinatura; nenhum serviço pago por chamada é usado"}

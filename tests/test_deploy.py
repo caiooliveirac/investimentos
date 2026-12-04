@@ -37,8 +37,9 @@ def _parse_unit(caminho: Path) -> dict[str, dict[str, list[str]]]:
 
 
 def _units_no_atualizar(script: str) -> list[str]:
-    m = re.search(r"for\s+u\s+in\s+(.+?);\s*do", script, flags=re.S)
-    assert m is not None, "laço 'for u in ...' não encontrado em deploy/investir-atualizar.sh"
+    m = re.search(r"^UNITS=\((.+?)\)", script, flags=re.S | re.M)
+    assert m is not None, "lista 'UNITS=(...)' não encontrada em deploy/investir-atualizar.sh"
+    assert 'for u in "${UNITS[@]}"; do' in script, "o laço de instalação deve percorrer UNITS"
     return shlex.split(m.group(1))
 
 
@@ -205,3 +206,110 @@ def test_trabalhador_escreve_apenas_em_terminal_e_terminal_fila(tmp_path, monkey
         home.chmod(0o755)
         pesq_dir.chmod(0o755)
         pesq_db.chmod(0o644)
+
+
+# ---------------------------------------------------------------- execução do script num sandbox (stubs)
+_STUB = """#!/usr/bin/env bash
+echo "$(basename "$0") $*" >> "$LOG"
+case "$(basename "$0")" in
+  sudo) echo token-falso ;;
+  git)
+    # git -C REPO [-c ...] <cmd> ...
+    args=("$@"); i=0
+    while [ $i -lt ${#args[@]} ]; do
+      case "${args[$i]}" in -C|-c) i=$((i+2));; *) break;; esac
+    done
+    cmd="${args[$i]}"
+    case "$cmd" in
+      worktree) [ "${args[$((i+1))]}" = add ] && mkdir -p "${args[$((i+4))]}" ;;
+      rev-parse) if [ "${args[$((i+1))]}" = HEAD ]; then cat "$ESTADO/head"; else cat "$ESTADO/fetch_head"; fi ;;
+    esac ;;
+  install)
+    # remove -o/-g/-m e copia (ou cria diretórios) sem precisar de root
+    dirs=0; alvos=()
+    while [ $# -gt 0 ]; do
+      case "$1" in -d) dirs=1; shift;; -o|-g|-m) shift 2;; *) alvos+=("$1"); shift;; esac
+    done
+    if [ $dirs = 1 ]; then mkdir -p "${alvos[@]}"; else cp "${alvos[0]}" "${alvos[1]}"; fi ;;
+esac
+exit 0
+"""
+
+
+def _sandbox(tmp_path: Path):
+    raiz = tmp_path / "srv"
+    repo, etc, sbin, var, binp, estado = (raiz / "opt", raiz / "etc", raiz / "sbin", raiz / "var", raiz / "bin",
+                                          raiz / "estado")
+    for d in (repo, etc, sbin, var, binp, estado):
+        d.mkdir(parents=True)
+    shutil.copytree(DEPLOY, repo / "deploy")
+    for nome in ("sudo", "git", "systemctl", "install", "uv"):
+        (binp / nome).write_text(_STUB)
+        (binp / nome).chmod(0o755)
+    script = (ATUALIZAR.read_text(encoding="utf-8")
+              .replace("/opt/investir", str(repo))
+              .replace("/etc/systemd/system", str(etc))
+              .replace("/usr/local/sbin", str(sbin))
+              .replace("/var/lib/investir", str(var))
+              .replace("/usr/local/bin/uv", str(binp / "uv")))
+    (raiz / "atualizar.sh").write_text(script)
+    (estado / "head").write_text("a" * 40 + "\n")
+    (estado / "fetch_head").write_text("a" * 40 + "\n")
+
+    def rodar():
+        log = raiz / "log"
+        log.write_text("")
+        env = {**os.environ, "PATH": f"{binp}:{os.environ['PATH']}", "LOG": str(log), "ESTADO": str(estado)}
+        r = subprocess.run(["bash", str(raiz / "atualizar.sh")], capture_output=True, text=True, env=env, check=False)
+        assert r.returncode == 0, r.stderr
+        return r.stdout, log.read_text()
+
+    def instalar_versao_antiga():
+        """Estado deixado pelo script da versão anterior: units antigas, sem units nem diretórios do terminal."""
+        for u in DEPLOY.iterdir():
+            if u.suffix in {".service", ".timer"} and not u.name.startswith("investir-terminal"):
+                shutil.copy(u, etc / u.name)
+        shutil.copy(ATUALIZAR, sbin / "investir-atualizar")
+        (var / "teses" / "artefatos").mkdir(parents=True)
+
+    return rodar, instalar_versao_antiga, etc, var
+
+
+def test_atualizar_converge_units_novas_sem_commit_novo(tmp_path):
+    """O script em execução no deploy é o da versão anterior; o novo precisa instalar o que faltou na rodada seguinte."""
+    rodar, instalar_versao_antiga, etc, var = _sandbox(tmp_path)
+    instalar_versao_antiga()
+
+    saida, log = rodar()
+    assert "desatualizados" in saida
+    assert (etc / "investir-terminal.service").is_file() and (etc / "investir-terminal.timer").is_file()
+    assert (var / "terminal").is_dir() and (var / "terminal-fila").is_dir()
+    assert "investir-terminal.timer" in next(l for l in log.splitlines() if l.startswith("systemctl enable"))
+    assert "systemctl restart investir-web" in log  # o painel precisa reabrir o namespace com terminal-fila gravável
+    assert "run -q pytest" not in log and " checkout " not in log  # sem commit novo: não testa nem troca versão
+
+    # Rodada seguinte: tudo em dia, não toca em nada.
+    saida, log = rodar()
+    assert saida == ""
+    assert "systemctl" not in log and "install" not in log
+
+
+def test_atualizar_commit_novo_testa_antes_de_instalar(tmp_path):
+    rodar, instalar_versao_antiga, etc, var = _sandbox(tmp_path)
+    instalar_versao_antiga()
+    (tmp_path / "srv" / "estado" / "fetch_head").write_text("b" * 40 + "\n")
+
+    saida, log = rodar()
+    assert "Novo commit" in saida
+    linhas = log.splitlines()
+    i_teste = next(i for i, l in enumerate(linhas) if "run -q pytest" in l)
+    i_checkout = next(i for i, l in enumerate(linhas) if l.startswith("git") and " checkout " in l)
+    i_reload = linhas.index("systemctl daemon-reload")
+    assert i_teste < i_checkout < i_reload
+    assert (etc / "investir-terminal.timer").is_file() and (var / "terminal-fila").is_dir()
+
+
+def test_atualizar_segue_main_por_padrao():
+    """A produção segue a main; o padrão antigo (`producao`, ref inexistente) faria o fetch falhar."""
+    script = ATUALIZAR.read_text(encoding="utf-8")
+    assert re.search(r"^BRANCH=\$\{INVESTIR_BRANCH:-main\}", script, flags=re.M)
