@@ -1,0 +1,9 @@
+# *
+User-agent: *
+Allow: /
+
+# Host
+Host: https://www.realinvestor.com.br
+
+# Sitemaps
+Sitemap: https://www.realinvestor.com.br/sitemap.xml
