@@ -246,7 +246,7 @@ def _ponte() -> str:
     def linha(ev: dict) -> str:
         tks = ", ".join(ev.get("tickers") or [])
         if ev["titulo"].startswith(ev["rotulo"]):
-            return e(ev["titulo"][:90])
+            return (f"{e(tks)} · " if tks else "") + e(ev["titulo"][:90])
         return f'{e(ev["rotulo"])}{(" de " + e(tks)) if tks else ""}: {e(ev["titulo"][:80])}'
     itens = "".join(f'<li><b>{_dia(ev["data"])}</b> · {linha(ev)}</li>' for ev in prox)
     agenda = f'<ul>{itens}</ul>' if itens else '<p>Nenhum evento das suas teses nos próximos meses.</p>'
