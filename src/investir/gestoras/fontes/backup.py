@@ -16,6 +16,7 @@ BANCOS: tuple[str, ...] = (
     "radar/radar.sqlite",
     "terminal/terminal.sqlite",
     "terminal-fila/fila.sqlite",
+    "pesquisa/pesquisa.sqlite",
     "teses/teses.sqlite",
     "gestoras/fontes.sqlite",
     "gestoras/ranking.sqlite",

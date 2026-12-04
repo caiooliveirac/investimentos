@@ -248,7 +248,7 @@ def ler_robots(cli: httpx.Client, url_fonte: str) -> Robots:
             permite_caminho=False,
             veta_ia=False,
             crawl_delay=None,
-            erro=f"{type(exc).__name__}: {exc}",
+            erro=type(exc).__name__,
         )
     return analisar_robots(url_robots, r.status_code, r.content, url_fonte)
 

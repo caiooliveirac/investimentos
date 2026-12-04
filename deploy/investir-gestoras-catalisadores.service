@@ -1,0 +1,34 @@
+[Unit]
+Description=Investir: coleta e reconciliação do calendário
+ConditionPathExists=/etc/investir/gestoras.ativo
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=investir
+Group=investir
+UMask=0027
+Environment=INVESTIR_HOME=/var/lib/investir
+EnvironmentFile=-/etc/investir/gestoras.env
+WorkingDirectory=/opt/investir
+# As evidências IPE/SEC reaproveitam o cache de artefatos de pesquisa.
+ExecStart=/opt/investir/.venv/bin/investir-gestoras catalisadores coletar
+ExecStart=/opt/investir/.venv/bin/investir-gestoras catalisadores reconciliar
+TimeoutStartSec=27min
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadOnlyPaths=/var/lib/investir
+ReadWritePaths=/var/lib/investir/terminal /var/lib/investir/pesquisa

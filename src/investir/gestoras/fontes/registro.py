@@ -11,14 +11,14 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ... import config
+from .banco import _home_leitura
 from .modelo import ORDEM_PERMISSAO, ORDEM_RETENCAO, Fonte, Gestora, Registro
 
 CHAVES_AJUSTE = frozenset({"limites", "frequencia_dias", "backfill_desde", "parametros", "estado"})
 
 
 def _caminho_overlay(overlay: Path | None = None) -> Path:
-    return overlay if overlay is not None else config.home() / "radar.json"
+    return overlay if overlay is not None else _home_leitura() / "radar.json"
 
 
 def carregar_versionado() -> Registro:

@@ -1311,14 +1311,6 @@ async def empresa(request: Request) -> Response:
 
 # ------------------------------------------------------------------ áreas em construção
 EM_BREVE = {
-    "catalisadores": ("Catalisadores", "Entrega 5 do plano", [
-        "Calendário de eventos por empresa: resultados, assembleias, vencimentos e decisões regulatórias.",
-        "Data <strong>confirmada</strong> (vem de documento: calendário de eventos corporativos da CVM, filings da SEC) "
-        "separada de data <strong>inferida</strong> (regra, por exemplo o padrão dos trimestres anteriores).",
-        "Cada catalisador ligado aos temas e às teses pelo grafo, com o que pode mudar se ele acontecer.",
-        "Falsificadores com prazo de checagem chegando.",
-        "Sem consenso de mercado licenciado e sem calendário de terceiros sem autorização.",
-    ]),
     "laboratorio": ("Laboratório", "Segunda fase do plano", [
         "Replay no tempo: a mesma pergunta respondida só com o que existia numa data passada.",
         "Backtest walk-forward com empresas deslistadas incluídas, custos e sem olhar o futuro.",
@@ -1341,7 +1333,6 @@ def _em_breve(chave: str):
     return tela
 
 
-catalisadores = _em_breve("catalisadores")
 laboratorio = _em_breve("laboratorio")
 
 

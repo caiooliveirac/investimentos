@@ -1,0 +1,42 @@
+.gest-painel {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: .75rem;
+  margin-block: 1rem 1.5rem;
+}
+
+.gest-kpi {
+  display: grid;
+  gap: .35rem;
+  padding: .95rem 1rem;
+}
+
+.gest-kpi strong {
+  font-size: 1.65rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.gest-filtros {
+  display: flex;
+  gap: .6rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.gest-tabela table {
+  min-width: 42rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.gest-tabela th:first-child,
+.gest-tabela td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--painel, Canvas);
+}
+
+.gest-tabela small {
+  display: block;
+  margin-top: .25rem;
+}

@@ -161,6 +161,8 @@ def _alvo_html(v: dict, teses_nomes: dict[str, str]) -> str:
         slug = alvo[5:]
         return f'<a class="tr-ev" href="/explorador/tema/{e(slug)}">{e(alvo)}</a> <span class="mudo">({e(papel)})</span>'
     rot = teses_nomes.get(alvo, alvo)
+    if alvo.startswith("gt:"):
+        return f'<a class="tr-ev" href="/gestoras/teses/{quote(alvo[3:])}">{e(rot)}</a> <span class="mudo">({e(papel)})</span>'
     return f'<span class="tr-ev" title="{e(alvo)}">{e(rot)}</span> <span class="mudo">({e(papel)})</span>'
 
 

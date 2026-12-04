@@ -1,0 +1,9 @@
+[Unit]
+Description=Investir: agenda de triagem determinística das cartas
+
+[Timer]
+OnCalendar=*-*-* *:05,35:00 America/Bahia
+Persistent=true
+
+[Install]
+WantedBy=timers.target
