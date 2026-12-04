@@ -108,7 +108,16 @@ def _layout(titulo: str, ativo: str, email: str, corpo: str, selo: str = "", scr
 <meta name="color-scheme" content="light dark">
 <title>{e(titulo)} · Investir</title>
 <link rel="icon" href="/static/icone.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="/static/icones/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Investir">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111311" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="/static/painel.css">
+<script src="/static/pwa.js" defer></script>
 {scripts}
 </head>
 <body>
@@ -140,8 +149,11 @@ def selo(integ) -> str:
 
 # ---------- Hoje ----------
 
-def hoje(r: Resumo, email: str) -> str:
-    partes = [_cabecalho(r), _cascata(r)]
+def hoje(r: Resumo, email: str, salvo: bool = False) -> str:
+    partes = [_cabecalho(r)]
+    if salvo:
+        partes.append('<p class="aviso-salvo" role="status">Dados salvos. O ritual recalcula a proposta em alguns segundos; recarregue a página para ver.</p>')
+    partes.append(_cascata(r))
     partes.append('<div class="grade">')
     partes.append(_macro(r))
     partes.append(_reserva(r))
@@ -154,11 +166,13 @@ def _cabecalho(r: Resumo) -> str:
     p = r.proposta
     if p is None:
         manchete = "Ainda não há proposta registrada."
-        sub = (
-            "O ritual das 7h roda assim que existir o arquivo de estado com dívidas, reserva e aporte do mês. "
-            "Até lá, o painel mostra só os dados do Banco Central."
-        )
-        status = '<span class="pilula neutra">Aguardando seus dados</span>'
+        if r.estado:
+            sub = "Seus dados já estão salvos. A proposta aparece quando o ritual rodar (às 7h, ou logo depois de você salvar)."
+            status = '<span class="pilula pendente">Aguardando o ritual</span>'
+        else:
+            sub = ('Falta o que só você sabe: dinheiro do mês, gastos, reserva e dívidas. '
+                   '<a href="/dados">Preencher meus dados</a> leva dois minutos.')
+            status = '<span class="pilula neutra">Aguardando seus dados</span>'
     else:
         total = sum((D(a["amount"]) for a in p.get("allocations", [])), Decimal(0))
         if p.get("status") == "alerta":
@@ -178,6 +192,7 @@ def _cabecalho(r: Resumo) -> str:
   <p class="data">{data_longa(r.hoje)}</p>
   <h1>{manchete}</h1>
   <div class="cabeca-meta">{status}<p class="sub">{sub}</p></div>
+  <p class="editar-dados"><a href="/dados">{"Atualizar" if r.estado else "Preencher"} meus dados</a></p>
 </section>"""
 
 

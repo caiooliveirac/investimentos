@@ -25,7 +25,7 @@ from starlette.staticfiles import StaticFiles
 import re
 from contextlib import closing
 
-from . import auth, dados, mercado as mdados, paginas, paginas_mercado, radar
+from . import auth, dados, meus_dados, mercado as mdados, paginas, paginas_mercado, radar
 
 log = logging.getLogger("investir.web")
 
@@ -48,8 +48,10 @@ class Guarda(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next) -> Response:
         if request.method not in ("GET", "HEAD"):
-            # Única escrita: triagem do radar (radar.sqlite), vinda de uma página do próprio painel.
-            if not (request.method == "POST" and radar.ROTA_POST.match(request.url.path) and radar.mesma_origem(request)):
+            # Escritas permitidas, sempre vindas de uma página do próprio painel: triagem do radar
+            # (radar.sqlite) e "Meus dados" (entrada/estado.json).
+            pode = radar.ROTA_POST.match(request.url.path) or request.url.path == "/dados"
+            if not (request.method == "POST" and pode and radar.mesma_origem(request)):
                 return PlainTextResponse("Somente leitura.", status_code=405)
         if request.url.path != "/saude":
             if self.verifier is not None:
@@ -67,7 +69,7 @@ class Guarda(BaseHTTPMiddleware):
 
 
 async def hoje(request: Request) -> Response:
-    return HTMLResponse(paginas.hoje(dados.resumo(), request.state.email))
+    return HTMLResponse(paginas.hoje(dados.resumo(), request.state.email, salvo=request.query_params.get("salvo") == "1"))
 
 
 async def memoria(request: Request) -> Response:
@@ -152,6 +154,19 @@ async def api_serie(request: Request) -> Response:
         return JSONResponse(mdados.serie(c, t))
 
 
+ESTATICO = files("investir.web") / "static"
+
+
+async def manifesto(request: Request) -> Response:
+    return Response((ESTATICO / "manifest.webmanifest").read_bytes(), media_type="application/manifest+json")
+
+
+async def service_worker(request: Request) -> Response:
+    # Servido na raiz para controlar o painel inteiro; o navegador sempre confere se mudou.
+    return Response((ESTATICO / "sw.js").read_bytes(), media_type="text/javascript",
+                    headers={"Service-Worker-Allowed": "/"})
+
+
 async def saude(request: Request) -> Response:
     return PlainTextResponse("ok")
 
@@ -170,6 +185,10 @@ def create_app(verifier: auth.Verifier | None = None, *, require_auth: bool = Tr
             Route("/radar", radar.tela),
             Route("/radar/ideia/{id}", radar.ideia),
             Route("/radar/{id}/triagem", radar.triagem, methods=["POST"]),
+            Route("/dados", meus_dados.tela, methods=["GET"]),
+            Route("/dados", meus_dados.salvar, methods=["POST"]),
+            Route("/manifest.webmanifest", manifesto),
+            Route("/sw.js", service_worker),
             Route("/memoria", memoria),
             Route("/politica", politica),
             Route("/api/resumo", api_resumo),

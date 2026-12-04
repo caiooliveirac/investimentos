@@ -1,3 +1,4 @@
+import json
 import time
 from datetime import date
 from decimal import Decimal as D
@@ -239,3 +240,64 @@ def test_renda_variavel_na_politica_memoria_e_ativo(cliente, chave, mercado_demo
 def test_politica_sem_banco_mostra_regras(cliente, chave):
     p = cliente.get("/politica", headers=h(token(chave))).text
     assert "Regras da renda variável" in p and "Nenhuma compra registrada" in p
+
+
+def _mesmo(t):
+    return h(t) | {"sec-fetch-site": "same-origin"}
+
+
+def test_meus_dados_grava_so_a_entrada_e_alimenta_o_ritual(cliente, chave, home):
+    (home / "estado.json").unlink()
+    t = token(chave)
+    r = cliente.get("/", headers=h(t))
+    assert 'href="/dados"' in r.text and "Preencher meus dados" in r.text
+    f = cliente.get("/dados", headers=h(t))
+    assert f.status_code == 200 and 'name="available_cash"' in f.text and 'action="/dados"' in f.text
+
+    form = {"available_cash": "1.500,00", "monthly_essential_expenses": "8000", "reserve_balance": "R$ 20.000",
+            "d0_nome": "cartão", "d0_tipo": "cartao_rotativo", "d0_saldo": "0", "d0_taxa": "12", "d0_quita": "1",
+            "d1_nome": "carro", "d1_tipo": "financiamento", "d1_saldo": "25.000,50", "d1_taxa": "1,8",
+            "d2_nome": "", "n0": "1000"}
+    # Sem vir de uma página do painel, não grava.
+    assert cliente.post("/dados", data=form, headers=h(t) | {"sec-fetch-site": "cross-site"}).status_code == 405
+    s = cliente.post("/dados", data=form, headers=_mesmo(t), follow_redirects=False)
+    assert s.status_code == 303 and s.headers["location"] == "/?salvo=1"
+
+    salvo = json.loads((home / "entrada" / "estado.json").read_text())
+    assert salvo["available_cash"] == "1500.00" and salvo["reserve_balance"] == "20000"
+    assert salvo["debts"][1] == {"name": "carro", "kind": "financiamento", "balance": "25000.50",
+                                 "monthly_rate": "0.018", "prepayable": False}
+    assert len(salvo["debts"]) == 2
+
+    assert "Dados salvos" in cliente.get("/?salvo=1", headers=h(t)).text
+    out = server.ritual_diario()  # o ritual lê o arquivo do painel
+    assert out["evento_id"] and server.config.load_policy().core[0].current_value == 1000
+    hoje = cliente.get("/", headers=h(t)).text
+    assert "Atualizar meus dados" in hoje and "carro" in hoje
+    # O formulário volta preenchido.
+    f = cliente.get("/dados", headers=h(t)).text
+    assert 'value="1.500"' in f and 'value="25.000,50"' in f and 'value="1,8"' in f
+
+
+def test_meus_dados_recusa_valor_invalido(cliente, chave, home):
+    t = token(chave)
+    r = cliente.post("/dados", data={"available_cash": "-5", "monthly_essential_expenses": "1", "reserve_balance": "1"},
+                     headers=_mesmo(t))
+    assert r.status_code == 400 and "negativo" in r.text
+    assert not (home / "entrada" / "estado.json").exists()
+
+
+def test_pwa(cliente, chave):
+    t = h(token(chave))
+    m = cliente.get("/manifest.webmanifest", headers=t)
+    assert m.status_code == 200 and m.headers["content-type"].startswith("application/manifest+json")
+    j = m.json()
+    assert j["display"] == "standalone" and any(i["purpose"] == "maskable" for i in j["icons"])
+    for i in j["icons"]:
+        assert cliente.get(i["src"], headers=t).status_code == 200
+    sw = cliente.get("/sw.js", headers=t)
+    assert sw.status_code == 200 and "javascript" in sw.headers["content-type"] and sw.headers["service-worker-allowed"] == "/"
+    html = cliente.get("/", headers=t).text
+    assert 'rel="manifest"' in html and 'apple-touch-icon' in html and "/static/pwa.js" in html
+    assert cliente.get("/static/offline.html", headers=t).status_code == 200
+    assert cliente.get("/manifest.webmanifest").status_code == 403  # continua atrás do Access

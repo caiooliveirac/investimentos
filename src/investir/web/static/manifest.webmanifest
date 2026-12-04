@@ -1,0 +1,26 @@
+{
+  "name": "Investir",
+  "short_name": "Investir",
+  "description": "Painel pessoal de decisões de investimento",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "lang": "pt-BR",
+  "background_color": "#f3f0e8",
+  "theme_color": "#1f3b2d",
+  "icons": [
+    {"src": "/static/icones/icone-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/static/icones/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "/static/icones/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable"},
+    {"src": "/static/icones/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+    {"src": "/static/icone.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+  ],
+  "shortcuts": [
+    {"name": "Hoje", "url": "/"},
+    {"name": "Radar", "url": "/radar"},
+    {"name": "Mercado", "url": "/mercado"},
+    {"name": "Meus dados", "url": "/dados"}
+  ]
+}

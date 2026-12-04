@@ -31,8 +31,11 @@ MemoryDenyWriteExecute=true
 CapabilityBoundingSet=
 # O painel só lê: a memória fica somente leitura para este serviço.
 ReadOnlyPaths=/var/lib/investir
-# Exceção: a triagem do radar (botões descartar/guardar/virar tese) grava só aqui.
+# Exceções: a triagem do radar (botões descartar/guardar/virar tese) grava só aqui...
 ReadWritePaths=-/var/lib/investir/radar
+# ...e "Meus dados" grava só entrada/estado.json (o systemd cria a pasta, dona do usuário investir).
+StateDirectory=investir/entrada
+StateDirectoryMode=0750
 
 [Install]
 WantedBy=multi-user.target
