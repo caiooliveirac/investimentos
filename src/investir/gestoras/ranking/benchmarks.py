@@ -251,20 +251,27 @@ def atualizar_etfs_cotahist(
     anos: Iterable[int],
     *,
     pasta_cache: Path | None = None,
+    forcar: bool = False,
 ) -> dict[str, dict]:
     """Extrai séries diárias de fechamento dos ETFs proxy (BOVA11, SMAL11, DIVO11) do COTAHIST da B3."""
+    import io
+    import zipfile
+
     pasta = pasta_cache or (cache_dir() / "cotahist")
     pasta.mkdir(parents=True, exist_ok=True)
     ticker_para_codigo = {tk: cod for cod, tk in ETF_POR_BENCHMARK.items()}
-    alvos = set(ticker_para_codigo)
+    alvos_bytes = tuple(tk.encode("latin-1") for tk in ticker_para_codigo)
     por_codigo: dict[str, dict[date, float]] = {cod: {} for cod in ETF_POR_BENCHMARK}
-    ano_corrente = date.today().year
+    hoje = date.today()
 
     for ano in sorted(set(anos)):
         nome = cotahist.nome_anual(ano)
         dest = pasta / nome
         raw: bytes | None = None
-        if dest.exists() and ano < ano_corrente:
+        ja_atual = dest.exists() and (
+            ano < hoje.year or date.fromtimestamp(dest.stat().st_mtime) == hoje
+        )
+        if ja_atual and not forcar:
             raw = dest.read_bytes()
         elif cli is not None:
             raw = cotahist.baixar(nome, cli)
@@ -277,10 +284,23 @@ def atualizar_etfs_cotahist(
             log.warning("COTAHIST %s indisponível", nome)
             continue
 
-        for p in cotahist.ler_zip(raw):
-            if p.ticker in alvos and p.fechamento > 0:
-                cod = ticker_para_codigo[p.ticker]
-                por_codigo[cod][p.data] = float(p.fechamento)
+        # Pré-filtro em bytes mantém o parser oficial `cotahist.parse_linha` mas evita parsear milhões de opções/ações
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            for membro in zf.namelist():
+                with zf.open(membro) as f:
+                    for raw_ln in f:
+                        if not raw_ln.startswith(b"01"):
+                            continue
+                        if not any(tkb in raw_ln[12:24] for tkb in alvos_bytes):
+                            continue
+                        p = cotahist.parse_linha(raw_ln.decode("latin-1").rstrip("\r\n"))
+                        if p is None or p.tpmerc != "010":
+                            continue
+                        cod = ticker_para_codigo.get(p.ticker)
+                        if cod and p.fechamento > 0:
+                            fech = p.fechamento / p.fatcot if p.fatcot > 1 else p.fechamento
+                            por_codigo[cod][p.data] = float(fech)
+        log.info("COTAHIST %d processado", ano)
 
     out: dict[str, dict] = {}
     for cod, tk in ETF_POR_BENCHMARK.items():

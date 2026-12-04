@@ -37,6 +37,7 @@ def registrar(sub: argparse._SubParsersAction) -> None:
     a.add_argument("--sem-cadastro", action="store_true", help="pula atualização de cadastro CVM")
     a.add_argument("--sem-benchmarks", action="store_true", help="pula atualização de CDI, Selic e ETFs")
     a.add_argument("--sem-cotas", action="store_true", help="pula atualização de cotas INF_DIARIO")
+    a.add_argument("--etf-desde", type=int, default=None, help="ano inicial do COTAHIST para ETFs proxy (padrão: ano de --desde - 1)")
     a.set_defaults(func=_cmd_atualizar)
 
     a = rsub.add_parser("calcular", help="calcula métricas, regimes, bootstrap e score por mandato")
@@ -84,11 +85,12 @@ def _cmd_atualizar(args: argparse.Namespace) -> int:
         if not args.sem_benchmarks:
             d_ini = date(int(desde[:4]) - 1, 1, 1)
             d_fim = min(score.ultimo_dia_mes(ate), date.today())
+            ano_etf_ini = args.etf_desde if args.etf_desde is not None else d_ini.year
             out["benchmarks"] = {
                 "manuais": benchmarks.importar_manuais_pasta(c),
                 "cdi": benchmarks.atualizar_cdi(c, cli, d_ini, d_fim),
                 "selic_meta": benchmarks.atualizar_selic_meta(c, cli, d_ini, d_fim),
-                "proxy_etf": benchmarks.atualizar_etfs_cotahist(c, cli, range(d_ini.year, d_fim.year + 1)),
+                "proxy_etf": benchmarks.atualizar_etfs_cotahist(c, cli, range(ano_etf_ini, d_fim.year + 1), forcar=args.forcar),
             }
         if not args.sem_cotas:
             out["cotas"] = cvm.atualizar_cotas(

@@ -716,9 +716,119 @@ def test_pipeline_completo_mandatos_sobrevivencia_drawdown_e_cli(home, tmp_path)
     assert "regime:queda:" in txt and "regime:juro_alto:" in txt
     c.close()
 
-    # CLI calcular + relatorio + mostrar
+    # CLI calcular + relatorio (md e json) + mostrar
     arq_cli = tmp_path / "cli_rel.md"
+    arq_json = tmp_path / "cli_rel.json"
     assert comandos.main(["calcular", "--corte", "2026-11"]) == 0
     assert comandos.main(["relatorio", "--saida", str(arq_cli)]) == 0
+    assert comandos.main(["relatorio", "--formato", "json", "--mandato", "macro", "--saida", str(arq_json)]) == 0
     assert arq_cli.exists() and "g1/long-only" in arq_cli.read_text(encoding="utf-8")
+    dados_json = json.loads(arq_json.read_text(encoding="utf-8"))
+    assert set(dados_json["mandatos"]) == {"macro"} and len(dados_json["mandatos"]["macro"]) == 5
     assert comandos.main(["mostrar", "--mandato", "macro"]) == 0
+
+
+def _linha_cotahist(data_aaaammdd: str, ticker: str, fechamento: float, tpmerc: str = "010", fatcot: int = 1) -> str:
+    """Monta uma linha válida de 245 colunas no layout oficial COTAHIST da B3."""
+    p = f"{int(round(fechamento * 100)):013d}"
+    ln = (
+        "01"
+        + data_aaaammdd
+        + "14"
+        + f"{ticker:<12}"
+        + tpmerc
+        + f"{'ETF':<12}"
+        + f"{'CI':<10}"
+        + "   "
+        + "R$  "
+        + p + p + p + p + p + p + p
+        + f"{100:05d}"
+        + f"{1000:018d}"
+        + f"{100000:018d}"
+        + f"{0:013d}"
+        + "0"
+        + "99991231"
+        + f"{fatcot:07d}"
+        + f"{0:013d}"
+        + f"{'BRBOVA110001':<12}"
+        + "100"
+    )
+    assert len(ln) == 245
+    return ln
+
+
+def test_benchmarks_cotahist_prefiltro_etfs(home, tmp_path):
+    c = banco.abrir()
+    pasta = tmp_path / "cota"
+    pasta.mkdir()
+    conteudo = "\n".join([
+        "00COTAHIST.2025",
+        _linha_cotahist("20250102", "BOVA11", 120.50),
+        _linha_cotahist("20250102", "SMAL11", 95.25),
+        _linha_cotahist("20250102", "DIVO11", 88.10),
+        _linha_cotahist("20250102", "PETR4", 35.00),             # ignorado
+        _linha_cotahist("20250102", "BOVA11", 999.00, tpmerc="020"),  # fracionário ignorado
+        _linha_cotahist("20251230", "BOVA11", 162.35),
+    ]) + "\n"
+    (pasta / "COTAHIST_A2025.ZIP").write_bytes(_zip_bytes("COTAHIST_A2025.TXT", conteudo))
+
+    res = benchmarks.atualizar_etfs_cotahist(c, None, [2025], pasta_cache=pasta)
+    assert res["IBOV"]["pontos"] == 2
+    assert res["SMLL"]["pontos"] == 1
+    assert res["IDIV"]["pontos"] == 1
+    pts, qual = benchmarks.serie_benchmark(c, "IBOV", date(2025, 1, 2), date(2025, 12, 30))
+    assert qual == "proxy_etf" and pts[0][1] == pytest.approx(120.50) and pts[-1][1] == pytest.approx(162.35)
+    c.close()
+
+
+def test_cvm_atualizar_cotas_lote_mais_novo_para_mais_velho(home, tmp_path):
+    c = banco.abrir()
+    veic_teste = tmp_path / "v.json"
+    veic_teste.write_text(json.dumps({
+        "schema_version": "veiculos-1",
+        "gestores": [{"slug": "g", "nome": "G", "cnpjs_gestor": ["07078144000100"], "mandato_principal": "long_only"}],
+        "estrategias": [{
+            "id": "g/lo", "gestora": "g", "nome": "G", "mandato": "long_only", "benchmark": "IBOV",
+            "mandato_fonte": "t", "mandato_inferido": False, "mandato_principal": True,
+            "veiculos": [{"cnpj_classe": "06035405000141", "papel": "independente", "referencia": True, "referencia_motivo": "x"}],
+        }],
+        "eventos_equipe": [],
+    }), encoding="utf-8")
+    c.execute(
+        "INSERT INTO veiculos VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("06035405000141:", "g/lo", "g", "06035405000141", "06035405000141", "", "G", "long_only", "IBOV",
+         "independente", None, 1, "fixo", "Normal", "2020-01-01", None, None, None, None, "veiculos.json"),
+    )
+    c.commit()
+
+    cab = "TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;ID_SUBCLASSE;DT_COMPTC;VL_TOTAL;VL_QUOTA;VL_PATRIM_LIQ;CAPTC_DIA;RESG_DIA;NR_COTST\n"
+    zips = {
+        "202501": _zip_bytes("inf_diario_fi_202501.csv", cab + "X;06.035.405/0001-41;;2025-01-31;1;10.0;1;0;0;10\n"),
+        "202502": _zip_bytes("inf_diario_fi_202502.csv", cab + "X;06.035.405/0001-41;;2025-02-28;1;11.0;1;0;0;10\n"),
+    }
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        for ym, body in zips.items():
+            if str(req.url).endswith(f"inf_diario_fi_{ym}.zip"):
+                return httpx.Response(200, content=body, headers={"content-length": str(len(body))})
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as cli:
+        r1 = cvm.atualizar_cotas(c, cli, desde="2025-01", ate="2025-02", lote_meses=1, pausa_s=0.0, caminho_veiculos=veic_teste)
+        assert r1["meses"] == ["2025-02"] and r1["pendentes_restantes"] == 1
+        r2 = cvm.atualizar_cotas(c, cli, desde="2025-01", ate="2025-02", lote_meses=1, pausa_s=0.0, caminho_veiculos=veic_teste)
+        assert r2["meses"] == ["2025-01"] and r2["pendentes_restantes"] == 0
+        r3 = cvm.atualizar_cotas(c, cli, desde="2025-01", ate="2025-02", lote_meses=1, pausa_s=0.0, caminho_veiculos=veic_teste)
+        assert r3["status"] == "vazio"
+    c.close()
+
+
+def test_percentis_direcao_drawdown_e_captura_baixa():
+    # Drawdown: -0.10 é MELHOR que -0.40 (menor_melhor=False)
+    p_dd = score._percentis_grupo({"a": -0.10, "b": -0.25, "c": -0.40}, menor_melhor=False)
+    assert p_dd["a"] > p_dd["b"] > p_dd["c"]
+
+    # Captura de baixa: 0.50 é MELHOR que 1.20 (menor_melhor=True)
+    p_cb = score._percentis_grupo({"a": 0.50, "b": 0.90, "c": 1.20}, menor_melhor=True)
+    assert p_cb["a"] > p_cb["b"] > p_cb["c"]
+

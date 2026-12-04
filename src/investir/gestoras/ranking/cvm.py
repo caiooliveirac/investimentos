@@ -636,31 +636,44 @@ def ler_inf_diario_zip(
 
     for membro in membros:
         with zf.open(membro) as f:
-            reader = csv.DictReader(io.TextIOWrapper(f, encoding="latin-1", newline=""), delimiter=";")
-            campos = set(reader.fieldnames or [])
-            eh_175 = "CNPJ_FUNDO_CLASSE" in campos
-            col_cnpj = "CNPJ_FUNDO_CLASSE" if eh_175 else "CNPJ_FUNDO"
-            tem_sub = "ID_SUBCLASSE" in campos
+            reader = csv.reader(io.TextIOWrapper(f, encoding="latin-1", newline=""), delimiter=";")
+            try:
+                cab = next(reader)
+            except StopIteration:
+                continue
+            idx = {nome.strip(): i for i, nome in enumerate(cab)}
+            eh_175 = "CNPJ_FUNDO_CLASSE" in idx
+            i_cnpj = idx.get("CNPJ_FUNDO_CLASSE") if eh_175 else idx.get("CNPJ_FUNDO")
+            i_sub = idx.get("ID_SUBCLASSE")
+            i_dia = idx.get("DT_COMPTC")
+            i_cota = idx.get("VL_QUOTA")
+            i_pl = idx.get("VL_PATRIM_LIQ")
+            i_cot = idx.get("NR_COTST")
+            if i_cnpj is None or i_dia is None or i_cota is None:
+                continue
 
             for row in reader:
                 total_csv += 1
-                cn = so_digitos(row.get(col_cnpj))
+                n_cols = len(row)
+                if i_cnpj >= n_cols or i_dia >= n_cols or i_cota >= n_cols:
+                    continue
+                cn = so_digitos(row[i_cnpj])
                 if cn not in cnpjs_alvo:
                     continue
-                sub = (row.get("ID_SUBCLASSE") or "").strip() if tem_sub else ""
+                sub = row[i_sub].strip() if (i_sub is not None and i_sub < n_cols) else ""
                 vid = f"{cn}:{sub}"
                 if vid not in veiculos_alvo:
                     continue
-                dia = (row.get("DT_COMPTC") or "").strip()
+                dia = row[i_dia].strip()
                 if not dia:
                     continue
                 if meses_filtro is not None and dia[:7] not in meses_filtro:
                     continue
-                cota = _num_opt(row.get("VL_QUOTA"))
+                cota = _num_opt(row[i_cota])
                 if cota is None or cota <= 0:
                     continue
-                pl = _num_opt(row.get("VL_PATRIM_LIQ"))
-                cotistas = _int_opt(row.get("NR_COTST"))
+                pl = _num_opt(row[i_pl]) if (i_pl is not None and i_pl < n_cols) else None
+                cotistas = _int_opt(row[i_cot]) if (i_cot is not None and i_cot < n_cols) else None
                 linhas.append((vid, dia, cota, pl, cotistas))
                 if eh_175:
                     ant = emendas_175.get(vid)
