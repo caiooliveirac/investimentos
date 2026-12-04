@@ -1,0 +1,341 @@
+"""Conferência mecânica de uma tese guiada: trechos contra o documento baixado, premissas contra os dados.
+
+Nada aqui usa modelo de linguagem. O resultado alimenta a página da tese, o pacote do debate e o juiz.
+
+Documentos: `baixar` guarda o arquivo pelo sha256 em $INVESTIR_HOME/teses/artefatos e extrai o texto
+(PDF via pypdf, HTML sem scripts). Um trecho só conta como "conferido" se, depois de normalizar espaços,
+aspas, hifenização e caixa, ele aparece no texto extraído. Reticências separam fragmentos, que precisam
+aparecer na ordem.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import re
+import sqlite3
+import unicodedata
+from dataclasses import dataclass
+from datetime import date
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any
+
+from .. import config
+from .modelo import METRICAS, Medida, TeseGuiada
+
+UA = "Mozilla/5.0 (compatible; investir-pessoal/0.1; leitura de documento publico)"
+
+
+# ------------------------------------------------------------------ documentos
+class _Texto(HTMLParser):
+    PULAR = {"script", "style", "noscript", "svg", "nav", "footer", "header", "form"}
+
+    def __init__(self):
+        super().__init__()
+        self.partes: list[str] = []
+        self._pular = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.PULAR:
+            self._pular += 1
+        elif tag in ("p", "br", "li", "h1", "h2", "h3", "h4", "div", "tr"):
+            self.partes.append("\n")
+        elif tag in ("td", "th"):
+            self.partes.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in self.PULAR and self._pular:
+            self._pular -= 1
+
+    def handle_data(self, data):
+        if not self._pular:
+            self.partes.append(data)
+
+
+def texto_html(conteudo: bytes) -> str:
+    p = _Texto()
+    p.feed(conteudo.decode("utf-8", errors="replace"))
+    return re.sub(r"\n\s*\n+", "\n\n", "".join(p.partes)).strip()
+
+
+def texto_pdf(conteudo: bytes) -> str:
+    from pypdf import PdfReader
+
+    leitor = PdfReader(io.BytesIO(conteudo))
+    return "\n\n".join(f"[página {i}]\n{(pg.extract_text() or '').strip()}" for i, pg in enumerate(leitor.pages, 1))
+
+
+def dir_artefatos() -> Path:
+    p = config.home() / "teses" / "artefatos"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def guardar(conteudo: bytes, tipo: str, url: str | None = None, raiz: Path | None = None) -> dict:
+    """Guarda bytes já obtidos (download ou upload) e o texto extraído. Devolve sha256 e caminhos."""
+    raiz = raiz or dir_artefatos()
+    raiz.mkdir(parents=True, exist_ok=True)
+    sha = hashlib.sha256(conteudo).hexdigest()
+    ext = "pdf" if tipo == "pdf" else "html" if tipo == "html" else "txt"
+    bruto = raiz / f"{sha}.{ext}"
+    if not bruto.exists():
+        bruto.write_bytes(conteudo)
+    texto = texto_pdf(conteudo) if ext == "pdf" else texto_html(conteudo) if ext == "html" else conteudo.decode("utf-8", "replace")
+    (raiz / f"{sha}.txt.extraido").write_text(texto)
+    meta = {"sha256": sha, "url": url, "tipo": ext, "bytes": len(conteudo), "caracteres": len(texto)}
+    (raiz / f"{sha}.json").write_text(json.dumps(meta, ensure_ascii=False))
+    return meta | {"arquivo": str(bruto)}
+
+
+def baixar(url: str, raiz: Path | None = None) -> dict:
+    import httpx
+
+    r = httpx.get(url, headers={"User-Agent": UA}, follow_redirects=True, timeout=60)
+    r.raise_for_status()
+    ct = r.headers.get("content-type", "")
+    tipo = "pdf" if ("pdf" in ct or r.content[:5] == b"%PDF-") else "html" if "html" in ct else "txt"
+    return guardar(r.content, tipo, url, raiz)
+
+
+def texto_do_artefato(sha: str, raiz: Path | None = None) -> str | None:
+    p = (raiz or dir_artefatos()) / f"{sha}.txt.extraido"
+    if not p.exists():
+        return None
+    # confere que o bruto ainda é o mesmo (adulteração ou troca de arquivo)
+    brutos = [b for b in p.parent.glob(f"{sha}.*") if b.suffix in (".pdf", ".html", ".txt")]
+    if brutos and hashlib.sha256(brutos[0].read_bytes()).hexdigest() != sha:
+        raise ValueError(f"artefato {sha[:12]} adulterado")
+    return p.read_text()
+
+
+_TROCAS = str.maketrans({"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'", "–": "-", "—": "-", " ": " ",
+                         "­": ""})
+
+
+def normalizar(s: str) -> str:
+    s = unicodedata.normalize("NFKC", s).translate(_TROCAS)
+    s = re.sub(r"\[página \d+\]", " ", s)
+    s = re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", s)  # hifenização no fim da linha
+    s = re.sub(r"\s+", " ", s)
+    return s.strip().lower()
+
+
+def localizar(trecho: str, texto: str) -> bool:
+    alvo = normalizar(texto)
+    pos = 0
+    for frag in re.split(r"\s*(?:\.\.\.|…|\[\.\.\.\])\s*", trecho):
+        f = normalizar(frag).strip(' "\'')
+        if not f:
+            continue
+        i = alvo.find(f, pos)
+        if i < 0:
+            return False
+        pos = i + len(f)
+    return True
+
+
+def pagina_do_trecho(trecho: str, texto: str) -> int | None:
+    """Página do PDF em que o primeiro fragmento aparece (para preencher o localizador)."""
+    frag = normalizar(re.split(r"\.\.\.|…", trecho)[0])[:80]
+    for m in re.finditer(r"\[página (\d+)\]", texto):
+        fim = texto.find("[página", m.end())
+        if frag and frag in normalizar(texto[m.end(): fim if fim > 0 else None]):
+            return int(m.group(1))
+    return None
+
+
+def conferir_citacao(cit, raiz: Path | None = None) -> dict:
+    if cit.parafrase:
+        return {"estado": "parafrase", "detalhe": "paráfrase: o juiz não aceita como prova"}
+    if not cit.artefato_sha256:
+        return {"estado": "sem_documento", "detalhe": "documento não baixado; rode `investir-teses fonte <url>`"}
+    try:
+        texto = texto_do_artefato(cit.artefato_sha256, raiz)
+    except ValueError as e:
+        return {"estado": "adulterado", "detalhe": str(e)}
+    if texto is None:
+        return {"estado": "documento_ausente", "detalhe": f"artefato {cit.artefato_sha256[:12]} não está no servidor"}
+    if localizar(cit.trecho, texto):
+        pg = pagina_do_trecho(cit.trecho, texto)
+        return {"estado": "conferida", "detalhe": f"trecho encontrado{f' na página {pg}' if pg else ''}", "pagina": pg}
+    return {"estado": "nao_encontrada", "detalhe": "o trecho não aparece no documento (é literal?)"}
+
+
+# ------------------------------------------------------------------ dados
+@dataclass
+class Leitura:
+    valor: float
+    data: str
+    fonte: str
+
+
+class Dados:
+    """Leitura somente dos bancos já coletados. Cada fonte é opcional."""
+
+    def __init__(self, mercado: Path | None = None, pesquisa: Path | None = None, radar: Path | None = None,
+                 triagem_dir: Path | None = None, hoje: date | None = None):
+        h = config.home()
+        self.hoje = hoje or date.today()
+        self.mercado = _ro(mercado or h / "mercado.sqlite")
+        self.pesquisa = _ro(pesquisa or h / "pesquisa" / "pesquisa.sqlite")
+        self.radar = _ro(radar or h / "radar" / "radar.sqlite")
+        self.triagem_dir = triagem_dir or h / "pesquisa" / "triagem"
+        self._triagem: dict | None = None
+
+    # -- fontes
+    def _fundamentos(self, ticker: str) -> tuple[dict, str] | None:
+        if not self.mercado:
+            return None
+        r = _q1(self.mercado, "SELECT data, payload FROM fundamentos WHERE ticker=? AND fonte='fundamentus' "
+                              "ORDER BY data DESC LIMIT 1", (ticker,))
+        return (json.loads(r["payload"]), r["data"]) if r else None
+
+    def _tecnico(self, ticker: str) -> dict | None:
+        if not self.mercado:
+            return None
+        r = _q1(self.mercado, "SELECT * FROM tecnico WHERE ticker=? ORDER BY data DESC LIMIT 1", (ticker,))
+        return dict(r) if r else None
+
+    def triagem(self) -> dict:
+        if self._triagem is None:
+            arqs = sorted(self.triagem_dir.glob("*.json")) if self.triagem_dir.exists() else []
+            self._triagem = json.loads(arqs[-1].read_text()) if arqs else {}
+        return self._triagem
+
+    def linha_triagem(self, ticker: str) -> dict | None:
+        return next((l for l in self.triagem().get("linhas", []) if l["ticker"] == ticker), None)
+
+    def ler(self, m: Medida, ticker: str, emissor: str | None) -> Leitura | None:
+        fonte, nome = m.metrica.split(":", 1)
+        if fonte == "fundamentos":
+            f = self._fundamentos(ticker)
+            if f and isinstance(f[0].get(nome), (int, float)):
+                return Leitura(float(f[0][nome]), f[1], "Fundamentus")
+        elif fonte == "tecnico":
+            t = self._tecnico(ticker)
+            if t:
+                if nome == "preco_sobre_mm200":
+                    v = t["fechamento"] / t["mm200"] - 1 if t.get("mm200") else None
+                else:
+                    v = t.get(nome)
+                if v is not None:
+                    return Leitura(float(v), t["data"], "COTAHIST (B3)")
+        elif fonte == "fato":
+            if self.pesquisa and emissor:
+                from ..pesquisa.dossie import METRICAS as MF
+
+                try:
+                    r = MF[nome](self.pesquisa, emissor, self.hoje) if nome in MF else None
+                except sqlite3.Error:
+                    r = None
+                if r:
+                    return Leitura(float(r[0]), r[1], f"CVM DFP/ITR, fatos {', '.join(r[2][:3])}")
+        elif fonte == "triagem":
+            l = self.linha_triagem(ticker)
+            if l:
+                ex = l.get("expectativa") or {}
+                v = {"crescimento_exigido_5a": ex.get("crescimento_exigido_5a"), "retorno_implicito": ex.get("retorno_implicito"),
+                     "folga_retorno": ex.get("folga_retorno"), "nota_qualidade": l.get("nota_qualidade"),
+                     "wacc": l.get("wacc")}.get(nome)
+                if v is not None:
+                    return Leitura(float(v), self.triagem().get("data_base", ""), f"triagem {self.triagem().get('versao', '')}")
+        elif fonte == "gestora":
+            if self.radar and m.parametro:
+                r = _q1(self.radar, "SELECT periodo, peso FROM carteiras WHERE fonte=? AND ativo=? "
+                                    "ORDER BY periodo DESC LIMIT 1", (f"cda:{m.parametro}", ticker))
+                ult = _q1(self.radar, "SELECT MAX(periodo) p FROM carteiras WHERE fonte=?", (f"cda:{m.parametro}",))
+                if ult and ult["p"] and r and r["periodo"] == ult["p"] and r["peso"] is not None:
+                    return Leitura(float(r["peso"]), r["periodo"], f"CVM CDA ({m.parametro})")
+                # Papel ausente no mês mais recente NÃO vira peso zero: pode ser venda ou sigilo (arquivo CONFID,
+                # sem ticker). Sem prova de venda, fica sem dado; o juiz não aceita zero inferido.
+        return None
+
+
+def _ro(p: Path) -> sqlite3.Connection | None:
+    if not p.exists():
+        return None
+    c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=30)
+    try:
+        c.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+    except sqlite3.OperationalError:
+        # banco em WAL sem permissão de criar o -shm (leitor do grupo, como o CLI rodando como outro usuário):
+        # sem -wal pendente, o arquivo principal já tem tudo e pode ser lido como imutável
+        c.close()
+        if Path(f"{p}-wal").exists():
+            return None
+        c = sqlite3.connect(f"file:{p}?mode=ro&immutable=1", uri=True, timeout=30)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def _q1(c: sqlite3.Connection, sql: str, args=()) -> sqlite3.Row | None:
+    try:
+        return c.execute(sql, args).fetchone()
+    except sqlite3.OperationalError:
+        return None
+
+
+def _cumpre(v: float, op: str, limiar: float) -> bool:
+    return {"<": v < limiar, "<=": v <= limiar, ">": v > limiar, ">=": v >= limiar}[op]
+
+
+def ref_de(m: Medida) -> str:
+    return f"d:{m.metrica}" + (f":{m.parametro}" if m.parametro else "")
+
+
+def verificar(t: TeseGuiada, dados: Dados, raiz_artefatos: Path | None = None) -> dict[str, Any]:
+    """Estado de cada citação, premissa e invalidação, e a tabela de dados citáveis (ids d:...)."""
+    out: dict[str, Any] = {"citacoes": {}, "premissas": {}, "invalidacoes": {}, "dados": {}}
+    for c in t.citacoes:
+        out["citacoes"][c.id] = conferir_citacao(c, raiz_artefatos)
+
+    def medir(m: Medida) -> tuple[Leitura | None, str]:
+        ref = ref_de(m)
+        lt = dados.ler(m, t.ticker, t.emissor)
+        if lt:
+            out["dados"][ref] = {"descricao": METRICAS[m.metrica] + (f" ({m.parametro})" if m.parametro else ""),
+                                 "valor": lt.valor, "data": lt.data, "fonte": lt.fonte}
+        return lt, ref
+
+    for p in t.premissas:
+        if not p.medida:
+            out["premissas"][p.id] = {"estado": "qualitativa", "como_verificar": p.como_verificar}
+            continue
+        lt, ref = medir(p.medida)
+        if lt is None:
+            out["premissas"][p.id] = {"estado": "sem_dado", "ref": ref}
+        else:
+            ok = _cumpre(lt.valor, p.medida.operador, p.medida.limiar)
+            out["premissas"][p.id] = {"estado": "de_pe" if ok else "violada", "ref": ref, "valor": lt.valor,
+                                      "data": lt.data, "fonte": lt.fonte}
+    for i in t.invalidacoes:
+        lt, ref = medir(i.medida)
+        if lt is None:
+            atrasada = i.checar_ate is not None and dados.hoje > i.checar_ate
+            out["invalidacoes"][i.id] = {"estado": "atrasada" if atrasada else "sem_dado", "ref": ref}
+        else:
+            disparou = _cumpre(lt.valor, i.medida.operador, i.medida.limiar)
+            out["invalidacoes"][i.id] = {"estado": "disparou" if disparou else "nao_disparou", "ref": ref,
+                                         "valor": lt.valor, "data": lt.data, "fonte": lt.fonte}
+
+    # contexto sempre presente para o debate: o que o preço exige e os múltiplos do dia
+    for extra in ("triagem:crescimento_exigido_5a", "triagem:retorno_implicito", "triagem:wacc", "triagem:nota_qualidade",
+                  "fundamentos:pl", "fundamentos:ev_ebit", "fundamentos:roic", "fundamentos:margem_liquida",
+                  "fundamentos:div_bruta_patrimonio", "fundamentos:cresc_receita_5a", "tecnico:fechamento",
+                  "tecnico:ret_12m", "tecnico:drawdown_52s"):
+        medir(Medida(metrica=extra, operador=">", limiar=0))
+    l = dados.linha_triagem(t.ticker)
+    if l:
+        ex = l.get("expectativa") or {}
+        cres, tir = ex.get("crescimento_exigido_5a"), ex.get("retorno_implicito")
+        partes = []
+        if cres is not None:
+            partes.append(f"o preço exige crescimento de {cres:.1%} a.a. em 5 anos")
+            if ex.get("fracao_que_entregou") is not None:
+                partes.append(f"{ex['fracao_que_entregou']:.0%} das empresas parecidas entregaram isso")
+        if tir is not None:
+            partes.append(f"retorno implícito {ex.get('retorno_implicito_nota') or f'{tir:.1%}'} contra WACC {l['wacc']:.1%}")
+        out["o_que_o_preco_exige"] = "; ".join(partes) + f" (triagem de {dados.triagem().get('data_base', '?')})"
+    return out

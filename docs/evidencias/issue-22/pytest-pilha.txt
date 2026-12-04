@@ -1,0 +1,126 @@
+=== main (fase 1) (origin/main / f95063a) ===
+Using CPython 3.12.3 interpreter at: /usr/bin/python3.12
+Creating virtual environment at: .venv
+   Building investir @ file:///tmp/investir-wt-pytest
+warning: `build_system.requires = ["uv-build>=0.11.32,<0.12.0"]` does not contain the current uv version 0.13.12
+      Built investir @ file:///tmp/investir-wt-pytest
+warning: Failed to hardlink files; falling back to full copy. This may lead to degraded performance.
+         If the cache and target directories are on different filesystems, hardlinking may not be supported.
+         If this is intentional, set `export UV_LINK_MODE=copy` or use `--link-mode=copy` to suppress this warning.
+Installed 35 packages in 211ms
+..................                                                       [100%]
+18 passed in 1.79s
+
+=== PR #6 (claude/teses-guiadas) (origin/claude/teses-guiadas / 9b2ceac) ===
+   Building investir @ file:///tmp/investir-wt-pytest
+warning: `build_system.requires = ["uv-build>=0.11.32,<0.12.0"]` does not contain the current uv version 0.13.12
+      Built investir @ file:///tmp/investir-wt-pytest
+Uninstalled 1 package in 2ms
+warning: Failed to hardlink files; falling back to full copy. This may lead to degraded performance.
+         If the cache and target directories are on different filesystems, hardlinking may not be supported.
+         If this is intentional, set `export UV_LINK_MODE=copy` or use `--link-mode=copy` to suppress this warning.
+Installed 4 packages in 16ms
+........................................................................ [ 41%]
+........................................................................ [ 82%]
+..............................                                           [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:6
+  /tmp/investir-wt-pytest/tests/test_radar.py:6: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+174 passed, 1 warning in 8.50s
+
+=== PR #12 (t1 - auditoria) (06073c7 / 06073c7) ===
+........................................................................ [ 41%]
+........................................................................ [ 82%]
+..............................                                           [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:6
+  /tmp/investir-wt-pytest/tests/test_radar.py:6: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+174 passed, 1 warning in 6.06s
+
+=== PR #11 (t2 - referencias) (d9de64e / d9de64e) ===
+........................................................................ [ 41%]
+........................................................................ [ 82%]
+..............................                                           [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:6
+  /tmp/investir-wt-pytest/tests/test_radar.py:6: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+174 passed, 1 warning in 6.78s
+
+=== PR #13 (t3 - fontes publicas) (9aebddc / 9aebddc) ===
+........................................................................ [ 41%]
+........................................................................ [ 82%]
+..............................                                           [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:6
+  /tmp/investir-wt-pytest/tests/test_radar.py:6: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+174 passed, 1 warning in 6.47s
+
+=== PR #15 (t4 - arquitetura) (f59cd4b / f59cd4b) ===
+........................................................................ [ 41%]
+........................................................................ [ 82%]
+..............................                                           [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:6
+  /tmp/investir-wt-pytest/tests/test_radar.py:6: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+174 passed, 1 warning in 6.25s
+
+=== PR #17 (t5 - entrega 1: evidencia/grafo) (3b8100b / 3b8100b) ===
+   Building investir @ file:///tmp/investir-wt-pytest
+warning: `build_system.requires = ["uv-build>=0.11.32,<0.12.0"]` does not contain the current uv version 0.13.12
+      Built investir @ file:///tmp/investir-wt-pytest
+Uninstalled 1 package in 0.62ms
+warning: Failed to hardlink files; falling back to full copy. This may lead to degraded performance.
+         If the cache and target directories are on different filesystems, hardlinking may not be supported.
+         If this is intentional, set `export UV_LINK_MODE=copy` or use `--link-mode=copy` to suppress this warning.
+Installed 1 package in 2ms
+........................................................................ [ 37%]
+........................................................................ [ 74%]
+..................................................                       [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:6
+  /tmp/investir-wt-pytest/tests/test_radar.py:6: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+194 passed, 1 warning in 11.58s
+
+=== PR #19 (t6 - entrega 2: descoberta/MCP) (c23f92e / c23f92e) ===
+........................................................................ [ 30%]
+........................................................................ [ 61%]
+........................................................................ [ 92%]
+..................                                                       [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:6
+  /tmp/investir-wt-pytest/tests/test_radar.py:6: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+234 passed, 1 warning in 26.47s
+
+=== PR #21 (t7 - painel web) (7624e62 / 7624e62) ===
+........................................................................ [ 29%]
+........................................................................ [ 58%]
+........................................................................ [ 87%]
+...............................                                          [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:6
+  /tmp/investir-wt-pytest/tests/test_radar.py:6: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+247 passed, 1 warning in 33.80s

@@ -1,0 +1,20 @@
+Filtro aplicado: país ∈ {BR} E (setor ∈ {saude}) E calculo:divida_liquida_ebitda < 2
+- RDOR3   REDE D'OR SÃO LUIZ S.A.                  BR saude           mega       5 pts | setor saude (Serviços Médicos); calculo:divida_liquida_ebitda = 0.5323 < 2
+- FLRY3   FLEURY SA                                BR saude           grande     5 pts | setor saude (Serviços Médicos); calculo:divida_liquida_ebitda = 1.462 < 2
+- HYPE3   HYPERA S/A                               BR saude           grande     5 pts | setor saude (Farmacêutico e Higiene); calculo:divida_liquida_ebitda = 1.947 < 2
+- NATU3   NATURA COSMETICOS SA                     BR saude           grande     5 pts | setor saude (Farmacêutico e Higiene); calculo:divida_liquida_ebitda = 1.871 < 2
+- BLAU3   BLAU FARMACÊUTICA S.A.                   BR saude           media      5 pts | setor saude (Farmacêutico e Higiene); calculo:divida_liquida_ebitda = -0.1674 < 2
+- BOBR3   BOMBRIL S.A. - EM RECUPERAÇÃO JUDICIAL   BR saude           media      5 pts | setor saude (Farmacêutico e Higiene); calculo:divida_liquida_ebitda = 0.8899 < 2
+- MATD3   HOSPITAL MATER DEI S.A.                  BR saude           media      5 pts | setor saude (Serviços Médicos); calculo:divida_liquida_ebitda = 1.323 < 2
+- SAUD3   BRADSAÚDE S.A.                           BR saude           media      5 pts | setor saude (Serviços Médicos); calculo:divida_liquida_ebitda = -5.689 < 2
+- ONCO3   ONCOCLÍNICAS DO BRASIL SERVIÇOS MÉDICOS  BR saude           grande     3 pts | setor saude (Serviços Médicos)
+    lacuna: calculo:divida_liquida_ebitda: EBITDA de 12 meses não positivo: razão sem sentido
+- AALR3   ALLIANÇA SAÚDE E PARTICIPAÇÕES S.A.      BR saude           media      3 pts | setor saude (Serviços Médicos)
+    lacuna: calculo:divida_liquida_ebitda: EBITDA de 12 meses não positivo: razão sem sentido
+Triagem de 04/12: 10 empresa(s) para estudo. Investigar primeiro RDOR3, FLRY3, HYPE3, por setor. Não é recomendação.
+  etapa interprete       deterministico     20 ms  modelo=nenhum custo=US$ 0.00
+  etapa scout            deterministico     27 ms  modelo=nenhum custo=US$ 0.00
+  etapa auditor          deterministico      0 ms  modelo=nenhum custo=US$ 0.00
+  etapa risco            deterministico      0 ms  modelo=nenhum custo=US$ 0.00
+  etapa sintese          deterministico      0 ms  modelo=nenhum custo=US$ 0.00
+Lista para estudo, não recomendação de compra ou venda.

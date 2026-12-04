@@ -1,0 +1,38 @@
+[
+  {
+    "versao": 12,
+    "id": "r72a180d80c4fdc6",
+    "origem": "insumo:infraestrutura-eletrica",
+    "tipo": "insumo",
+    "destino": "tema:gargalos-ia",
+    "exposicao_pct": null,
+    "exposicao_base": null,
+    "confianca": "media",
+    "confianca_motivo": "fonte primária ou confirmação em domínios distintos",
+    "situacao": "sustentada",
+    "evidencias": [
+      "e12d31fc42199406"
+    ],
+    "publicado_em": "2025-09-23",
+    "autor": "semente",
+    "nota": "Aplicação em data centers entre vários mercados; vínculo temático, sem cliente identificado no trecho."
+  },
+  {
+    "versao": 11,
+    "id": "r53cc9109ebbb131",
+    "origem": "empresa:cvm:5410",
+    "tipo": "exposto_a",
+    "destino": "insumo:infraestrutura-eletrica",
+    "exposicao_pct": null,
+    "exposicao_base": null,
+    "confianca": "media",
+    "confianca_motivo": "fonte primária ou confirmação em domínios distintos",
+    "situacao": "sustentada",
+    "evidencias": [
+      "e5ea6cf96176d8eb"
+    ],
+    "publicado_em": "2025-09-23",
+    "autor": "semente",
+    "nota": "Fabricação de transformadores nos EUA."
+  }
+]

@@ -1,0 +1,18 @@
+[Unit]
+Description=Investir: grava na memória as teses guiadas cujo registro foi pedido no painel
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=investir
+Group=investir
+Environment=INVESTIR_HOME=/var/lib/investir
+WorkingDirectory=/opt/investir
+ExecStart=/opt/investir/.venv/bin/investir-teses registrar
+TimeoutStartSec=5min
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+# Escreve na memória (só acréscimo) e na oficina de teses; o resto é leitura.
+ReadWritePaths=/var/lib/investir
+PrivateTmp=true

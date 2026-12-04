@@ -4,7 +4,8 @@ Ordem fixa (ver SPEC.md, seção 'Cascata'):
   0. Dados velhos -> alerta, nenhuma alocação.
   1. Dívida cara (CET anual > Selic líquida + margem, ou rotativo/cheque especial) -> avalanche.
   2. Reserva de emergência abaixo do alvo -> completar.
-  3. Núcleo -> aporte vai para as classes mais abaixo do peso-alvo (rebalanceamento por aporte).
+  3a. Satélite -> parte limitada do aporte para a melhor tese apta (política de renda variável).
+  3b. Núcleo -> aporte vai para as classes mais abaixo do peso-alvo (rebalanceamento por aporte).
   4. Sobra abaixo do aporte mínimo -> aguardar.
 
 O motor é puro e determinístico: mesma entrada, mesma saída.
@@ -108,7 +109,11 @@ def propose(state: FinancialState, policy: Policy) -> Proposal:
         )
         cash -= amount
 
-    # 3. Núcleo
+    # 3a. Satélite: só com tese apta e dentro dos limites da política de renda variável
+    if cash >= policy.min_ticket and state.satelite and state.satelite.candidatos:
+        cash -= _satellite_allocations(cash, state, policy, proposal)
+
+    # 3b. Núcleo
     if cash >= policy.min_ticket and policy.core:
         proposal.allocations.extend(_core_allocations(cash, policy))
         cash = Decimal(0)
@@ -132,6 +137,25 @@ def propose(state: FinancialState, policy: Policy) -> Proposal:
     if not proposal.allocations:
         proposal.notes.append("Nenhum dinheiro novo disponível. Nada a fazer hoje.")
     return proposal
+
+
+def _satellite_allocations(cash: Decimal, state: FinancialState, policy: Policy, proposal: Proposal) -> Decimal:
+    from .rv.politica import Candidato, espaco_satelite
+
+    sat = state.satelite
+    investido = float(sum((c.current_value for c in policy.core), Decimal(0))) + sat.valor_satelite
+    cands = [Candidato(**c.model_dump()) for c in sat.candidatos]
+    escolhas = espaco_satelite(float(cash), investido, sat.valor_satelite, cands, sat.valor_grupo, policy.renda_variavel)
+    usado = Decimal(0)
+    for c, valor, why in escolhas:
+        amount = _cents(Decimal(str(valor)))
+        if amount < policy.min_ticket:
+            continue
+        proposal.allocations.append(
+            Allocation(destination=f"satélite: {c.ticker}", amount=amount, rule="3a-satelite", rationale=why)
+        )
+        usado += amount
+    return usado
 
 
 def _core_allocations(cash: Decimal, policy: Policy) -> list[Allocation]:

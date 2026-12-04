@@ -6,8 +6,42 @@
   "min_ticket": "30",
   "max_data_age_days": 7,
   "core": [
-    {"name": "renda_fixa_ipca", "target_weight": "0.5", "current_value": "0", "instrument": "Tesouro IPCA+"},
-    {"name": "acoes_brasil", "target_weight": "0.25", "current_value": "0", "instrument": "BOVA11"},
-    {"name": "acoes_global", "target_weight": "0.25", "current_value": "0", "instrument": "IVVB11"}
-  ]
+    {
+      "name": "renda_fixa_ipca",
+      "target_weight": "0.5",
+      "current_value": "0",
+      "instrument": "Tesouro IPCA+"
+    },
+    {
+      "name": "acoes_brasil",
+      "target_weight": "0.25",
+      "current_value": "0",
+      "instrument": "BOVA11"
+    },
+    {
+      "name": "acoes_global",
+      "target_weight": "0.25",
+      "current_value": "0",
+      "instrument": "IVVB11"
+    }
+  ],
+  "renda_variavel": {
+    "versao": "rv-pol-0.1.0",
+    "fatia_satelite_max": 0.2,
+    "parcela_aporte_satelite": 0.3,
+    "max_posicao": {
+      "acao": 0.05,
+      "fii": 0.05,
+      "etf": 0.1
+    },
+    "max_setor": 0.25,
+    "max_segmento_fii": 0.4,
+    "nota_minima_entrada": 0.7,
+    "nota_revisao": 0.4,
+    "contestacoes_minimas": 1,
+    "reflexao_horas": 24,
+    "queda_revisao": 0.25,
+    "revisao_periodica_dias": 90,
+    "tolerancia_limite": 1.5
+  }
 }

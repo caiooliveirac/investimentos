@@ -1,0 +1,11 @@
+[Unit]
+Description=Investir: coleta de renda variável às 06:15 (antes do ritual) e 21:30 (após o fechamento)
+
+[Timer]
+OnCalendar=*-*-* 06:15:00 America/Bahia
+OnCalendar=Mon..Fri 21:30:00 America/Bahia
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

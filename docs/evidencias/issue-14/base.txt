@@ -1,0 +1,31 @@
+# Verificações da t4 (issue #14), 2026-12-04
+
+$ git rev-parse HEAD origin/mission/7 origin/claude/teses-guiadas origin/main
+9aebddc688a3299485d381cc251cfb3efbc4825f
+9aebddc688a3299485d381cc251cfb3efbc4825f
+9b2ceac0c0645c8bb1723bf8401dc184abdc394a
+f95063a6cfc9c0767d4a7d8e4076e8228991c021
+
+$ git merge-base --is-ancestor origin/claude/teses-guiadas HEAD; echo $?
+1
+
+$ git merge-base --is-ancestor origin/main origin/claude/teses-guiadas; echo $?
+0
+
+$ git diff --stat origin/claude/teses-guiadas HEAD -- src tests deploy pyproject.toml uv.lock  (vazio = árvore de código idêntica)
+
+$ git diff --stat origin/claude/teses-guiadas HEAD | tail -1
+ 13 files changed, 1745 insertions(+)
+
+$ git merge-tree --write-tree origin/claude/teses-guiadas HEAD; echo $?   (0 = mescla limpa)
+301d20da88817a2155a35cc78ceda299adb14e84
+0
+
+$ git ls-remote --heads origin producao | wc -l
+0
+
+$ uv run pytest -q | tail -1  (antes de qualquer mudança)
+174 passed, 1 warning in 6.62s
+
+$ sqlite3 FTS5 no Python do uv
+fts5 disponível, SQLite 3.45.1

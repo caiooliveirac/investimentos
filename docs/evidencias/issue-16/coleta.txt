@@ -1,0 +1,9 @@
+Coleta ao vivo em um diretório de dados separado em 2026-12-04
+
+uv run investir-terminal cadeia importar exemplos/cadeias/saude-br.json --json
+{"sustentadas": 5, "hipoteses": 0, "erros": []}
+
+Os downloads HTTP diretos dos documentos e do índice submissions da SEC
+retornaram 403 neste ambiente. Os recortes offline foram produzidos sobre
+PDFs oficiais dos emissores e conferidos contra os respectivos índices
+de entrega no EDGAR. Fontes e hashes no manifesto das gravações.
