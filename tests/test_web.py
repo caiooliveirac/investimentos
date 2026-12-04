@@ -239,3 +239,188 @@ def test_renda_variavel_na_politica_memoria_e_ativo(cliente, chave, mercado_demo
 def test_politica_sem_banco_mostra_regras(cliente, chave):
     p = cliente.get("/politica", headers=h(token(chave))).text
     assert "Regras da renda variável" in p and "Nenhuma compra registrada" in p
+
+
+# ------------------------------------------------------------------ terminal de research no painel (t7)
+import importlib.util
+from pathlib import Path
+
+NOVAS = ["/explorador", "/desk", "/empresas", "/catalisadores", "/laboratorio"]
+ANTIGAS = ["/", "/memoria", "/politica", "/mercado", "/radar", "/teses", "/api/resumo", "/saude"]
+
+
+def _demo():
+    p = Path(__file__).resolve().parents[1] / "exemplos" / "painel" / "demo.py"
+    spec = importlib.util.spec_from_file_location("demo_painel", p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture
+def painel(home, monkeypatch):
+    monkeypatch.delenv("INVESTIR_LLM", raising=False)
+    return TestClient(create_app(require_auth=False))
+
+
+@pytest.fixture
+def terminal_demo(home):
+    feitas = _demo().preparar()
+    assert [f["estado"] for f in feitas] == ["concluida", "concluida"]
+    return home
+
+
+def test_navegacao_tem_as_oito_areas(painel):
+    html = painel.get("/").text
+    nav = html[html.index('<nav class="nav">'):html.index("</nav>")]
+    for nome in ("Radar", "Explorador", "Empresas", "Teses", "Catalisadores", "Laboratório", "Patrimônio", "Research Desk"):
+        assert f">{nome}</a>" in nav
+    assert 'href="/" aria-current=page>Patrimônio' in nav
+    assert 'class="subnav"' in html and 'href="/memoria"' in html  # Hoje · Memória · Política
+    assert 'aria-current=page>Empresas' in painel.get("/mercado").text
+
+
+def test_rotas_antigas_continuam(painel, terminal_demo):
+    for rota in ANTIGAS:
+        assert painel.get(rota).status_code == 200, rota
+
+
+def test_redirecionamentos(painel):
+    assert painel.get("/patrimonio", follow_redirects=False).headers["location"] == "/"
+    assert painel.get("/research", follow_redirects=False).headers["location"] == "/desk"
+    assert painel.get("/research/7", follow_redirects=False).headers["location"] == "/desk/7"
+
+
+def test_terminal_vazio_nao_quebra(painel, home):
+    for rota in NOVAS + ["/explorador/tema/gargalos-ia", "/desk/1", "/empresas/WEGE3"]:
+        r = painel.get(rota)
+        assert r.status_code in (200, 404), rota
+    assert "ainda não tem dados" in painel.get("/explorador").text
+    assert not (home / "terminal" / "terminal.sqlite").exists()  # o painel não cria o banco
+
+
+def test_explorador_lista_e_busca(painel, terminal_demo):
+    r = painel.get("/explorador")
+    assert r.status_code == 200
+    for titulo in ("Gargalos de IA", "Cadeia de GLP-1", "Saúde suplementar no Brasil"):
+        assert titulo in r.text
+    b = painel.get("/explorador", params={"q": "micron"}).text
+    assert "Gargalos de IA" in b and "Cadeia de GLP-1" not in b and 'href="/empresas/MU"' in b
+    x = painel.get("/explorador", params={"q": "<script>alert(1)</script>"}).text
+    assert "<script>alert" not in x and "&lt;script&gt;" in x
+
+
+def test_tema_mostra_cadeia_evidencia_exposicao_confianca_lacunas(painel, terminal_demo):
+    r = painel.get("/explorador/tema/gargalos-ia", params={"data": "2026-05-13", "desde": "2024-05-13"})
+    assert r.status_code == 200
+    t = r.text
+    for bloco in ("O que mudou", "Por que importa", "O que investigar", "Lacunas", "Falsificadores", "Fatos publicados",
+                  "Inferências", "Empresas expostas", "Gargalos"):
+        assert bloco in t, bloco
+    assert "<svg" in t and "<script" not in t and 'class="tr-arvore"' in t
+    assert 'href="/evidencia/e' in t and 'href="/explorador/relacao/r' in t
+    assert "12%" in t and "da receita de quem fornece" in t  # cliente anônimo da NVIDIA, FY2025
+    assert "confiança média" in t and "sustentada" in t
+    assert "não é recomendação de compra ou venda" in t.lower()
+    assert 'href="/empresas/WEGE3"' in t
+    # corte de publicação: antes das evidências, nada no grafo
+    antes = painel.get("/explorador/tema/gargalos-ia", params={"data": "2020-01-01", "desde": "2019-01-01"}).text
+    assert "Nenhuma relação registrada" in antes
+    assert painel.get("/explorador/tema/nao-existe").status_code == 404
+    assert painel.get("/explorador/tema/gargalos-ia", params={"data": "ontem"}).status_code == 400
+    assert painel.get("/explorador/tema/gargalos-ia", params={"data": "2026-01-01", "desde": "2026-02-01"}).status_code == 400
+
+
+def test_evidencia_relacao_e_no(painel, terminal_demo):
+    import re as _re
+    t = painel.get("/explorador/tema/gargalos-ia", params={"data": "2026-05-13"}).text
+    ev = _re.search(r'href="/evidencia/(e[0-9a-f]{15})"', t).group(1)
+    r = painel.get(f"/evidencia/{ev}")
+    assert r.status_code == 200
+    assert "SHA-256 do documento" in r.text and "Publicado em" in r.text and "Relações que usam este trecho" in r.text
+    rel = _re.search(r'href="/explorador/relacao/(r[0-9a-f]{15})"', t).group(1)
+    h = painel.get(f"/explorador/relacao/{rel}").text
+    assert "Histórico da relação" in h and "Evidências" in h
+    anon = painel.get("/explorador/no/empresa:anon:nvda-cliente-a").text
+    assert "Direct Customer A" in anon and "anônima" in anon
+    assert painel.get("/explorador/no/empresa:sec:0001045810", follow_redirects=False).headers["location"] == "/empresas/NVDA"
+    assert painel.get("/evidencia/naoexiste00").status_code == 404
+    assert painel.get("/evidencia/../../etc").status_code in (400, 404)
+    assert painel.get("/explorador/no/qualquer-coisa").status_code == 400
+
+
+def test_research_desk_lista_e_detalhe(painel, terminal_demo):
+    r = painel.get("/desk")
+    assert r.status_code == 200
+    t = r.text
+    assert "fornecedores de memória para data centers de IA nos EUA" in t
+    assert "Concluída" in t and "US$ 0,00" in t and "sem modelo (determinístico)" in t
+    assert "Processamento" in t and "Custo de lista" in t
+    d = painel.get("/desk/1").text
+    for bloco in ("O que mudou", "Por que importa", "O que investigar", "Lacunas", "Filtro aplicado", "Etapas", "Scout (triagem barata)"):
+        assert bloco in d, bloco
+    assert 'href="/empresas/MU"' in d and "Samsung Electronics" in d
+    assert "não é recomendação de compra ou venda" in d.lower()
+    assert painel.get("/desk/999").status_code == 404
+    assert painel.get("/desk/abc").status_code == 404
+
+
+def test_descobrir_mostra_filtro_sem_gravar(painel, terminal_demo):
+    db = terminal_demo / "terminal" / "terminal.sqlite"
+    antes = db.read_bytes()
+    r = painel.get("/desk/descobrir", params={"q": "fornecedores de memória para data centers de IA nos EUA", "universo": "eua"})
+    assert r.status_code == 200
+    assert "país ∈ {US}" in r.text and "MU" in r.text and "nada foi gravado" in r.text
+    assert painel.get("/desk/descobrir", params={"q": "x"}, follow_redirects=False).status_code == 303
+    assert db.read_bytes() == antes
+
+
+def test_empresas_reune_radar_teses_grafo_e_investigacoes(painel, terminal_demo):
+    from investir.radar import base as rbase
+    from investir.teses import oficina
+    from investir.teses.modelo import TeseGuiada
+
+    with closing_(rbase.abrir()) as r:
+        rbase.gravar(r, [rbase.Item(chave="t7-weg", tipo="fato", fonte="CVM", titulo="WEG divulga fato relevante",
+                                    data_evento="2026-11-30", tickers=["WEGE3"])])
+    lista = painel.get("/empresas").text
+    assert 'href="/empresas/WEGE3"' in lista and 'href="/empresas/MU"' in lista and 'href="/mercado"' in lista
+    w = painel.get("/empresas/wege3")
+    assert w.status_code == 200
+    t = w.text
+    assert "WEG" in t and "Gargalos de IA" in t and "WEG divulga fato relevante" in t and "Cadeias" in t
+    assert 'href="/evidencia/e' in t
+    mu = painel.get("/empresas/MU").text
+    assert 'href="/desk/1"' in mu and "1º de 4" in mu
+    assert painel.get("/empresas/ZZZZ9").status_code == 404
+    assert painel.get("/empresas/<x>").status_code == 400
+
+
+def closing_(c):
+    from contextlib import closing
+    return closing(c)
+
+
+def test_areas_em_breve_explicam_o_que_vem(painel):
+    c = painel.get("/catalisadores").text
+    assert "Em breve" in c and "confirmada" in c and "inferida" in c
+    l = painel.get("/laboratorio").text
+    assert "Em breve" in l and "walk-forward" in l
+
+
+def test_painel_do_terminal_nao_grava(painel, terminal_demo):
+    db = terminal_demo / "terminal" / "terminal.sqlite"
+    antes = db.read_bytes()
+    for rota in NOVAS + ["/explorador/tema/gargalos-ia", "/desk/1", "/desk/2", "/empresas/WEGE3", "/empresas/HAPV3"]:
+        assert painel.get(rota).status_code == 200, rota
+    assert db.read_bytes() == antes
+    for rota in NOVAS + ["/desk/1"]:
+        assert painel.post(rota).status_code == 405
+
+
+def test_textos_nao_sugerem_comprar_ou_vender(painel, terminal_demo):
+    import re as _re
+    for rota in NOVAS + ["/explorador/tema/gargalos-ia", "/explorador/tema/glp1", "/desk/1", "/empresas/WEGE3"]:
+        t = _re.sub(r"<[^>]+>", " ", painel.get(rota).text).lower()
+        t = t.replace("não é recomendação de compra ou venda", "")
+        assert not _re.search(r"\b(compre|comprar|venda|vender|recomendamos)\b", t), rota

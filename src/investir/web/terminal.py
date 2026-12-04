@@ -1,0 +1,1049 @@
+"""Áreas do terminal de research no painel: Explorador, Research Desk, Empresas, Catalisadores e Laboratório.
+
+Tudo aqui é leitura. O banco do terminal (`terminal/terminal.sqlite`) e os bancos do radar, da oficina e da
+pesquisa são abertos em modo somente leitura (`?mode=ro`); nenhuma rota desta tela grava em lugar algum.
+Abrir uma investigação continua sendo pela CLI ou pela voz (MCP): a escrita do painel na fila do terminal
+depende de decisão do dono (arquitetura, seção 11).
+
+Cada tela abre com quatro blocos calculados, sem texto de modelo: o que mudou, por que importa, o que
+investigar e lacunas. Nada aqui é recomendação de compra ou venda.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from collections import defaultdict, deque
+from contextlib import closing, contextmanager
+from datetime import date, timedelta
+from pathlib import Path
+from urllib.parse import quote, urlencode
+
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+
+from .. import config
+from ..terminal import banco, cadeias, evidencia as tev, explorador as texp, investigacoes as tinv, lacunas as tlac
+from . import dados, paginas
+from .paginas import e, quando
+
+AVISO = ('<p class="tr-aviso" role="note"><strong>Material de estudo.</strong> Não é recomendação de compra ou venda. '
+         'Relações, números e lacunas vêm de documentos públicos citados; confira a fonte antes de concluir.</p>')
+
+REL = {"fornecedor": "fornece para", "cliente": "é cliente de", "concorrente": "concorre com",
+       "gargalo": "é gargalo para", "insumo": "é insumo de", "exposto_a": "está exposta a"}
+CONF = {"alta": ("confiança alta", "feita"), "media": ("confiança média", "pendente"),
+        "baixa": ("confiança baixa", "neutra")}
+SITUACAO = {"sustentada": ("sustentada", "feita"), "hipotese": ("hipótese", "pendente"),
+            "refutada": ("refutada", "alerta"), "encerrada": ("encerrada", "neutra")}
+BASE_EXPOSICAO = {"receita_origem": "da receita de quem fornece", "receita_destino": "da receita de quem recebe",
+                  "custo_destino": "do custo de quem recebe", "capacidade_global": "da capacidade global"}
+TIPO_NO = {"empresa": "Empresa", "produto": "Produto", "insumo": "Insumo", "tema": "Tema"}
+FONTE = {"sec": "SEC (EDGAR)", "cvm": "CVM", "ri": "Relações com investidores", "bcb": "Banco Central",
+         "fred": "FRED", "ibge": "IBGE", "anp": "ANP", "aneel": "ANEEL", "comex": "Comex Stat",
+         "ctgov": "ClinicalTrials.gov", "openfda": "openFDA", "usaspending": "USAspending"}
+ESTADO_INV = {
+    "pedida": ("Na fila", "neutra"), "triagem": ("Em triagem", "pendente"), "triada": ("Triada", "pendente"),
+    "investigando": ("Investigando", "pendente"), "auditoria": ("Em auditoria", "pendente"),
+    "concluida": ("Concluída", "feita"), "aguardando_dados": ("Aguardando dados", "pendente"),
+    "falhou": ("Falhou", "alerta"), "cancelada": ("Cancelada", "neutra"),
+}
+CONCLUSAO = {"candidatos_para_estudo": "Candidatos para estudo", "evidencia_insuficiente": "Evidência insuficiente",
+             "aguardar_dados": "Aguardar dados"}
+AGENTE = {"interprete": "Intérprete", "scout": "Scout (triagem barata)", "fundamentalista": "Fundamentalista",
+          "setorial": "Setorial", "valuation": "Valuation", "extrator_cadeias": "Extrator de cadeias",
+          "bull_bear": "Casos a favor e contra", "auditor": "Auditor", "risco": "Risco", "sintese": "Síntese"}
+CRITERIO = {"setor": "Setor", "tema": "Tema", "relacao": "Relação", "produto": "Produto", "filtro": "Filtro",
+            "texto": "Texto"}
+
+TICKER = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,11}$")
+SLUG = re.compile(r"^[a-z0-9-]{1,80}$")
+ID_CURTO = re.compile(r"^[a-z0-9]{6,40}$")
+NO_ID = re.compile(r"^(empresa:(cvm|sec|ext|anon):[a-z0-9.-]+|(produto|insumo|tema):[a-z0-9-]+)$")
+
+
+# ------------------------------------------------------------------ infraestrutura
+@contextmanager
+def _terminal():
+    c = banco.abrir_leitura()
+    try:
+        yield c
+    finally:
+        if c is not None:
+            c.close()
+
+
+def _ro(caminho: Path) -> sqlite3.Connection | None:
+    if not caminho.is_file():
+        return None
+    c = sqlite3.connect(caminho.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def _pagina(request: Request, titulo: str, ativo: str, corpo: str, status: int = 200) -> HTMLResponse:
+    html = paginas._layout(titulo, ativo, request.state.email,
+                           '<link rel="stylesheet" href="/static/terminal.css">\n' + corpo,
+                           paginas.selo(dados.integridade()))
+    return HTMLResponse(html, status_code=status)
+
+
+def _vazio_terminal(request: Request, titulo: str, ativo: str) -> HTMLResponse:
+    corpo = f"""<section class="cabeca"><div><h1>{e(titulo)}</h1>
+<p class="sub">O terminal de research ainda não tem dados neste servidor. Para começar, importe as cadeias de exemplo:
+<code>investir-terminal cadeia importar exemplos/cadeias/gargalos-ia.json --offline</code>.</p></div></section>{AVISO}"""
+    return _pagina(request, titulo, ativo, corpo)
+
+
+def _data(valor: str | None, padrao: date) -> date:
+    if not valor:
+        return padrao
+    return date.fromisoformat(valor)
+
+
+def _dia(d: str | date | None) -> str:
+    if not d:
+        return "—"
+    d = date.fromisoformat(str(d)[:10]) if not isinstance(d, date) else d
+    return paginas.data_curta(d)
+
+
+def _pil(texto: str, tom: str, dica: str = "") -> str:
+    t = f' title="{e(dica)}"' if dica else ""
+    return f'<span class="pilula {tom}"{t}>{e(texto)}</span>'
+
+
+def _usd(v) -> str:
+    return f"US$ {float(v or 0):.2f}".replace(".", ",")
+
+
+def _ms(v) -> str:
+    if v is None:
+        return "—"
+    return f"{v} ms" if v < 1000 else f"{v / 1000:.1f} s".replace(".", ",")
+
+
+def _blocos(mudou: str, importa: str, investigar: str, lacunas: str) -> str:
+    itens = (("O que mudou", mudou), ("Por que importa", importa), ("O que investigar", investigar), ("Lacunas", lacunas))
+    return '<section class="tr-quatro">' + "".join(
+        f'<div class="tr-q"><h2>{t}</h2>{c}</div>' for t, c in itens) + "</section>"
+
+
+def _inicial(t: str) -> str:
+    """Maiúscula só na primeira letra (str.capitalize estragaria tickers como MU)."""
+    return t[:1].upper() + t[1:]
+
+
+def _lista(itens: list[str], vazio: str) -> str:
+    if not itens:
+        return f'<p class="mudo">{e(vazio)}</p>'
+    return "<ul>" + "".join(f"<li>{i}</li>" for i in itens) + "</ul>"
+
+
+# ------------------------------------------------------------------ nós e arestas
+def _href_no(no: dict) -> str:
+    tickers = no.get("tickers") or []
+    if isinstance(tickers, str):
+        tickers = json.loads(tickers)
+    if no["id"].startswith("tema:"):
+        return f"/explorador/tema/{no['id'][5:]}"
+    if tickers:
+        return f"/empresas/{quote(tickers[0])}"
+    return f"/explorador/no/{quote(no['id'], safe=':')}"
+
+
+def _nome_no(c, no_id: str, cache: dict) -> dict:
+    if no_id not in cache:
+        cache[no_id] = cadeias.obter_no(c, no_id) or {"id": no_id, "nome": no_id, "tipo": no_id.split(":")[0],
+                                                      "tickers": []}
+    return cache[no_id]
+
+
+def _link_no(no: dict) -> str:
+    tk = no.get("tickers") or []
+    extra = f' <span class="tr-tk">{e(", ".join(tk))}</span>' if tk else ""
+    return f'<a href="{_href_no(no)}">{e(no["nome"])}</a>{extra}'
+
+
+def _exposicao(a: dict) -> str:
+    if a.get("exposicao_pct") is None:
+        return '<span class="mudo">não divulgada</span>'
+    base = BASE_EXPOSICAO.get(a.get("exposicao_base") or "", "")
+    return f'{a["exposicao_pct"]:g}% <span class="mudo">{e(base)}</span>'.replace(".", ",")
+
+
+def _evs(ids: list[str]) -> str:
+    return " ".join(f'<a class="tr-ev" href="/evidencia/{e(i)}" title="Ver trecho e fonte">{e(i[:8])}</a>' for i in ids)
+
+
+def _frase(a: dict, c, cache: dict) -> str:
+    o, d = _nome_no(c, a["origem"], cache), _nome_no(c, a["destino"], cache)
+    return f'{_link_no(o)} <span class="tr-rel">{REL.get(a["tipo"], a["tipo"])}</span> {_link_no(d)}'
+
+
+def _selos_aresta(a: dict) -> str:
+    sit = SITUACAO.get(a["situacao"], (a["situacao"], "neutra"))
+    conf = CONF.get(a["confianca"], (a["confianca"], "neutra"))
+    return _pil(sit[0], sit[1]) + " " + _pil(conf[0], conf[1], a.get("confianca_motivo") or "")
+
+
+def _tabela_arestas(arestas: list[dict], c, cache: dict) -> str:
+    if not arestas:
+        return '<p class="vazio">Nenhuma relação registrada até a data de corte.</p>'
+    linhas = "".join(
+        f'<tr><td>{_frase(a, c, cache)}<div class="tr-nota">{e(a.get("nota") or "")}</div></td>'
+        f'<td>{_selos_aresta(a)}</td><td>{_exposicao(a)}</td><td class="tr-nowrap">{_dia(a["publicado_em"])}</td>'
+        f'<td>{_evs(a["evidencias"])} <a class="tr-mais" href="/explorador/relacao/{e(a["id"])}">histórico</a></td></tr>'
+        for a in arestas)
+    return (f'<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr><th>Relação</th>'
+            f'<th>Situação e confiança</th><th>Exposição</th><th>Publicada em</th><th>Evidência</th></tr></thead>'
+            f'<tbody>{linhas}</tbody></table></div>')
+
+
+def _niveis(raizes: list[str], arestas: list[dict]) -> tuple[dict[str, int], dict[str, list[tuple[str, dict]]]]:
+    """BFS determinístico a partir das raízes: nível de cada nó e filhos na árvore de leitura."""
+    adj = defaultdict(list)
+    for a in sorted(arestas, key=lambda x: (x["tipo"], x["origem"], x["destino"])):
+        adj[a["origem"]].append((a["destino"], a))
+        adj[a["destino"]].append((a["origem"], a))
+    nivel = {r: 0 for r in raizes}
+    filhos: dict[str, list[tuple[str, dict]]] = defaultdict(list)
+    fila = deque(raizes)
+    while fila:
+        n = fila.popleft()
+        for viz, a in adj[n]:
+            if viz not in nivel:
+                nivel[viz] = nivel[n] + 1
+                filhos[n].append((viz, a))
+                fila.append(viz)
+    return nivel, filhos
+
+
+def _arvore(raizes: list[str], arestas: list[dict], c, cache: dict) -> str:
+    """A cadeia como lista hierárquica: legível no celular e por leitor de tela."""
+    _, filhos = _niveis(raizes, arestas)
+
+    def item(no_id: str, a: dict | None, profundidade: int) -> str:
+        no = _nome_no(c, no_id, cache)
+        rot = ""
+        if a is not None:
+            rot = f'<div class="tr-arv-rel">{_frase(a, c, cache)} {_selos_aresta(a)} · exposição {_exposicao(a)} · {_evs(a["evidencias"])}</div>'
+        else:
+            rot = f'<div class="tr-arv-raiz">{_link_no(no)} <span class="mudo">{TIPO_NO.get(no["tipo"], "")}</span></div>'
+        sub = ""
+        if filhos.get(no_id) and profundidade < 6:
+            sub = '<ul>' + "".join(item(v, ar, profundidade + 1) for v, ar in filhos[no_id]) + "</ul>"
+        return f"<li>{rot}{sub}</li>"
+
+    return '<ul class="tr-arvore">' + "".join(item(r, None, 0) for r in raizes) + "</ul>"
+
+
+def _svg(raizes: list[str], arestas: list[dict], c, cache: dict) -> str:
+    """Grafo em camadas, gerado no servidor (sem JavaScript). Linha cheia = sustentada; tracejada = hipótese."""
+    nivel, _ = _niveis(raizes, arestas)
+    if len(nivel) < 2:
+        return ""
+    colunas: dict[int, list[str]] = defaultdict(list)
+    for n, k in nivel.items():
+        colunas[k].append(n)
+    for k in colunas:
+        colunas[k].sort(key=lambda n: (_nome_no(c, n, cache)["tipo"], _nome_no(c, n, cache)["nome"].lower()))
+    lw, lh, gx, gy, m = 178, 30, 64, 12, 12
+    alto = max(len(v) for v in colunas.values())
+    largura = m * 2 + len(colunas) * lw + (len(colunas) - 1) * gx
+    altura = m * 2 + alto * (lh + gy) - gy
+    pos = {}
+    for k, nos in colunas.items():
+        desloc = (altura - m * 2 - (len(nos) * (lh + gy) - gy)) / 2
+        for i, n in enumerate(nos):
+            pos[n] = (m + k * (lw + gx), m + desloc + i * (lh + gy))
+    linhas = []
+    for a in arestas:
+        if a["origem"] not in pos or a["destino"] not in pos:
+            continue
+        (x1, y1), (x2, y2) = pos[a["origem"]], pos[a["destino"]]
+        if x1 == x2:
+            xa, ya, xb, yb = x1 + lw, y1 + lh / 2, x2 + lw, y2 + lh / 2
+            d = f"M{xa:.0f},{ya:.0f} C{xa + 40:.0f},{ya:.0f} {xb + 40:.0f},{yb:.0f} {xb:.0f},{yb:.0f}"
+        else:
+            if x1 > x2:
+                (x1, y1), (x2, y2) = (x2, y2), (x1, y1)
+            xa, ya, xb, yb = x1 + lw, y1 + lh / 2, x2, y2 + lh / 2
+            mx = (xa + xb) / 2
+            d = f"M{xa:.0f},{ya:.0f} C{mx:.0f},{ya:.0f} {mx:.0f},{yb:.0f} {xb:.0f},{yb:.0f}"
+        o, de = _nome_no(c, a["origem"], cache)["nome"], _nome_no(c, a["destino"], cache)["nome"]
+        dica = f"{o} {REL.get(a['tipo'], a['tipo'])} {de} · {SITUACAO.get(a['situacao'], (a['situacao'],))[0]} · {CONF.get(a['confianca'], (a['confianca'],))[0]}"
+        linhas.append(f'<a href="/explorador/relacao/{e(a["id"])}"><path class="tr-a {e(a["situacao"])} c-{e(a["confianca"])}" d="{d}"><title>{e(dica)}</title></path></a>')
+    caixas = []
+    for n, (x, y) in sorted(pos.items()):
+        no = _nome_no(c, n, cache)
+        nome = no["nome"] if len(no["nome"]) <= 24 else no["nome"][:23] + "…"
+        caixas.append(f'<a href="{_href_no(no)}"><g class="tr-n t-{e(no["tipo"])}"><rect x="{x:.0f}" y="{y:.0f}" width="{lw}" height="{lh}" rx="8"/>'
+                      f'<text x="{x + 10:.0f}" y="{y + lh / 2 + 4:.0f}">{e(nome)}</text><title>{e(no["nome"])}</title></g></a>')
+    return (f'<div class="tr-svg-caixa"><svg class="tr-svg" viewBox="0 0 {largura:.0f} {altura:.0f}" width="{largura:.0f}" '
+            f'role="img" aria-label="Grafo da cadeia em camadas a partir do tema">{"".join(linhas)}{"".join(caixas)}</svg></div>'
+            '<p class="tr-legenda"><span class="tr-leg sust"></span> sustentada por trecho conferido · '
+            '<span class="tr-leg hip"></span> hipótese · espessura = confiança · clique numa linha para ver a relação</p>')
+
+
+# ------------------------------------------------------------------ Explorador
+def _texto_busca(*partes) -> str:
+    from ..terminal.consulta import normalizar
+
+    return normalizar(" ".join(str(p) for p in partes if p))
+
+
+async def explorador(request: Request) -> Response:
+    q = (request.query_params.get("q") or "").strip()[:120]
+    with _terminal() as c:
+        if c is None:
+            return _vazio_terminal(request, "Explorador", "explorador")
+        try:
+            temas = texp.temas(c)
+        except sqlite3.OperationalError:
+            return _vazio_terminal(request, "Explorador", "explorador")
+        alvo = _texto_busca(q) if q else ""
+        cartoes, achados = [], []
+        for t in temas:
+            ct = t["conteudo"]
+            sub = cadeias.subgrafo(c, ct["nos_raiz"], None, profundidade=3)
+            nomes = [n["nome"] for n in sub["nos"]] + [tk for n in sub["nos"] for tk in n["tickers"]]
+            if alvo and alvo not in _texto_busca(ct["titulo"], ct["pergunta"], ct["mecanismo"], *nomes):
+                continue
+            sust = sum(a["situacao"] == "sustentada" for a in sub["arestas"])
+            hip = sum(a["situacao"] == "hipotese" for a in sub["arestas"])
+            n_emp = sum(1 for n in sub["nos"] if n["tipo"] == "empresa" and not n["anonimo"])
+            n_lac = len([x for x in tlac.abertas(c) if x["id"] in ct["lacunas"] or x["sujeito"] in
+                         {f"aresta:{a['id']}" for a in sub["arestas"]}])
+            cartoes.append(
+                f'<article class="bloco tr-tema"><h2><a href="/explorador/tema/{e(ct["id"][5:])}">{e(ct["titulo"])}</a></h2>'
+                f'<p class="tr-pergunta">{e(ct["pergunta"])}</p><p class="sub">{e(ct["mecanismo"])}</p>'
+                f'<p class="tr-contagem">{sust} relações sustentadas · {hip} hipóteses · {n_emp} empresas · '
+                f'{n_lac} lacunas abertas · versão {t["n"]} de {quando(t["ts"])}</p></article>')
+        if alvo:
+            for r in c.execute("SELECT * FROM nos ORDER BY nome"):
+                no = dict(r) | {"tickers": json.loads(r["tickers"])}
+                apel = [x["apelido"] for x in c.execute("SELECT apelido FROM nos_apelidos WHERE no=?", (r["id"],))]
+                if alvo in _texto_busca(no["nome"], *no["tickers"], *apel):
+                    achados.append(f'{_link_no(no)} <span class="mudo">{TIPO_NO.get(no["tipo"], "")}</span>')
+    lista = "".join(cartoes) or (f'<p class="vazio">Nenhum tema fala de “{e(q)}”.</p>' if q else
+                                 '<p class="vazio">Nenhum tema econômico registrado ainda.</p>')
+    nos_html = (f'<section class="bloco"><div class="bloco-topo"><h2>Empresas, produtos e insumos com “{e(q)}”</h2></div>'
+                f'{_lista(achados, "Nenhum nó do grafo com esse nome.")}</section>') if q else ""
+    corpo = f"""<section class="cabeca"><div><h1>Explorador de teses econômicas</h1>
+<p class="sub">Cada tema liga empresas, produtos e insumos por relações documentadas: quem fornece para quem, quem concorre,
+onde está o gargalo. Toda relação aponta para o trecho do documento que a sustenta; o que falta vira lacuna.</p></div></section>
+<form class="tr-busca" method="get" action="/explorador" role="search">
+<label for="q">Buscar tema, empresa ou insumo</label>
+<div><input id="q" name="q" value="{e(q)}" maxlength="120" placeholder="memória, GLP-1, Hapvida, transformadores…">
+<button type="submit">Buscar</button></div></form>
+{nos_html}
+<div class="tr-temas">{lista}</div>
+{AVISO}"""
+    return _pagina(request, "Explorador", "explorador", corpo)
+
+
+def _janelas(slug: str, em: date, desde: date, extra: str = "") -> str:
+    opcoes = (("7 dias", 7), ("30 dias", 30), ("1 ano", 365), ("2 anos", 730))
+    links = []
+    for rot, dias in opcoes:
+        d = em - timedelta(days=dias)
+        atual = " aria-current=page" if d == desde else ""
+        links.append(f'<a href="/explorador/tema/{slug}?{urlencode({"data": em.isoformat(), "desde": d.isoformat()})}"{atual}>{rot}</a>')
+    return f'<nav class="subnav tr-janelas" aria-label="Janela de mudanças">Mudanças em: {"".join(links)}</nav>'
+
+
+async def tema(request: Request) -> Response:
+    slug = request.path_params["slug"]
+    if not SLUG.match(slug):
+        return PlainTextResponse("Tema inválido.", status_code=400)
+    try:
+        em = _data(request.query_params.get("data"), date.today())
+        desde = _data(request.query_params.get("desde"), em - timedelta(days=30))
+    except ValueError:
+        return PlainTextResponse("Data inválida: use AAAA-MM-DD.", status_code=400)
+    if desde > em:
+        return PlainTextResponse("A janela precisa começar antes da data de corte.", status_code=400)
+    with _terminal() as c:
+        if c is None:
+            return _vazio_terminal(request, "Explorador", "explorador")
+        try:
+            r = texp.explorar(c, f"tema:{slug}", em, desde)
+        except ValueError:
+            return _pagina(request, "Tema não encontrado", "explorador",
+                           f'<p class="vazio">Tema não encontrado. <a href="/explorador">Voltar ao Explorador</a>.</p>', 404)
+        cache: dict = {}
+        ct = r["tema"]["conteudo"]
+        arestas = r["subgrafo"]["arestas"]
+        for n in r["subgrafo"]["nos"]:
+            cache[n["id"]] = n
+        b = r["blocos"]
+        recentes = sorted(b["mudou"], key=lambda a: (a["publicado_em"], a["id"]), reverse=True)
+        mudou = [f'{_frase(a, c, cache)} <span class="mudo">· publicada {_dia(a["publicado_em"])}</span>' for a in recentes[:5]]
+        if len(recentes) > 5:
+            mudou.append(f'<span class="mudo">e mais {len(recentes) - 5} relação(ões) na janela; veja a tabela abaixo.</span>')
+        empresas = r["empresas"]
+        importa = [f'<p>{e(ct["mecanismo"])}</p>']
+        if empresas:
+            importa.append(_lista([f'{_link_no(x)} <span class="mudo">· {x["saltos"]} salto(s), '
+                                   f'{CONF.get(x["confianca"], (x["confianca"],))[0]}</span>' for x in empresas[:5]], ""))
+        hip = [a for a in arestas if a["situacao"] == "hipotese"]
+        perto = [f for f in r["falsificadores"] if f.get("checar_ate") and date.fromisoformat(f["checar_ate"]) <= em + timedelta(days=90)]
+        investigar = ([f'Conferir a hipótese: {_frase(a, c, cache)}' for a in hip[:3]]
+                      + [f'Checar até {_dia(f["checar_ate"])}: {e(f["descricao"])}' for f in perto[:2]]
+                      + [e(x) for x in dict.fromkeys(b["investigar"])][:3])
+        sem_exp = sum(1 for a in arestas if a["exposicao_pct"] is None and a["tipo"] != "concorrente")
+        lac = r["lacunas"]
+        lacunas_txt = (f'<p><strong>{len(lac)}</strong> pergunta(s) aberta(s); {sem_exp} de {len(arestas)} relações sem '
+                       f'exposição divulgada; {len(hip)} hipótese(s) sem trecho conferido.</p>')
+        quatro = _blocos(
+            _lista(mudou, f"Nenhuma relação publicada entre {_dia(desde)} e {_dia(em)}. Amplie a janela abaixo."),
+            "".join(importa), _lista(investigar, "Nada pendente."), lacunas_txt)
+        raizes = ct["nos_raiz"]
+        svg = _svg(raizes, arestas, c, cache)
+        arvore = _arvore(raizes, arestas, c, cache)
+        tabela = _tabela_arestas(sorted(arestas, key=lambda a: (a["situacao"] != "sustentada", a["tipo"], a["id"])), c, cache)
+        emp_linhas = "".join(
+            f'<tr><td>{_link_no(x)}</td><td>{x["saltos"]}</td><td>{_pil(*CONF.get(x["confianca"], (x["confianca"], "neutra")))}</td>'
+            f'<td>{_exposicao(x)}</td><td>{" → ".join(f"<a href=/explorador/relacao/{e(i)}>{e(i[:8])}</a>" for i in x["caminho"])}</td></tr>'
+            for x in empresas)
+        emp = (f'<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr><th>Empresa</th><th>Saltos até o tema</th>'
+               f'<th>Confiança do caminho</th><th>Exposição</th><th>Caminho</th></tr></thead><tbody>{emp_linhas}</tbody></table></div>'
+               if empresas else '<p class="vazio">Nenhuma empresa alcançada por relações sustentadas.</p>')
+        garg = []
+        for g in r["gargalos"]:
+            if g.get("tipo") == "concentracao":
+                no = _nome_no(c, g["no"], cache)
+                garg.append(f'Concentração: {_link_no(no)} tem {g["n_fornecedores"]} fornecedor(es) observado(s) e '
+                            f'{g["n_dependentes"]} dependente(s) no grafo <span class="mudo">({e(g["metodo"])})</span>')
+            else:
+                garg.append(f'{_frase(g, c, cache)} {_selos_aresta(g)} · {_evs(g["evidencias"])}<div class="tr-nota">{e(g.get("nota") or "")}</div>')
+        por_texto: dict[str, list[str]] = {}
+        for f in r["fatos"]:
+            ids = por_texto.setdefault(f["texto"], [])
+            ids += [i for i in f["evidencias"] if i not in ids]
+        fatos = [f'<blockquote>{e(t)}</blockquote><div class="tr-nota">{_evs(ids)}</div>' for t, ids in por_texto.items()]
+        infer = [e(a["texto"]) for a in r["inferencias"]]
+        fals = []
+        for f in r["falsificadores"]:
+            m = f["medida"]
+            ult = f.get("ultima_checagem")
+            if not ult:
+                estado = "ainda não checado"
+            else:
+                res = "condição cumprida: rever o tema" if ult.get("cumpriu") else "condição não cumprida"
+                estado = f'checado em {_dia(ult["em"])}: valor {e(ult.get("valor"))}, {res}'
+            fals.append(f'{e(f["descricao"])}<div class="tr-nota"><code>{e(m["metrica"])} {e(m["operador"])} {m["limiar"]:g}</code>'
+                        f' · {e(f.get("ticker") or "")} · checar até {_dia(f["checar_ate"])} · {estado}</div>')
+        grupos: dict[tuple, list[dict]] = {}
+        for x in lac:
+            grupos.setdefault((x["pergunta"], x["por_que_importa"], x.get("fonte_candidata")), []).append(x)
+        lacs = []
+        for (perg, porque, fonte), xs in grupos.items():
+            fonte_txt = FONTE.get(fonte or "", fonte or "não indicada").replace("sem_fonte_gratuita", "sem fonte gratuita")
+            onde = ""
+            rels = [x["sujeito"][7:] for x in xs if x["sujeito"].startswith("aresta:")]
+            if rels:
+                onde = " · em " + " ".join(f'<a class="tr-ev" href="/explorador/relacao/{e(i)}">{e(i[:8])}</a>' for i in rels)
+            vezes = f' <span class="mudo">({len(xs)} relações)</span>' if len(xs) > 1 else ""
+            lacs.append(f'{e(perg)}{vezes}<div class="tr-nota">{e(porque)} · fonte candidata: {e(fonte_txt)}{onde}</div>')
+    corpo = f"""<p class="tr-voltar"><a href="/explorador">← Explorador</a></p>
+<section class="cabeca"><div><p class="data">Tema econômico</p><h1>{e(ct["titulo"])}</h1>
+<p class="tr-pergunta">{e(ct["pergunta"])}</p>
+<p class="sub">Publicações até {_dia(em)} · horizonte {ct["horizonte_meses"]} meses · versão {r["tema"]["n"]} ·
+consulta <code title="hash das entradas da consulta">{e(r["hash"][:12])}</code></p></div></section>
+{_janelas(slug, em, desde)}
+{quatro}
+<section class="bloco"><div class="bloco-topo"><h2>Cadeia</h2><p>Do tema para fora, em camadas. Cada linha é uma relação.</p></div>
+{svg}
+<details class="tr-det" open><summary>Ler como lista</summary>{arvore}</details></section>
+<section class="bloco"><div class="bloco-topo"><h2>Relações e evidências</h2><p>Clique no código da evidência para ver o trecho, a fonte, a data e o hash.</p></div>{tabela}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Empresas expostas</h2><p>Alcançadas só por relações sustentadas; a confiança do caminho é a menor entre as relações.</p></div>{emp}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Gargalos</h2><p>Declarados em documento ou observados como concentração no grafo.</p></div>{_lista(garg, "Nenhum gargalo identificado.")}</section>
+<div class="grade tr-duas">
+<section class="bloco"><div class="bloco-topo"><h2>Fatos publicados</h2><p>Trechos literais conferidos no documento.</p></div>{_lista(fatos, "Nenhum fato publicado.")}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Inferências</h2><p>Leitura do mecanismo; não é fato e pode estar errada.</p></div>{_lista(infer, "Nenhuma inferência.")}</section>
+</div>
+<section class="bloco"><div class="bloco-topo"><h2>Falsificadores</h2><p>O que, se acontecer, obriga a rever o tema.</p></div>{_lista(fals, "Nenhum falsificador registrado.")}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Lacunas</h2><p>Perguntas abertas, com a fonte pública que pode respondê-las.</p></div>{_lista(lacs, "Nenhuma lacuna aberta.")}</section>
+{AVISO}"""
+    return _pagina(request, ct["titulo"], "explorador", corpo)
+
+
+async def no(request: Request) -> Response:
+    no_id = request.path_params["no_id"]
+    if not NO_ID.match(no_id):
+        return PlainTextResponse("Nó inválido.", status_code=400)
+    with _terminal() as c:
+        if c is None:
+            return _vazio_terminal(request, "Explorador", "explorador")
+        n = cadeias.obter_no(c, no_id)
+        if n is None:
+            return _pagina(request, "Não encontrado", "explorador", '<p class="vazio">Nó não encontrado no grafo.</p>', 404)
+        if n["tickers"] and not no_id.startswith("tema:"):
+            return RedirectResponse(f"/empresas/{quote(n['tickers'][0])}", status_code=307)
+        if no_id.startswith("tema:"):
+            return RedirectResponse(f"/explorador/tema/{no_id[5:]}", status_code=307)
+        cache = {no_id: n}
+        viz = cadeias.vizinhos(c, no_id)
+        lac = tlac.abertas(c, f"no:{no_id}")
+        tabela = _tabela_arestas(viz, c, cache)
+    pais = f" · {e(n['pais'])}" if n.get("pais") else ""
+    anon = '<p class="sub">Contraparte anônima no documento de origem: o nome não foi divulgado.</p>' if n.get("anonimo") else ""
+    corpo = f"""<p class="tr-voltar"><a href="/explorador">← Explorador</a></p>
+<section class="cabeca"><div><p class="data">{TIPO_NO.get(n["tipo"], "")}{pais}</p><h1>{e(n["nome"])}</h1>{anon}
+<p class="sub">{e(n.get("descricao") or "")} Fora da B3, Nasdaq e NYSE ou sem ticker no grafo: aparece aqui só pelas relações.</p></div></section>
+<section class="bloco"><div class="bloco-topo"><h2>Relações</h2></div>{tabela}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Lacunas</h2></div>{_lista([e(x["pergunta"]) for x in lac], "Nenhuma lacuna aberta sobre este nó.")}</section>
+{AVISO}"""
+    return _pagina(request, n["nome"], "explorador", corpo)
+
+
+async def relacao(request: Request) -> Response:
+    rid = request.path_params["id"]
+    if not ID_CURTO.match(rid):
+        return PlainTextResponse("Relação inválida.", status_code=400)
+    with _terminal() as c:
+        if c is None:
+            return _vazio_terminal(request, "Explorador", "explorador")
+        a = cadeias.estado_em(c, rid)
+        if a is None:
+            return _pagina(request, "Não encontrada", "explorador", '<p class="vazio">Relação não encontrada.</p>', 404)
+        cache: dict = {}
+        historico = [dict(x) | {"evidencias": json.loads(x["evidencias"])} for x in c.execute(
+            "SELECT * FROM arestas_estados WHERE aresta=? ORDER BY id", (rid,))]
+        evs = [tev.obter(c, i) for i in a["evidencias"]]
+        frase = _frase(a, c, cache)
+        lac = tlac.abertas(c, f"aresta:{rid}")
+    hist = "".join(
+        f'<tr><td>{x["id"]}</td><td>{_pil(*SITUACAO.get(x["situacao"], (x["situacao"], "neutra")))}</td>'
+        f'<td>{_pil(*CONF.get(x["confianca"], (x["confianca"], "neutra")))}</td><td>{_exposicao(x)}</td>'
+        f'<td>{_dia(x["publicado_em"])}</td><td>{quando(x["registrado_em"])}</td><td>{e(x["autor"])}</td></tr>' for x in historico)
+    cit = "".join(_citacao(ev) for ev in evs if ev)
+    corpo = f"""<p class="tr-voltar"><a href="/explorador">← Explorador</a></p>
+<section class="cabeca"><div><p class="data">Relação {e(rid)}</p><h1 class="tr-h1-rel">{frase}</h1>
+<p>{_selos_aresta(a)} · exposição {_exposicao(a)}</p>
+<p class="sub">{e(a.get("confianca_motivo") or "")}. {e(a.get("nota") or "")}</p></div></section>
+<section class="bloco"><div class="bloco-topo"><h2>Evidências</h2><p>Trecho literal, fonte, data de publicação e hash do documento.</p></div>{cit or '<p class="vazio">Sem evidência.</p>'}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Histórico da relação</h2><p>Só de acréscimo: cada revisão é uma linha nova.</p></div>
+<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr><th>Versão</th><th>Situação</th><th>Confiança</th><th>Exposição</th><th>Publicada</th><th>Registrada</th><th>Autor</th></tr></thead><tbody>{hist}</tbody></table></div></section>
+<section class="bloco"><div class="bloco-topo"><h2>Lacunas</h2></div>{_lista([e(x["pergunta"]) for x in lac], "Nenhuma lacuna aberta sobre esta relação.")}</section>
+{AVISO}"""
+    return _pagina(request, "Relação", "explorador", corpo)
+
+
+def _citacao(ev) -> str:
+    url = (f'<a href="{e(ev.url)}" rel="noopener noreferrer" target="_blank">documento original ↗</a>' if ev.url else "sem URL pública")
+    conf = _pil("trecho conferido", "feita") if ev.trecho_conferido else _pil("trecho não conferido", "alerta")
+    return (f'<figure class="citacao"><blockquote>{e(ev.trecho)}</blockquote><figcaption>{conf} '
+            f'<a href="/evidencia/{e(ev.id)}">{e(ev.id)}</a> · {e(FONTE.get(ev.fonte, ev.fonte))} · {e(ev.localizador)} · '
+            f'publicado {_dia(ev.publicado_em)} · {url}</figcaption></figure>')
+
+
+async def evidencia(request: Request) -> Response:
+    eid = request.path_params["id"]
+    if not ID_CURTO.match(eid):
+        return PlainTextResponse("Evidência inválida.", status_code=400)
+    with _terminal() as c:
+        if c is None:
+            return _vazio_terminal(request, "Explorador", "explorador")
+        ev = tev.obter(c, eid)
+        if ev is None:
+            return _pagina(request, "Não encontrada", "explorador", '<p class="vazio">Evidência não encontrada.</p>', 404)
+        try:
+            ctx = tev.contexto(c, eid)
+        except Exception:  # artefato ausente neste servidor: mostra só o trecho
+            ctx = ""
+        cache: dict = {}
+        usos = [a for a in cadeias._estados(c) if eid in a["evidencias"]]
+        usos_html = [f'{_frase(a, c, cache)} {_selos_aresta(a)}' for a in usos]
+    if ctx:
+        from ..teses import evidencia as fonte_oficina
+
+        trecho = fonte_oficina.normalizar(ev.trecho)
+        i = ctx.find(trecho)
+        ctx_html = (e(ctx[:i]) + "<mark>" + e(trecho) + "</mark>" + e(ctx[i + len(trecho):])) if i >= 0 else e(ctx)
+        contexto = f'<section class="bloco"><div class="bloco-topo"><h2>Contexto no documento</h2><p>Texto ao redor do trecho, extraído da cópia local.</p></div><p class="tr-contexto">…{ctx_html}…</p></section>'
+    else:
+        contexto = ('<section class="bloco"><p class="mudo">O documento integral não está na cópia local deste servidor; '
+                    'confira pelo link da fonte e pelo hash.</p></section>')
+    meta = paginas_dl([
+        ("Fonte", e(FONTE.get(ev.fonte, ev.fonte))),
+        ("Localizador", e(ev.localizador)),
+        ("Publicado em", _dia(ev.publicado_em)),
+        ("Dados referentes a (as-of)", _dia(ev.as_of)),
+        ("Coletado em", quando(ev.coletado_em.isoformat())),
+        ("SHA-256 do documento", f'<code class="tr-hash">{e(ev.conteudo_sha256)}</code>'),
+        ("Termos de uso", e(ev.termos or "—")),
+    ])
+    corpo = f"""<p class="tr-voltar"><a href="/explorador">← Explorador</a></p>
+<section class="cabeca"><div><p class="data">Evidência {e(ev.id)}</p><h1>Trecho citado</h1></div></section>
+<section class="bloco">{_citacao(ev)}{meta}</section>
+{contexto}
+<section class="bloco"><div class="bloco-topo"><h2>Relações que usam este trecho</h2></div>{_lista(usos_html, "Nenhuma relação usa esta evidência.")}</section>
+{AVISO}"""
+    return _pagina(request, f"Evidência {ev.id}", "explorador", corpo)
+
+
+def paginas_dl(itens: list[tuple[str, str]]) -> str:
+    return '<dl class="tr-dl">' + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in itens) + "</dl>"
+
+
+# ------------------------------------------------------------------ Research Desk
+def _modelos(st: dict) -> str:
+    ms = sorted({x["modelo"] for x in st["etapas"] if x.get("modelo")} | {x["modelo"] for x in st["chamadas_modelo"] if x.get("modelo")})
+    ms = [m for m in ms if m != "nenhum"]
+    return ", ".join(ms) if ms else "sem modelo (determinístico)"
+
+
+def _estado_pil(estado: str | None) -> str:
+    rot, tom = ESTADO_INV.get(estado or "", (estado or "—", "neutra"))
+    return _pil(rot, tom)
+
+
+async def desk(request: Request) -> Response:
+    hoje = date.today()
+    try:
+        desde = _data(request.query_params.get("desde"), hoje - timedelta(days=30))
+    except ValueError:
+        return PlainTextResponse("Data inválida: use AAAA-MM-DD.", status_code=400)
+    with _terminal() as c:
+        if c is None:
+            return _vazio_terminal(request, "Research Desk", "research")
+        try:
+            itens = tinv.recentes(c, 50)
+            b = tinv.briefing(c, desde.isoformat())
+            status = {i["id"]: tinv.status(c, i["id"]) for i in itens}
+        except sqlite3.OperationalError:
+            return _vazio_terminal(request, "Research Desk", "research")
+    bl = b["blocos"]
+    quatro = _blocos(f"<p>{e(bl['o_que_mudou'])}.</p>", f"<p>{_inicial(e(bl['por_que_importa']))}.</p>",
+                     f"<p>{_inicial(e(bl['o_que_investigar']))}.</p>", f"<p>{e(bl['lacunas'])}</p>")
+    linhas = "".join(
+        f'<tr><td><a href="/desk/{i["id"]}">#{i["id"]}</a></td><td><a href="/desk/{i["id"]}">{e(i["pergunta"])}</a></td>'
+        f'<td>{_estado_pil(i["estado"])}</td><td>{e(i["profundidade"] or "—")}</td>'
+        f'<td class="num">{"—" if i["candidatos"] is None else i["candidatos"]}</td><td>{e(_modelos(status[i["id"]]))}</td>'
+        f'<td class="num">{_usd(i["custo_lista_usd"])}</td><td class="num">{_ms(i["latencia_ms"])}</td>'
+        f'<td class="tr-nowrap">{quando(i["criada_em"])}</td></tr>' for i in itens)
+    tabela = (f'<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr><th>#</th><th>Pergunta</th><th>Estado</th>'
+              f'<th>Profundidade</th><th class="num">Empresas</th><th>Modelo</th><th class="num">Custo de lista</th>'
+              f'<th class="num">Processamento</th><th>Aberta em</th></tr></thead><tbody>{linhas}</tbody></table></div>'
+              if itens else '<p class="vazio">Nenhuma investigação ainda.</p>')
+    corpo = f"""<section class="cabeca"><div><h1>Research Desk</h1>
+<p class="sub">Investigações abertas por pergunta em português. Primeiro uma triagem barata (sem modelo, custo zero); só depois,
+se pedido, a investigação completa. Cada etapa registra agente, modelo, latência e custo.</p></div></section>
+<p class="data">Desde {_dia(desde)}</p>
+{quatro}
+<section class="bloco"><div class="bloco-topo"><h2>Descobrir empresas</h2><p>Pergunte em português. O painel mostra o filtro exato
+que aplicou e a triagem; não grava nada.</p></div>
+<form class="tr-busca" method="get" action="/desk/descobrir">
+<label for="pergunta">Pergunta</label>
+<div><input id="pergunta" name="q" minlength="3" maxlength="500" required placeholder="fornecedores de memória para data centers de IA nos EUA">
+<select name="universo" aria-label="Universo"><option value="br_eua">Brasil e EUA</option><option value="br">Brasil</option><option value="eua">EUA</option></select>
+<button type="submit">Descobrir</button></div></form></section>
+<section class="bloco"><div class="bloco-topo"><h2>Investigações</h2><p>Custo de lista é o preço público equivalente; com assinatura ou sem modelo, nada é cobrado.</p></div>{tabela}
+<p class="rodape-bloco">Para abrir uma investigação: pela voz (<code>iniciar_investigacao</code>) ou no servidor com
+<code>investir-terminal investigar "sua pergunta"</code>. O painel só lê.</p></section>
+{AVISO}"""
+    return _pagina(request, "Research Desk", "research", corpo)
+
+
+def _refs(refs: list[str]) -> str:
+    out = []
+    for r in refs:
+        if re.fullmatch(r"r[0-9a-f]{15}", r):
+            out.append(f'<a class="tr-ev" href="/explorador/relacao/{e(r)}" title="Relação no grafo">{e(r[:8])}</a>')
+        elif re.fullmatch(r"e[0-9a-f]{15}", r):
+            out.append(f'<a class="tr-ev" href="/evidencia/{e(r)}" title="Evidência">{e(r[:8])}</a>')
+        else:
+            out.append(f'<code class="tr-ref">{e(r)}</code>')
+    return " ".join(out)
+
+
+def _candidatos(cands: list[dict]) -> str:
+    if not cands:
+        return '<p class="vazio">Nenhuma empresa passou no filtro.</p>'
+    linhas = []
+    for x in cands:
+        motivos = "".join(f'<li><span class="tr-crit">{CRITERIO.get(m["criterio"], m["criterio"])}</span> {e(m["detalhe"])} '
+                          f'<span class="mudo">+{m["pontos"]}</span> {_refs(m["refs"])}</li>' for m in x["motivos"])
+        metricas = "".join(
+            f'<li><code>{e(k)}</code>: {e(v.get("valor") if "valor" in v else v.get("indisponivel", ""))}'
+            f'{" " + _refs([str(i) for i in (v.get("ref") or []) if i]) if v.get("ref") else ""}</li>'
+            for k, v in (x.get("metricas") or {}).items())
+        lac = "".join(f'<li class="tr-lac">{e(l)}</li>' for l in x.get("lacunas") or [])
+        linhas.append(
+            f'<tr><td><a href="/empresas/{quote(x["ticker"])}"><b>{e(x["ticker"])}</b></a><div class="tr-nota">{e(x["nome"])}</div></td>'
+            f'<td>{e(x["pais"])}</td><td>{e(x.get("setor") or "—")}</td><td class="num">{x["pontos"]}</td>'
+            f'<td><ul class="tr-motivos">{motivos}{metricas}{lac}</ul></td></tr>')
+    return (f'<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr><th>Empresa</th><th>País</th><th>Setor</th>'
+            f'<th class="num">Pontos</th><th>Por que entrou (com a fonte)</th></tr></thead><tbody>{"".join(linhas)}</tbody></table></div>')
+
+
+async def descobrir(request: Request) -> Response:
+    q = (request.query_params.get("q") or "").strip()
+    universo = request.query_params.get("universo") or "br_eua"
+    if universo not in {"br", "eua", "br_eua"}:
+        universo = "br_eua"
+    if not 3 <= len(q) <= 500:
+        return RedirectResponse("/desk", status_code=303)
+    from ..terminal import consulta, scout
+
+    with _terminal() as c:
+        if c is None:
+            return _vazio_terminal(request, "Research Desk", "research")
+        try:
+            cons = consulta.restringir(consulta.interpretar(q, c), universo)
+            cp = tinv._abrir_pesquisa()
+            try:
+                r = scout.triar(c, cons, limite=20, cp=cp, dados=tinv._dados())
+            finally:
+                if cp is not None:
+                    cp.close()
+        except sqlite3.OperationalError:
+            return _vazio_terminal(request, "Research Desk", "research")
+    cands = [x.model_dump(mode="json") for x in r["candidatos"]]
+    exc = [f'<b>{e(x.get("ticker", ""))}</b> {e(x.get("nome", ""))}: {e(x.get("motivo") or x.get("detalhe") or "")}'
+           for x in r["excluidos"]]
+    fora = [f'{e(x.get("nome", ""))} <span class="mudo">{e(x.get("motivo") or x.get("pais") or "")}</span>' for x in r["fora_do_universo"]]
+    lac = [e(x.get("pergunta") if isinstance(x, dict) else x) for x in r["lacunas"]]
+    notas = [e(x) for x in cons.notas] + [f'Não entendi: “{e(x)}”' for x in cons.nao_entendido]
+    quatro = _blocos(f'<p>{len(cands)} empresa(s) passaram no filtro; {len(exc)} excluída(s) com o valor medido.</p>',
+                     f'<p>{"Lidera " + e(cands[0]["ticker"]) + ": " + e(cands[0]["motivos"][0]["detalhe"]) if cands else "Nenhuma empresa passou."}</p>',
+                     _lista([f'<a href="/empresas/{quote(x["ticker"])}">{e(x["ticker"])}</a>' for x in cands[:4]], "Ampliar o universo ou os dados."),
+                     _lista(lac[:3], "Nenhuma."))
+    corpo = f"""<p class="tr-voltar"><a href="/desk">← Research Desk</a></p>
+<section class="cabeca"><div><p class="data">Descoberta · triagem barata, sem modelo</p><h1>{e(q)}</h1>
+<p class="sub">Dados até {_dia(r["as_of"])} · resultado <code>{e(r["hash"][:12])}</code> · nada foi gravado.</p></div></section>
+{quatro}
+<section class="bloco"><div class="bloco-topo"><h2>Filtro aplicado</h2><p>A pergunta vira um filtro determinístico e visível.</p></div>
+<p class="tr-filtro"><code>{e(r["filtro_aplicado"])}</code></p>{_lista(notas, "")}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Empresas para estudo</h2></div>{_candidatos(cands)}</section>
+<div class="grade tr-duas">
+<section class="bloco"><div class="bloco-topo"><h2>Excluídas pelo filtro</h2></div>{_lista(exc, "Nenhuma.")}</section>
+<section class="bloco"><div class="bloco-topo"><h2>No grafo, fora da B3/Nasdaq/NYSE</h2></div>{_lista(fora, "Nenhuma.")}</section>
+</div>
+<section class="bloco"><div class="bloco-topo"><h2>Lacunas</h2></div>{_lista(lac, "Nenhuma.")}
+<p class="rodape-bloco">Para guardar esta triagem como investigação: <code>investir-terminal investigar {e(json.dumps(q, ensure_ascii=False))}</code>.</p></section>
+{AVISO}"""
+    return _pagina(request, "Descobrir", "research", corpo)
+
+
+async def investigacao(request: Request) -> Response:
+    inv = int(request.path_params["id"])
+    with _terminal() as c:
+        if c is None:
+            return _vazio_terminal(request, "Research Desk", "research")
+        try:
+            st = tinv.status(c, inv)
+            if st["estado"] is None:
+                return _pagina(request, "Não encontrada", "research", '<p class="vazio">Investigação não encontrada.</p>', 404)
+            res = tinv.resultado(c, inv)
+            voz = tinv.resumo_para_voz(c, inv)
+        except sqlite3.OperationalError:
+            return _vazio_terminal(request, "Research Desk", "research")
+    tot = st["totais"]
+    if res is not None:
+        bl = voz["blocos"]
+        cands = res["candidatos"]
+        quatro = _blocos(
+            f'<p>{e(CONCLUSAO.get(res["conclusao"], res["conclusao"]))}: {len(cands)} empresa(s) passaram no filtro.</p>'
+            f'<p class="mudo">Dados até {_dia(res["as_of"])} · gravado {quando(res["gravado_em"])}</p>',
+            f'<p>{_inicial(e(bl["por_que_importa"]))}.</p>',
+            _lista([f'<a href="/empresas/{quote(x["ticker"])}">{e(x["ticker"])}</a> <span class="mudo">{e(x["nome"])}</span>' for x in cands[:4]],
+                   "Ampliar o universo ou os dados."),
+            _lista([e(x["pergunta"]) for x in res["lacunas"][:4]], "Nenhuma lacuna."))
+        afirm = defaultdict(list)
+        for a in res["afirmacoes"]:
+            afirm[a["tipo"]].append(f'{e(a["texto"])} {_refs(a.get("evidencias") or [])}'
+                                    + (f' <span class="mudo">({e(a["metodo"])})</span>' if a.get("metodo") else ""))
+        reprov = [f'{e(x.get("item"))}: {e(x.get("motivo"))}' for x in res["auditoria"].get("reprovadas", [])]
+        resultado_html = f"""<section class="bloco"><div class="bloco-topo"><h2>Filtro aplicado</h2></div>
+<p class="tr-filtro"><code>{e(res["filtro_aplicado"])}</code></p></section>
+<section class="bloco"><div class="bloco-topo"><h2>Empresas para estudo</h2><p>Cada motivo cita a relação, a evidência ou o dado que o sustenta.</p></div>{_candidatos(cands)}</section>
+<div class="grade tr-duas">
+<section class="bloco"><div class="bloco-topo"><h2>Fatos e cálculos</h2></div>{_lista(afirm["fato_publicado"] + afirm["calculo"], "Nenhum registrado nesta profundidade.")}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Inferências e estimativas</h2></div>{_lista(afirm["inferencia"] + afirm["estimativa"], "Nenhuma.")}</section>
+</div>
+<div class="grade tr-duas">
+<section class="bloco"><div class="bloco-topo"><h2>Riscos</h2></div>{_lista([e(x) for x in res["riscos"]], "Nenhum risco apontado pelo agente de risco.")}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Auditoria</h2><p>{res["auditoria"].get("aprovadas", 0)} item(ns) aprovados.</p></div>{_lista(reprov, "Nenhuma reprovação.")}</section>
+</div>
+<section class="bloco"><div class="bloco-topo"><h2>Lacunas</h2></div>{_lista([f'{e(x["pergunta"])}<div class="tr-nota">{e(x["por_que_importa"])}</div>' for x in res["lacunas"]], "Nenhuma.")}</section>"""
+        rot_hash = f' · resultado <code>{e(res["hash"][:12])}</code>'
+    else:
+        quatro = _blocos(f"<p>{e(st['fala'])}</p>", '<p class="mudo">O resultado aparece quando a investigação terminar.</p>',
+                         '<p class="mudo">—</p>', '<p class="mudo">—</p>')
+        resultado_html = ""
+        rot_hash = ""
+    etapas = "".join(
+        f'<tr><td>{x["ordem"]}</td><td>{e(AGENTE.get(x["agente"], x["agente"]))}</td><td>{e(x["modo"])}</td>'
+        f'<td>{e(x["modelo"] or "—")}</td><td class="num">{_ms(x["latencia_ms"])}</td><td class="num">{_usd(x["custo_lista_usd"])}</td>'
+        f'<td><code class="tr-ref" title="hash das entradas">{e((x["entradas_sha"] or "")[:10])}</code> → '
+        f'<code class="tr-ref" title="hash da saída">{e((x["saida_sha"] or "")[:10])}</code></td>'
+        f'<td>{e(x["erro"] or "")}</td></tr>' for x in st["etapas"])
+    estados = "".join(f'<li><time>{quando(x["ts"])}</time> {_estado_pil(x["estado"])} {e(x["detalhe"] or "")}</li>' for x in st["estados"])
+    corpo = f"""<p class="tr-voltar"><a href="/desk">← Research Desk</a></p>
+<section class="cabeca"><div><p class="data">Investigação #{inv} · {e(st["parametros"].get("profundidade", ""))} · universo {e(st["parametros"].get("universo", ""))}</p>
+<h1>{e(st["pergunta"])}</h1>
+<p>{_estado_pil(st["estado"])} <span class="sub">{e(_modelos(st))} · {tot["chamadas_llm"]} chamada(s) de modelo · custo de lista {_usd(tot["custo_lista_usd"])} ·
+{_ms(tot["latencia_ms"])} de processamento{rot_hash}</span></p></div></section>
+{quatro}
+{resultado_html}
+<section class="bloco"><div class="bloco-topo"><h2>Etapas</h2><p>Quem fez o quê, com qual modelo, em quanto tempo e a que custo.</p></div>
+<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr><th>#</th><th>Agente</th><th>Modo</th><th>Modelo</th>
+<th class="num">Latência</th><th class="num">Custo de lista</th><th>Entradas → saída</th><th>Erro</th></tr></thead><tbody>{etapas}</tbody></table></div>
+<ul class="linha-tempo">{estados}</ul></section>
+{AVISO}"""
+    return _pagina(request, f"Investigação {inv}", "research", corpo)
+
+
+# ------------------------------------------------------------------ Empresas
+def _radar_por_ticker(ticker: str | None = None, limite: int = 12):
+    c = _ro(config.home() / "radar" / "radar.sqlite")
+    if c is None:
+        return [] if ticker else {}
+    with closing(c):
+        try:
+            if ticker:
+                return [dict(r) for r in c.execute(
+                    "SELECT id, tipo, fonte, titulo, data_evento, estado FROM itens WHERE tickers LIKE ? "
+                    "ORDER BY data_evento DESC, id DESC LIMIT ?", (f'%"{ticker}"%', limite))]
+            cont: dict[str, int] = defaultdict(int)
+            for r in c.execute("SELECT tickers FROM itens WHERE estado != 'descartado'"):
+                for t in json.loads(r["tickers"] or "[]"):
+                    cont[t] += 1
+            return dict(cont)
+        except sqlite3.OperationalError:
+            return [] if ticker else {}
+
+
+def _teses_por_ticker() -> dict[str, list[dict]]:
+    c = _ro(config.home() / "teses" / "teses.sqlite")
+    if c is None:
+        return {}
+    from ..teses import oficina
+
+    out: dict[str, list[dict]] = defaultdict(list)
+    with closing(c):
+        try:
+            for t in oficina.listar(c):
+                out[t["ticker"].upper()].append(t)
+        except sqlite3.OperationalError:
+            return {}
+    return dict(out)
+
+
+def _nos_empresa(c) -> list[dict]:
+    if c is None:
+        return []
+    try:
+        return [dict(r) | {"tickers": json.loads(r["tickers"])} for r in c.execute(
+            "SELECT * FROM nos WHERE tipo='empresa' AND anonimo=0 ORDER BY nome")]
+    except sqlite3.OperationalError:
+        return []
+
+
+def _investigacoes_com(c, ticker: str) -> list[dict]:
+    if c is None:
+        return []
+    out = []
+    try:
+        for r in c.execute("SELECT r.investigacao, r.conteudo, i.pergunta FROM resultados r JOIN investigacoes i ON i.id=r.investigacao "
+                           "ORDER BY r.investigacao DESC"):
+            cands = json.loads(r["conteudo"])["candidatos"]
+            for pos, x in enumerate(cands, 1):
+                if x["ticker"] == ticker:
+                    out.append({"id": r["investigacao"], "pergunta": r["pergunta"], "posicao": pos, "total": len(cands),
+                                "motivo": x["motivos"][0]["detalhe"] if x["motivos"] else ""})
+    except sqlite3.OperationalError:
+        return []
+    return out
+
+
+async def empresas(request: Request) -> Response:
+    q = (request.query_params.get("q") or "").strip()[:60]
+    with _terminal() as c:
+        nos = _nos_empresa(c)
+        rel = defaultdict(int)
+        if c is not None:
+            try:
+                for a in cadeias._estados(c):
+                    rel[a["origem"]] += 1
+                    rel[a["destino"]] += 1
+            except sqlite3.OperationalError:
+                pass
+        invs = defaultdict(int)
+        if c is not None:
+            try:
+                for r in c.execute("SELECT conteudo FROM resultados"):
+                    for x in json.loads(r["conteudo"])["candidatos"]:
+                        invs[x["ticker"]] += 1
+            except sqlite3.OperationalError:
+                pass
+    teses = _teses_por_ticker()
+    radar = _radar_por_ticker()
+    linhas: dict[str, dict] = {}
+    for n in nos:
+        for t in n["tickers"][:1]:
+            linhas[t] = {"ticker": t, "nome": n["nome"], "pais": n.get("pais") or "", "rel": rel[n["id"]]}
+    for t in set(teses) | {t for t, k in radar.items() if k >= 2 or t in teses}:
+        linhas.setdefault(t, {"ticker": t, "nome": "", "pais": "", "rel": 0})
+    alvo = _texto_busca(q) if q else ""
+    sel = [x for x in linhas.values() if not alvo or alvo in _texto_busca(x["ticker"], x["nome"])]
+    sel.sort(key=lambda x: (-(x["rel"] > 0) - (x["ticker"] in teses), x["ticker"]))
+    trs = "".join(
+        f'<tr><td><a href="/empresas/{quote(x["ticker"])}"><b>{e(x["ticker"])}</b></a></td><td>{e(x["nome"])}</td><td>{e(x["pais"])}</td>'
+        f'<td class="num">{x["rel"] or "—"}</td><td class="num">{len(teses.get(x["ticker"], [])) or "—"}</td>'
+        f'<td class="num">{radar.get(x["ticker"], 0) or "—"}</td><td class="num">{invs.get(x["ticker"], 0) or "—"}</td></tr>'
+        for x in sel[:300])
+    direto = ""
+    if q and TICKER.match(q.upper()) and q.upper() not in linhas:
+        direto = f'<p class="sub">Abrir a página de <a href="/empresas/{quote(q.upper())}">{e(q.upper())}</a> mesmo assim.</p>'
+    tabela = (f'<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr><th>Ticker</th><th>Nome</th><th>País</th>'
+              f'<th class="num">Relações no grafo</th><th class="num">Teses</th><th class="num">Itens no radar</th>'
+              f'<th class="num">Investigações</th></tr></thead><tbody>{trs}</tbody></table></div>'
+              if sel else '<p class="vazio">Nenhuma empresa acompanhada ainda.</p>')
+    corpo = f"""<section class="cabeca"><div><h1>Empresas</h1>
+<p class="sub">Uma página por empresa juntando o que o Investir sabe: radar, teses, cadeias do grafo e investigações.
+A tabela de mercado da B3 continua em <a href="/mercado">Tabela de mercado</a>.</p></div></section>
+<form class="tr-busca" method="get" action="/empresas" role="search"><label for="q">Buscar por ticker ou nome</label>
+<div><input id="q" name="q" value="{e(q)}" maxlength="60" placeholder="WEGE3, Micron, Fleury…"><button type="submit">Buscar</button></div></form>
+{direto}
+<section class="bloco">{tabela}</section>
+{AVISO}"""
+    return _pagina(request, "Empresas", "lista_empresas", corpo)
+
+
+async def empresa(request: Request) -> Response:
+    t = request.path_params["ticker"].upper()
+    if not TICKER.match(t):
+        return PlainTextResponse("Ticker inválido.", status_code=400)
+    with _terminal() as c:
+        nos = [n for n in _nos_empresa(c) if t in n["tickers"]]
+        uni = None
+        if c is not None:
+            try:
+                r = c.execute("SELECT * FROM universo WHERE ticker=? OR tickers LIKE ? LIMIT 1", (t, f'%"{t}"%')).fetchone()
+                uni = dict(r) if r else None
+            except sqlite3.OperationalError:
+                uni = None
+        cache: dict = {n["id"]: n for n in nos}
+        arestas, temas_exp, lac = [], [], []
+        if c is not None and nos:
+            ids = {n["id"] for n in nos}
+            for n in nos:
+                arestas += cadeias.vizinhos(c, n["id"])
+                lac += tlac.abertas(c, f"no:{n['id']}")
+            vistos = set()
+            arestas = [a for a in arestas if not (a["id"] in vistos or vistos.add(a["id"]))]
+            for a in arestas:
+                lac += tlac.abertas(c, f"aresta:{a['id']}")
+            for tm in texp.temas(c):
+                for x in cadeias.empresas_expostas(c, tm["tema"]):
+                    if x["id"] in ids:
+                        temas_exp.append((tm, x))
+        cadeia_html = _tabela_arestas(arestas, c, cache) if c is not None and arestas else \
+            '<p class="vazio">Esta empresa ainda não aparece no grafo de cadeias.</p>'
+        temas_html = [f'<a href="/explorador/tema/{e(tm["tema"][5:])}">{e(tm["conteudo"]["titulo"])}</a> '
+                      f'<span class="mudo">· {x["saltos"]} salto(s), {CONF.get(x["confianca"], (x["confianca"],))[0]}</span>'
+                      for tm, x in temas_exp]
+        invs = _investigacoes_com(c, t)
+    teses = _teses_por_ticker().get(t, [])
+    radar = _radar_por_ticker(t)
+    from . import mercado as mdados
+
+    mercado = None
+    m = mdados.conectar()
+    if m is not None:
+        with closing(m):
+            try:
+                mercado = mdados.ativo(m, t)
+            except sqlite3.OperationalError:
+                mercado = None
+    if not (nos or uni or teses or radar or invs or mercado):
+        return _pagina(request, t, "empresa", f'<p class="tr-voltar"><a href="/empresas">← Empresas</a></p>'
+                       f'<p class="vazio">Nada sobre {e(t)} no radar, nas teses, no grafo ou nas investigações.</p>', 404)
+    nome = (nos[0]["nome"] if nos else None) or (uni or {}).get("nome") or (getattr(mercado, "nome", None) if mercado else None) or t
+    meta = []
+    if uni:
+        meta.append(f'{e(uni["pais"])} · {e(uni.get("bolsa") or "")} · setor {e(uni.get("setor") or "não classificado")}'
+                    + (f' <span class="mudo">({e(uni["setor_fonte"])})</span>' if uni.get("setor_fonte") else ""))
+    elif nos and nos[0].get("pais"):
+        meta.append(e(nos[0]["pais"]))
+    links = []
+    if mercado is not None:
+        links.append(f'<a class="botao" href="/ativo/{quote(t)}">Cotação, fundamentos e notícias</a>')
+    radar_html = [f'<a href="/radar/ideia/{x["id"]}">{e(x["titulo"])}</a> <span class="mudo">· {e(x["fonte"])} · {_dia(x["data_evento"])} · {e(x["estado"])}</span>'
+                  for x in radar]
+    teses_html = [f'<a href="/teses/{x["id"]}">{e(x["tese"].titulo)}</a> <span class="mudo">· {e(x["tese"].gestora)} · versão {x["versao"]}</span>'
+                  for x in teses]
+    inv_html = [f'<a href="/desk/{x["id"]}">#{x["id"]} {e(x["pergunta"])}</a> <span class="mudo">· {x["posicao"]}º de {x["total"]} · {e(x["motivo"])}</span>'
+                for x in invs]
+    lac_txt = [e(x["pergunta"]) for x in {x["id"]: x for x in lac}.values()]
+    quatro = _blocos(
+        _lista(([f'Radar: {radar_html[0]}'] if radar_html else []) + ([f'Investigação: {inv_html[0]}'] if inv_html else []),
+               "Nada novo no radar nem nas investigações."),
+        _lista(temas_html, "Não está ligada a nenhum tema econômico por relação sustentada."),
+        _lista([f'Hipótese: {_frase(a, c, cache)}' for a in arestas if a["situacao"] == "hipotese"][:3] + lac_txt[:2],
+               "Nada pendente."),
+        f"<p>{len(lac_txt)} pergunta(s) aberta(s) sobre a empresa e suas relações.</p>")
+    corpo = f"""<p class="tr-voltar"><a href="/empresas">← Empresas</a></p>
+<section class="cabeca"><div><p class="data">{e(t)}</p><h1>{e(nome)}</h1><p class="sub">{" ".join(meta)}</p>
+<div class="acoes-tese">{"".join(links)}</div></div></section>
+{quatro}
+<section class="bloco"><div class="bloco-topo"><h2>Cadeias</h2><p>Relações desta empresa no grafo, com a evidência de cada uma.</p></div>{cadeia_html}</section>
+<div class="grade tr-duas">
+<section class="bloco"><div class="bloco-topo"><h2>Teses</h2><p>Oficina de teses guiadas.</p></div>{_lista(teses_html, "Nenhuma tese sobre esta empresa.")}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Radar</h2><p>Itens mais recentes que citam o ticker.</p></div>{_lista(radar_html, "Nenhum item no radar.")}</section>
+</div>
+<section class="bloco"><div class="bloco-topo"><h2>Investigações</h2><p>Onde a empresa apareceu como candidata para estudo.</p></div>{_lista(inv_html, "Ainda não apareceu em investigações.")}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Lacunas</h2></div>{_lista(lac_txt, "Nenhuma lacuna aberta.")}</section>
+{AVISO}"""
+    return _pagina(request, f"{t} · empresa", "empresa", corpo)
+
+
+# ------------------------------------------------------------------ áreas em construção
+EM_BREVE = {
+    "catalisadores": ("Catalisadores", "Entrega 5 do plano", [
+        "Calendário de eventos por empresa: resultados, assembleias, vencimentos e decisões regulatórias.",
+        "Data <strong>confirmada</strong> (vem de documento: calendário de eventos corporativos da CVM, filings da SEC) "
+        "separada de data <strong>inferida</strong> (regra, por exemplo o padrão dos trimestres anteriores).",
+        "Cada catalisador ligado aos temas e às teses pelo grafo, com o que pode mudar se ele acontecer.",
+        "Falsificadores com prazo de checagem chegando.",
+        "Sem consenso de mercado licenciado e sem calendário de terceiros sem autorização.",
+    ]),
+    "laboratorio": ("Laboratório", "Segunda fase do plano", [
+        "Replay no tempo: a mesma pergunta respondida só com o que existia numa data passada.",
+        "Backtest walk-forward com empresas deslistadas incluídas, custos e sem olhar o futuro.",
+        "Carteiras simuladas com livro próprio, que nunca lêem nem escrevem a carteira real.",
+        "Calibração: quanto acertaram as probabilidades de cada modelo e agente (Brier e curva de calibração).",
+    ]),
+}
+
+
+def _em_breve(chave: str):
+    async def tela(request: Request) -> Response:
+        titulo, quando_vem, itens = EM_BREVE[chave]
+        corpo = f"""<section class="cabeca"><div><p class="data">Em breve · {e(quando_vem)}</p><h1>{e(titulo)}</h1>
+<p class="sub">Esta área ainda não tem dados. Quando chegar, vai mostrar:</p></div></section>
+<section class="bloco tr-breve"><ul>{"".join(f"<li>{i}</li>" for i in itens)}</ul>
+<p class="rodape-bloco">Como as outras áreas, vai abrir com o que mudou, por que importa, o que investigar e as lacunas.</p></section>
+{AVISO}"""
+        return _pagina(request, titulo, chave, corpo)
+
+    return tela
+
+
+catalisadores = _em_breve("catalisadores")
+laboratorio = _em_breve("laboratorio")
+
+
+async def patrimonio(request: Request) -> Response:
+    return RedirectResponse("/", status_code=307)
+
+
+async def research(request: Request) -> Response:
+    sufixo = request.url.path[len("/research"):]
+    return RedirectResponse("/desk" + sufixo + (f"?{request.url.query}" if request.url.query else ""), status_code=307)

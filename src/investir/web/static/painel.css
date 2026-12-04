@@ -418,3 +418,16 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
 @media (max-width: 760px) {
   .etapas, .debate, .form-tese, .form-tese fieldset { grid-template-columns: 1fr; }
 }
+
+/* navegação em oito áreas (entrega t7): cabe no desktop; no celular vira uma faixa rolável */
+.topo-in { max-width: 1240px; gap: 20px; }
+.nav { flex-wrap: wrap; gap: 2px; }
+.nav a { padding: 6px 10px; white-space: nowrap; }
+.subnav { display: flex; gap: 4px; flex-wrap: wrap; margin: 16px 0 0; font-size: 13.5px; }
+.subnav a { text-decoration: none; color: var(--tinta-2); padding: 4px 12px; border-radius: 999px; border: 1px solid var(--linha); }
+.subnav a[aria-current] { color: var(--tinta); background: var(--superficie); border-color: var(--linha-forte); }
+@media (max-width: 960px) {
+  .topo-in { flex-wrap: wrap; row-gap: 8px; }
+  .nav { order: 3; width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -4px; padding-bottom: 2px; }
+  .nav::-webkit-scrollbar { display: none; }
+}

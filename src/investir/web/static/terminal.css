@@ -1,0 +1,100 @@
+/* Explorador, Research Desk e Empresas. Usa as variáveis de painel.css. */
+.tr-aviso { margin: 8px 0 24px; padding: 12px 16px; border-radius: 10px; background: var(--ocre-fundo); color: var(--tinta);
+  font-size: 13.5px; border: 1px solid color-mix(in srgb, var(--ocre) 30%, transparent); }
+.tr-voltar { margin: 18px 0 0; font-size: 13.5px; }
+.tr-voltar a { color: var(--tinta-2); text-decoration: none; }
+.tr-pergunta { font: 400 18px/1.4 var(--serif); margin: 6px 0 8px; color: var(--tinta-2); }
+.tr-h1-rel { font-size: clamp(22px, 3vw, 30px) !important; }
+.tr-h1-rel a { text-decoration-color: var(--linha-forte); }
+
+/* quatro blocos */
+.tr-quatro { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 0 0 20px; }
+.tr-q { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 16px 18px; font-size: 13.5px; }
+.tr-q h2 { font: 600 12px/1 var(--sans); text-transform: uppercase; letter-spacing: .06em; color: var(--tinta-3); margin: 0 0 10px; }
+.tr-q p { margin: 0 0 8px; }
+.tr-q ul { margin: 0; padding-left: 16px; display: grid; gap: 6px; }
+
+/* busca */
+.tr-busca { display: grid; gap: 6px; margin: 0 0 20px; font-size: 13px; color: var(--tinta-2); }
+.tr-busca div { display: flex; gap: 8px; flex-wrap: wrap; }
+.tr-busca input, .tr-busca select { font: inherit; font-size: 15px; padding: 9px 12px; border: 1px solid var(--linha-forte);
+  border-radius: 10px; background: var(--superficie); color: var(--tinta); }
+.tr-busca input { flex: 1 1 260px; min-width: 0; }
+.tr-busca button { font: inherit; font-size: 14px; padding: 9px 18px; border-radius: 999px; border: 1px solid var(--verde);
+  background: var(--verde); color: var(--papel); cursor: pointer; }
+
+/* temas */
+.tr-temas { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.tr-tema { margin: 0; }
+.tr-tema h2 { font: 500 22px/1.2 var(--serif); margin: 0 0 4px; }
+.tr-tema h2 a { text-decoration: none; }
+.tr-tema .sub { font-size: 13.5px; }
+.tr-contagem { margin: 12px 0 0; font-size: 12.5px; color: var(--tinta-3); }
+
+/* relações */
+.tr-tabela { width: 100%; min-width: 720px; font-size: 13.5px; }
+.tr-tabela td { vertical-align: top; }
+.tr-rel { color: var(--tinta-3); font-style: italic; }
+.tr-tk { font-size: 11.5px; color: var(--tinta-3); letter-spacing: .03em; }
+.tr-nota { font-size: 12.5px; color: var(--tinta-3); margin-top: 3px; }
+.tr-ev { font: 12px/1 var(--mono); padding: 2px 6px; border-radius: 6px; background: var(--trilho); text-decoration: none; color: var(--tinta-2); white-space: nowrap; }
+.tr-ev:hover { background: var(--verde-fundo); color: var(--verde); }
+.tr-mais { font-size: 12px; color: var(--tinta-3); }
+.tr-ref { font-size: 11.5px; color: var(--tinta-3); }
+.tr-nowrap { white-space: nowrap; }
+.tr-hash { word-break: break-all; font-size: 12px; }
+.tr-filtro code { display: block; padding: 10px 12px; border-radius: 8px; background: var(--trilho); font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+.tr-motivos { margin: 0; padding-left: 16px; display: grid; gap: 4px; }
+.tr-crit { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--tinta-3); margin-right: 4px; }
+.tr-lac { color: var(--ocre); }
+.bloco ul li blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--linha-forte); font: 15px/1.5 var(--serif); }
+.bloco > ul { margin: 0; padding-left: 18px; display: grid; gap: 10px; font-size: 14px; }
+.tr-duas { grid-template-columns: 1fr 1fr; gap: 20px; }
+.tr-duas .bloco { margin-bottom: 20px; }
+.tr-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 16px 0 0; font-size: 13.5px; }
+.tr-dl dt { color: var(--tinta-3); }
+.tr-dl dd { margin: 0; }
+.tr-contexto { font: 15px/1.6 var(--serif); color: var(--tinta-2); margin: 0; }
+.tr-contexto mark { background: var(--verde-fundo); color: var(--tinta); padding: 0 2px; }
+.tr-janelas { margin: 0 0 16px; align-items: center; color: var(--tinta-3); }
+
+/* árvore da cadeia */
+.tr-det summary { cursor: pointer; color: var(--tinta-2); font-size: 13.5px; margin: 14px 0 8px; }
+.tr-arvore, .tr-arvore ul { list-style: none; margin: 0; padding: 0; }
+.tr-arvore ul { margin-left: 10px; padding-left: 14px; border-left: 1px solid var(--linha); }
+.tr-arvore li { padding: 5px 0; font-size: 13.5px; }
+.tr-arv-raiz { font: 500 16px/1.3 var(--serif); }
+.tr-arv-rel .pilula { font-size: 11px; }
+
+/* grafo SVG */
+.tr-svg-caixa { overflow-x: auto; margin: 0 -6px; padding: 4px 6px; }
+.tr-svg { display: block; max-width: none; height: auto; font: 12px var(--sans); }
+.tr-n rect { fill: var(--papel); stroke: var(--linha-forte); }
+.tr-n text { fill: var(--tinta); }
+.tr-n.t-tema rect { fill: var(--verde); stroke: var(--verde); }
+.tr-n.t-tema text { fill: var(--papel); font-weight: 600; }
+.tr-n.t-insumo rect, .tr-n.t-produto rect { fill: var(--ocre-fundo); stroke: color-mix(in srgb, var(--ocre) 40%, transparent); }
+a:hover .tr-n rect { stroke: var(--verde); stroke-width: 2; }
+.tr-a { fill: none; stroke: var(--verde); opacity: .7; }
+.tr-a.hipotese { stroke: var(--ocre); stroke-dasharray: 5 4; }
+.tr-a.refutada, .tr-a.encerrada { stroke: var(--tinta-3); stroke-dasharray: 2 4; }
+.tr-a.c-alta { stroke-width: 3.2; }
+.tr-a.c-media { stroke-width: 2.2; }
+.tr-a.c-baixa { stroke-width: 1.3; }
+a:hover .tr-a { opacity: 1; stroke-width: 4; }
+.tr-legenda { font-size: 12.5px; color: var(--tinta-3); margin: 8px 0 0; }
+.tr-leg { display: inline-block; width: 22px; height: 0; border-top: 2.5px solid var(--verde); vertical-align: middle; }
+.tr-leg.hip { border-top: 2.5px dashed var(--ocre); }
+
+.tr-breve ul { margin: 0; padding-left: 18px; display: grid; gap: 10px; font-size: 15px; }
+
+@media (max-width: 960px) {
+  .tr-quatro { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 640px) {
+  .tr-quatro, .tr-duas { grid-template-columns: 1fr; }
+  .tr-dl { grid-template-columns: 1fr; }
+  .tr-dl dd { margin-bottom: 8px; }
+}
+.tr-motivos li, .tr-tabela td { overflow-wrap: anywhere; }
+.tr-tabela td:last-child { min-width: 260px; }
