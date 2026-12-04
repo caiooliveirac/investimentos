@@ -41,8 +41,8 @@ def de_rss(fonte: dict, conteudo: bytes, validos: set[str] | None, hoje: date | 
         titulo = _limpo(e.get("title", "")) or link
         resumo = _limpo(e.get("summary", ""))[:600]
         out.append(Item(
-            chave=_chave(fonte["nome"], link), tipo="carta", fonte=fonte["nome"], titulo=titulo, resumo=resumo,
-            url=link, data_evento=dia, tickers=achar_tickers(f"{titulo} {resumo}", validos), forca=0.5,
+            chave=_chave(fonte["nome"], link), tipo=fonte.get("item", "carta"), fonte=fonte["nome"], titulo=titulo, resumo=resumo,
+            url=link, data_evento=dia, tickers=achar_tickers(f"{titulo} {resumo}", validos) or fonte.get("tickers", []), forca=0.5,
             payload={"origem": "rss"},
         ))
     return out
@@ -60,7 +60,7 @@ def de_pagina(fonte: dict, html: str, validos: set[str] | None, hoje: date | Non
         vistos.add(url)
         titulo = _limpo(texto) or url.rsplit("/", 1)[-1]
         out.append(Item(
-            chave=_chave(fonte["nome"], url), tipo="carta", fonte=fonte["nome"], titulo=titulo, url=url,
+            chave=_chave(fonte["nome"], url), tipo=fonte.get("item", "carta"), fonte=fonte["nome"], titulo=titulo, url=url,
             data_evento=hoje or date.today(), tickers=achar_tickers(titulo, validos), forca=0.5,
             payload={"origem": "pagina", "pagina": fonte["url"]},
         ))
