@@ -326,7 +326,7 @@ table("memoria", "eventos de tese por gestora explícita", """
 SELECT json_extract(CASE WHEN json_valid(payload) THEN payload END,'$.gestora') gestora,
        count(*) n,min(ts) inicio,max(ts) fim FROM events WHERE type='tese' GROUP BY 1;
 """)
-print("catalisadores por gestora: sem tabela dedicada no esquema de referência; tabelas correspondentes abaixo")
+print("Tabelas relacionadas a catalisadores nas bases existentes")
 for db in ("radar", "teses", "terminal"):
     table(db, "tabelas de catalisadores",
           "SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE '%catalisador%';")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 from collections import Counter
 from contextlib import closing
@@ -32,6 +33,20 @@ def _percentual(valor) -> str:
 
 def _hhi(valor) -> str:
     return "—" if valor is None else f"{valor:.4f}"
+
+
+def _trecho_com_nome(trecho: str, nome: str) -> str:
+    # Uma ocorrência em minúsculas pode ser palavra comum, como "vale".
+    if len(nome) < 4 or nome.islower() or nome.casefold() in {"vale", "visa"}:
+        return ""
+    texto = " ".join(trecho.split())
+    ocorrencia = re.search(rf"(?<!\w){re.escape(' '.join(nome.split()))}(?!\w)", texto)
+    if ocorrencia is None:
+        return ""
+    limites = list(re.finditer(r"\S+", texto))
+    primeiro = next(i for i, palavra in enumerate(limites) if palavra.end() > ocorrencia.start())
+    ultimo = next(i for i, palavra in enumerate(limites) if palavra.end() >= ocorrencia.end())
+    return texto[limites[max(0, primeiro - 5)].start():limites[min(len(limites) - 1, ultimo + 9)].end()]
 
 
 def _amostra(caminho: Path | None) -> list[dict]:
@@ -112,6 +127,7 @@ def _exemplos(dados) -> dict:
                 """SELECT m.documento, m.gestora, m.nome_citado, m.pagina, e.url, e.trecho, e.id, e.conteudo_sha256
                    FROM gt_mencoes m JOIN evidencias e ON e.id=m.evidencia
                    WHERE e.trecho_conferido=1 AND m.pagina IS NOT NULL
+                   AND m.resolucao IN ('resolvida', 'nao_listada')
                    ORDER BY m.gestora, e.publicado_em DESC, length(e.trecho), e.id""",
             ):
                 doc = docs.get(r["documento"], {})
@@ -119,8 +135,8 @@ def _exemplos(dados) -> dict:
                 if r["gestora"] in vistas or f is None or registro.exclui_url(f, doc["url"]):
                     continue
                 url = metricas.url_publica(r["url"])
-                if url:
-                    trecho = " ".join(r["trecho"].split()[:16])
+                trecho = _trecho_com_nome(r["trecho"], r["nome_citado"])
+                if url and trecho:
                     exemplos["evidencias"].append(dict(r) | {"url": url, "trecho": trecho})
                     vistas.add(r["gestora"])
                 if len(vistas) == 4:

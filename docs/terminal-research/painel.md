@@ -1,6 +1,6 @@
 # Terminal de research no painel web
 
-O painel tem oito áreas no menu: Radar, Explorador, Empresas, Teses, Catalisadores, Laboratório, Patrimônio e Research Desk. As telas antigas continuam nas rotas de antes. Cada uma acende a área a que pertence no menu.
+O painel tem nove áreas no menu, incluindo Gestoras e Catalisadores. As telas antigas continuam nas rotas de antes. Cada uma acende a área a que pertence no menu.
 
 | Área | Rotas | Observação |
 |---|---|---|
@@ -8,7 +8,8 @@ O painel tem oito áreas no menu: Radar, Explorador, Empresas, Teses, Catalisado
 | Explorador | `/explorador` (`?q=`), `/explorador/tema/{id}` (`?data=&desde=`), `/explorador/relacao/{id}`, `/explorador/no/{id}`, `/evidencia/{id}` | só leitura |
 | Empresas | `/empresas` (`?q=`), `/empresas/{ticker}`; `/mercado` e `/ativo/{ticker}` ficam na subnavegação | só leitura |
 | Teses | `/teses` e subrotas | sem mudança |
-| Catalisadores | `/catalisadores` | "em breve", com a descrição da entrega 5 |
+| Gestoras | `/gestoras`, `/gestoras/ranking`, `/gestoras/{slug}`, `/gestoras/teses/{id}` | cobertura por fonte, ranking por mandato, histórico e evidências |
+| Catalisadores | `/catalisadores`, `/catalisadores/{id}` | agenda por empresa, origem, intervalo, estado e evidência |
 | Laboratório | `/laboratorio` | "em breve", com a descrição da segunda fase |
 | Patrimônio | `/` (Hoje), `/memoria`, `/politica`; `/patrimonio` → `/` | sem mudança no conteúdo |
 | Research Desk | `/desk`, `/desk/{id}`, `/desk/descobrir?q=&universo=`, `POST /desk/pedir`; `/research…` → `/desk…` | grava só em `terminal-fila/fila.sqlite` |

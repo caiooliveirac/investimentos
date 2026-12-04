@@ -59,3 +59,16 @@ Fontes padrão em `src/investir/radar/padrao.json`; para mudar, copie para `$INV
 O 13F só roda com `INVESTIR_SEC_UA` (nome e e-mail, exigência da SEC) em `/etc/investir/radar.env`.
 Servidor: `install -d -o investir -g investir -m 700 /var/lib/investir/radar`, copie
 `deploy/investir-radar.{service,timer}` para `/etc/systemd/system/` e ative o timer.
+
+## Inteligência de gestoras
+
+O painel tem cobertura em `/gestoras`, ranking por mandato em `/gestoras/ranking` e calendário em
+`/catalisadores`. Os três leem dados coletados em segundo plano. Para consultar pelo terminal:
+
+```bash
+uv run investir-gestoras cobertura metricas --dias 30
+uv run investir-gestoras cobertura relatorio --saida ./cobertura
+```
+
+Veja o [roteiro de execução, backup e migração](docs/missoes/issue-38/t7.md) e a
+[cobertura observada na missão](docs/evidencias/issue-38/cobertura.md).

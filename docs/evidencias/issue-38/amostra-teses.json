@@ -1,0 +1,363 @@
+[
+  {
+    "gestora": "absoluto",
+    "empresa": "Nubank",
+    "sha256": "036242ea8aef14e9b66a9545829c1dcb62bd69a05a7f134ed469c18a3074790b",
+    "pagina": 11,
+    "status": "candidata",
+    "trecho": "a expectativa de alavancagem operacional mais significativa",
+    "analise": "A Absoluto espera que a expansão da rentabilidade torne aplicáveis métricas tradicionais de valuation; a distância do lucro potencial dificulta a avaliação."
+  },
+  {
+    "gestora": "absoluto",
+    "empresa": "Amazon",
+    "sha256": "52fa9f6d2cae3c755acf4d7375d497e9bda776201a4fb9fd6befdd6e41fa93d1",
+    "pagina": 11,
+    "status": "rejeitada",
+    "trecho": "obsessão pelo modelo da Amazon",
+    "analise": "A empresa aparece como referência de comércio eletrônico numa entrevista sobre outro negócio."
+  },
+  {
+    "gestora": "absoluto",
+    "empresa": "Stone",
+    "sha256": "0cdc85fddd4c63b0a258402decfc1d6a079b7d5b3f9cb57e30b618de443477b8",
+    "pagina": 2,
+    "status": "rejeitada",
+    "trecho": "a deterioração até então lenta de rentabilidade acelerou bruscamente",
+    "analise": "O trecho explica a reação histórica dos incumbentes. Falta uma conclusão de investimento sobre Stone."
+  },
+  {
+    "gestora": "atmos",
+    "empresa": "Nubank",
+    "sha256": "462a5ba2db362ef24ba0589cad490fa912d0a46672c2e9e6a73e5fd71d5cb950",
+    "pagina": 5,
+    "status": "candidata",
+    "trecho": "aquisição orgânica de clientes, baixo custo de servir",
+    "analise": "A Atmos liga retenção da posição à aquisição orgânica, ao custo de servir e à exposição ao crédito."
+  },
+  {
+    "gestora": "atmos",
+    "empresa": "Mercado Livre",
+    "sha256": "462a5ba2db362ef24ba0589cad490fa912d0a46672c2e9e6a73e5fd71d5cb950",
+    "pagina": 5,
+    "status": "candidata",
+    "trecho": "um valor de mercado que tolera poucas surpresas negativas",
+    "analise": "A gestora reduziu posição por margem de segurança estreita apesar da liderança operacional."
+  },
+  {
+    "gestora": "atmos",
+    "empresa": "Compass",
+    "sha256": "7573eb30c22d31b3c36f861c3fa0c88594e5e0fbe0092c6322ad936c60f0f210",
+    "pagina": 11,
+    "status": "candidata",
+    "trecho": "A nova fonte de suprimento permitiu destravar outras pontas",
+    "analise": "GNL para demanda firme da Comgás cria uma fonte alternativa de suprimento a um fornecedor monopolista."
+  },
+  {
+    "gestora": "atmos",
+    "empresa": "Smart Fit",
+    "sha256": "462a5ba2db362ef24ba0589cad490fa912d0a46672c2e9e6a73e5fd71d5cb950",
+    "pagina": 6,
+    "status": "rejeitada",
+    "trecho": "Localiza, Stone, XP, Rede D’Or, Smart Fit e Grupo Salta",
+    "analise": "A listagem de líderes da carteira não explica um mecanismo próprio para a empresa."
+  },
+  {
+    "gestora": "brasil-capital",
+    "empresa": "Ultrapar",
+    "sha256": "027f3bffca5a2704daf4d79bc023b38d67508aac1f18b20798c920701deb7beb",
+    "pagina": 3,
+    "status": "candidata",
+    "trecho": "Mantemos uma visão otimista para a Ultrapar",
+    "analise": "A carta associa baixa alavancagem e caixa das subsidiárias a espaço para distribuir capital."
+  },
+  {
+    "gestora": "brasil-capital",
+    "empresa": "Grupo Mateus",
+    "sha256": "027f3bffca5a2704daf4d79bc023b38d67508aac1f18b20798c920701deb7beb",
+    "pagina": 4,
+    "status": "candidata",
+    "trecho": "as lojas do Grupo Mateus lideram em produtividade",
+    "analise": "Produtividade das lojas e maturação da expansão sustentam a leitura da gestora de desconto relativo."
+  },
+  {
+    "gestora": "brasil-capital",
+    "empresa": "Hapvida",
+    "sha256": "aeebda971c2d6b9bceaf45767c94ea16a5cd06c6386ea8ff46830523f8441258",
+    "pagina": 2,
+    "status": "candidata",
+    "trecho": "o ponto de partida do turnaround é menos profundo",
+    "analise": "Melhora em sinistralidade e caixa desafia o cenário anterior; adições líquidas limitam a previsibilidade."
+  },
+  {
+    "gestora": "brasil-capital",
+    "empresa": "Localiza",
+    "sha256": "68d54ac678c902d7e818f43cc3cc960c7024bd0dc10c7cd31380539c4102b1df",
+    "pagina": 4,
+    "status": "candidata",
+    "trecho": "A Localiza negocia a múltiplos abaixo do que entendemos como justo",
+    "analise": "A queda do custo de capital favoreceria despesas financeiras e o preço acessível do aluguel. A carta relaciona isso ao desconto do múltiplo."
+  },
+  {
+    "gestora": "brasil-capital",
+    "empresa": "Cosan",
+    "sha256": "aeebda971c2d6b9bceaf45767c94ea16a5cd06c6386ea8ff46830523f8441258",
+    "pagina": 3,
+    "status": "candidata",
+    "trecho": "um dos passos necessários para a eliminação da holding",
+    "analise": "A diluição na Raízen abre espaço para venda e desalavancagem; a Brasil Capital associa a simplificação à geração de valor."
+  },
+  {
+    "gestora": "guepardo",
+    "empresa": "Vulcabras",
+    "sha256": "4d5080e2814973c7c77100caae26f7834a7cae43b41dccfa717cd5f12b0b0c50",
+    "pagina": 10,
+    "status": "candidata",
+    "trecho": "a operação verticalizada e o histórico consistente de execução",
+    "analise": "A Guepardo associa a verticalização e a expansão do mercado de calçados esportivos à geração sustentável de valor."
+  },
+  {
+    "gestora": "guepardo",
+    "empresa": "Klabin",
+    "sha256": "4d5080e2814973c7c77100caae26f7834a7cae43b41dccfa717cd5f12b0b0c50",
+    "pagina": 5,
+    "status": "candidata",
+    "trecho": "ajustar seu mix às condições de mercado e reduzir sua exposição",
+    "analise": "A integração permite redirecionar produção a produtos mais rentáveis e suavizar ciclos individuais."
+  },
+  {
+    "gestora": "guepardo",
+    "empresa": "Rumo",
+    "sha256": "4951dbfaa70147886b0dfb8c210348c29c576f84f2a75c19049dd8b00c83f2ed",
+    "pagina": 6,
+    "status": "candidata",
+    "trecho": "buscando ampliar volumes e fortalecer sua posição de mercado",
+    "analise": "O reposicionamento tarifário abre mão de preço para ganhar volume e aumentar a participação no escoamento."
+  },
+  {
+    "gestora": "guepardo",
+    "empresa": "Allos",
+    "sha256": "4951dbfaa70147886b0dfb8c210348c29c576f84f2a75c19049dd8b00c83f2ed",
+    "pagina": 4,
+    "status": "candidata",
+    "trecho": "impulsionada principalmente pelas receitas de mídia e de desenvolvimento imobiliário",
+    "analise": "Mídia e desenvolvimento imobiliário impulsionam receita além da operação dos shoppings, apoiada em alta ocupação."
+  },
+  {
+    "gestora": "guepardo",
+    "empresa": "Grupo Mateus",
+    "sha256": "4d5080e2814973c7c77100caae26f7834a7cae43b41dccfa717cd5f12b0b0c50",
+    "pagina": 8,
+    "status": "candidata",
+    "trecho": "uma recuperação de caixa ao longo do 2S26",
+    "analise": "A gestora interpreta o aumento de estoques como sazonal e aponta a normalização do capital de giro como teste.",
+    "indicador_catalisador": "Conferir a recuperação do caixa operacional e a normalização dos dias de estoque."
+  },
+  {
+    "gestora": "hix",
+    "empresa": "Eneva",
+    "sha256": "0f1c81e5c36c6f2fda3122b9819fec800b9673771c4fc4bac66940c5854c2c33",
+    "pagina": 10,
+    "status": "candidata",
+    "trecho": "permitindo que ativos existentes concorram de forma mais justa",
+    "analise": "A portaria melhora a chance de monetização de térmicas existentes via contratação de capacidade."
+  },
+  {
+    "gestora": "hix",
+    "empresa": "Orizon",
+    "sha256": "0f1c81e5c36c6f2fda3122b9819fec800b9673771c4fc4bac66940c5854c2c33",
+    "pagina": 11,
+    "status": "candidata",
+    "trecho": "Com contratos sendo reprecificados, novos vetores de monetização entrando em operação",
+    "analise": "Reprecificação, novas frentes de monetização e integração da Vital sustentam a expectativa de expansão de EBITDA e caixa."
+  },
+  {
+    "gestora": "hix",
+    "empresa": "Iguatemi",
+    "sha256": "459e0226071e7a1630b4e16d22863f7816f467d1ce26a9e0d051afb252c778ba",
+    "pagina": 9,
+    "status": "candidata",
+    "trecho": "Ativos irreplicáveis, que historicamente tiveram baixíssima vacância",
+    "analise": "A carta identifica vacância estruturalmente baixa e correção contratual como suportes para volumes e preços."
+  },
+  {
+    "gestora": "hix",
+    "empresa": "BTG Pactual",
+    "sha256": "0a4e368930fd0ffa25219214a1a1f5a9c5f0516ade52ee064e3928e1743fc392",
+    "pagina": 6,
+    "status": "rejeitada",
+    "trecho": "AuM da indústria de fundos locais (R$ bi) Fonte: BTG Pactual",
+    "analise": "O nome é crédito de fonte para o gráfico de ativos sob gestão da indústria."
+  },
+  {
+    "gestora": "ip-capital",
+    "empresa": "Alphabet",
+    "sha256": "1f2f966afd790286c8c0913f3689e687b474ae52101ab62fb57758aaa8d2eee6",
+    "pagina": 9,
+    "status": "candidata",
+    "trecho": "a companhia teria que canibalizar o seu próprio negócio",
+    "analise": "O relatório revisita o ceticismo sobre IA e o confronta com lucro operacional e retorno marginal do capital."
+  },
+  {
+    "gestora": "ip-capital",
+    "empresa": "Constellation Software",
+    "sha256": "cd6f52b4a8e67571df17a876251a94694af5d7afb64c29632bf07882db167613",
+    "pagina": 11,
+    "status": "candidata",
+    "trecho": "mantinham a companhia adquirida gerida de forma independente",
+    "analise": "Disciplina de preço, autonomia e transferência de práticas de software vertical permitem replicar aquisições."
+  },
+  {
+    "gestora": "ip-capital",
+    "empresa": "Equatorial Energia",
+    "sha256": "cd6f52b4a8e67571df17a876251a94694af5d7afb64c29632bf07882db167613",
+    "pagina": 13,
+    "status": "candidata",
+    "trecho": "monopólios regulados sem competição",
+    "analise": "O retorno em concessões depende da eficiência operacional e da execução dentro das regras regulatórias."
+  },
+  {
+    "gestora": "ip-capital",
+    "empresa": "Visa",
+    "sha256": "da5c60b828fdfe136607333b83b83360b2f473a6401298ae63db10d6c87745a6",
+    "pagina": 10,
+    "status": "candidata",
+    "trecho": "o que nos fez optar pela adição de Visa ao portfólio",
+    "analise": "O diferencial de crescimento da Mastercard já aparecia no múltiplo; o relatório defende a adição de Visa pelo preço relativo."
+  },
+  {
+    "gestora": "oceana",
+    "empresa": "Smart Fit",
+    "sha256": "3b0a5780aeea72ef7b0bcba2681ef1dca83f3a14c2580a0a6bb8135324fdf419",
+    "pagina": 6,
+    "status": "candidata",
+    "trecho": "forte potencial de expansão, execução diferenciada, efeitos de rede",
+    "analise": "A Oceana via o preço como barreira e revisitou o caso quando o nível de valuation mudou."
+  },
+  {
+    "gestora": "oceana",
+    "empresa": "Iguatemi",
+    "sha256": "3b0a5780aeea72ef7b0bcba2681ef1dca83f3a14c2580a0a6bb8135324fdf419",
+    "pagina": 9,
+    "status": "candidata",
+    "trecho": "um portfólio premium e mais protegido",
+    "analise": "A Oceana vê desconto frente à qualidade do portfólio e diverge do mercado sobre a evolução da governança."
+  },
+  {
+    "gestora": "oceana",
+    "empresa": "Grupo GPS",
+    "sha256": "3b0a5780aeea72ef7b0bcba2681ef1dca83f3a14c2580a0a6bb8135324fdf419",
+    "pagina": 9,
+    "status": "candidata",
+    "trecho": "excelente capacidade de execução e elevado potencial de crescimento",
+    "analise": "O relatório avalia a escala da terceirização e crescimento orgânico e via aquisições; o contexto descreve posição recente de menor porte."
+  },
+  {
+    "gestora": "oceana",
+    "empresa": "Equatorial",
+    "sha256": "e7fe7019bc7b6a8163426a935555b014a85f2fbf6c2f3de758c2b6fb1688d9bf",
+    "pagina": 7,
+    "status": "candidata",
+    "trecho": "uma geração de valor bastante expressiva com a compra do controle da Sabesp",
+    "analise": "A Oceana confronta o recuo da ação com sua estimativa de valor criado na operação e avanços em volumes e perdas."
+  },
+  {
+    "gestora": "oceana",
+    "empresa": "Grupo Soma",
+    "sha256": "14b7212c78cd0dc8b12d343d742b2484ec90ede70e5a901d5cffc0c0af87c8f0",
+    "pagina": 4,
+    "status": "candidata",
+    "trecho": "não acreditamos que está embutido nos níveis atuais de preço das ações",
+    "analise": "A carta contrapõe a precificação da Hering a melhorias observadas em loja e espaço de consolidação. Caso histórico."
+  },
+  {
+    "gestora": "squadra",
+    "empresa": "PRIO",
+    "sha256": "69d9c19cdac228a6a4b1ec5fc228772a300514d6267d016b8fb9469f5b809bde",
+    "pagina": 5,
+    "status": "candidata",
+    "trecho": "a PRIO vem reduzindo significativamente seus custos de operação",
+    "analise": "A redução de custos protege do preço do petróleo; a Squadra associa caixa atual a reinvestimento e produção."
+  },
+  {
+    "gestora": "squadra",
+    "empresa": "Grupo GPS",
+    "sha256": "81693f3bb18b7725d1c8f32e8a2ee5282a54bd480f943d4a27878cc73c996a56",
+    "pagina": 8,
+    "status": "candidata",
+    "trecho": "a oportunidade de aplicar seu modelo de gestão em uma perspectiva de consolidação",
+    "analise": "A Squadra liga gestão proprietária e integração de aquisições à consolidação com rentabilidade."
+  },
+  {
+    "gestora": "squadra",
+    "empresa": "Hapvida",
+    "sha256": "83a03a7eb3743ecac639010d5ce54e32851da4c37be14206484f109231310bd8",
+    "pagina": 8,
+    "status": "candidata",
+    "trecho": "ao desalavancar o balanço da Controladora, reduzir as despesas financeiras",
+    "analise": "Carta à empresa relaciona a reorganização e foco na operadora mais rentável a lucro por ação."
+  },
+  {
+    "gestora": "squadra",
+    "empresa": "XP",
+    "sha256": "81693f3bb18b7725d1c8f32e8a2ee5282a54bd480f943d4a27878cc73c996a56",
+    "pagina": 4,
+    "status": "candidata",
+    "trecho": "a preços bastante inferiores ao seu valor intrínseco",
+    "analise": "A Squadra avalia que recomprar ações abaixo do valor intrínseco cria valor com capital excedente."
+  },
+  {
+    "gestora": "squadra",
+    "empresa": "Bradesco",
+    "sha256": "69d9c19cdac228a6a4b1ec5fc228772a300514d6267d016b8fb9469f5b809bde",
+    "pagina": 10,
+    "status": "rejeitada",
+    "trecho": "A queda no lucro do Bradesco foi capturada pelo Ibovespa",
+    "analise": "Exemplo para explicar o índice e a migração de lucros. O trecho não enuncia uma tese sobre Bradesco."
+  },
+  {
+    "gestora": "organon",
+    "empresa": "Mater Dei",
+    "sha256": "86d32db6ff35897afbf4a545099755a5fb1d0959d5d2a516e2de3188fd0935c9",
+    "pagina": 19,
+    "status": "candidata",
+    "trecho": "mais alto do que os lucros reportados",
+    "analise": "Compensações em aluguéis e benefícios fiscais sustentam a diferença entre caixa e lucro reportado."
+  },
+  {
+    "gestora": "organon",
+    "empresa": "Ourofino Saúde Animal",
+    "sha256": "c77a276e26a94848e46b29bbc8b265f91f8d6c08e09b8921c1b9746f30907054",
+    "pagina": 8,
+    "status": "candidata",
+    "trecho": "execução comercial disciplinada apoiada por uma marca reconhecida pelo consumidor",
+    "analise": "A tese se apoia em marca, execução comercial, mercado endereçável e fechamento de lacunas de portfólio."
+  },
+  {
+    "gestora": "organon",
+    "empresa": "OceanPact",
+    "sha256": "863bbf24c6137ee1f708cf54869b237fe504fd671dd70c324f4316d5413252b4",
+    "pagina": 29,
+    "status": "candidata",
+    "trecho": "dado o aperto estrutural entre oferta e demanda",
+    "analise": "Escassez de embarcações leva petroleiras a priorizar continuidade operacional, favorecendo a contratação de frota existente."
+  },
+  {
+    "gestora": "organon",
+    "empresa": "Valid",
+    "sha256": "f05c52e849ff4beab97df46172cea6407a04c07494dd6cc033734a6d5f80dfeb",
+    "pagina": 26,
+    "status": "candidata",
+    "trecho": "a vertical de e-gov pode inaugurar uma nova era de crescimento com rentabilidade",
+    "analise": "Desinvestimentos concentram recursos nos negócios fortes; e-gov pode ampliar a margem frente à emissão tradicional."
+  },
+  {
+    "gestora": "verde",
+    "empresa": "Copel",
+    "sha256": "11b5ec7d08f0fe7c7b04d27b1135b73c85f22b1120b4ad7067ce76148ebe9682",
+    "pagina": 2,
+    "status": "rejeitada",
+    "trecho": "Nossas maiores posições são Equatorial, Copel e Petrobras",
+    "analise": "A posição aparece sem argumento econômico individual no trecho."
+  }
+]
