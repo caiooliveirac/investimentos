@@ -424,3 +424,54 @@ def test_textos_nao_sugerem_comprar_ou_vender(painel, terminal_demo):
         t = _re.sub(r"<[^>]+>", " ", painel.get(rota).text).lower()
         t = t.replace("não é recomendação de compra ou venda", "")
         assert not _re.search(r"\b(compre|comprar|venda|vender|recomendamos)\b", t), rota
+
+
+def test_explorador_busca_por_apelido_e_hipotese_sem_none(painel, terminal_demo):
+    from datetime import date as _date
+    from investir.pesquisa import banco as pesquisa
+    from investir.terminal import banco, cadeias
+    from investir.terminal.modelo import ArestaEntrada, EvidenciaEntrada
+
+    # Busca por apelido ("TSMC") encontra o tema Gargalos de IA
+    busca = painel.get("/explorador", params={"q": "TSMC"}).text
+    assert "Gargalos de IA" in busca and 'href="/empresas/TSM"' in busca
+
+    # Aresta em hipótese (confianca=None) não renderiza "None" nem quebra o painel
+    with closing_(banco.conectar()) as ct, closing_(pesquisa.conectar()) as cp:
+        sha = cp.execute("SELECT sha256 FROM artefatos WHERE provedor='ri' LIMIT 1").fetchone()["sha256"]
+        res = cadeias.registrar_aresta(ct, ArestaEntrada(
+            origem="empresa:cvm:5410", tipo="fornecedor", destino="empresa:sec:0001045810",
+            evidencias=[EvidenciaEntrada(
+                fonte="ri", sha256=sha, publicado_em=_date(2025, 10, 1), as_of=_date(2025, 10, 1),
+                localizador="teste", trecho="trecho ausente no documento original",
+            )],
+        ), "revisao", cp)
+        assert res["situacao"] == "hipotese"
+
+    for rota in ("/explorador/tema/gargalos-ia?data=2026-05-13&desde=2024-05-13",
+                 f"/explorador/relacao/{res['aresta']}",
+                 "/empresas/WEGE3"):
+        html = painel.get(rota).text
+        assert ">None<" not in html and "c-None" not in html and "sem confiança" in html, rota
+
+
+def test_citacao_recusa_url_nao_http(painel, terminal_demo):
+    from datetime import date as _date
+    from investir.terminal import banco, evidencia
+    from investir.terminal.modelo import EvidenciaEntrada
+    from investir.teses import evidencia as oficina_ev
+
+    info = oficina_ev.guardar(b"Texto de teste para URL.", "txt", url="javascript:alert(1)")
+    with closing_(banco.conectar()) as ct:
+        ev = evidencia.registrar(ct, EvidenciaEntrada(
+            fonte="manual", sha256=info["sha256"], publicado_em=_date(2026, 1, 1), as_of=_date(2026, 1, 1),
+            localizador="p. 1", trecho="Texto de teste para URL.",
+        ))
+    html = painel.get(f"/evidencia/{ev.id}").text
+    assert 'href="javascript:' not in html and "sem URL pública" in html
+
+
+def test_rotas_novas_exigem_autenticacao(cliente, chave, terminal_demo):
+    for rota in NOVAS + ["/explorador/tema/gargalos-ia", "/desk/1", "/desk/descobrir?q=saude", "/empresas/WEGE3"]:
+        assert cliente.get(rota).status_code == 403, rota
+        assert cliente.get(rota, headers=h(token(chave))).status_code == 200, rota

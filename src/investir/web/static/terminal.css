@@ -32,8 +32,9 @@
 .tr-contagem { margin: 12px 0 0; font-size: 12.5px; color: var(--tinta-3); }
 
 /* relações */
-.tr-tabela { width: 100%; min-width: 720px; font-size: 13.5px; }
-.tr-tabela td { vertical-align: top; }
+.tr-tabela { width: 100%; min-width: 640px; font-size: 13.5px; }
+.tr-tabela th, .tr-tabela td { white-space: normal; height: auto; padding: 9px 10px; vertical-align: top; }
+.tr-tabela th, .tr-tabela .num, .tr-tabela .tr-nowrap { white-space: nowrap; }
 .tr-rel { color: var(--tinta-3); font-style: italic; }
 .tr-tk { font-size: 11.5px; color: var(--tinta-3); letter-spacing: .03em; }
 .tr-nota { font-size: 12.5px; color: var(--tinta-3); margin-top: 3px; }
@@ -96,5 +97,5 @@ a:hover .tr-a { opacity: 1; stroke-width: 4; }
   .tr-dl { grid-template-columns: 1fr; }
   .tr-dl dd { margin-bottom: 8px; }
 }
-.tr-motivos li, .tr-tabela td { overflow-wrap: anywhere; }
-.tr-tabela td:last-child { min-width: 260px; }
+.tr-motivos li { overflow-wrap: anywhere; }
+.tr-tabela td { overflow-wrap: break-word; }
