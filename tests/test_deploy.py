@@ -54,7 +54,7 @@ def _timers_habilitados(script: str) -> list[str]:
 
 
 def test_todas_as_units_estao_na_lista_do_atualizar():
-    units_disco = sorted(p.name for p in DEPLOY.iterdir() if p.suffix in {".service", ".timer"})
+    units_disco = sorted(p.name for p in DEPLOY.iterdir() if p.suffix in {".service", ".timer", ".path"})
     units_script = _units_no_atualizar(ATUALIZAR.read_text(encoding="utf-8"))
 
     assert units_disco, "nenhuma unit encontrada em deploy/"

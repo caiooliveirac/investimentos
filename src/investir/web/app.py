@@ -33,7 +33,7 @@ from starlette.staticfiles import StaticFiles
 import re
 from contextlib import closing
 
-from . import auth, dados, mercado as mdados, paginas, paginas_mercado, radar, teses, terminal
+from . import auth, dados, meus_dados, mercado as mdados, paginas, paginas_mercado, radar, teses, terminal
 
 log = logging.getLogger("investir.web")
 
@@ -56,12 +56,14 @@ class Guarda(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next) -> Response:
         if request.method not in ("GET", "HEAD"):
-            # Escritas: triagem do radar (radar.sqlite), oficina de teses (teses.sqlite) e fila de investigações
-            # (terminal-fila/fila.sqlite), vindas do próprio painel. Memória e terminal.sqlite continuam só leitura.
+            # Escritas: triagem do radar (radar.sqlite), oficina de teses (teses.sqlite), fila de investigações
+            # (terminal-fila/fila.sqlite) e "Meus dados" (entrada/estado.json), vindas do próprio painel.
+            # Memória e terminal.sqlite continuam só leitura.
             rota_ok = (
                 radar.ROTA_POST.match(request.url.path)
                 or teses.ROTA_POST.match(request.url.path)
                 or terminal.ROTA_POST.match(request.url.path)
+                or request.url.path == "/dados"
             )
             if not (request.method == "POST" and rota_ok and radar.mesma_origem(request)):
                 return PlainTextResponse("Somente leitura.", status_code=405)
@@ -81,7 +83,7 @@ class Guarda(BaseHTTPMiddleware):
 
 
 async def hoje(request: Request) -> Response:
-    return HTMLResponse(paginas.hoje(dados.resumo(), request.state.email))
+    return HTMLResponse(paginas.hoje(dados.resumo(), request.state.email, salvo=request.query_params.get("salvo") == "1"))
 
 
 async def memoria(request: Request) -> Response:
@@ -166,6 +168,15 @@ async def api_serie(request: Request) -> Response:
         return JSONResponse(mdados.serie(c, t))
 
 
+ESTATICO = files("investir.web") / "static"
+
+
+async def service_worker(request: Request) -> Response:
+    # Servido na raiz para controlar o painel inteiro; o navegador sempre confere se mudou.
+    return Response((ESTATICO / "sw.js").read_bytes(), media_type="text/javascript",
+                    headers={"Service-Worker-Allowed": "/"})
+
+
 async def saude(request: Request) -> Response:
     return PlainTextResponse("ok")
 
@@ -207,6 +218,9 @@ def create_app(verifier: auth.Verifier | None = None, *, require_auth: bool = Tr
             Route("/catalisadores", terminal.catalisadores),
             Route("/laboratorio", terminal.laboratorio),
             Route("/patrimonio", terminal.patrimonio),
+            Route("/dados", meus_dados.tela, methods=["GET"]),
+            Route("/dados", meus_dados.salvar, methods=["POST"]),
+            Route("/sw.js", service_worker),
             Route("/memoria", memoria),
             Route("/politica", politica),
             Route("/api/resumo", api_resumo),

@@ -55,6 +55,11 @@ class Policy(BaseModel):
 
     version: str = "0.1.0"
     reserve_target_months: Decimal = Decimal(6)
+    starter_reserve_months: Decimal = Field(
+        default=Decimal(1),
+        description="Reserva inicial (meses de despesas) montada antes de amortizar dívida cara que não seja "
+        "rotativo/cheque especial: sem nenhum colchão, o próximo imprevisto vira rotativo.",
+    )
     safe_asset_ir_rate: Decimal = Field(
         default=Decimal("0.15"), description="Alíquota de IR assumida sobre o Tesouro Selic (longo prazo)"
     )
