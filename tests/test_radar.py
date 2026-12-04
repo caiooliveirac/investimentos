@@ -453,6 +453,48 @@ def test_cotas_do_mes_pega_ultima_cota_e_prefere_a_classe():
     assert historico.cotas_do_mes(z, {"22222222000122"}, "202611") == {"22222222000122": ("2026-11-30", 11.0)}
 
 
+def test_cotas_do_mes_nunca_troca_classe_por_subclasse_amostras_t1():
+    """Regressão das três amostras reais da t1: subclasse em data posterior não substitui a classe,
+    e CNPJ só com subclasses no mês sai do resultado."""
+    from investir.radar import historico
+
+    cab = "TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;ID_SUBCLASSE;DT_COMPTC;VL_TOTAL;VL_QUOTA;VL_PATRIM_LIQ\n"
+    # Amostra 1 (202410): 55.372.147/0001-02 só tem subclasses no mês
+    z1 = _zip("inf_diario_fi_202410.csv", cab + "\n".join([
+        "CLASSES - FIF;55.372.147/0001-02;SG3VT1727814030;2024-10-31;1;1.042202000000;1",
+        "CLASSES - FIF;55.372.147/0001-02;KUZSC1727788883;2024-10-31;1;1.018260000000;1",
+        "CLASSES - FIF;55.372.147/0001-02;U1HOC1729862067;2024-10-31;1;1.042214300000;1",
+    ]))
+    assert historico.cotas_do_mes(z1, {"55372147000102"}, "202410") == {}
+
+    # Amostra 2 (202411): 53.154.459/0001-06 tem classe em 05/11 e subclasses em 29/11
+    z2 = _zip("inf_diario_fi_202411.csv", cab + "\n".join([
+        "CLASSES - FIF;53.154.459/0001-06;;2024-11-05;1;1358.866951790000;1",
+        "CLASSES - FIF;53.154.459/0001-06;MP4BG1731078734;2024-11-29;1;1508.959705910000;1",
+        "CLASSES - FIF;53.154.459/0001-06;P7DV31731087455;2024-11-29;1;1508.959705770000;1",
+        "CLASSES - FIF;53.154.459/0001-06;ONOHE1731087555;2024-11-29;1;1508.959705780000;1",
+    ]))
+    assert historico.cotas_do_mes(z2, {"53154459000106"}, "202411") == {
+        "53154459000106": ("2024-11-05", pytest.approx(1358.86695179)),
+    }
+
+    # Amostra 3 (202610): 06.964.937/0001-63 (Opportunity Lógica G) tem classe em 09/10 e subclasse em 30/10
+    z3 = _zip("inf_diario_fi_202610.csv", cab + "\n".join([
+        "CLASSES - FIF;06.964.937/0001-63;;2026-10-09;1;25.090006920000;1",
+        "CLASSES - FIF;06.964.937/0001-63;11MPD1791322789;2026-10-30;1;20.263680230000;1",
+    ]))
+    assert historico.cotas_do_mes(z3, {"06964937000163"}, "202610") == {
+        "06964937000163": ("2026-10-09", pytest.approx(25.09000692)),
+    }
+
+    # Layout legado (sem ID_SUBCLASSE, HIST 2016) continua funcionando
+    cab_leg = "CNPJ_FUNDO;DT_COMPTC;VL_TOTAL;VL_QUOTA;VL_PATRIM_LIQ\n"
+    z4 = _zip("inf_diario_fi_201610.csv", cab_leg + "06.964.937/0001-63;2016-10-31;1;12.345;1")
+    assert historico.cotas_do_mes(z4, {"06964937000163"}, "201610") == {
+        "06964937000163": ("2016-10-31", pytest.approx(12.345)),
+    }
+
+
 def test_cdi_ibov_e_fator():
     from investir.radar import historico
 
@@ -536,6 +578,36 @@ def test_rodar_historico_ponta_a_ponta(tmp_path, monkeypatch):
     rep = {x["chave"]: x["fator"] for x in c.execute("SELECT * FROM reputacao")}
     assert rep["Tiago Reis"] == 0.9 and rep["Encore"] > 1
     assert not list(coletor.cache_dir().glob("inf_diario_fi_*.zip"))
+
+
+def test_rodar_historico_usa_cda_aceita_por_meses_completos(tmp_path, monkeypatch):
+    """Regressão da t1: não escolhe cdas[-2] quando esse mês está incompleto pelo critério de tamanho do BLC_4."""
+    import httpx
+
+    from investir.radar import base, coletor
+
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    cab4 = "TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;DENOM_SOCIAL;DT_COMPTC;TP_APLIC;TP_ATIVO;QT_POS_FINAL;VL_MERC_POS_FINAL;CD_ATIVO;DS_ATIVO\n"
+    linhas_cheias = [
+        "FI;11.111.111/0001-11;ENCORE LONG FIA;2026-08-31;Ações;Ação;1;100;VULC3;V",
+        "FI;22.222.222/0001-22;GUEPARDO MASTER FIA;2026-08-31;Ações;Ação;1;100;VULC3;V",
+    ] + [f"FI;99.999.999/0001-99;OUTRO FUNDO {i:03d} FIA;2026-08-31;Ações;Ação;1;10;VALE3;VALE" for i in range(40)]
+    (coletor.cache_dir() / "cda_fi_202608.zip").write_bytes(_zip("cda_fi_BLC_4_202608.csv", cab4 + "\n".join(linhas_cheias)))
+    # penúltimo e último incompletos (< 50% do tamanho de 202608), só com SPX
+    incomp = "FI;33.333.333/0001-33;SPX FALCON FIA;2026-10-31;Ações;Ação;1;100;VULC3;V"
+    (coletor.cache_dir() / "cda_fi_202610.zip").write_bytes(_zip("cda_fi_BLC_4_202610.csv", cab4 + incomp))
+    (coletor.cache_dir() / "cda_fi_202611.zip").write_bytes(_zip("cda_fi_BLC_4_202611.csv", cab4 + incomp))
+
+    c = base.abrir()
+    cfg = {"gestoras": [
+        {"nome": "Encore", "padroes": ["^ENCORE"]},
+        {"nome": "Guepardo", "padroes": ["^GUEPARDO"]},
+        {"nome": "SPX", "padroes": ["^SPX"]},
+    ]}
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(404))) as cli:
+        r = coletor.rodar_historico(c, cfg, cli, hoje=date(2026, 12, 4))
+    assert set(r["fundos"]) == {"Encore", "Guepardo"}
+    assert "SPX" in r["sem_fundo"]
 
 
 def test_recompra_e_participacao_relevante_viram_sinal(home):

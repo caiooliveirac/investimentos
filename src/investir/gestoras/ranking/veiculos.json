@@ -1,0 +1,975 @@
+{
+  "schema_version": "veiculos-1",
+  "gestores": [
+    {"slug": "guepardo", "nome": "Guepardo Investimentos", "cnpjs_gestor": ["07078144000100"], "mandato_principal": "long_only"},
+    {"slug": "squadra", "nome": "Squadra Investimentos", "cnpjs_gestor": ["09267871000140"], "mandato_principal": "long_bias"},
+    {"slug": "bogari", "nome": "Bogari Capital", "cnpjs_gestor": ["08947719000146"], "mandato_principal": "long_only"},
+    {"slug": "hix", "nome": "HIX Capital", "cnpjs_gestor": ["14205023000147"], "mandato_principal": "long_only"},
+    {"slug": "brasil-capital", "nome": "Brasil Capital", "cnpjs_gestor": ["08752088000100"], "mandato_principal": "long_only"},
+    {"slug": "ip-capital", "nome": "IP Capital Partners", "cnpjs_gestor": ["32319907000104"], "mandato_principal": "long_only"},
+    {"slug": "dynamo", "nome": "Dynamo Administração de Recursos", "cnpjs_gestor": ["72116353000162"], "mandato_principal": "long_only"},
+    {"slug": "encore", "nome": "Encore Asset Management", "cnpjs_gestor": ["37947185000156"], "mandato_principal": "long_bias"},
+    {"slug": "real-investor", "nome": "Real Investor Asset Management", "cnpjs_gestor": ["11570951000112"], "mandato_principal": "long_only"},
+    {"slug": "trigono", "nome": "Trígono Capital", "cnpjs_gestor": ["28925400000127"], "mandato_principal": "long_only"},
+    {"slug": "constellation", "nome": "Constellation Investimentos", "cnpjs_gestor": ["06182127000155"], "mandato_principal": "long_only"},
+    {"slug": "spx", "nome": "SPX Capital", "cnpjs_gestor": ["12330774000160"], "mandato_principal": "macro"},
+    {"slug": "arx", "nome": "ARX Investimentos", "cnpjs_gestor": ["04408128000140"], "mandato_principal": "long_only"},
+    {"slug": "navi", "nome": "Navi Capital", "cnpjs_gestor": ["27133825000130"], "mandato_principal": "long_only"},
+    {"slug": "perfin", "nome": "Perfin Equities", "cnpjs_gestor": ["43020918000105", "04232804000177"], "mandato_principal": "long_only"},
+    {"slug": "atmos", "nome": "Atmos Capital", "cnpjs_gestor": ["10957035000177"], "mandato_principal": "long_only"},
+    {"slug": "oceana", "nome": "Oceana Investimentos", "cnpjs_gestor": ["09326542000123"], "mandato_principal": "long_bias"},
+    {"slug": "sharp", "nome": "Sharp Capital", "cnpjs_gestor": ["27957477000116"], "mandato_principal": "long_only"},
+    {"slug": "absoluto", "nome": "Absoluto Partners", "cnpjs_gestor": ["32541657000152"], "mandato_principal": "long_only"},
+    {"slug": "opportunity", "nome": "Opportunity", "cnpjs_gestor": ["01608570000121", "33857830000199", "09647907000111"], "mandato_principal": "macro"},
+    {"slug": "az-quest", "nome": "AZ Quest Investimentos", "cnpjs_gestor": ["04506394000105"], "mandato_principal": "long_only"},
+    {"slug": "tarpon", "nome": "Tarpon Investimentos", "cnpjs_gestor": ["35098801000116"], "mandato_principal": "long_only"},
+    {"slug": "tempo", "nome": "Tempo Capital", "cnpjs_gestor": ["00533944000124"], "mandato_principal": "long_only"},
+    {"slug": "kinea", "nome": "Kinea Investimentos", "cnpjs_gestor": ["08604187000144"], "mandato_principal": "macro"},
+    {"slug": "velt", "nome": "VELT Partners", "cnpjs_gestor": ["23862803000150"], "mandato_principal": "long_only"},
+    {"slug": "moat", "nome": "Moat Capital", "cnpjs_gestor": ["18730786000168"], "mandato_principal": "long_only"},
+    {"slug": "alaska", "nome": "Alaska Asset Management", "cnpjs_gestor": ["11752203000150"], "mandato_principal": "long_bias"},
+    {"slug": "verde", "nome": "Verde Asset Management", "cnpjs_gestor": ["19749539000176"], "mandato_principal": "macro"},
+    {"slug": "genoa", "nome": "Genoa Capital", "cnpjs_gestor": ["34276448000154"], "mandato_principal": "macro"},
+    {"slug": "truxt", "nome": "Truxt Investimentos", "cnpjs_gestor": ["23890968000136"], "mandato_principal": "long_bias"},
+    {"slug": "charles-river", "nome": "Charles River Capital", "cnpjs_gestor": ["17723993000122"], "mandato_principal": "long_only"},
+    {"slug": "organon", "nome": "Organon Capital", "cnpjs_gestor": ["36588627000152"], "mandato_principal": "long_only"}
+  ],
+  "estrategias": [
+    {
+      "id": "guepardo/long-only",
+      "gestora": "guepardo",
+      "nome": "Guepardo Ações",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: site Guepardo + ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "12987189000137", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "14213077000154", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "06035405000141", "id_subclasse": "", "papel": "feeder", "master": "12987189000137", "referencia": true, "referencia_motivo": "FIC FIA flagship mais antigo (2003-11-24)"},
+        {"cnpj_classe": "08830947000131", "id_subclasse": "", "papel": "feeder", "master": "14213077000154"}
+      ]
+    },
+    {
+      "id": "guepardo/long-bias",
+      "gestora": "guepardo",
+      "nome": "Guepardo Long Bias RV",
+      "mandato": "long_bias",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: página Guepardo Long Bias RV + ANBIMA Multimercados Livre",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "24623392000103", "id_subclasse": "", "papel": "independente", "referencia": true, "referencia_motivo": "veículo público geral da estratégia Long Bias (2016-07-08)"}
+      ]
+    },
+    {
+      "id": "squadra/long-bias",
+      "gestora": "squadra",
+      "nome": "Squadra Long-Biased",
+      "mandato": "long_bias",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: página Squadra Long-Biased + ANBIMA Ações Livre",
+      "mandato_inferido": false,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "09412648000140", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "09285146000103", "id_subclasse": "", "papel": "feeder", "master": "09412648000140", "referencia": true, "referencia_motivo": "FIC FIA flagship Long-Biased (2008-03-31)"}
+      ]
+    },
+    {
+      "id": "squadra/long-only",
+      "gestora": "squadra",
+      "nome": "Squadra Long-Only",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: página Squadra Long-Only + ANBIMA Ações Livre",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "09288254000121", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "09412822000154", "id_subclasse": "", "papel": "feeder", "master": "09288254000121", "referencia": true, "referencia_motivo": "FIC FIA Long-Only público geral mais antigo (2008-03-31)"}
+      ]
+    },
+    {
+      "id": "bogari/long-only",
+      "gestora": "bogari",
+      "nome": "Bogari Value",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: site Bogari + ANBIMA Ações Valor/Crescimento (benchmark Ibovespa)",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "15165493000197", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "08323402000139", "id_subclasse": "", "papel": "feeder", "master": "15165493000197", "referencia": true, "referencia_motivo": "FIC FIA flagship público geral (2008-07-08), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "hix/long-only",
+      "gestora": "hix",
+      "nome": "HIX Capital FIA",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: site HIX + ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "28767201000138", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "07317588000150", "id_subclasse": "", "papel": "feeder", "master": "28767201000138", "referencia": true, "referencia_motivo": "FIC FIA flagship mais antigo (2012-08-24)"},
+        {"cnpj_classe": "22662135000155", "id_subclasse": "", "papel": "feeder", "master": "35939458000195"}
+      ]
+    },
+    {
+      "id": "brasil-capital/long-only",
+      "gestora": "brasil-capital",
+      "nome": "Brasil Capital FIC FIA",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: site Brasil Capital + ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "benchmark_regulamento": "IGP-M+6%",
+      "veiculos": [
+        {"cnpj_classe": "11176045000138", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "09577036000107", "id_subclasse": "", "papel": "feeder", "master": "11176045000138", "referencia": true, "referencia_motivo": "FIC FIA flagship mais antigo (2008-10-06), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "brasil-capital/long-only-30",
+      "gestora": "brasil-capital",
+      "nome": "Brasil Capital 30",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: carta 3T26 Brasil Capital + ANBIMA Ações Valor/Crescimento",
+      "mandato_inferido": true,
+      "veiculos": [
+        {"cnpj_classe": "14284684000105", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "14866273000128", "id_subclasse": "", "papel": "feeder", "master": "14284684000105", "referencia": true, "referencia_motivo": "FIC FIA 30 público geral mais antigo (2012-08-23), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "ip-capital/long-only",
+      "gestora": "ip-capital",
+      "nome": "IP Participações",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: página IP Participações + ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "benchmark_regulamento": "IPCA/IBGE",
+      "veiculos": [
+        {"cnpj_classe": "11435298000189", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "29544764000120", "id_subclasse": "", "papel": "feeder", "master": "11435298000189", "referencia": true, "referencia_motivo": "FIC FIA flagship mais antigo (1986-08-12), confirmado via BLC_2"},
+        {"cnpj_classe": "12082452000149", "id_subclasse": "", "papel": "feeder", "master": "28246609000164"}
+      ]
+    },
+    {
+      "id": "ip-capital/long-bias",
+      "gestora": "ip-capital",
+      "nome": "IP Value Hedge",
+      "mandato": "long_bias",
+      "benchmark": "IBOV",
+      "mandato_fonte": "CVM cadastro: IP Value Hedge Master (Ações Livre) + FIC FIM",
+      "mandato_inferido": true,
+      "veiculos": [
+        {"cnpj_classe": "11456177000113", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "05936530000160", "id_subclasse": "", "papel": "feeder", "master": "11456177000113", "referencia": true, "referencia_motivo": "FIC mais antigo do IP Value Hedge (2003-10-13), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "dynamo/long-only",
+      "gestora": "dynamo",
+      "nome": "Dynamo Cougar",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: CVM Ações Livre + Dynamo Cougar",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "37916879000126", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "73232530000139", "id_subclasse": "", "papel": "feeder", "master": "37916879000126", "referencia": true, "referencia_motivo": "Dynamo Cougar histórico desde 1993-08-03"}
+      ]
+    },
+    {
+      "id": "encore/long-bias",
+      "gestora": "encore",
+      "nome": "Encore Long Bias",
+      "mandato": "long_bias",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: site Encore + nome Long Bias",
+      "mandato_inferido": false,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "37467645000149", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "52188032000166", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "37487351000189", "id_subclasse": "", "papel": "feeder", "master": "37467645000149", "referencia": true, "referencia_motivo": "FIC Long Bias público geral mais antigo (2020-06-11), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "encore/long-only",
+      "gestora": "encore",
+      "nome": "Encore Ações",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: CVM Ações Livre + indicador Ibovespa",
+      "mandato_inferido": true,
+      "veiculos": [
+        {"cnpj_classe": "37487612000160", "id_subclasse": "", "papel": "independente", "referencia": true, "referencia_motivo": "Encore Ações público geral (2020-06-11)"}
+      ]
+    },
+    {
+      "id": "real-investor/long-only",
+      "gestora": "real-investor",
+      "nome": "Real Investor FIA",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: site Real Investor + ANBIMA Ações Livre (Ibovespa)",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "36352539000157", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "10500884000105", "id_subclasse": "", "papel": "feeder", "master": "36352539000157", "referencia": true, "referencia_motivo": "FIC FIA público geral flagship (2012-02-06), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "real-investor/macro",
+      "gestora": "real-investor",
+      "nome": "Real Investor Multimercado",
+      "mandato": "macro",
+      "benchmark": "CDI",
+      "mandato_fonte": "CVM: Multimercados Livre (DI de um dia)",
+      "mandato_inferido": true,
+      "veiculos": [
+        {"cnpj_classe": "42870882000196", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "28911549000157", "id_subclasse": "", "papel": "feeder", "master": "42870882000196", "referencia": true, "referencia_motivo": "FIC FIM público geral (2017-12-12), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "trigono/small-caps",
+      "gestora": "trigono",
+      "nome": "Trígono Flagship Small Caps",
+      "mandato": "long_only",
+      "benchmark": "SMLL",
+      "mandato_fonte": "t2: site Trígono + ANBIMA Ações Small Caps",
+      "mandato_inferido": false,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "29088425000186", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "29177013000112", "id_subclasse": "", "papel": "feeder", "master": "29088425000186", "referencia": true, "referencia_motivo": "FIC Small Caps listado no site (2018-04-20)"}
+      ]
+    },
+    {
+      "id": "trigono/long-only",
+      "gestora": "trigono",
+      "nome": "Trígono Verbier",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "veiculos": [
+        {"cnpj_classe": "42190558000127", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "08968733000126", "id_subclasse": "", "papel": "feeder", "master": "42190558000127", "referencia": true, "referencia_motivo": "FIC Verbier público geral (2018-07-17)"}
+      ]
+    },
+    {
+      "id": "trigono/dividendos",
+      "gestora": "trigono",
+      "nome": "Trígono Delphos Income",
+      "mandato": "long_only",
+      "benchmark": "IDIV",
+      "mandato_fonte": "t2: ANBIMA Ações Dividendos",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "29088410000118", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "29177024000100", "id_subclasse": "", "papel": "feeder", "master": "29088410000118", "referencia": true, "referencia_motivo": "FIC Delphos Income público geral (2018-04-20)"}
+      ]
+    },
+    {
+      "id": "constellation/long-only",
+      "gestora": "constellation",
+      "nome": "Constellation Ações",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: site Constellation + ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "11225860000140", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "38386961000159", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "16948298000104", "id_subclasse": "", "papel": "feeder", "master": "11225860000140", "referencia": true, "referencia_motivo": "FIC FIA público geral mais antigo (2012-12-04)"}
+      ]
+    },
+    {
+      "id": "spx/macro",
+      "gestora": "spx",
+      "nome": "SPX Nimitz",
+      "mandato": "macro",
+      "benchmark": "CDI",
+      "mandato_fonte": "t2: ANBIMA Multimercados Macro (DI de um dia)",
+      "mandato_inferido": false,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "12798221000136", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "12831360000114", "id_subclasse": "", "papel": "feeder", "master": "12798221000136", "referencia": true, "referencia_motivo": "SPX Nimitz Feeder mais antigo (2010-11-24)"},
+        {"cnpj_classe": "22345384000117", "id_subclasse": "", "papel": "feeder", "master": "12798221000136"}
+      ]
+    },
+    {
+      "id": "spx/long-only",
+      "gestora": "spx",
+      "nome": "SPX Patriot",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre (Ibovespa)",
+      "mandato_inferido": true,
+      "veiculos": [
+        {"cnpj_classe": "15350712000108", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "15334585000153", "id_subclasse": "", "papel": "feeder", "master": "15350712000108", "referencia": true, "referencia_motivo": "SPX Patriot FIC público geral (2012-07-06), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "spx/long-bias",
+      "gestora": "spx",
+      "nome": "SPX Falcon",
+      "mandato": "long_bias",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2/CVM: SPX Falcon (Ações Livre / long bias da SPX)",
+      "mandato_inferido": true,
+      "veiculos": [
+        {"cnpj_classe": "15831948000166", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "16617768000149", "id_subclasse": "", "papel": "feeder", "master": "15831948000166", "referencia": true, "referencia_motivo": "SPX Falcon FIC flagship (2012-09-17)"},
+        {"cnpj_classe": "18772220000107", "id_subclasse": "", "papel": "feeder", "master": "15831948000166"}
+      ]
+    },
+    {
+      "id": "spx/long-short",
+      "gestora": "spx",
+      "nome": "SPX Hornet Equity Hedge",
+      "mandato": "long_short",
+      "benchmark": "CDI",
+      "mandato_fonte": "t2: ANBIMA Multimercados Livre Equity Hedge (DI de um dia)",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "45494480000122", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "48262900000133", "id_subclasse": "", "papel": "feeder", "master": "45494480000122", "referencia": true, "referencia_motivo": "SPX Hornet Equity Hedge A FIC (2022-11-14), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "arx/dividendos",
+      "gestora": "arx",
+      "nome": "ARX Income",
+      "mandato": "long_only",
+      "benchmark": "IDIV",
+      "mandato_fonte": "t2: ANBIMA Ações Dividendos",
+      "mandato_inferido": false,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "36352662000178", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "03168062000103", "id_subclasse": "", "papel": "feeder", "master": "36352662000178", "referencia": true, "referencia_motivo": "ARX Income FIC público geral (1999-05-20), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "arx/long-only",
+      "gestora": "arx",
+      "nome": "ARX Long Term",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "veiculos": [
+        {"cnpj_classe": "26703040000193", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "10237480000162", "id_subclasse": "", "papel": "feeder", "master": "26703040000193", "referencia": true, "referencia_motivo": "ARX Long Term FIC público geral (2008-07-29), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "arx/macro",
+      "gestora": "arx",
+      "nome": "ARX Macro",
+      "mandato": "macro",
+      "benchmark": "CDI",
+      "mandato_fonte": "t2: ANBIMA Multimercados Macro (DI de um dia)",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "19736757000176", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "17414721000140", "id_subclasse": "", "papel": "feeder", "master": "19736757000176", "referencia": true, "referencia_motivo": "ARX Macro FIC público geral (2015-06-26), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "navi/long-only",
+      "gestora": "navi",
+      "nome": "Navi Institucional Ações",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "32812291000109", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "14113340000133", "id_subclasse": "", "papel": "feeder", "master": "32812291000109", "referencia": true, "referencia_motivo": "Navi Institucional FIC público geral mais antigo (2011-09-26)"}
+      ]
+    },
+    {
+      "id": "navi/long-bias",
+      "gestora": "navi",
+      "nome": "Navi Long Biased",
+      "mandato": "long_bias",
+      "benchmark": "IBOV",
+      "mandato_fonte": "CVM: Navi Long Biased (nome + ANBIMA Multimercados Livre)",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "32812459000186", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "26680221000141", "id_subclasse": "", "papel": "feeder", "master": "32812459000186", "referencia": true, "referencia_motivo": "Navi Long Biased FIC (2016-12-16), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "navi/long-short",
+      "gestora": "navi",
+      "nome": "Navi Long Short",
+      "mandato": "long_short",
+      "benchmark": "CDI",
+      "mandato_fonte": "t2: ANBIMA Multimercados L/S - Direcional",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "32812338000134", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "12430199000177", "id_subclasse": "", "papel": "feeder", "master": "32812338000134", "referencia": true, "referencia_motivo": "Navi Long Short FIC público geral, confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "perfin/long-only",
+      "gestora": "perfin",
+      "nome": "Perfin Foresight",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre (Ibovespa)",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "46171852000142", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "11952800000129", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "09401978000130", "id_subclasse": "", "papel": "feeder", "master": "46171852000142", "referencia": true, "referencia_motivo": "Perfin Foresight FIC mais antigo (2008-05-19), confirmado via BLC_2"},
+        {"cnpj_classe": "10608762000129", "id_subclasse": "", "papel": "feeder", "master": "11952800000129"}
+      ]
+    },
+    {
+      "id": "atmos/long-only",
+      "gestora": "atmos",
+      "nome": "Atmos Ações",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "11188572000162", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "11145320000156", "id_subclasse": "", "papel": "feeder", "master": "11188572000162", "referencia": true, "referencia_motivo": "Atmos Ações FIC flagship mais antigo (2009-09-30)"}
+      ]
+    },
+    {
+      "id": "oceana/long-bias",
+      "gestora": "oceana",
+      "nome": "Oceana Long Biased",
+      "mandato": "long_bias",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: nome Long Biased + ANBIMA Ações Livre",
+      "mandato_inferido": false,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "15174615000101", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "12823624000198", "id_subclasse": "", "papel": "feeder", "master": "15174615000101", "referencia": true, "referencia_motivo": "Oceana Long Biased FIC mais antigo (2010-12-20), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "oceana/long-only",
+      "gestora": "oceana",
+      "nome": "Oceana Valor",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Índice Ativo",
+      "mandato_inferido": true,
+      "veiculos": [
+        {"cnpj_classe": "18454944000102", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "34617361000101", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "10309539000180", "id_subclasse": "", "papel": "feeder", "master": "18454944000102", "referencia": true, "referencia_motivo": "Oceana Valor FIC público geral mais antigo (2008-09-29)"}
+      ]
+    },
+    {
+      "id": "oceana/selection",
+      "gestora": "oceana",
+      "nome": "Oceana Selection",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "veiculos": [
+        {"cnpj_classe": "27227810000131", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "17157131000180", "id_subclasse": "", "papel": "feeder", "master": "27227810000131", "referencia": true, "referencia_motivo": "Oceana Selection FIC público geral (2012-12-19)"}
+      ]
+    },
+    {
+      "id": "oceana/long-short",
+      "gestora": "oceana",
+      "nome": "Oceana Equity Hedge",
+      "mandato": "long_short",
+      "benchmark": "CDI",
+      "mandato_fonte": "t2: ANBIMA Multimercados L/S - Neutro",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "15612413000102", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "15656344000120", "id_subclasse": "", "papel": "feeder", "master": "15612413000102", "referencia": true, "referencia_motivo": "Oceana Equity Hedge FIC público geral (2012-08-15), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "sharp/long-only",
+      "gestora": "sharp",
+      "nome": "Sharp Equity Value",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "13549298000135", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "12565159000132", "id_subclasse": "", "papel": "feeder", "master": "13549298000135", "referencia": true, "referencia_motivo": "Sharp Equity Value Feeder mais antigo (2010-12-02)"}
+      ]
+    },
+    {
+      "id": "sharp/long-bias",
+      "gestora": "sharp",
+      "nome": "Sharp Long Biased",
+      "mandato": "long_bias",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: nome Long Biased + ANBIMA Ações Livre",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "32064571000186", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "32068007000131", "id_subclasse": "", "papel": "feeder", "master": "32064571000186", "referencia": true, "referencia_motivo": "Sharp Long Biased Feeder mais antigo (2018-12-14)"}
+      ]
+    },
+    {
+      "id": "sharp/long-short",
+      "gestora": "sharp",
+      "nome": "Sharp Long Short 2X",
+      "mandato": "long_short",
+      "benchmark": "CDI",
+      "mandato_fonte": "t2: ANBIMA Multimercados Livre / Long Short (DI de um dia)",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "32318967000102", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "52269849000169", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "19366052000104", "id_subclasse": "", "papel": "feeder", "master": "32318967000102", "referencia": true, "referencia_motivo": "Sharp Long Short 2X Feeder público geral mais antigo (2015-05-22), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "absoluto/long-only",
+      "gestora": "absoluto",
+      "nome": "Absoluto Partners",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "34172637000187", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "32738755000184", "id_subclasse": "", "papel": "feeder", "master": "34172637000187", "referencia": true, "referencia_motivo": "Absoluto Partners FIC FIA I mais antigo (2019-04-04)"}
+      ]
+    },
+    {
+      "id": "opportunity/macro",
+      "gestora": "opportunity",
+      "nome": "Opportunity Total",
+      "mandato": "macro",
+      "benchmark": "CDI",
+      "mandato_fonte": "CVM: Opportunity Total Multimercados Macro (DI de um dia)",
+      "mandato_inferido": false,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "09720828000199", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "05448587000110", "id_subclasse": "", "papel": "feeder", "master": "09720828000199", "referencia": true, "referencia_motivo": "Opportunity Total FIC público geral (2003-05-08)"}
+      ]
+    },
+    {
+      "id": "opportunity/long-only",
+      "gestora": "opportunity",
+      "nome": "Opportunity Lógica",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "veiculos": [
+        {"cnpj_classe": "09720835000190", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "28260437000183", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "00185259000154", "id_subclasse": "", "papel": "feeder", "master": "09720835000190", "referencia": true, "referencia_motivo": "Opportunity Lógica II FIC FIA mais antigo aberto (1994-08-29), confirmado via BLC_2"},
+        {"cnpj_classe": "13106983000197", "id_subclasse": "", "papel": "feeder"}
+      ]
+    },
+    {
+      "id": "az-quest/small-caps",
+      "gestora": "az-quest",
+      "nome": "AZ Quest Small Mid Caps",
+      "mandato": "long_only",
+      "benchmark": "SMLL",
+      "mandato_fonte": "t2: nome Small Mid Caps + ANBIMA Ações Livre",
+      "mandato_inferido": false,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "11403884000141", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "11392165000172", "id_subclasse": "", "papel": "feeder", "master": "11403884000141", "referencia": true, "referencia_motivo": "AZ Quest Small Mid Caps FIC público geral (2009-12-02), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "az-quest/long-only",
+      "gestora": "az-quest",
+      "nome": "AZ Quest Ações",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "CVM: ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "veiculos": [
+        {"cnpj_classe": "11977607000142", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "07279657000189", "id_subclasse": "", "papel": "feeder", "master": "11977607000142", "referencia": true, "referencia_motivo": "AZ Quest Ações FIC público geral (2005-03-17), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "az-quest/long-bias",
+      "gestora": "az-quest",
+      "nome": "AZ Quest Top Long Biased",
+      "mandato": "long_bias",
+      "benchmark": "IBOV",
+      "mandato_fonte": "CVM: nome Top Long Biased + ANBIMA Ações Livre",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "13909560000105", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "13974750000106", "id_subclasse": "", "papel": "feeder", "master": "13909560000105", "referencia": true, "referencia_motivo": "AZ Quest Top Long Biased FIC público geral (2011-10-14)"}
+      ]
+    },
+    {
+      "id": "az-quest/long-short",
+      "gestora": "az-quest",
+      "nome": "AZ Quest Total Return",
+      "mandato": "long_short",
+      "benchmark": "CDI",
+      "mandato_fonte": "t2: ANBIMA Multimercados L/S - Direcional",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "23686472000145", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "14812722000155", "id_subclasse": "", "papel": "feeder", "master": "23686472000145", "referencia": true, "referencia_motivo": "AZ Quest Total Return FIC público geral (2012-01-19), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "tarpon/long-only",
+      "gestora": "tarpon",
+      "nome": "Tarpon GT",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "39344744000169", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "22232927000190", "id_subclasse": "", "papel": "feeder", "master": "39344744000169", "referencia": true, "referencia_motivo": "Tarpon GT FIC público geral mais antigo (2015-08-04)"}
+      ]
+    },
+    {
+      "id": "tempo/long-only",
+      "gestora": "tempo",
+      "nome": "Tempo Capital",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre (Ibovespa)",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "11046362000130", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "00906044000185", "id_subclasse": "", "papel": "feeder", "master": "11046362000130", "referencia": true, "referencia_motivo": "Tempo Capital Manacá FIC mais antigo (2001-04-09)"}
+      ]
+    },
+    {
+      "id": "kinea/macro",
+      "gestora": "kinea",
+      "nome": "Kinea Atlas",
+      "mandato": "macro",
+      "benchmark": "CDI",
+      "mandato_fonte": "CVM: ANBIMA Multimercados Macro",
+      "mandato_inferido": false,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "31238370000195", "id_subclasse": "", "papel": "feeder", "referencia": true, "referencia_motivo": "Itaú Kinea Atlas FIC público geral sem subclasse (2018-11-13)"}
+      ]
+    },
+    {
+      "id": "kinea/long-only",
+      "gestora": "kinea",
+      "nome": "Kinea Gama",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre (Ibovespa)",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "35372771000194", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "35495418000100", "id_subclasse": "", "papel": "feeder", "master": "35372771000194", "referencia": true, "referencia_motivo": "Kinea Gama FIC público geral sem subclasses (2019-12-10), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "velt/long-only",
+      "gestora": "velt",
+      "nome": "VELT Ações",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "08927452000125", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "08940189000104", "id_subclasse": "", "papel": "feeder", "master": "08927452000125", "referencia": true, "referencia_motivo": "VELT FIC FIA flagship (2007-08-29)"}
+      ]
+    },
+    {
+      "id": "moat/long-only",
+      "gestora": "moat",
+      "nome": "Moat Capital Ações",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre (Ibovespa)",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "26491395000166", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "20658576000158", "id_subclasse": "", "papel": "feeder", "master": "26491395000166", "referencia": true, "referencia_motivo": "Moat Capital FIC público geral mais antigo (2014-07-01)"}
+      ]
+    },
+    {
+      "id": "moat/long-short",
+      "gestora": "moat",
+      "nome": "Moat Capital Equity Hedge",
+      "mandato": "long_short",
+      "benchmark": "CDI",
+      "mandato_fonte": "t2: ANBIMA Multimercados L/S - Direcional (DI de um dia)",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "24119428000116", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "24140256000162", "id_subclasse": "", "papel": "feeder", "master": "24119428000116", "referencia": true, "referencia_motivo": "Moat Equity Hedge FIC (2016-03-30), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "alaska/long-bias",
+      "gestora": "alaska",
+      "nome": "Alaska Black",
+      "mandato": "long_bias",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: site Alaska + ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "12055107000116", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "12987743000186", "id_subclasse": "", "papel": "feeder", "master": "12055107000116", "referencia": true, "referencia_motivo": "Alaska Black FIC FIA mais antigo (2011-01-12)"},
+        {"cnpj_classe": "26648868000196", "id_subclasse": "", "papel": "feeder", "master": "12055107000116"}
+      ]
+    },
+    {
+      "id": "alaska/long-only",
+      "gestora": "alaska",
+      "nome": "Alaska Institucional Long Only",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: nome Long Only + ANBIMA Ações Livre",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "26673556000132", "id_subclasse": "", "papel": "independente", "referencia": true, "referencia_motivo": "Alaska Institucional Long Only público geral (2017-02-16)"}
+      ]
+    },
+    {
+      "id": "verde/macro",
+      "gestora": "verde",
+      "nome": "Verde Multimercado",
+      "mandato": "macro",
+      "benchmark": "CDI",
+      "mandato_fonte": "t2: ANBIMA Multimercados Macro (DI de um dia)",
+      "mandato_inferido": false,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "07455507000189", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "01221890000124", "id_subclasse": "", "papel": "feeder", "master": "07455507000189", "referencia": true, "referencia_motivo": "UBS/CSHG Verde FIC público geral mais antigo (1996-07-04), confirmado via BLC_2"},
+        {"cnpj_classe": "22187946000141", "id_subclasse": "", "papel": "feeder", "master": "07455507000189"}
+      ]
+    },
+    {
+      "id": "verde/long-bias",
+      "gestora": "verde",
+      "nome": "Verde Equity / Ações",
+      "mandato": "long_bias",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2/CVM: Verde Equity Master (Ações Livre) + feeder Beta 14",
+      "mandato_inferido": true,
+      "veiculos": [
+        {"cnpj_classe": "08680812000137", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "04806420000110", "id_subclasse": "", "papel": "feeder", "master": "08680812000137", "referencia": true, "referencia_motivo": "Verde AM Beta 14 FIC FIA (2001-11-23), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "genoa/macro",
+      "gestora": "genoa",
+      "nome": "Genoa Capital Radar",
+      "mandato": "macro",
+      "benchmark": "CDI",
+      "mandato_fonte": "t2: ANBIMA Multimercados Livre (DI de um dia)",
+      "mandato_inferido": false,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "35828652000101", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "35828684000107", "id_subclasse": "", "papel": "feeder", "master": "35828652000101", "referencia": true, "referencia_motivo": "Genoa Capital Radar FIC público geral mais antigo (2019-12-09), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "truxt/long-bias",
+      "gestora": "truxt",
+      "nome": "Truxt Long Bias",
+      "mandato": "long_bias",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: nome Long Bias + ANBIMA Ações Livre / Multimercados Livre",
+      "mandato_inferido": false,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "26859401000195", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "31666635000156", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "26210505000174", "id_subclasse": "", "papel": "feeder", "master": "26859401000195", "referencia": true, "referencia_motivo": "Truxt I Long Bias FIC mais antigo (2017-05-30), confirmado via BLC_2"},
+        {"cnpj_classe": "31844634000154", "id_subclasse": "", "papel": "feeder", "master": "31666635000156"}
+      ]
+    },
+    {
+      "id": "truxt/long-short",
+      "gestora": "truxt",
+      "nome": "Truxt Long Short",
+      "mandato": "long_short",
+      "benchmark": "CDI",
+      "mandato_fonte": "t2: ANBIMA Multimercados L/S - Direcional (DI de um dia)",
+      "mandato_inferido": false,
+      "veiculos": [
+        {"cnpj_classe": "26855094000174", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "26262377000102", "id_subclasse": "", "papel": "feeder", "master": "26855094000174", "referencia": true, "referencia_motivo": "Truxt I Long Short FIC público geral (2017-05-29), confirmado via BLC_2"}
+      ]
+    },
+    {
+      "id": "truxt/long-only",
+      "gestora": "truxt",
+      "nome": "Truxt Valor",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "CVM: ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "veiculos": [
+        {"cnpj_classe": "26859564000178", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "26269603000187", "id_subclasse": "", "papel": "feeder", "master": "26859564000178", "referencia": true, "referencia_motivo": "Truxt I Valor FIC FIA mais antigo (2017-05-30)"}
+      ]
+    },
+    {
+      "id": "charles-river/long-only",
+      "gestora": "charles-river",
+      "nome": "Charles River FIA",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "14438229000117", "id_subclasse": "", "papel": "independente", "referencia": true, "referencia_motivo": "Charles River FIA (2014-09-17); classe sem subclasse fixada"}
+      ]
+    },
+    {
+      "id": "organon/long-only",
+      "gestora": "organon",
+      "nome": "Organon Ações",
+      "mandato": "long_only",
+      "benchmark": "IBOV",
+      "mandato_fonte": "t2: ANBIMA Ações Livre",
+      "mandato_inferido": true,
+      "mandato_principal": true,
+      "veiculos": [
+        {"cnpj_classe": "38251507000190", "id_subclasse": "", "papel": "master"},
+        {"cnpj_classe": "17400251000166", "id_subclasse": "", "papel": "feeder", "master": "38251507000190", "referencia": true, "referencia_motivo": "Organon FIC FIA mais antigo (2013-02-06)"}
+      ]
+    }
+  ],
+  "eventos_equipe": [
+    {
+      "gestora": "hix",
+      "data": "2025-06-10",
+      "precisao": "dia",
+      "evento": "HIX Capital compra 70% da GeoCapital; Pino Di Segni vira sócio da HIX; Rodrigo Heilberg segue como CIO.",
+      "url": "https://neofeed.com.br/negocios/hix-capital-compra-geocapital-e-entra-em-investimentos-internacionais/",
+      "fonte_tipo": "noticia",
+      "confirmado": false
+    },
+    {
+      "gestora": "brasil-capital",
+      "data": "2025-08-07",
+      "precisao": "dia",
+      "evento": "Agregador lista fim do cargo de CIO de André Ribeiro na Brasil Capital Adviser LLC (EUA); não confirmado para a BC Gestão no Brasil.",
+      "url": "https://marketscreener.com/insider/ANDRE-RIBEIRO-A0EDGM",
+      "fonte_tipo": "noticia",
+      "confirmado": false
+    },
+    {
+      "gestora": "arx",
+      "data": "desconhecida",
+      "precisao": "desconhecida",
+      "evento": "Nota sobre saída de Paulo Bokel (crédito/RI) rumo à Absolute — não afeta equipe de ações.",
+      "url": "https://bpmoney.com.br/?p=142012",
+      "fonte_tipo": "noticia",
+      "confirmado": false
+    },
+    {
+      "gestora": "atmos",
+      "data": "2022-08-08",
+      "precisao": "dia",
+      "evento": "Sócios minoritários David Kaddoum e Gabriel Saavedra deixam equipe de análise para fundar a TB Capital.",
+      "url": "https://www.bloomberglinea.com.br/2022/08/08/socios-da-atmos-saem-para-montar-nova-gestora-tb-capital/",
+      "fonte_tipo": "noticia",
+      "confirmado": false
+    },
+    {
+      "gestora": "sharp",
+      "data": "2019-01",
+      "precisao": "mes",
+      "evento": "Primeira carta como Sharp Capital — equipe de ações oriunda da GAP Asset (formada em 2018).",
+      "url": "https://sharpcapital.com.br/uploads/cartas/Carta-Sharp-Capital-janeiro-2019.pdf",
+      "fonte_tipo": "oficial",
+      "confirmado": true
+    },
+    {
+      "gestora": "velt",
+      "data": "2026-03-16",
+      "precisao": "dia",
+      "evento": "VELT anuncia que deixará de ser exclusivamente gestora de Bolsa e buscará outras estratégias; equipe teria reduzido de ~25 para ~10 pessoas.",
+      "url": "https://braziljournal.com/a-bolsa-ficou-pequena-por-isso-a-velt-vai-mudar-de-estrategia",
+      "fonte_tipo": "noticia",
+      "confirmado": false
+    },
+    {
+      "gestora": "alaska",
+      "data": "2021-03-02",
+      "precisao": "dia",
+      "evento": "Ney Miyamoto deixa funções executivas/gestão da Alaska e segue como sócio e investidor dos fundos.",
+      "url": "https://www.seudinheiro.com/2021/bolsa-dolar/ney-miyamoto-alaska-02-03/",
+      "fonte_tipo": "noticia",
+      "confirmado": false
+    },
+    {
+      "gestora": "verde",
+      "data": "2024-04",
+      "precisao": "mes",
+      "evento": "Saída de Elmer Ferraz (gestor de ações Brasil) e dois analistas; Stuhlberger assume interinamente a alocação em ações Brasil.",
+      "url": "https://www.infomoney.com.br/onde-investir/verde-ajusta-equipe-e-stuhlberger-assume-interinamente-alocacao-em-acoes-brasil/",
+      "fonte_tipo": "noticia",
+      "confirmado": false
+    },
+    {
+      "gestora": "verde",
+      "data": "2025-10-06",
+      "precisao": "dia",
+      "evento": "Vinci Compass acerta compra de 50,1% da Verde Asset; Luis Stuhlberger segue como CEO/CIO.",
+      "url": "https://www.bloomberglinea.com.br/2025/10/06/vinci-compass-acerta-a-compra-de-501-da-verde-asset-de-luis-stuhlberger/?outputType=amp",
+      "fonte_tipo": "noticia",
+      "confirmado": false
+    }
+  ]
+}
