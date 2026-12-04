@@ -18,7 +18,7 @@ from ... import config
 from ...radar.base import TICKER_RE, sem_acento
 
 _SUFIXOS_RE = re.compile(
-    r"\b(?:S\.?/?A\.?|SOCIEDADE ANONIMA|HOLDINGS?|PARTICIPACOES|PART\.?|EMPREENDIMENTOS|"
+    r"\b(?:S\.?\s*/?\s*A\.?|SOCIEDADE ANONIMA|HOLDINGS?|PARTICIPACOES|PART\.?|EMPREENDIMENTOS|"
     r"COMERCIO|INDUSTRIA|SERVICOS|LTDA\.?|CIA\.?|COMPANHIA|CORP\.?|INC\.?|PLC|NV|"
     r"ON|PN|PNA|PNB|UNT|N1|N2|NM|EJ|ED|EX|BDR)\b"
 )
@@ -52,6 +52,7 @@ STOPWORDS_NOME = frozenset({
 def normalizar_nome(nome: str) -> str:
     """Normaliza nome societário/comercial para busca sem acentos nem sufixos legais."""
     s = sem_acento(nome or "")
+    s = _SUFIXOS_RE.sub(" ", s)
     s = _PONT_RE.sub(" ", s)
     s = _SUFIXOS_RE.sub(" ", s)
     s = re.sub(r"\s+", " ", s).strip()
@@ -106,7 +107,7 @@ class Cadastro:
                     origem=e.origem,
                 )
         norm = e.nome_norm or normalizar_nome(e.nome)
-        if norm and len(norm) >= 4 and norm not in STOPWORDS_NOME:
+        if norm and len(norm) >= 3 and norm not in STOPWORDS_NOME:
             lista = self.por_nome[norm]
             if not any(x.ticker == e.ticker and x.cnpj == e.cnpj and x.emissor_id == e.emissor_id for x in lista):
                 lista.append(
@@ -129,11 +130,21 @@ class Cadastro:
             emissores = {c.emissor_id for c in candidatos if c.emissor_id}
             if len(cnpjs) > 1 or len(emissores) > 1:
                 continue
-            # Prefere candidato que tem ticker e CNPJ
+            # Prefere candidato que tem ticker, CNPJ e emissor_id, enriquecendo a partir de por_ticker
             escolhido = sorted(
                 candidatos,
                 key=lambda c: (c.ticker is None, c.cnpj is None, c.emissor_id is None, c.ticker or ""),
             )[0]
+            if escolhido.ticker and escolhido.ticker in self.por_ticker:
+                ref = self.por_ticker[escolhido.ticker]
+                escolhido = EntradaCadastro(
+                    ticker=escolhido.ticker,
+                    nome=escolhido.nome or ref.nome,
+                    nome_norm=norm,
+                    cnpj=escolhido.cnpj or ref.cnpj,
+                    emissor_id=escolhido.emissor_id or ref.emissor_id,
+                    origem=escolhido.origem,
+                )
             rx = re.compile(rf"(?<![A-Z0-9]){re.escape(norm)}(?![A-Z0-9])")
             self._padroes_nome.append((norm, rx, escolhido))
 
@@ -343,6 +354,21 @@ def detectar(
             bloco_norm = _PONT_RE.sub(" ", bloco_norm)
             bloco_norm = re.sub(r"\s+", " ", bloco_norm)
             for norm, rx, ent in cad._padroes_nome:
+                # Nomes curtos (3 letras, ex.: WEG, JBS, CSN) exigem sigla em maiúsculas no texto original
+                if len(norm) == 3:
+                    for m in re.finditer(rf"(?<![A-Za-z0-9]){re.escape(norm)}(?![A-Za-z0-9])", bloco):
+                        _registrar(
+                            _chave(ent, ent.ticker, norm),
+                            ticker=ent.ticker,
+                            nome_citado=ent.nome,
+                            nome_cadastro=ent.nome,
+                            cnpj=ent.cnpj,
+                            emissor_id=ent.emissor_id,
+                            origem="titulo" if eh_titulo else "nome",
+                            pagina=pg,
+                            trecho=_recorte(bloco, m.start(), len(norm)),
+                        )
+                    continue
                 for m in rx.finditer(bloco_norm):
                     _registrar(
                         _chave(ent, ent.ticker, norm),

@@ -115,15 +115,21 @@ class _ErroHTTP(RuntimeError):
         self.tentativa = tentativa
 
 
-def _detectar_bloqueio_acesso(r: httpx.Response, esperando_pdf: bool = False) -> str | None:
-    if r.status_code in (401, 403):
-        return f"HTTP {r.status_code} (acesso negado)"
-    if "challenge" in (r.headers.get("cf-mitigated") or "").lower():
+def _detectar_bloqueio_acesso(
+    status_code: int,
+    headers: httpx.Headers,
+    url_final: str,
+    amostra_bytes: bytes,
+    *,
+    esperando_pdf: bool = False,
+) -> str | None:
+    if status_code in (401, 403):
+        return f"HTTP {status_code} (acesso negado)"
+    if "challenge" in (headers.get("cf-mitigated") or "").lower():
         return "desafio Cloudflare (cf-mitigated)"
-    url_final = str(r.url)
-    ct = (r.headers.get("content-type") or "").lower()
+    ct = (headers.get("content-type") or "").lower()
     if "html" in ct:
-        amostra = r.content[:8192].decode("utf-8", errors="replace")
+        amostra = amostra_bytes[:8192].decode("utf-8", errors="replace")
         if _CF_CHALLENGE_RE.search(amostra):
             return "desafio Cloudflare detectado no HTML"
         if _LOGIN_PATH_RE.search(urlsplit(url_final).path):
@@ -239,10 +245,11 @@ def _ler_resposta_limitada(r: httpx.Response, limite_b: int, esperando_pdf: bool
         if len(buf) > limite_b:
             raise _ErroHTTP("erro", "tamanho", r.status_code, f"resposta excedeu max_bytes ({limite_b})")
     raw = bytes(buf)
-    # Verifica bloqueio de acesso (Cloudflare/login) mesmo em HTTP 200/403
-    if r.status_code == 200 or r.status_code == 503:
-        r_fake = httpx.Response(r.status_code, headers=r.headers, content=raw[:8192], request=r.request)
-        motivo_bloq = _detectar_bloqueio_acesso(r_fake, esperando_pdf=esperando_pdf)
+    # Verifica bloqueio de acesso (Cloudflare/login) mesmo em HTTP 200/503 (sobre bytes já decodificados)
+    if r.status_code in (200, 503):
+        motivo_bloq = _detectar_bloqueio_acesso(
+            r.status_code, r.headers, str(r.url), raw[:8192], esperando_pdf=esperando_pdf
+        )
         if motivo_bloq:
             raise _ErroHTTP("bloqueado_acesso", "http_4xx", r.status_code, motivo_bloq)
     return r.status_code, raw, r.headers
@@ -556,10 +563,10 @@ def indexar(
 def _primeira_pagina(texto: str) -> str:
     m1 = re.search(r"\[página 1\]", texto)
     if not m1:
-        return texto[:2500]
+        return texto[:8000]
     m2 = re.search(r"\[página 2\]", texto[m1.end() :])
     fim = m1.end() + m2.start() if m2 else len(texto)
-    return texto[m1.end() : fim][:2500]
+    return texto[m1.end() : fim][:8000]
 
 
 def _extrair_e_guardar(conteudo: bytes, url: str, mime: str) -> dict[str, Any]:
@@ -774,7 +781,7 @@ def baixar_pendentes(
     if desde_iso:
         sql += " AND (d.data_referencia IS NULL OR d.data_referencia >= ?)"
         args.append(desde_iso)
-    sql += " ORDER BY COALESCE(d.data_referencia, '9999-99-99') DESC, d.indexado_em DESC LIMIT ?"
+    sql += " ORDER BY (d.data_referencia IS NULL) ASC, d.data_referencia DESC, d.indexado_em DESC LIMIT ?"
     args.append(lote)
     pendentes = c.execute(sql, args).fetchall()
 

@@ -87,6 +87,17 @@ def _dia_valido(ano: int, mes: int, dia: int) -> date | None:
         return None
 
 
+_INICIO_FUNDO_RE = re.compile(
+    r"(?:DATA\s+DE\s+INICIO|INICIO\s+DO\s+FUNDO|INICIO\s+DA\s+CLASSE|INICIO\s+DAS\s+ATIVIDADES|"
+    r"DESDE\s+O\s+INICIO|DESDE|INICIO\s*:|CONSTITUICAO|FUNDACAO|CRIADO\s+EM)\s*[-:]?\s*$"
+)
+
+
+def _eh_data_inicio_fundo(norm: str, pos: int) -> bool:
+    prefixo = norm[max(0, pos - 45) : pos]
+    return bool(_INICIO_FUNDO_RE.search(prefixo))
+
+
 def _parse_data_extensa_ou_curta(norm: str, *, modo_arquivo: bool = False) -> tuple[date, str, str] | None:
     """Extrai (data, precisao, regra) de texto já normalizado (sem acento, maiúsculo)."""
     # 1. Trimestre explícito: 2T26, 2T2026, 2Q10, 4T2022, 2026T1, Q3 2025
@@ -160,26 +171,36 @@ def _parse_data_extensa_ou_curta(norm: str, *, modo_arquivo: bool = False) -> tu
             return d, "semestre", "semestre_n_AAAA"
 
     # 3. Data completa por extenso ou numérica: "23 de agosto de 2026", "30/11/2026", "20.12.2024", "2026-10-30"
-    m = re.search(rf"(?<!\d)(\d{{1,2}})\s+DE\s+({_MESES_PAT})\s+DE\s+(\d{{4}})(?!\d)", norm)
-    if m:
+    for m in re.finditer(rf"(?<!\d)(\d{{1,2}})\s+DE\s+({_MESES_PAT})\s+DE\s+(\d{{4}})(?!\d)", norm):
+        if not modo_arquivo and _eh_data_inicio_fundo(norm, m.start()):
+            continue
         d = _dia_valido(int(m.group(3)), MESES[m.group(2)], int(m.group(1)))
         if d:
             return d, "dia", "DD_de_mes_de_AAAA"
-    m = re.search(r"(?<!\d)(\d{4})[-_/.](\d{2})[-_/.](\d{2})(?!\d)", norm)
-    if m:
+    for m in re.finditer(r"(?<!\d)(\d{4})[-_/.](\d{2})[-_/.](\d{2})(?!\d)", norm):
+        if not modo_arquivo and _eh_data_inicio_fundo(norm, m.start()):
+            continue
         d = _dia_valido(int(m.group(1)), int(m.group(2)), int(m.group(3)))
         if d:
             return d, "dia", "AAAA-MM-DD"
-    m = re.search(r"(?<!\d)(\d{2})[/.](\d{2})[/.](\d{4})(?!\d)", norm)
-    if m:
+    for m in re.finditer(r"(?<!\d)(\d{2})[/.](\d{2})[/.](\d{4})(?!\d)", norm):
+        if not modo_arquivo and _eh_data_inicio_fundo(norm, m.start()):
+            continue
         d = _dia_valido(int(m.group(3)), int(m.group(2)), int(m.group(1)))
         if d:
             return d, "dia", "DD/MM/AAAA"
 
     # 4. Mês por nome + ano: "Abr/21", "Mar05", "Fevereiro 2026", "novembro/2026", "OUT26", "jan2010", "Maio22"
-    m = re.search(rf"(?<![A-Z])({_MESES_PAT})\s*(?:DE\s+|[-_/.,]\s*)?(\d{{4}}|\d{{2}})(?!\d)", norm)
-    if m:
-        ano = _ano4(m.group(2))
+    # Em texto livre, evita falsos positivos em tabelas mensais (ex.: "MAR 10%" ou "ABR 12,5%")
+    if modo_arquivo:
+        pad_mes = rf"(?<![A-Z])({_MESES_PAT})\s*(?:DE\s+|[-_/.,]\s*)?(\d{{4}}|\d{{2}})(?!\d)"
+    else:
+        pad_mes = rf"(?<![A-Z])({_MESES_PAT})(?:\s+(?:DE\s+)?(\d{{4}})|[-_/.,]\s*(\d{{4}}|\d{{2}}))(?![\d%,.])"
+    for m in re.finditer(pad_mes, norm):
+        ano_str = m.group(2) if modo_arquivo else (m.group(2) or m.group(3))
+        if not ano_str:
+            continue
+        ano = _ano4(ano_str)
         d = _fim_mes(ano, MESES[m.group(1)]) if ano else None
         if d:
             return d, "mes", "mes_AAAA"
@@ -257,9 +278,14 @@ def extrair_data_nome_arquivo(url: str) -> tuple[date, str, str] | None:
 def extrair_data_texto(texto: str) -> tuple[date, str, str] | None:
     if not texto or not texto.strip():
         return None
-    # Foca no cabeçalho/primeira página (até 2500 chars) para evitar datas históricas citadas no meio do texto
-    cabeca = sem_acento(texto[:2500])
-    return _parse_data_extensa_ou_curta(cabeca, modo_arquivo=False)
+    # 1. Prioriza o cabeçalho (primeiros 400 chars) para que "novembro/2026" no topo vença datas históricas no corpo
+    topo = sem_acento(texto[:400])
+    achou_topo = _parse_data_extensa_ou_curta(topo, modo_arquivo=False)
+    if achou_topo is not None:
+        return achou_topo
+    # 2. Caso o cabeçalho não traga data (ex.: lâmina Perfin com tabela antes do mês), varre a 1ª página inteira
+    pagina = sem_acento(texto[:8000])
+    return _parse_data_extensa_ou_curta(pagina, modo_arquivo=False)
 
 
 def extrair_data_api(valor: str | None) -> tuple[date, str, str] | None:

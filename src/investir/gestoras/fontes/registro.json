@@ -597,9 +597,9 @@
             "fallback_html": true
           },
           "data_ordem": [
-            "pdf_texto",
             "nome_arquivo",
             "rotulo_pagina",
+            "pdf_texto",
             "api"
           ],
           "permissao": {

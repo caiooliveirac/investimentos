@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from html import unescape
 from html.parser import HTMLParser
 from typing import Any, Protocol
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 import feedparser
 
@@ -55,7 +55,7 @@ def url_canonica(url: str, reescrever_host: dict[str, str] | None = None) -> str
         if not k.lower().startswith("utm_") and k.lower() not in _PARAMS_RASTREIO
     ]
     query = urlencode(sorted(query_itens))
-    caminho = p.path or "/"
+    caminho = quote(unquote(p.path or "/"), safe="/:@!$&'()*+,;=-._~")
     if len(caminho) > 1 and caminho.endswith("/"):
         caminho = caminho.rstrip("/")
     return urlunsplit((esquema, netloc, caminho, query, ""))
@@ -152,6 +152,9 @@ class _LinksHTML(HTMLParser):
             self._bloco_pilha.pop()
 
 
+_TITULO_GENERICO_RE = re.compile(r"^(?:pdf|baixar(?:\s+pdf)?|download(?:\s+pdf)?|abrir|ver(?:\s+pdf)?|clique\s+aqui|ler(?:\s+mais)?)$", re.I)
+
+
 def _extrair_achados_html(
     html: str,
     base_url: str,
@@ -164,6 +167,7 @@ def _extrair_achados_html(
     parser = _LinksHTML()
     parser.feed(html)
     achados: list[Achado] = []
+    por_canon: dict[str, int] = {}
     proxima: str | None = None
     for href, texto, rotulo, rel in parser.links:
         href_limpo = unescape(href.strip())
@@ -178,10 +182,19 @@ def _extrair_achados_html(
         if excluir_url and excluir_url.search(url):
             continue
         canon = url_canonica(url)
+        titulo = texto or url.rsplit("/", 1)[-1]
+        if canon in por_canon:
+            # Ex.: Bogari coloca <a><img alt="pdf"></a> seguido de <a>Carta Bogari 35 (Abr/21)</a>
+            idx = por_canon[canon]
+            ant = achados[idx]
+            melhor_titulo = titulo if (_TITULO_GENERICO_RE.match(ant.titulo) and not _TITULO_GENERICO_RE.match(titulo)) else ant.titulo
+            melhor_rotulo = " · ".join(x for x in (ant.rotulo, rotulo, titulo) if x and x not in ant.rotulo)[:400]
+            achados[idx] = Achado(url=ant.url, titulo=melhor_titulo[:300], rotulo=melhor_rotulo)
+            continue
         if canon in vistos:
             continue
         vistos.add(canon)
-        titulo = texto or url.rsplit("/", 1)[-1]
+        por_canon[canon] = len(achados)
         achados.append(Achado(url=url, titulo=titulo[:300], rotulo=rotulo))
     return achados, proxima
 
