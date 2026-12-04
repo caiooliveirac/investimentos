@@ -236,7 +236,9 @@ def triar(c, consulta: Consulta, em: date | None = None, limite: int = 20, cp=No
             if any(_menciona(t, termos) for t in _trechos(c, a)):
                 for ponta in (a["origem"],):
                     linha, no = _linha_do_no(c, ponta, universo)
-                    if linha is not None and linha["id"] in achados:
+                    ja = linha is not None and linha["id"] in achados and any(
+                        a["id"] in m.refs for m in achados[linha["id"]]["motivos"].values())
+                    if linha is not None and linha["id"] in achados and not ja:
                         marcar(linha, Motivo(criterio="produto", detalhe=f"evidência cita {produto}",
                                              pontos=pts["produto"], refs=[a["id"], *a["evidencias"]]))
 

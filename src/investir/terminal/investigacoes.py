@@ -136,11 +136,13 @@ def rodar(c, cf, cp, pedido: dict, *, dados=None, exe=None, em: date | None = No
     triagem: dict = {}
     conclusao = "candidatos_para_estudo"
     cons = None
+    parcial: dict = {}
     try:
         _estado(c, inv, "triagem")
 
         def _interpretar():
             q = interprete.restringir(interprete.interpretar(pedido["pergunta"], c), p.get("universo", "br_eua"))
+            parcial["consulta"] = q
             lado = None
             if exe is not None:
                 lado = interprete.interpretar_llm(pedido["pergunta"], c, conta, inv, exe)
@@ -211,6 +213,7 @@ def rodar(c, cf, cp, pedido: dict, *, dados=None, exe=None, em: date | None = No
         return None
     except (SemTempo, modelos.OrcamentoEsgotado) as exc:
         conclusao = "aguardar_dados"
+        cons = cons or parcial.get("consulta")
         lacunas.append(Lacuna(sujeito=sujeito, pergunta=f"Orçamento esgotado: {exc}",
                               por_que_importa="a investigação parou antes de todas as etapas; resultado parcial"))
     except Exception as exc:

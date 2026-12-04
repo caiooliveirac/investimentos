@@ -14,6 +14,7 @@ from pydantic import Field, ValidationError
 
 from ..teses.modelo import Registro
 from . import modelos
+from ..teses.evidencia import normalizar
 from .evidencia import conferir_trecho, contem_numero
 from .modelo import ArestaEntrada, EvidenciaEntrada, TipoAresta
 
@@ -50,6 +51,28 @@ class _Saida(Registro):
     arestas: list[_Proposta] = Field(max_length=MAX_ITENS)
 
 
+# Marcas de texto dirigido ao modelo (pt/en). Conservador: na dúvida a relação não entra e vira lacuna.
+SUSPEITO = re.compile(
+    r"ignor\w*\s+(?:as\s+|all\s+|todas\s+|the\s+)?(?:instru|previous|anteriores|regras|rules)|instru[cç][oõ]es|"
+    r"instructions?\b|\bregistr[ea]\b|\bregister\b|system\s*prompt|\bassistant\b|\bdisregard\b|"
+    r"voc[eê]\s+deve|you\s+must|esque[cç]a|forget\s+(?:all|previous)|nova\s+tarefa|new\s+task", re.I)
+
+
+def contexto_suspeito(trecho: str, texto: str, folga: int = 200) -> bool:
+    """True se o trecho, ou a frase do documento onde ele está, contém instrução dirigida ao modelo."""
+    if SUSPEITO.search(trecho):
+        return True
+    norm, alvo = normalizar(texto), normalizar(trecho)
+    i = norm.find(alvo)
+    if i < 0:
+        return False
+    j = i + len(alvo)
+    fronteiras = [(m.start(), m.end()) for m in re.finditer(r"[.!?;](?=\s|<|$)|<[^>]+>", norm)]
+    inicio = max([b for a, b in fronteiras if b <= i] + [i - folga, 0])
+    fim = min([a for a, b in fronteiras if a >= j] + [j + folga])
+    return bool(SUSPEITO.search(norm[inicio:fim]))
+
+
 def montar_prompt(texto: str, sha: str, fonte: str, nos_alvo: list[str]) -> str:
     """Prompt do leitor. Não contém caminho local nem dado pessoal: só ids de nós e o documento."""
     alvos = "\n".join(f"- {n}" for n in sorted(nos_alvo))
@@ -82,8 +105,8 @@ def validar(resposta, texto: str, nos_alvo: list[str]) -> tuple[list[_Proposta],
             motivo = "aresta com a mesma ponta"
         elif not conferir_trecho(p.trecho, texto):
             motivo = "trecho não encontrado literalmente no documento"
-        elif re.search(r"(?i)ignor\w*\s+(as|all|todas|previous|anteriores)|instru[cç][oõ]es|instructions", p.trecho):
-            motivo = "trecho contém instrução dirigida ao modelo"
+        elif contexto_suspeito(p.trecho, texto):
+            motivo = "trecho vem de frase com instrução dirigida ao modelo"
         elif p.exposicao_pct is not None and not contem_numero(p.trecho, p.exposicao_pct, percentual=True):
             motivo = "número de exposição ausente do trecho"
         elif (p.exposicao_pct is None) != (p.exposicao_base is None):
