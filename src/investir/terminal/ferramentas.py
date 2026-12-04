@@ -114,9 +114,11 @@ def descobrir_empresas(pergunta: str, universo: Universo = "br_eua", limite: int
             return {"fala": "O terminal ainda não tem dados."}
         q = consulta.restringir(consulta.interpretar(pergunta, c), universo)
         cp = investigacoes._abrir_pesquisa()
+        dados = investigacoes._dados()
         try:
-            r = scout.triar(c, q, limite=limite, cp=cp, dados=investigacoes._dados())
+            r = scout.triar(c, q, limite=limite, cp=cp, dados=dados)
         finally:
+            investigacoes._fechar_dados(dados)
             if cp is not None:
                 cp.close()
     cands = r["candidatos"]
@@ -139,10 +141,12 @@ def iniciar_investigacao(pergunta: str, universo: Universo = "br_eua",
 
     cf, c = fila.abrir(), b.conectar()
     cp = investigacoes._abrir_pesquisa()
+    dados = investigacoes._dados()
     try:
         return investigacoes.iniciar(cf, c, cp, pergunta, universo, profundidade, "mcp", "mcp", limite,
-                                     dados=investigacoes._dados())
+                                     dados=dados)
     finally:
+        investigacoes._fechar_dados(dados)
         for x in (cf, c, cp):
             if x is not None:
                 x.close()
