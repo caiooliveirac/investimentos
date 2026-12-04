@@ -307,3 +307,9 @@ def test_atualizar_commit_novo_testa_antes_de_instalar(tmp_path):
     i_reload = linhas.index("systemctl daemon-reload")
     assert i_teste < i_checkout < i_reload
     assert (etc / "investir-terminal.timer").is_file() and (var / "terminal-fila").is_dir()
+
+
+def test_atualizar_segue_main_por_padrao():
+    """A produção segue a main; o padrão antigo (`producao`, ref inexistente) faria o fetch falhar."""
+    script = ATUALIZAR.read_text(encoding="utf-8")
+    assert re.search(r"^BRANCH=\$\{INVESTIR_BRANCH:-main\}", script, flags=re.M)

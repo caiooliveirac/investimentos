@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Deploy por "pull": o servidor verifica o branch de produção no GitHub e, se houver commit novo,
+# Deploy por "pull": o servidor verifica a main no GitHub e, se houver commit novo,
 # instala numa cópia, roda os testes e só então troca a versão e reinicia o painel.
 # Nada entra no servidor de fora; uma versão com teste falhando nunca vai para o ar.
 set -euo pipefail
 
 REPO=/opt/investir
-BRANCH=${INVESTIR_BRANCH:-producao}
+BRANCH=${INVESTIR_BRANCH:-main}  # a produção segue a main (INVESTIR_BRANCH sobrescreve)
 UV=/usr/local/bin/uv
 TOKEN=$(sudo -u ubuntu gh auth token)
 GIT=(git -C "$REPO" -c "credential.helper=!f(){ echo username=x-access-token; echo password=$TOKEN; }; f")
