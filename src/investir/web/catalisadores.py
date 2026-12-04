@@ -340,16 +340,15 @@ async def tela(request: Request) -> Response:
             f'<td>{_sujeito_html(x)}</td>'
             f'<td><a href="/catalisadores/{e(x["id"])}">{e(x["descricao"])}</a> '
             f'<span class="tr-tk">{e(tipo_txt)}</span>{impacto_html}</td>'
-            f'<td>{selos}</td>'
-            f'<td>{e(origem_txt)}{regra_html}</td>'
+            f'<td>{selos}<div class="tr-nota">{e(origem_txt)}</div>{regra_html}</td>'
             f'<td>{ev_html}<div class="tr-nota">{vinc_html}</div></td>'
             f'</tr>'
         )
 
     tabela = (
         '<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela">'
-        "<thead><tr><th>Data / janela</th><th>Empresa / sujeito</th><th>Catalisador e impacto</th>"
-        "<th>Estado</th><th>Origem e regra</th><th>Evidência e teses</th></tr></thead>"
+        "<thead><tr><th>Data / janela</th><th>Empresa</th><th>Catalisador e impacto</th>"
+        "<th>Estado e origem</th><th>Evidência e teses</th></tr></thead>"
         f'<tbody>{"".join(linhas_html)}</tbody></table></div>'
         if linhas_html
         else '<p class="vazio">Nenhum catalisador encontrado com esses filtros.</p>'
