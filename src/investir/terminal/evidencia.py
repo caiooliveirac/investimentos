@@ -1,0 +1,303 @@
+"""Resolução de documentos e conferência literal sobre bytes endereçados por SHA-256."""
+
+from __future__ import annotations
+
+import json
+import re
+from contextlib import closing
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from html.parser import HTMLParser
+from urllib.parse import urlsplit
+
+import httpx
+
+from ..pesquisa import artefatos, banco as pesquisa, sec
+from ..teses import evidencia as oficina
+from ..teses.modelo import hash_conteudo
+from .banco import agora, gravar
+from .modelo import DocumentoSEC, Evidencia, EvidenciaEntrada
+
+HOSTS = {
+    "sec": {"www.sec.gov", "data.sec.gov"},
+    "cvm": {"dados.cvm.gov.br", "www.rad.cvm.gov.br", "www.gov.br"},
+    "ri": {"www.weg.net", "api.mziq.com"},
+}
+
+
+def evidencia_id(conteudo_sha: str, localizador: str, trecho: str) -> str:
+    import hashlib
+
+    chave = f"{conteudo_sha}|{localizador}|{oficina.normalizar(trecho)}"
+    return "e" + hashlib.sha256(chave.encode()).hexdigest()[:15]
+
+
+def tipo_do(bruto: bytes) -> str:
+    if bruto.startswith(b"%PDF-"):
+        return "pdf"
+    if bruto.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<"):
+        return "html"
+    return "txt"
+
+
+def extrair_texto(bruto: bytes) -> str:
+    tipo = tipo_do(bruto)
+    if tipo == "pdf":
+        return oficina.texto_pdf(bruto)
+    if tipo == "html":
+        return oficina.texto_html(bruto)
+    return bruto.decode("utf-8-sig", "replace")
+
+
+def texto_do(armazem: str, sha: str, cpesq=None) -> str:
+    if armazem == "teses":
+        texto = oficina.texto_do_artefato(sha)
+        if texto is None:
+            raise FileNotFoundError(sha)
+        return texto
+    if cpesq is None:
+        with closing(abrir_pesquisa()) as c:
+            return texto_do(armazem, sha, c)
+    return extrair_texto(artefatos.ler(cpesq, sha))
+
+
+def abrir_pesquisa():
+    from .banco import abrir_leitura, raiz
+
+    c = abrir_leitura(raiz().parent / "pesquisa" / "pesquisa.sqlite")
+    if c is None:
+        raise FileNotFoundError("cache de pesquisa ausente")
+    return c
+
+
+def conferir_trecho(trecho: str, texto: str) -> bool:
+    # localizar aceita fragmentos vazios e excertos com reticências. Exigimos
+    # ao menos uma palavra e um trecho contíguo para sustentar uma relação.
+    literal = oficina.normalizar(trecho)
+    return bool(re.search(r"\w", literal) and literal in oficina.normalizar(texto)
+                and oficina.localizar(trecho, texto))
+
+
+def contem_numero(trecho: str, valor: float, percentual=False) -> bool:
+    sufixo = r"\s*(?:%|percent\b|por cento\b)" if percentual else r"(?!\w|[.,]\d)"
+    tokens = re.findall(r"(?<![\w.,+−-])-?\d+(?:[.,]\d+)?" + sufixo, trecho.lower())
+    for token in tokens:
+        numero = re.match(r"-?\d+(?:[.,]\d+)?", token).group()
+        if Decimal(numero.replace(",", ".")) == Decimal(str(valor)):
+            return True
+    return False
+
+
+def _obter(c, url, fonte, client=None, *, offline=False):
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.username or parsed.password or parsed.port not in (None, 443):
+        raise ValueError("a fonte deve usar HTTPS público")
+    if offline:
+        row = c.execute(
+            "SELECT sha256 FROM artefatos WHERE url=? AND provedor=? AND caminho<>'' "
+            "ORDER BY coletado_em DESC, sha256 LIMIT 1", (url, fonte),
+        ).fetchone()
+        if not row:
+            raise FileNotFoundError(f"fonte ausente no cache: {url}")
+        return row["sha256"]
+    if parsed.hostname not in HOSTS.get(fonte, set()):
+        raise ValueError(f"domínio fora das fontes de coleta do terminal: {parsed.hostname}")
+    if client is not None:
+        return artefatos.obter(c, url, fonte, client=client)
+    with httpx.Client(timeout=40, follow_redirects=False) as cli:
+        return artefatos.obter(c, url, fonte, client=cli)
+
+
+class _Anexos(HTMLParser):
+    """Lê as linhas da tabela Document Format Files do índice EDGAR."""
+
+    def __init__(self):
+        super().__init__()
+        self.linhas = []
+        self.celulas = None
+        self.texto = None
+        self.link = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self.celulas, self.link = [], None
+        if tag == "td":
+            self.texto = []
+        if tag == "a" and self.celulas is not None and len(self.celulas) == 2:
+            href = dict(attrs).get("href", "")
+            self.link = href.removeprefix("/ix?doc=")
+
+    def handle_data(self, data):
+        if self.texto is not None:
+            self.texto.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "td" and self.texto is not None:
+            if self.celulas is not None:
+                self.celulas.append("".join(self.texto).strip())
+            self.texto = None
+        if tag == "tr" and self.celulas is not None:
+            if self.link and len(self.celulas) >= 4:
+                self.linhas.append((self.celulas[3], self.link))
+            self.celulas = None
+
+
+def resolver_sec(c_pesq, doc: DocumentoSEC, client=None, *, offline=False):
+    cik = sec.cik10(doc.cik)
+
+    def ler_json(url):
+        sha = _obter(c_pesq, url, "sec", client, offline=offline)
+        return json.loads(artefatos.ler(c_pesq, sha))
+
+    submissions = sec.SUBMISSIONS.format(cik=cik)
+    filings = ler_json(submissions)["filings"]
+    ate = doc.ate or date.today()
+    campos = ("form", "filingDate", "reportDate", "accessionNumber", "primaryDocument")
+
+    def candidatos(tabela):
+        return [
+            (date.fromisoformat(entrega), periodo, acc, arquivo)
+            for forma, entrega, periodo, acc, arquivo in zip(*(tabela[chave] for chave in campos), strict=True)
+            if forma == doc.forma and date.fromisoformat(entrega) <= ate
+        ]
+
+    encontrados = candidatos(filings["recent"])
+    for arquivo in filings.get("files", []):
+        if date.fromisoformat(arquivo["filingFrom"]) > ate:
+            continue
+        if encontrados and date.fromisoformat(arquivo["filingTo"]) < max(encontrados)[0]:
+            continue
+        nome = arquivo["name"]
+        if not re.fullmatch(r"CIK[0-9]{10}-submissions-[0-9]+\.json", nome):
+            raise ValueError("nome de arquivo histórico SEC inválido")
+        encontrados.extend(candidatos(ler_json(f"https://data.sec.gov/submissions/{nome}")))
+    if not encontrados:
+        raise ValueError(f"nenhum {doc.forma} para CIK {cik} até {ate}")
+    entrega, periodo, acc, arquivo = max(encontrados)
+    if not re.fullmatch(r"\d{10}-\d{2}-\d{6}", acc) or not re.fullmatch(r"[a-zA-Z0-9_.-]+", arquivo):
+        raise ValueError("identificador de filing SEC inválido")
+    caminho = f"/Archives/edgar/data/{int(cik)}/{acc.replace('-', '')}/"
+    base = "https://www.sec.gov" + caminho
+    if doc.anexo:
+        sha = _obter(c_pesq, f"{base}{acc}-index.htm", "sec", client, offline=offline)
+        indice = _Anexos()
+        indice.feed(artefatos.ler(c_pesq, sha).decode("utf-8", "replace"))
+        links = [link for tipo, link in indice.linhas if tipo == doc.anexo and link.startswith(caminho)]
+        nomes = [link.removeprefix(caminho) for link in links]
+        if len(nomes) != 1 or not re.fullmatch(r"[a-zA-Z0-9_.-]+", nomes[0]):
+            raise ValueError(f"anexo ausente ou ambíguo: {doc.anexo}")
+        arquivo = nomes[0]
+    localizador = f"{doc.forma} {acc}" + (f" · {doc.anexo}" if doc.anexo else "")
+    return base + arquivo, localizador, entrega, date.fromisoformat(periodo)
+
+
+def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline=False) -> Evidencia:
+    if c_pesq is None:
+        abrir = abrir_pesquisa if offline else pesquisa.conectar
+        with closing(abrir()) as cp:
+            return registrar(c, entrada, cp, client, offline=offline)
+
+    armazem = "pesquisa"
+    localizador, publicado, periodo = entrada.localizador, entrada.publicado_em, entrada.as_of
+    if entrada.fato_id:
+        fato = c_pesq.execute("SELECT * FROM fatos WHERE id=?", (entrada.fato_id,)).fetchone()
+        if fato is None:
+            raise KeyError(f"fato inexistente: {entrada.fato_id}")
+        sha, armazem = fato["artefato"], "fato"
+        publicado, periodo = map(date.fromisoformat, (fato["publicado_em"], fato["fim"]))
+        localizador = fato["localizador"]
+    elif entrada.documento_sec:
+        url, base, publicado, periodo = resolver_sec(c_pesq, entrada.documento_sec, client, offline=offline)
+        localizador = f"{base} · {localizador}"
+        sha = _obter(c_pesq, url, entrada.fonte, client, offline=offline)
+    else:
+        sha = entrada.sha256 or _obter(c_pesq, entrada.url, entrada.fonte, client, offline=offline)
+
+    row = c_pesq.execute("SELECT * FROM artefatos WHERE sha256=?", (sha,)).fetchone()
+    if row is None:
+        raise FileNotFoundError(f"artefato ausente: {sha}")
+    if row["provedor"] != entrada.fonte:
+        raise ValueError("fonte diverge do provedor do artefato")
+    if periodo > publicado:
+        raise ValueError("as_of não pode ser posterior à publicação")
+    if entrada.fato_id:
+        # A data, o valor e a proveniência são do fato armazenado pela pesquisa.
+        trecho, conferido = "", False
+    else:
+        trecho = entrada.trecho
+        conferido = conferir_trecho(trecho, texto_do(armazem, sha, c_pesq))
+    item = Evidencia(
+        id=evidencia_id(sha, localizador, trecho), fonte=entrada.fonte, url=row["url"],
+        localizador=localizador, publicado_em=publicado, as_of=periodo,
+        coletado_em=datetime.fromisoformat(row["coletado_em"]).astimezone(UTC),
+        registrado_em=agora(), conteudo_sha256=sha, armazem=armazem, trecho=trecho,
+        trecho_conferido=conferido, fato_id=entrada.fato_id, termos=row["termos"],
+    )
+    with gravar(c):
+        anterior = obter(c, item.id)
+        if anterior is not None:
+            campos = ("fonte", "url", "publicado_em", "as_of", "armazem", "fato_id")
+            if any(getattr(anterior, campo) != getattr(item, campo) for campo in campos):
+                raise ValueError("metadados conflitantes para a mesma evidência")
+            return anterior
+        d = item.model_dump(mode="json")
+        c.execute(
+            """INSERT INTO evidencias VALUES (
+                :id,:fonte,:url,:localizador,:publicado_em,:as_of,:coletado_em,:registrado_em,
+                :conteudo_sha256,:armazem,:trecho,:trecho_conferido,:fato_id,:termos)""", d,
+        )
+    return item
+
+
+def obter(c, evidencia_id: str) -> Evidencia | None:
+    row = c.execute("SELECT * FROM evidencias WHERE id=?", (evidencia_id,)).fetchone()
+    return Evidencia.model_validate(dict(row)) if row else None
+
+
+def contexto(c, evidencia_id: str, folga=300) -> str:
+    ev = obter(c, evidencia_id)
+    if ev is None or not ev.trecho_conferido:
+        return ""
+    try:
+        texto = oficina.normalizar(texto_do(ev.armazem, ev.conteudo_sha256))
+    except (FileNotFoundError, KeyError):
+        return ""
+    trecho = oficina.normalizar(ev.trecho)
+    i = texto.find(trecho)
+    return texto[max(i - folga, 0):i + len(trecho) + folga] if i >= 0 else ""
+
+
+def registrar_afirmacao(c, afirmacao, autor, c_pesq=None):
+    d = afirmacao.model_dump(mode="json")
+    d["evidencias"] = sorted(set(d["evidencias"]))
+    id_ = "a" + hash_conteudo(d)[:15]
+    with gravar(c):
+        evs = [obter(c, id_ev) for id_ev in d["evidencias"]]
+        if any(ev is None for ev in evs):
+            raise ValueError("afirmação aponta para evidência inexistente")
+        if afirmacao.tipo == "fato_publicado":
+            conferidas = [ev for ev in evs if ev.trecho_conferido or ev.fato_id]
+            if not conferidas:
+                raise ValueError("fato publicado exige evidência conferida")
+            if afirmacao.valor is not None:
+                valores = []
+                fatos = [ev.fato_id for ev in conferidas if ev.fato_id]
+                if fatos:
+                    def ler_valores(cp):
+                        return [cp.execute("SELECT valor FROM fatos WHERE id=?", (f,)).fetchone() for f in fatos]
+
+                    if c_pesq is None:
+                        with closing(abrir_pesquisa()) as cp:
+                            valores = ler_valores(cp)
+                    else:
+                        valores = ler_valores(c_pesq)
+                confere_valor = any(row and abs(row["valor"] - afirmacao.valor) <= abs(afirmacao.valor) * .005
+                                    for row in valores)
+                if not confere_valor and not any(contem_numero(ev.trecho, afirmacao.valor) for ev in conferidas):
+                    raise ValueError("valor não encontrado nas evidências do fato")
+        c.execute(
+            """INSERT OR IGNORE INTO afirmacoes VALUES (
+                :id,:sujeito,:tipo,:texto,:valor,:unidade,:metodo,:entradas_sha,:evidencias,:autor,:ts)""",
+            d | {"id": id_, "autor": autor, "ts": agora(), "evidencias": json.dumps(d["evidencias"])},
+        )
+    return id_

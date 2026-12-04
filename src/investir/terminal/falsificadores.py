@@ -1,0 +1,81 @@
+"""Condições mensuráveis com checagens históricas só de acréscimo."""
+
+import json
+import operator
+from contextlib import ExitStack
+from datetime import date
+
+from ..teses.evidencia import Dados
+from ..teses.modelo import hash_conteudo
+from .banco import agora, gravar
+from .modelo import Falsificador, Lacuna
+from . import lacunas
+
+OPERADORES = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
+
+
+def registrar(c, f: Falsificador, autor: str):
+    d = f.model_dump(mode="json")
+    id_ = "x" + hash_conteudo({k: d[k] for k in ("sujeito", "medida", "checar_ate", "ticker", "emissor")})[:15]
+    with gravar(c):
+        c.execute(
+            """INSERT OR IGNORE INTO falsificadores VALUES (
+                :id,:sujeito,:descricao,:medida,:ticker,:emissor,:checar_ate,:autor,:ts)""",
+            d | {"id": id_, "autor": autor, "ts": agora(), "medida": json.dumps(d["medida"])},
+        )
+    return id_
+
+
+def listar(c, sujeitos, em):
+    out = []
+    for r in c.execute("SELECT * FROM falsificadores ORDER BY id"):
+        if r["sujeito"] not in sujeitos:
+            continue
+        checagem = c.execute(
+            """SELECT * FROM falsificadores_checagens WHERE falsificador=? AND substr(ts,1,10)<=?
+               ORDER BY ts DESC,id DESC LIMIT 1""", (r["id"], em),
+        ).fetchone()
+        out.append(dict(r) | {"medida": json.loads(r["medida"]),
+                              "ultima_checagem": dict(checagem) if checagem else None})
+    return out
+
+
+def checar(c, dados=None, hoje=None, sujeito=None):
+    hoje = hoje or date.today()
+    out = []
+    with gravar(c), ExitStack() as recursos:
+        if dados is None:
+            dados = Dados(hoje=hoje)
+            for conexao in (dados.mercado, dados.pesquisa, dados.radar):
+                if conexao is not None:
+                    recursos.callback(conexao.close)
+        rows = c.execute(
+            """SELECT x.* FROM falsificadores x WHERE x.checar_ate<=? AND (? IS NULL OR x.sujeito=?)
+               AND NOT EXISTS (SELECT 1 FROM falsificadores_checagens v
+                   WHERE v.falsificador=x.id AND substr(v.ts,1,10)=?) ORDER BY x.id""",
+            (hoje, sujeito, sujeito, hoje),
+        )
+        for r in rows:
+            f = Falsificador.model_validate({k: r[k] for k in Falsificador.model_fields if k != "medida"}
+                                            | {"medida": json.loads(r["medida"])})
+            leitura = dados.ler(f.medida, f.ticker or "", f.emissor)
+            if leitura and (not leitura.data or date.fromisoformat(leitura.data) > hoje):
+                leitura = None
+            valor = leitura.valor if leitura else None
+            cumpriu = OPERADORES[f.medida.operador](valor, f.medida.limiar) if leitura else None
+            ref = f"{leitura.fonte} · {leitura.data}" if leitura else None
+            detalhe = "" if leitura else "sem dado disponível para a data"
+            c.execute(
+                """INSERT INTO falsificadores_checagens(falsificador,ts,valor,cumpriu,ref,detalhe)
+                   VALUES (?,?,?,?,?,?)""",
+                (r["id"], f"{hoje.isoformat()}{agora()[10:]}", valor, cumpriu, ref, detalhe),
+            )
+            if leitura is None:
+                lacunas.registrar(c, Lacuna(
+                    sujeito=f.sujeito, pergunta=f"Onde obter {f.medida.metrica} para {f.ticker or f.emissor}?",
+                    por_que_importa="A condição de invalidação depende da série.",
+                    fonte_candidata=("sec" if (f.emissor or "").startswith("sec:") else "cvm")
+                    if f.medida.metrica.startswith("fato:") else None,
+                ), "checagem")
+            out.append({"falsificador": r["id"], "valor": valor, "cumpriu": cumpriu, "ref": ref, "detalhe": detalhe})
+    return out
