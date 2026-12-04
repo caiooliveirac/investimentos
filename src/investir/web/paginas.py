@@ -132,6 +132,11 @@ def _layout(titulo: str, ativo: str, email: str, corpo: str, selo: str = "", scr
 <meta name="color-scheme" content="light dark">
 <title>{e(titulo)} · Investir</title>
 <link rel="icon" href="/static/icone.svg" type="image/svg+xml">
+<link rel="icon" href="/static/icone-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png" sizes="180x180">
+<link rel="manifest" href="/static/manifest.json">
+<meta name="apple-mobile-web-app-title" content="Investir">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="/static/painel.css">
 {scripts}
 </head>
