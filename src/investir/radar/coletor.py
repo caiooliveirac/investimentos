@@ -219,6 +219,22 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
         n = gravar(c, itens)
         res["bluesky"] = {"novos": n, "erros": erros[:3]}
         registrar_coleta(c, "bluesky", "erro" if erros and not itens else ("ok" if itens else "vazio"), res["bluesky"])
+    token = os.environ.get("INVESTIR_X_BEARER")
+    if token and alvos:
+        teto = float(os.environ.get("INVESTIR_X_TETO_USD", "5"))
+        por_papel = int(cfg.get("x_posts_por_papel", 10))
+        itens, erros = [], []
+        with httpx.Client(timeout=30, headers={"Authorization": f"Bearer {token}"}) as xc:
+            for tk in alvos[: int(cfg.get("x_max_papeis", 10))]:
+                try:
+                    it = discussoes.x_busca(xc, c, tk, por_papel, teto)
+                except Exception as e:  # noqa: BLE001
+                    erros.append(f"{tk}: {e}")
+                    break
+                if it:
+                    itens.append(it)
+        res["x"] = {"novos": gravar(c, itens), "gasto_mes_usd": round(discussoes.x_gasto_mes(c), 2), "teto_usd": teto, "erros": erros}
+        registrar_coleta(c, "x", "erro" if erros and not itens else ("ok" if itens else "vazio"), res["x"])
     for canal in cfg.get("youtube", []):
         try:
             r = cli.get(discussoes.YT_RSS.format(cid=canal["channel_id"]))
