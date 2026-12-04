@@ -362,7 +362,20 @@ def test_google_news_url_e_fontes():
     u = feeds.google_news_url('"Guepardo Investimentos"')
     assert u.startswith("https://news.google.com/rss/search?q=%22Guepardo+Investimentos%22+when%3A7d")
     fs = feeds.fontes_google_news({"google_news": [{"nome": "Guepardo", "q": '"Guepardo Investimentos"'}]})
-    assert fs[0]["nome"] == "Notícias · Guepardo" and fs[0]["item"] == "carta" and fs[0]["dias"] == 7
+    assert fs[0]["nome"] == "Notícias · Guepardo" and fs[0]["item"] == "lead" and fs[0]["dias"] == 7
+
+
+def test_padrao_json_podcasts_e_youtube_sao_lead():
+    import json
+    from importlib.resources import files
+
+    cfg = json.loads((files("investir.radar") / "padrao.json").read_text())
+    podcasts = [f for f in cfg["feeds"] if "podcast" in f["nome"].lower()]
+    assert podcasts and all(f["item"] == "lead" for f in podcasts)
+    canais_gestora = [y for y in cfg["youtube"] if y.get("todos")]
+    assert canais_gestora and all(y["item"] == "lead" for y in canais_gestora)
+    dynamo = next(f for f in cfg["feeds"] if "Dynamo" in f["nome"])
+    assert "_politica" in dynamo and "ADR 004" in dynamo["_politica"]
 
 
 def test_de_rss_dias_exigir_ticker_e_resumo_repetido():
