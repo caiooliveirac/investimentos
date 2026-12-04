@@ -1,0 +1,27 @@
+2026-12-04T18:10:14Z
+/saude
+HTTP/2 302 
+location: Cloudflare Access
+server: cloudflare
+/health
+HTTP/2 302 
+location: Cloudflare Access
+server: cloudflare
+/version
+HTTP/2 302 
+location: Cloudflare Access
+server: cloudflare
+/radar
+HTTP/2 302 
+location: Cloudflare Access
+server: cloudflare
+/teses
+HTTP/2 302 
+location: Cloudflare Access
+server: cloudflare
+/
+HTTP/2 302 
+location: Cloudflare Access
+server: cloudflare
+checkout /opt/investir: código de existência 1
+configuração SSH local: código de existência 1
