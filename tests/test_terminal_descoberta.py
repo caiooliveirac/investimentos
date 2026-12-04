@@ -724,13 +724,18 @@ def test_teto_diario_usd_bloqueia_proxima_chamada_e_registra_motivo(mundo, monke
     assert rel["hoje"]["custo_lista_usd"] == 0.05
     assert rel["tetos"] == {"usd_dia": 0.05, "chamadas_dia": 200, "fuso": "UTC"}
 
-    # Investigação completa com o teto já atingido não quebra: cai em aguardando_dados com lacuna
+    # Investigação completa com o teto já atingido não quebra nem esvazia: segue pelo caminho determinístico
+    # (mesmos candidatos do modo sem modelo) e registra a lacuna do teto.
     pid = fila.pedir(cf, "saúde no Brasil", {"universo": "br", "profundidade": "completa", "limite": 5}, "cli", "t")
     res = investigacoes.rodar(c, cf, cp, fila.obter(cf, pid), exe=falso, em=EM)
     assert chamadas[0] == 1
-    assert _estados(c, pid)[-1] == "aguardando_dados"
-    assert res.conclusao == "aguardar_dados"
+    pid2 = fila.pedir(cf, "saúde no Brasil", {"universo": "br", "profundidade": "completa", "limite": 4}, "cli", "t")
+    sem_modelo = investigacoes.rodar(c, cf, cp, fila.obter(cf, pid2), exe=None, em=EM)
+    assert _estados(c, pid)[-1] == "concluida"
+    assert res.candidatos and [x.ticker for x in res.candidatos] == [x.ticker for x in sem_modelo.candidatos][:5]
     assert any("teto diário" in l.pergunta for l in res.lacunas)
+    etapas = [r["agente"] for r in c.execute("SELECT agente FROM etapas WHERE investigacao=? ORDER BY ordem", (pid,))]
+    assert etapas[-3:] == ["auditor", "risco", "sintese"]
 
 
 def test_teto_diario_atingido_entre_etapas_preserva_resultado_parcial(mundo, monkeypatch):
@@ -751,12 +756,35 @@ def test_teto_diario_atingido_entre_etapas_preserva_resultado_parcial(mundo, mon
     pid = fila.pedir(cf, "fornecedores de Gamma GPU", {"universo": "br_eua", "profundidade": "completa", "limite": 5},
                      "cli", "t")
     res = investigacoes.rodar(c, cf, cp, fila.obter(cf, pid), exe=falso, em=EM)
-    # interprete gasta 0.05 e passa; extrator_cadeias bate no teto sem chamar o executor
+    # interprete gasta 0.05 e passa; extrator_cadeias bate no teto sem chamar o executor e a investigação
+    # termina pelo caminho determinístico (bull_bear, auditor, risco, síntese) com a lacuna do teto
     assert chamadas[0] == 1
-    assert _estados(c, pid)[-1] == "aguardando_dados"
-    assert res.conclusao == "aguardar_dados"
+    assert _estados(c, pid)[-1] == "concluida"
     assert [x.ticker for x in res.candidatos] == ["ALFM", "BFAB"]
     assert any("teto diário" in l.pergunta for l in res.lacunas)
+    etapas = {r["agente"]: r for r in c.execute("SELECT agente, erro, saida FROM etapas WHERE investigacao=?", (pid,))}
+    assert etapas["extrator_cadeias"]["erro"] is None and "teto diário" in etapas["extrator_cadeias"]["saida"]
+    assert {"bull_bear", "auditor", "risco", "sintese"} <= set(etapas)
+
+
+def test_teto_diario_config_invalida_falha_fechado_sem_quebrar(mundo, monkeypatch):
+    c, cp, cf, _ = mundo
+    monkeypatch.setenv("INVESTIR_LLM_TETO_USD_DIA", "dois reais")
+    chamadas = [0]
+
+    def falso(prompt, esquema):
+        chamadas[0] += 1
+        return {"resposta": {"paises": ["BR"], "setores": ["saude"], "temas": [], "filtros": []},
+                "modelo": "m", "agente": "claude", "custo_lista_usd": 0.0, "cobranca": "assinatura"}
+
+    pid = fila.pedir(cf, "saúde no Brasil", {"universo": "br", "profundidade": "completa", "limite": 5}, "cli", "t")
+    res = investigacoes.rodar(c, cf, cp, fila.obter(cf, pid), exe=falso, em=EM)
+    assert chamadas[0] == 0  # sem teto confiável, nenhum modelo é chamado
+    assert _estados(c, pid)[-1] == "concluida" and res.candidatos
+    assert any("configuração inválida" in l.pergunta for l in res.lacunas)
+    rel = modelos.custos(c)  # o relatório de custos não quebra com a configuração inválida
+    assert "INVESTIR_LLM_TETO_USD_DIA" in rel["tetos"]["erro"]
+    assert rel["hoje"]["bloqueadas_teto"] == 1
 
 
 def test_teto_diario_chamadas_bloqueia_quando_custo_none(mundo, monkeypatch):
