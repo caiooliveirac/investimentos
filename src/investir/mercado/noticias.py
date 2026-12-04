@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 import sqlite3
 import zipfile
 from datetime import UTC, date, datetime, timedelta
@@ -37,6 +38,8 @@ CATEGORIAS = {
 }
 # Tipos gravados para todos os tickers do emissor (o radar procura ideias fora do universo).
 TODOS_OS_TICKERS = {"fato_relevante", "negociacao_adm"}
+# Comunicados de recompra e de participação relevante também valem fora do universo (sinais do radar).
+COMUNICADO_SINAL = re.compile(r"recompra|pr[oó]pria emiss[aã]o|participa[cç][aã]o", re.I)
 
 
 def _categoria(cat: str) -> str | None:
@@ -177,7 +180,8 @@ def coletar(c: sqlite3.Connection, tickers: list[str], hoje: date | None = None,
             todos.setdefault(r["cnpj"], []).append(r["ticker"])
         for doc in ipe(cli, hoje.year, hoje - timedelta(days=180)):
             for t in todos.get(doc["cnpj"], []):
-                if doc["tipo"] in TODOS_OS_TICKERS or t in universo:
+                if doc["tipo"] in TODOS_OS_TICKERS or t in universo or (
+                        doc["tipo"] == "comunicado" and COMUNICADO_SINAL.search(doc.get("titulo", ""))):
                     out["cvm"] += gravar(c, t, [doc])
     except Exception as e:
         out["erros"].append(f"cvm: {e!r}"[:200])

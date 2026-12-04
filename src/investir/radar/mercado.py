@@ -4,6 +4,7 @@ administradores e anomalias de preço/volume. Nada aqui acessa a rede."""
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import date, timedelta
 
@@ -32,6 +33,19 @@ def liquidos(m: sqlite3.Connection, minimo: float = LIQ_MIN) -> set[str]:
     return out
 
 
+# Assuntos de documentos da CVM que contam como sinal de quem tem informação: a própria empresa recomprando
+# e investidores cruzando 5%, 10%, 15%... do capital (Resolução CVM 44, art. 12).
+SINAIS_CVM = [
+    ("recompra", re.compile(r"recompra|aquisi[cç][aã]o de a[cç][oõ]es de (sua )?pr[oó]pria emiss[aã]o|programa de aquisi[cç][aã]o de a[cç][oõ]es", re.I)),
+    ("participacao", re.compile(r"participa[cç][aã]o (acion[aá]ria )?relevante|aquisi[cç][aã]o de participa[cç][aã]o|aliena[cç][aã]o de participa[cç][aã]o|art(igo|\.)? ?12", re.I)),
+]
+ROTULO_SINAL = {"recompra": "Recompra", "participacao": "Participação relevante"}
+
+
+def sinal_cvm(titulo: str) -> str | None:
+    return next((k for k, rx in SINAIS_CVM if rx.search(titulo or "")), None)
+
+
 def de_noticias(m: sqlite3.Connection, dias: int = 30, hoje: date | None = None) -> list[Item]:
     """Fatos relevantes e negociação de administradores de papéis líquidos (ou do seu universo).
     Sem o filtro, são centenas por mês de empresas que você não conseguiria comprar."""
@@ -41,11 +55,13 @@ def de_noticias(m: sqlite3.Connection, dias: int = 30, hoje: date | None = None)
     desde = ((hoje or date.today()) - timedelta(days=dias)).isoformat()
     grupos: dict[str, dict] = {}
     for r in m.execute(
-        "SELECT ticker, data, tipo, titulo, fonte, url FROM noticias WHERE tipo IN ('fato_relevante','negociacao_adm')"
+        "SELECT ticker, data, tipo, titulo, fonte, url FROM noticias WHERE tipo IN ('fato_relevante','negociacao_adm','comunicado')"
         " AND data >= ? ORDER BY data DESC", (desde,)
     ):
         if r["ticker"] not in ok:
             continue
+        if r["tipo"] == "comunicado" and not sinal_cvm(r["titulo"]):
+            continue  # comunicado comum é ruído; só recompra e participação relevante entram
         g = grupos.setdefault(r["url"], {"r": r, "tickers": set()})  # mesmo documento para ON e PN
         g["tickers"].add(r["ticker"])
     out = []
@@ -53,11 +69,13 @@ def de_noticias(m: sqlite3.Connection, dias: int = 30, hoje: date | None = None)
         r = g["r"]
         insider = r["tipo"] == "negociacao_adm"
         tks = sorted(g["tickers"])
+        sc = None if insider else sinal_cvm(r["titulo"])
+        titulo = (f"Administradores de {'/'.join(tks)} informaram negociação" if insider
+                  else f"{ROTULO_SINAL[sc]}: {r['titulo']}" if sc else r["titulo"])
         out.append(Item(
-            chave=f"cvm:{url}", tipo="insider" if insider else "fato", fonte=r["fonte"] or "CVM",
-            titulo=(f"Administradores de {'/'.join(tks)} informaram negociação" if insider else r["titulo"]),
-            resumo=r["titulo"] if insider else "", url=url, data_evento=str(r["data"])[:10], tickers=tks,
-            forca=0.45 if insider else 0.5, payload={"tipo_cvm": r["tipo"]},
+            chave=f"cvm:{url}", tipo="insider" if insider or sc else "fato", fonte=r["fonte"] or "CVM",
+            titulo=titulo, resumo=r["titulo"] if insider else "", url=url, data_evento=str(r["data"])[:10], tickers=tks,
+            forca=0.55 if sc else 0.45 if insider else 0.5, payload={"tipo_cvm": r["tipo"], **({"sinal": sc} if sc else {})},
         ))
     return out
 

@@ -522,3 +522,19 @@ def test_rodar_historico_ponta_a_ponta(tmp_path, monkeypatch):
     rep = {x["chave"]: x["fator"] for x in c.execute("SELECT * FROM reputacao")}
     assert rep["Tiago Reis"] == 0.9 and rep["Encore"] > 1
     assert not list(coletor.cache_dir().glob("inf_diario_fi_*.zip"))
+
+
+def test_recompra_e_participacao_relevante_viram_sinal(home):
+    m = _mercado(home)
+    d, agora = (HOJE - timedelta(days=1)).isoformat(), mbase.agora()
+    for i, t in enumerate(["Comunicado ao Mercado: Aprovação de Programa de Recompra de Ações",
+                           "Comunicado ao Mercado: Aquisição de Participação Acionária Relevante",
+                           "Comunicado ao Mercado: Apresentação institucional"]):
+        m.execute("INSERT INTO noticias VALUES ('PRIO3', ?, 'comunicado', ?, 'CVM', ?, ?)", (d, t, f"https://cvm/c{i}", agora))
+    m.commit()
+    its = {i.url: i for i in rk.de_noticias(m)}
+    assert "https://cvm/c2" not in its
+    assert its["https://cvm/c0"].titulo.startswith("Recompra:") and its["https://cvm/c0"].tipo == "insider"
+    assert its["https://cvm/c1"].payload["sinal"] == "participacao" and its["https://cvm/c1"].forca == 0.55
+    assert rk.sinal_cvm("Fato Relevante: Aquisição de ações de própria emissão") == "recompra"
+    assert rk.sinal_cvm("Fato Relevante: Resultado do 3T26") is None
