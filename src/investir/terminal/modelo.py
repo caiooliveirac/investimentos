@@ -164,3 +164,97 @@ class Semente(Registro):
     falsificadores: list[Falsificador] = Field(default_factory=list)
     lacunas: list[Lacuna] = Field(default_factory=list)
     gravacoes: str | None = None
+
+
+# ------------------------------------------------------------------ entrega 2: descoberta e investigações
+Universo = Literal["br", "eua", "br_eua"]
+Profundidade = Literal["triagem", "completa"]
+Operador = Literal["<", "<=", ">", ">="]
+NAO_E_RECOMENDACAO = "Lista para estudo, não recomendação de compra ou venda."
+
+
+class Filtro(Registro):
+    metrica: str = Field(min_length=3)
+    operador: Operador
+    limiar: float = Field(allow_inf_nan=False)
+    origem_termo: str
+
+    def texto(self) -> str:
+        return f"{self.metrica} {self.operador} {self.limiar:g}"
+
+
+class Relacao(Registro):
+    tipo: TipoAresta
+    alvo: str
+    origem_termo: str
+
+
+class Consulta(Registro):
+    pergunta: str = Field(min_length=3, max_length=500)
+    paises: list[Literal["BR", "US"]] = Field(min_length=1)
+    setores: list[str] = Field(default_factory=list)
+    temas: list[str] = Field(default_factory=list)
+    produtos: list[str] = Field(default_factory=list)
+    relacoes: list[Relacao] = Field(default_factory=list)
+    filtros: list[Filtro] = Field(default_factory=list)
+    texto_livre: list[str] = Field(default_factory=list)
+    nao_entendido: list[str] = Field(default_factory=list)
+    notas: list[str] = Field(default_factory=list)
+    interprete: Literal["vocabulario", "llm"] = "vocabulario"
+    vocabulario: str = ""
+
+    def filtro_aplicado(self) -> str:
+        """O filtro determinístico em uma linha legível, para mostrar ao usuário."""
+        partes = [f"país ∈ {{{', '.join(self.paises)}}}"]
+        if self.setores:
+            partes.append(f"setor ∈ {{{', '.join(self.setores)}}}")
+        partes += [f"exposta a {t} (grafo)" for t in self.temas]
+        partes += [f"{r.tipo} de {r.alvo} (grafo)" for r in self.relacoes]
+        partes += [f"produto ~ {p}" for p in self.produtos]
+        partes += [f.texto() for f in self.filtros]
+        if self.texto_livre:
+            partes.append(f"texto ~ {' '.join(self.texto_livre)}")
+        return " E ".join(partes)
+
+
+class Motivo(Registro):
+    criterio: Literal["setor", "tema", "relacao", "produto", "filtro", "texto"]
+    detalhe: str
+    pontos: int
+    refs: list[str] = Field(default_factory=list)
+
+
+class Candidato(Registro):
+    id: str
+    ticker: str
+    nome: str
+    pais: str
+    setor: str | None = None
+    porte: str | None = None
+    pontos: int
+    motivos: list[Motivo]
+    metricas: dict[str, dict] = Field(default_factory=dict)
+    lacunas: list[str] = Field(default_factory=list)
+
+
+class Orcamento(Registro):
+    chamadas_llm: int = Field(ge=0)
+    segundos: float = Field(gt=0)
+    empresas_profundas: int = Field(ge=0)
+
+
+class ResultadoInvestigacao(Registro):
+    investigacao: int
+    pergunta: str
+    consulta: Consulta
+    filtro_aplicado: str
+    candidatos: list[Candidato]
+    afirmacoes: list[Afirmacao]
+    lacunas: list[Lacuna]
+    auditoria: dict
+    riscos: list[str]
+    conclusao: Literal["candidatos_para_estudo", "evidencia_insuficiente", "aguardar_dados"]
+    fala: str = Field(max_length=400)
+    nao_e_recomendacao: str = NAO_E_RECOMENDACAO
+    as_of: date
+    custo: dict

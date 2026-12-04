@@ -139,6 +139,78 @@ CREATE TABLE IF NOT EXISTS temas_versoes (
     hash TEXT NOT NULL,
     UNIQUE (tema, n)
 );
+
+CREATE TABLE IF NOT EXISTS investigacoes (
+    id INTEGER PRIMARY KEY,                  -- = pedidos.id da fila
+    pedido_hash TEXT NOT NULL,
+    pergunta TEXT NOT NULL,
+    parametros TEXT NOT NULL,
+    criada_em TEXT NOT NULL,
+    versao_pipeline TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS investigacoes_estados (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    investigacao INTEGER NOT NULL REFERENCES investigacoes(id),
+    ts TEXT NOT NULL,
+    estado TEXT NOT NULL CHECK (estado IN ('pedida', 'triagem', 'triada', 'investigando', 'auditoria',
+        'concluida', 'aguardando_dados', 'falhou', 'cancelada')),
+    detalhe TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS etapas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    investigacao INTEGER NOT NULL REFERENCES investigacoes(id),
+    ordem INTEGER NOT NULL,
+    agente TEXT NOT NULL,
+    modo TEXT NOT NULL CHECK (modo IN ('deterministico', 'llm')),
+    inicio TEXT NOT NULL, fim TEXT, latencia_ms INTEGER,
+    entradas_sha TEXT NOT NULL, saida_sha TEXT,
+    saida TEXT, erro TEXT,
+    modelo TEXT NOT NULL DEFAULT 'nenhum',
+    custo_lista_usd REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS chamadas_modelo (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    investigacao INTEGER,
+    agente TEXT NOT NULL,
+    executor TEXT NOT NULL, modelo TEXT NOT NULL,
+    inicio TEXT NOT NULL, latencia_ms INTEGER NOT NULL,
+    tokens_entrada INTEGER, tokens_saida INTEGER,
+    custo_lista_usd REAL, cobranca TEXT NOT NULL,
+    prompt_sha TEXT NOT NULL, resposta_sha TEXT,
+    valida INTEGER NOT NULL CHECK (valida IN (0, 1)), erro TEXT
+);
+CREATE TABLE IF NOT EXISTS resultados (
+    investigacao INTEGER PRIMARY KEY REFERENCES investigacoes(id),
+    ts TEXT NOT NULL, conteudo TEXT NOT NULL, hash TEXT NOT NULL
+);
+"""
+
+# Cache reconstruível do universo: substituído a cada carga, por isso fica fora das guardas.
+CACHE = """
+CREATE TABLE IF NOT EXISTS universo (
+    id TEXT PRIMARY KEY,                     -- "cvm:5410", "sec:0001045810"
+    ticker TEXT NOT NULL,
+    tickers TEXT NOT NULL DEFAULT '[]',
+    nome TEXT NOT NULL,
+    pais TEXT NOT NULL CHECK (pais IN ('BR', 'US')),
+    bolsa TEXT,
+    setor TEXT,                              -- setor canônico do vocabulário
+    setor_fonte TEXT,                        -- SETOR_ATIV da CVM, setor do mercado.sqlite ou SIC
+    sic TEXT,
+    receita REAL,                            -- último exercício anual conhecido, moeda local
+    moeda TEXT,
+    receita_ref TEXT,                        -- fato ou frame de origem
+    porte TEXT CHECK (porte IS NULL OR porte IN ('micro', 'pequena', 'media', 'grande', 'mega')),
+    liquidez_brl REAL,
+    fonte TEXT NOT NULL,
+    carregado_em TEXT NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS universo_fts USING fts5(id UNINDEXED, nome, ticker, setor, apelidos,
+    tokenize = 'unicode61 remove_diacritics 2');
+CREATE TABLE IF NOT EXISTS universo_cargas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL, pais TEXT NOT NULL, n INTEGER NOT NULL, fonte TEXT NOT NULL
+);
 """
 
 GUARDAS = "".join(
@@ -182,7 +254,7 @@ def conectar(caminho: Path | None = None) -> sqlite3.Connection:
     p.parent.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(p, timeout=30)
     c.row_factory = sqlite3.Row
-    c.executescript("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;" + SCHEMA + GUARDAS)
+    c.executescript("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;" + SCHEMA + GUARDAS + CACHE)
     return c
 
 
