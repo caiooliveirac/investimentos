@@ -13,10 +13,12 @@ import calendar
 import hashlib
 import json
 import sqlite3
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from ...radar.base import sem_acento
 from . import benchmarks as B
 from . import metricas as M
 from . import series as S
@@ -117,14 +119,16 @@ def _recorte_janela_meses(
 ) -> tuple[list[tuple[date, float]], date, date, bool]:
     """Recorta a série para uma janela de `meses` terminando em `corte_ym`.
 
-    Retorna `(pontos, inicio_esperado, fim_esperado, encerrou_na_janela)`.
-    O ponto inicial inclui a última cota do mês `meses_atras_ym(corte_ym, meses)` como base t=0.
+    Retorna `(pontos, inicio_efetivo, fim_efetivo, encerrou_na_janela)`.
+    O ponto inicial inclui a última cota do mês `meses_atras_ym(corte_ym, meses)` como base t=0
+    (quando existente nos últimos 12 dias daquele mês; caso contrário usa o último dia calendário
+    de `mes_base`, garantindo que fundos sem cota no mês-base reprovem na cobertura).
     """
     fim_esperado = ultimo_dia_mes(corte_ym)
     mes_base = meses_atras_ym(corte_ym, meses)
     inicio_esperado = ultimo_dia_mes(mes_base)
 
-    # Ponto base: última cota em `mes_base` (ou nos 10 dias anteriores ao fim de mes_base)
+    # Ponto base: última cota em `mes_base` (nos 12 dias anteriores ao fim de mes_base)
     base_pts = [(d, v) for d, v in serie_diaria if d <= inicio_esperado and (inicio_esperado - d).days <= 12]
     if base_pts:
         d_base = base_pts[-1][0]
@@ -138,7 +142,7 @@ def _recorte_janela_meses(
         fim_efetivo = encerrada_ate
 
     pts = [(d, v) for d, v in serie_diaria if d_base <= d <= fim_efetivo]
-    return pts, inicio_esperado, fim_efetivo, encerrou
+    return pts, d_base, fim_efetivo, encerrou
 
 
 def _recorte_regime(
@@ -227,11 +231,56 @@ def _adicionar_metrica(
     ))
 
 
+class _BenchCache:
+    """Cache em memória das séries de benchmark para evitar dezenas de milhares de queries SQL durante `calcular`."""
+
+    def __init__(self, c: sqlite3.Connection) -> None:
+        self._por_cod_qual: dict[tuple[str, str], tuple[list[date], list[tuple[date, float]]]] = {}
+        rows = c.execute(
+            "SELECT codigo, qualidade, dia, nivel FROM benchmarks ORDER BY codigo, qualidade, dia ASC"
+        ).fetchall()
+        temp: dict[tuple[str, str], list[tuple[date, float]]] = defaultdict(list)
+        for r in rows:
+            temp[(r["codigo"], r["qualidade"])].append((date.fromisoformat(r["dia"]), float(r["nivel"])))
+        for k, pts in temp.items():
+            self._por_cod_qual[k] = ([d for d, _ in pts], pts)
+
+    def completa(self, codigo: str) -> tuple[list[tuple[date, float]], str]:
+        cod = codigo.upper()
+        ordem = ("oficial",) if cod in ("CDI", "SELIC_META") else ("oficial_manual", "proxy_etf")
+        for qual in ordem:
+            item = self._por_cod_qual.get((cod, qual))
+            if item:
+                return item[1], qual
+        return [], ""
+
+    def janela(self, codigo: str, inicio: date, fim: date, tolerancia_dias: int = 12) -> tuple[list[tuple[date, float]], str]:
+        cod = codigo.upper()
+        ordem = ("oficial",) if cod in ("CDI", "SELIC_META") else ("oficial_manual", "proxy_etf")
+        for qual in ordem:
+            item = self._por_cod_qual.get((cod, qual))
+            if not item:
+                continue
+            datas, pts = item
+            if len(pts) < 2:
+                continue
+            if (datas[0] - inicio).days > tolerancia_dias or (fim - datas[-1]).days > tolerancia_dias:
+                continue
+            i0 = bisect_left(datas, inicio)
+            i1 = bisect_right(datas, fim)
+            if cod not in ("CDI", "SELIC_META") and i0 > 0:
+                i0 -= 1
+            rec = pts[i0:i1]
+            if len(rec) >= 2:
+                return rec, qual
+        return [], ""
+
+
 def _calcular_bloco_janela(
     pts_f: list[tuple[date, float]],
     mandato: str,
     bench_cod: str,
-    c: sqlite3.Connection,
+    bcache: _BenchCache,
     params: dict,
     *,
     incluir_rolling: bool = False,
@@ -271,11 +320,11 @@ def _calcular_bloco_janela(
     res["metricas"]["melhor_mes"] = (melhor_m, "" if melhor_m is not None else "cobertura", None, None, None, None)
 
     # Benchmark principal
-    pts_b, qual_b = B.serie_benchmark(c, bench_cod, d_ini, d_fim)
+    pts_b, qual_b = bcache.janela(bench_cod, d_ini, d_fim)
     res["benchmark_qualidade"] = qual_b
 
     # CDI para Sortino (todos os mandatos usam CDI como taxa livre de risco no Sortino)
-    pts_cdi, qual_cdi = (pts_b, qual_b) if bench_cod == "CDI" else B.serie_benchmark(c, "CDI", d_ini, d_fim)
+    pts_cdi, qual_cdi = (pts_b, qual_b) if bench_cod == "CDI" else bcache.janela("CDI", d_ini, d_fim)
     if pts_cdi:
         sort_val, sort_mot = M.sortino(pts_f, pts_cdi)
         res["metricas"]["sortino"] = (sort_val, sort_mot, "CDI", qual_cdi, None, None)
@@ -360,7 +409,7 @@ def _calcular_bloco_janela(
     #   - long_short: beta e captura contra IBOV (descritivo; nunca para excesso!)
     #   - macro: NUNCA comparado ao IBOV (ADR 004 §4.3)
     if mandato != "macro":
-        pts_ibov, qual_ibov = (pts_b, qual_b) if bench_cod == "IBOV" else B.serie_benchmark(c, "IBOV", d_ini, d_fim)
+        pts_ibov, qual_ibov = (pts_b, qual_b) if bench_cod == "IBOV" else bcache.janela("IBOV", d_ini, d_fim)
         if pts_ibov:
             alinhados_ibov = S.retornos_mensais_alinhados(pts_f, pts_ibov)
             b_val = M.beta(alinhados_ibov)
@@ -421,11 +470,12 @@ def calcular(
         pass
 
     # Regimes definidos pelos dados (nunca escritos à mão)
-    ibov_full, ibov_full_qual = B.serie_benchmark_completa(c, "IBOV")
+    bcache = _BenchCache(c)
+    ibov_full, ibov_full_qual = bcache.completa("IBOV")
     ibov_ate_corte = [(d, v) for d, v in ibov_full if d <= data_corte]
     quedas_ibov = M.detectar_quedas_ibov(ibov_ate_corte, limiar=float(params["regimes"]["queda_ibov"]))
 
-    selic_full, _ = B.serie_benchmark_completa(c, "SELIC_META")
+    selic_full, _ = bcache.completa("SELIC_META")
     selic_ate_corte = [(d, v) for d, v in selic_full if d <= data_corte]
     juros_altos = M.detectar_juro_alto(selic_ate_corte, limiar=float(params["regimes"]["selic_juro_alto"]))
 
@@ -470,7 +520,13 @@ def calcular(
     for r in c.execute("SELECT * FROM eventos_equipe"):
         eventos_por_gestora[r["gestora"]].append(dict(r))
 
-    veiculos_rows = [dict(r) for r in c.execute("SELECT * FROM veiculos ORDER BY gestora, estrategia, id")]
+    veiculos_rows = [
+        dict(r)
+        for r in c.execute(
+            "SELECT * FROM veiculos WHERE origem = 'veiculos.json' OR referencia = 1 ORDER BY gestora, estrategia, id"
+        )
+    ]
+    total_universo = c.execute("SELECT COUNT(*) FROM veiculos").fetchone()[0]
 
     # Computar métricas por veículo em memória antes de gravar tudo atomicamente na mesma transação
     metricas_por_veiculo: dict[str, dict[str, dict]] = {}  # vid -> janela -> dict de métricas
@@ -494,14 +550,25 @@ def calcular(
         ultima_cota_d = pts[-1][0] if pts else None
         primeira_cota_d = pts[0][0] if pts else None
 
+        sit_norm = sem_acento(v.get("situacao") or "")
+        eh_situacao_encerrada = any(k in sit_norm for k in ("CANCEL", "LIQUID", "INCORPOR", "ENCERR"))
         encerrado_data: date | None = None
+        serie_interrompida_em: date | None = None
         if cancelado_em:
             try:
-                encerrado_data = date.fromisoformat(cancelado_em)
+                d_canc = date.fromisoformat(cancelado_em)
             except ValueError:
-                encerrado_data = ultima_cota_d
-        elif ultima_cota_d is not None and (data_corte - ultima_cota_d).days > 45:
+                d_canc = ultima_cota_d
+            # Guarda: se cadastro indica ativo com cotas muito após uma data legada, não trata como encerrado
+            if ultima_cota_d is not None and d_canc is not None and (ultima_cota_d - d_canc).days > 45 and not eh_situacao_encerrada:
+                encerrado_data = None
+            else:
+                encerrado_data = d_canc
+        elif eh_situacao_encerrada:
             encerrado_data = ultima_cota_d
+        elif ultima_cota_d is not None and (data_corte - ultima_cota_d).days > 45:
+            # Classe ativa no cadastro mas sem cota recente (ex.: migração para subclasses RCVM 175 — ADR 004 §4.2)
+            serie_interrompida_em = ultima_cota_d
 
         info_veiculo[vid] = {
             **v,
@@ -509,6 +576,7 @@ def calcular(
             "primeira_cota": primeira_cota_d,
             "ultima_cota": ultima_cota_d,
             "encerrado_data": encerrado_data,
+            "serie_interrompida_em": serie_interrompida_em,
             "anomalias": anomalias,
             "total_cotas": len(pts),
         }
@@ -528,9 +596,10 @@ def calcular(
             continue
 
         # 1) Janela desde_inicio
+        fazer_boot = v["referencia"] == 1
         ok_di, cov_di = S.verificar_cobertura(pts, pts[0][0], pts[-1][0], min_fracao_meses=min_frac, max_buraco_uteis=max_buraco)
         bloco_di = _calcular_bloco_janela(
-            pts, mandato, bench_cod, c, params, incluir_rolling=True, incluir_bootstrap=True
+            pts, mandato, bench_cod, bcache, params, incluir_rolling=True, incluir_bootstrap=fazer_boot
         )
         bloco_di["cobertura_ok"] = ok_di
         bloco_di["cobertura"] = cov_di
@@ -548,7 +617,12 @@ def calcular(
             pts_j, ini_esp, fim_ef, encerrou_j = _recorte_janela_meses(
                 pts, corte_ym, int(jm), encerrada_ate=encerrado_data
             )
-            estava_vivo_inicio = primeira_cota_d is not None and (primeira_cota_d - ini_esp).days <= 12
+            estava_vivo_inicio = (
+                primeira_cota_d is not None
+                and ultima_cota_d is not None
+                and (primeira_cota_d - ini_esp).days <= 12
+                and ultima_cota_d > ini_esp
+            )
             if v["referencia"] == 1 and estava_vivo_inicio:
                 sobrevivencia[mandato][nome_j]["vivos_inicio"] += 1
                 if encerrou_j:
@@ -559,7 +633,7 @@ def calcular(
             n_m_j = len(S.retornos_mensais(pts_j))
             if ok_j and (not encerrou_j or n_m_j >= 12):
                 bloco_j = _calcular_bloco_janela(
-                    pts_j, mandato, bench_cod, c, params, incluir_rolling=False, incluir_bootstrap=True
+                    pts_j, mandato, bench_cod, bcache, params, incluir_rolling=False, incluir_bootstrap=fazer_boot
                 )
                 bloco_j["cobertura_ok"] = True
                 bloco_j["cobertura"] = cov_j
@@ -610,7 +684,7 @@ def calcular(
             ret_f = M.retorno_total(pts_r)
             dd_r = M.max_drawdown(pts_r)
             dd_r_mot = json.dumps({"pico_em": dd_r.pico_em.isoformat(), "vale_em": dd_r.vale_em.isoformat()}) if dd_r else "cobertura"
-            pts_br, qual_br = B.serie_benchmark(c, bench_cod, pts_r[0][0], pts_r[-1][0])
+            pts_br, qual_br = bcache.janela(bench_cod, pts_r[0][0], pts_r[-1][0])
             ret_b: float | None = None
             exc_r: float | None = None
             if pts_br:
@@ -731,6 +805,11 @@ def calcular(
                 ressalvas.append(f"regulamento declara {me['benchmark_regulamento']}; comparado a {inf['benchmark_efetivo']}")
             if inf["encerrado_data"] is not None:
                 ressalvas.append(f"encerrado em {inf['encerrado_data'].isoformat()}")
+            elif inf["serie_interrompida_em"] is not None:
+                ressalvas.append(
+                    f"série da classe interrompida em {inf['serie_interrompida_em'].isoformat()} "
+                    f"(lacuna até o corte; situação: {v.get('situacao') or 'ativa'} — possível migração para subclasses)"
+                )
             if inf["anomalias"]:
                 ressalvas.append(f"{len(inf['anomalias'])} retorno(s) diário(s) com |r| > {int(limiar_anom * 100)}%")
             if v["gestora"] == "kinea":
@@ -793,7 +872,10 @@ def calcular(
 
             score_val: float | None = None
             if not x["elegivel"]:
-                ressalvas.append(f"cobertura insuficiente para score (< {min_meses_score} meses em janela elegível)")
+                if info_veiculo[x["veiculo"]].get("serie_interrompida_em") is not None:
+                    ressalvas.append("cobertura insuficiente nas janelas até o corte (série da classe interrompida)")
+                else:
+                    ressalvas.append(f"cobertura insuficiente para score (< {min_meses_score} meses em janela elegível)")
             elif n_grupo < min_grupo:
                 ressalvas.append(f"grupo pequeno no mandato ({n_grupo} < {min_grupo} estratégias elegíveis)")
             else:
@@ -829,6 +911,7 @@ def calcular(
     # Resumo consolidado da execução
     resumo = {
         "corte": corte_ym,
+        "veiculos_universo": total_universo,
         "veiculos_analisados": len(veiculos_rows),
         "estrategias_referencia": len(scores_rows_dados),
         "por_mandato": {

@@ -364,6 +364,7 @@ def atualizar_cadastro(
 
     legado_rows: list[dict] = []
     legado_por_cnpj: dict[str, dict] = {}
+    legado_inicio_por_cnpj: dict[str, str] = {}
     if p_leg and p_leg.exists():
         legado_rows = ler_cadastro_legado(p_leg)
         registrar_arquivo(
@@ -374,14 +375,26 @@ def atualizar_cadastro(
             p_leg.stat().st_size,
             len(legado_rows),
         )
+
+        def _chave_legado(row: dict) -> tuple[int, int, str]:
+            sit = sem_acento(row.get("SIT") or "")
+            ativo = 1 if ("CANCEL" not in sit and not (row.get("DT_CANCEL") or "").strip()) else 0
+            tp = (row.get("TP_FUNDO") or "").strip().upper()
+            peso_tp = 2 if tp == "FI" else (1 if tp in ("FIF", "FITVM", "FACFIF") else 0)
+            dt_canc = (row.get("DT_CANCEL") or "").strip()
+            return (ativo, peso_tp, dt_canc)
+
         for r in legado_rows:
             cn = so_digitos(r.get("CNPJ_FUNDO"))
             if len(cn) != 14:
                 continue
+            ini_r = (r.get("DT_INI_ATIV") or r.get("DT_CONST") or "").strip()
+            if ini_r:
+                ini_ant = legado_inicio_por_cnpj.get(cn)
+                if ini_ant is None or ini_r < ini_ant:
+                    legado_inicio_por_cnpj[cn] = ini_r
             atual = legado_por_cnpj.get(cn)
-            ini_r = r.get("DT_INI_ATIV") or r.get("DT_CONST") or ""
-            ini_a = (atual.get("DT_INI_ATIV") or atual.get("DT_CONST") or "") if atual else ""
-            if atual is None or (ini_r and (not ini_a or ini_r < ini_a)):
+            if atual is None or _chave_legado(r) > _chave_legado(atual):
                 legado_por_cnpj[cn] = r
 
     blc2: dict[str, tuple[str, float, str]] = {}
@@ -431,22 +444,21 @@ def atualizar_cadastro(
 
             cnpj_fundo = so_digitos(f_rec.get("CNPJ_Fundo")) if f_rec else (v.cnpj_classe if leg else None)
             nome = v.nome or (c_rec.get("Denominacao_Social") if c_rec else None) or (leg.get("DENOM_SOCIAL") if leg else vid)
-            situacao = (c_rec.get("Situacao") if c_rec else None) or (leg.get("SIT") if leg else None)
+            if c_rec is not None:
+                # Cadastro RCVM 175 é a fonte de verdade para situação e cancelamento;
+                # nunca herda DT_CANCEL de 2000/2005 (FMIA-CL/FITVM/FIF) do cad_fi.csv legado.
+                situacao = (c_rec.get("Situacao") or (f_rec.get("Situacao") if f_rec else "") or "").strip() or None
+                cancelado_em = ((f_rec.get("Data_Cancelamento") if f_rec else "") or "").strip() or None
+            else:
+                situacao = ((leg.get("SIT") if leg else "") or "").strip() or None
+                cancelado_em = ((leg.get("DT_CANCEL") if leg else "") or "").strip() or None
             # Data de início real: constituição do fundo (ou início atividade no legado), não data de adaptação RCVM 175
             inicio_cad = (
-                (f_rec.get("Data_Constituicao") if f_rec else None)
-                or (leg.get("DT_INI_ATIV") if leg else None)
-                or (leg.get("DT_CONST") if leg else None)
-                or (c_rec.get("Data_Inicio") if c_rec else None)
+                ((f_rec.get("Data_Constituicao") if f_rec else "") or "").strip()
+                or legado_inicio_por_cnpj.get(v.cnpj_classe)
+                or ((c_rec.get("Data_Inicio") if c_rec else "") or "").strip()
                 or None
             )
-            cancelado_em = (
-                (f_rec.get("Data_Cancelamento") if f_rec else None)
-                or (leg.get("DT_CANCEL") if leg else None)
-                or None
-            )
-            if cancelado_em == "":
-                cancelado_em = None
 
             # Conferência do vínculo master/feeder contra BLC_2 da CDA
             master_final = v.master
@@ -557,7 +569,7 @@ def atualizar_cadastro(
         papel = "feeder" if eh_cotas else ("master" if eh_master else "independente")
         situacao = (leg.get("SIT") or "").strip()
         cancelado_em = (leg.get("DT_CANCEL") or "").strip() or None
-        inicio_cad = (leg.get("DT_INI_ATIV") or leg.get("DT_CONST") or "").strip() or None
+        inicio_cad = legado_inicio_por_cnpj.get(cn) or (leg.get("DT_INI_ATIV") or leg.get("DT_CONST") or "").strip() or None
         eh_cancelado = bool(cancelado_em) or "CANCEL" in sem_acento(situacao)
         aberto_surv = eh_cancelado and _eh_aberto_sobrevivencia(
             nome, leg.get("FUNDO_EXCLUSIVO", ""), leg.get("PUBLICO_ALVO", ""), papel

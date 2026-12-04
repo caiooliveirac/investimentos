@@ -116,7 +116,11 @@ def gerar_relatorio(
     linhas.append(f"- **Corte (último mês fechado):** `{corte}`")
     linhas.append(f"- **SHA das entradas (`entradas_sha`):** `{ex['entradas_sha']}`")
     linhas.append(f"- **Arquivos INF_DIARIO ingeridos:** `{arqs['n']}` (`{arqs['cmin']}` até `{arqs['cmax']}`)")
-    linhas.append(f"- **Veículos no universo:** `{resumo.get('veiculos_analisados', 0)}` · **Estratégias de referência avaliadas:** `{resumo.get('estrategias_referencia', 0)}`")
+    v_univ = resumo.get("veiculos_universo") or resumo.get("veiculos_analisados", 0)
+    linhas.append(
+        f"- **Veículos no universo (cadastro + mapeados):** `{v_univ}` (`{resumo.get('veiculos_analisados', 0)}` analisados) · "
+        f"**Estratégias de referência avaliadas:** `{resumo.get('estrategias_referencia', 0)}`"
+    )
     bp = params.get("bootstrap", {})
     linhas.append(
         f"- **Parâmetros:** janelas `{params.get('janelas_meses')}` meses; cobertura `>= {int(params.get('cobertura', {}).get('min_fracao_meses', 0.95)*100)}%` meses e buraco `<= {params.get('cobertura', {}).get('max_buraco_uteis', 10)}` dias úteis; "
@@ -198,12 +202,11 @@ def gerar_relatorio(
         encerrados_lista.extend([it for it in itens if it["cancelado_em"]])
         sem_score_lista.extend([it for it in ativos_json if it["score"] is None])
 
-        # Exibir na tabela principal: estratégias de veiculos.json + encerrados do cadastro que obtiveram score/histórico >= 12m
+        # Exibir na tabela principal: estratégias de veiculos.json + encerrados do cadastro que obtiveram score
         visiveis = [
             it for it in itens
             if it["origem"] == "veiculos.json"
             or (it["score"] is not None)
-            or ((_m(it, "desde_inicio", "cagr").get("n_meses") or 0) >= 36)
         ]
 
         linhas.append(f"### 3.{S.MANDATOS_ORDEM.index(mandato) + 1}. {MANDATO_TITULO[mandato]} (`{mandato}`)")
@@ -327,7 +330,7 @@ def gerar_relatorio(
                     elif "captura" in nome_c or "sortino" in nome_c:
                         celulas.append(f"{_num(v, 2)} (p={_num(p*100 if p is not None else None, 0)})")
                     else:
-                        celulas.append(f"{_pct(v, 1, 'excesso' in nome_c)} (p={_num(p*100 if p is not None else None, 0)})")
+                        celulas.append(f"{_pct(v, 1, nome_c.startswith('excesso'))} (p={_num(p*100 if p is not None else None, 0)})")
                 while len(celulas) < 5:
                     celulas.append("—")
                 linhas.append(
@@ -362,7 +365,8 @@ def gerar_relatorio(
     linhas.append("")
     linhas.append(
         "> **Limite declarado (ADR 004 §4.7):** o registro de gestoras foi montado em 2026 com casas ativas hoje. "
-        "O viés de seleção de gestoras (casas extintas antes de 2026) não é corrigido; apenas o viés entre fundos das 32 casas listadas é controlado pela inclusão das classes canceladas do cadastro CVM (`cad_fi.csv` e `registro_fundo_classe.zip`)."
+        "O viés de seleção de gestoras (casas extintas antes de 2026) não é corrigido; apenas o viés entre fundos das 32 casas listadas é controlado pela inclusão das classes canceladas do cadastro CVM (`cad_fi.csv` e `registro_fundo_classe.zip`). "
+        "Para fundos encerrados antigos sem CDA histórica carregada (`BLC_2`), múltiplos feeders de uma mesma estratégia encerrada podem constar individualmente na tabela abaixo."
     )
     linhas.append("")
     surv = resumo.get("sobrevivencia") or {}
@@ -428,7 +432,13 @@ def gerar_relatorio(
     for m in S.MANDATOS_ORDEM:
         for it in S.tabela(c, execucao, m):
             if it["origem"] == "veiculos.json":
-                an = [r for r in it["ressalvas"] if "|r| >" in r or "equipe mudou" in r or "regulamento declara" in r]
+                an = [
+                    r for r in it["ressalvas"]
+                    if "|r| >" in r
+                    or "equipe mudou" in r
+                    or "regulamento declara" in r
+                    or "série da classe interrompida" in r
+                ]
                 if an:
                     com_anomalia.append((it["estrategia"], an))
     if com_anomalia:

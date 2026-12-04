@@ -554,8 +554,9 @@
       "mandato_fonte": "t2: ANBIMA Multimercados Livre / Long Short (DI de um dia)",
       "mandato_inferido": false,
       "veiculos": [
+        {"cnpj_classe": "32318967000102", "id_subclasse": "", "papel": "master"},
         {"cnpj_classe": "52269849000169", "id_subclasse": "", "papel": "master"},
-        {"cnpj_classe": "19366052000104", "id_subclasse": "", "papel": "feeder", "master": "52269849000169", "referencia": true, "referencia_motivo": "Sharp Long Short 2X Feeder público geral mais antigo (2015-05-22)"}
+        {"cnpj_classe": "19366052000104", "id_subclasse": "", "papel": "feeder", "master": "32318967000102", "referencia": true, "referencia_motivo": "Sharp Long Short 2X Feeder público geral mais antigo (2015-05-22), confirmado via BLC_2"}
       ]
     },
     {
@@ -595,8 +596,9 @@
       "mandato_fonte": "t2: ANBIMA Ações Livre",
       "mandato_inferido": true,
       "veiculos": [
+        {"cnpj_classe": "09720835000190", "id_subclasse": "", "papel": "master"},
         {"cnpj_classe": "28260437000183", "id_subclasse": "", "papel": "master"},
-        {"cnpj_classe": "00185259000154", "id_subclasse": "", "papel": "feeder", "master": "28260437000183", "referencia": true, "referencia_motivo": "Opportunity Lógica II FIC FIA mais antigo aberto (1994-08-29)"},
+        {"cnpj_classe": "00185259000154", "id_subclasse": "", "papel": "feeder", "master": "09720835000190", "referencia": true, "referencia_motivo": "Opportunity Lógica II FIC FIA mais antigo aberto (1994-08-29), confirmado via BLC_2"},
         {"cnpj_classe": "13106983000197", "id_subclasse": "", "papel": "feeder"}
       ]
     },
@@ -827,8 +829,9 @@
       "mandato_inferido": false,
       "mandato_principal": true,
       "veiculos": [
+        {"cnpj_classe": "26859401000195", "id_subclasse": "", "papel": "master"},
         {"cnpj_classe": "31666635000156", "id_subclasse": "", "papel": "master"},
-        {"cnpj_classe": "26210505000174", "id_subclasse": "", "papel": "feeder", "master": "31666635000156", "referencia": true, "referencia_motivo": "Truxt I Long Bias FIC mais antigo (2017-05-30)"},
+        {"cnpj_classe": "26210505000174", "id_subclasse": "", "papel": "feeder", "master": "26859401000195", "referencia": true, "referencia_motivo": "Truxt I Long Bias FIC mais antigo (2017-05-30), confirmado via BLC_2"},
         {"cnpj_classe": "31844634000154", "id_subclasse": "", "papel": "feeder", "master": "31666635000156"}
       ]
     },

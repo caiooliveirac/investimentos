@@ -668,15 +668,19 @@ def test_pipeline_completo_mandatos_sobrevivencia_drawdown_e_cli(home, tmp_path)
     assert by_est["g1/long-only"]["posicao"] == 1
     assert by_est["g1/long-only"]["score"] > by_est["g5/long-only"]["score"]
     assert by_est["g1/long-only"]["confianca"] == "alta"
+    assert by_est["g1/long-only"]["metricas"]["12m"]["cagr"]["valor"] is not None
+    assert by_est["g1/long-only"]["metricas"]["12m"]["excesso"]["valor"] is not None
     assert any("equipe mudou em 2024-04" in r for r in by_est["g1/long-only"]["ressalvas"])
 
     # Fundo sem dados não inventa histórico
     assert by_est["g7/sem-dados"]["score"] is None
     assert by_est["g7/sem-dados"]["confianca"] == "sem_dados"
 
-    # Fundo encerrado aparece com ressalva e entra na estatística de sobrevivência
+    # Fundo encerrado em 2024-12-31 aparece com ressalva; estava vivo no início da janela 60m (2021-11),
+    # mas já estava morto no início da janela 12m (2025-11), então NÃO conta em 12m!
     assert any("encerrado em 2024-12-31" in r for r in by_est["g6/encerrado"]["ressalvas"])
     assert ult["resumo"]["sobrevivencia"]["long_only"]["60m"]["encerrados_na_janela"] == 1
+    assert ult["resumo"]["sobrevivencia"]["long_only"]["12m"]["encerrados_na_janela"] == 0
 
     # 2) Macro: NUNCA recebe métrica com benchmark IBOV; m1 é #1 e m5 é #5
     tab_mac = score.tabela(c, exec_id, "macro")
@@ -831,4 +835,129 @@ def test_percentis_direcao_drawdown_e_captura_baixa():
     # Captura de baixa: 0.50 é MELHOR que 1.20 (menor_melhor=True)
     p_cb = score._percentis_grupo({"a": 0.50, "b": 0.90, "c": 1.20}, menor_melhor=True)
     assert p_cb["a"] > p_cb["b"] > p_cb["c"]
+
+
+def test_regressao_cancelamento_legado_2005_nao_sobrescreve_rcvm175(home, tmp_path):
+    """Fundo ativo no RCVM 175 não pode herdar DT_CANCEL de 2005 (FITVM/FIF) do cad_fi.csv legado;
+    e CNPJ só no legado com linhas FIF (2005) + FI (2023) deve ficar com o cancelamento real do FI (2023)."""
+    c = banco.abrir()
+    veic_teste = tmp_path / "v_legado.json"
+    veic_teste.write_text(json.dumps({
+        "schema_version": "veiculos-1",
+        "gestores": [{"slug": "guepardo", "nome": "Guepardo", "cnpjs_gestor": ["07078144000100"], "mandato_principal": "long_only"}],
+        "estrategias": [{
+            "id": "guepardo/long-only", "gestora": "guepardo", "nome": "Guepardo",
+            "mandato": "long_only", "benchmark": "IBOV", "mandato_fonte": "teste",
+            "mandato_inferido": False, "mandato_principal": True,
+            "veiculos": [{"cnpj_classe": "06035405000141", "papel": "independente", "referencia": True, "referencia_motivo": "flagship"}],
+        }],
+        "eventos_equipe": [],
+    }), encoding="utf-8")
+
+    # RCVM 175: 06035405000141 ativo (Em Funcionamento Normal, Data_Cancelamento vazia)
+    buf_reg = io.BytesIO()
+    with zipfile.ZipFile(buf_reg, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr(
+            "registro_fundo.csv",
+            "ID_Registro_Fundo;CNPJ_Fundo;Data_Constituicao;Data_Cancelamento;Situacao;CPF_CNPJ_Gestor\n"
+            "F1;06.035.405/0001-41;2003-11-24;;Em Funcionamento Normal;07.078.144/0001-00\n",
+        )
+        z.writestr(
+            "registro_classe.csv",
+            "ID_Registro_Fundo;ID_Registro_Classe;CNPJ_Classe;Data_Inicio;Denominacao_Social;Situacao;Classificacao;Classificacao_Anbima;Classe_Cotas;Exclusivo;Publico_Alvo\n"
+            "F1;C1;06.035.405/0001-41;2024-11-12;GUEPARDO FIC FIA;Em Funcionamento Normal;Ações;Ações Livre;S;N;Público Geral\n",
+        )
+        z.writestr("registro_subclasse.csv", "ID_Registro_Classe;ID_Subclasse;Denominacao_Social\n")
+    z_reg = buf_reg.getvalue()
+
+    # cad_fi.csv:
+    #   - 06035405000141 tem registro legado FITVM cancelado em 2005-01-27 (migração ICVM 409)
+    #   - 03840166000104 (só legado) tem FIF cancelado em 2005-02-28 ANTES da linha FI cancelada em 2023-08-14
+    csv_leg = (
+        "TP_FUNDO;CNPJ_FUNDO;DENOM_SOCIAL;DT_CONST;DT_CANCEL;SIT;DT_INI_ATIV;CLASSE;CLASSE_ANBIMA;FUNDO_COTAS;FUNDO_EXCLUSIVO;PUBLICO_ALVO;CPF_CNPJ_GESTOR\n"
+        "FITVM;06.035.405/0001-41;GUEPARDO FIC FIA;2003-11-24;2005-01-27;CANCELADA;;Ações;Ações Livre;S;N;Público Geral;07.078.144/0001-00\n"
+        "FIF;03.840.166/0001-04;GUEPARDO ANTIGO FIA;2000-05-23;2005-02-28;CANCELADA;2000-05-23;Ações;Ações Livre;N;N;Público Geral;07.078.144/0001-00\n"
+        "FI;03.840.166/0001-04;GUEPARDO ANTIGO FIA;2000-05-23;2023-08-14;CANCELADA;2000-05-23;Ações;Ações Livre;N;N;Público Geral;07.078.144/0001-00\n"
+    ).encode("latin-1")
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        u = str(req.url)
+        if u.endswith("registro_fundo_classe.zip"):
+            return httpx.Response(200, content=z_reg, headers={"content-length": str(len(z_reg))})
+        if u.endswith("cad_fi.csv"):
+            return httpx.Response(200, content=csv_leg, headers={"content-length": str(len(csv_leg))})
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as cli:
+        cvm.atualizar_cadastro(c, cli, pausa_s=0.0, cda_mes="202608", caminho_veiculos=veic_teste)
+
+    ativo = c.execute("SELECT situacao, inicio_cadastro, cancelado_em FROM veiculos WHERE id = '06035405000141:'").fetchone()
+    assert ativo["situacao"] == "Em Funcionamento Normal"
+    assert ativo["inicio_cadastro"] == "2003-11-24"
+    assert ativo["cancelado_em"] is None
+
+    antigo = c.execute("SELECT situacao, inicio_cadastro, cancelado_em FROM veiculos WHERE id = '03840166000104:'").fetchone()
+    assert antigo["situacao"] == "CANCELADA"
+    assert antigo["inicio_cadastro"] == "2000-05-23"
+    assert antigo["cancelado_em"] == "2023-08-14"
+    c.close()
+
+
+def test_regressao_classe_ativa_interrompida_por_subclasses_e_janela_12m(home):
+    """Classe ativa que parou de reportar cotas (migração para subclasses) não deve ser rotulada
+    como encerrada nem pontuar com dados defasados; fundo ativo até 2026-11 deve pontuar em 12m
+    mesmo com 2025-11-30 caindo em domingo (último pregão 2025-11-28)."""
+    c = banco.abrir()
+    sha = "e" * 64
+    c.execute("INSERT INTO arquivos VALUES (?,?,?,?,?,?)", (sha, "fixture://sub", "inf:2026-11", "2026-12-04T00:00:00Z", 100, 100))
+
+    rets = [0.015 if i % 2 == 0 else -0.01 for i in range(48)]  # 2022-12 .. 2026-11
+    s_ibov = _serie_diaria_de_retornos_mensais(2022, 12, rets, 100.0)
+    s_cdi = _serie_diaria_de_retornos_mensais(2022, 12, [0.009] * 48, 1.0)
+    benchmarks.gravar_benchmark(c, "IBOV", s_ibov, "cotahist:BOVA11", "proxy_etf")
+    benchmarks.gravar_benchmark(c, "CDI", s_cdi, "bcb:sgs:12", "oficial")
+
+    # 5 fundos ativos normais + 1 fundo ativo cuja classe parou em 2026-01 (migração p/ subclasses)
+    for i in range(1, 6):
+        vid = f"4000000000010{i}:"
+        c.execute(
+            "INSERT INTO veiculos VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (vid, f"a{i}/lo", f"a{i}", vid[:-1], vid[:-1], "", f"Ativo {i}", "long_only", "IBOV",
+             "feeder", None, 1, "fixo", "Em Funcionamento Normal", "2020-01-01", None, None, None, None, "veiculos.json"),
+        )
+        pts_i = _serie_diaria_de_retornos_mensais(2022, 12, [r + 0.001 * i for r in rets])
+        c.executemany("INSERT INTO cotas VALUES (?,?,?,?,?,?)", [(vid, d.isoformat(), v, 1e8, 500, sha) for d, v in pts_i])
+
+    # Fundo com classe interrompida em 2026-01-08 (Em Funcionamento Normal, sem cancelado_em)
+    vid_gap = "40000000000199:"
+    c.execute(
+        "INSERT INTO veiculos VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (vid_gap, "gap/lo", "gap", vid_gap[:-1], vid_gap[:-1], "", "Fundo Subclasse", "long_only", "IBOV",
+         "independente", None, 1, "fixo", "Em Funcionamento Normal", "2020-01-01", None, None, None, None, "veiculos.json"),
+    )
+    pts_gap = [(d, v) for d, v in _serie_diaria_de_retornos_mensais(2022, 12, [r + 0.008 for r in rets]) if d <= date(2026, 1, 8)]
+    c.executemany("INSERT INTO cotas VALUES (?,?,?,?,?,?)", [(vid_gap, d.isoformat(), v, 1e8, 500, sha) for d, v in pts_gap])
+    c.commit()
+
+    exec_id = score.calcular(c, corte="2026-11")
+    ult = score.ultima_execucao(c)
+    tab = {x["estrategia"]: x for x in score.tabela(c, exec_id, "long_only")}
+
+    # Fundo ativo normal tem 12m e 36m preenchidos (2025-11-30 domingo não derruba 12m!)
+    assert tab["a1/lo"]["metricas"]["12m"]["cagr"]["valor"] is not None
+    assert tab["a1/lo"]["metricas"]["12m"]["excesso"]["valor"] is not None
+    assert tab["a1/lo"]["score"] is not None
+
+    # Fundo com série da classe interrompida: score=None, 12m/36m reprovam cobertura, NÃO conta como encerrado
+    g = tab["gap/lo"]
+    assert g["score"] is None
+    assert g["metricas"]["12m"]["cagr"]["valor"] is None and g["metricas"]["12m"]["cagr"]["motivo"] == "cobertura"
+    assert g["metricas"]["36m"]["cagr"]["valor"] is None and g["metricas"]["36m"]["cagr"]["motivo"] == "cobertura"
+    assert g["metricas"]["desde_inicio"]["cagr"]["valor"] is not None  # histórico até última cota preservado
+    assert any("série da classe interrompida" in r for r in g["ressalvas"])
+    assert not any("encerrado em" in r for r in g["ressalvas"])
+    assert ult["resumo"]["sobrevivencia"]["long_only"]["36m"]["encerrados_na_janela"] == 0
+    assert ult["resumo"]["sobrevivencia"]["long_only"]["12m"]["encerrados_na_janela"] == 0
+    c.close()
+
 
