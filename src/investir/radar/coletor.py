@@ -293,9 +293,16 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
     cdas = sorted(cache_dir().glob("cda_fi_*.zip"))
     if not cdas:
         meses = cda.meses_disponiveis(cli.get(cda.BASE_URL).text)
-        cdas = [_baixar(cli, f"{cda.BASE_URL}cda_fi_{meses[-2]}.zip", cache_dir() / f"cda_fi_{meses[-2]}.zip")]
-    # o mês mais recente da CDA vem incompleto; o penúltimo tem os fundos grandes
-    fundos = historico.fundos_por_gestora(cdas[-2] if len(cdas) > 1 else cdas[-1], cfg.get("gestoras", []))
+        janela_cda = meses[-min(len(meses), int(cfg.get("cda_meses", 4))):]
+        cdas = [_baixar(cli, f"{cda.BASE_URL}cda_fi_{m}.zip", cache_dir() / f"cda_fi_{m}.zip") for m in janela_cda]
+    por_mes = {m.group(1): p for p in cdas if (m := re.search(r"cda_fi_(\d{6})\.zip$", p.name))}
+    tamanhos = {mes: t for mes, p in por_mes.items() if (t := cda.tamanho_blc4(p)) > 0}
+    completos = cda.meses_completos(tamanhos)
+    if not completos:
+        res = {"fundos": {}, "sem_fundo": sorted(g["nome"] for g in cfg.get("gestoras", [])), "fatores": {}, "motivo": "cda sem meses completos"}
+        registrar_coleta(c, "historico", "vazio", res)
+        return res
+    fundos = historico.fundos_por_gestora(por_mes[completos[-1]], cfg.get("gestoras", []))
     principal = {g: xs[0] for g, xs in fundos.items() if xs}
     cnpjs = {x[0] for x in principal.values()}
     pontos = {fim_ym: None, **{historico.meses_atras(fim_ym, h): None for h in historico.HORIZONTES}}
