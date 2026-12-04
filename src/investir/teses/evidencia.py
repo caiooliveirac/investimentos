@@ -25,7 +25,7 @@ from typing import Any
 from .. import config
 from .modelo import METRICAS, Medida, TeseGuiada
 
-UA = "Mozilla/5.0 (compatible; investir-pessoal/0.1; leitura de documento público)"
+UA = "Mozilla/5.0 (compatible; investir-pessoal/0.1; leitura de documento publico)"
 
 
 # ------------------------------------------------------------------ documentos
@@ -255,6 +255,15 @@ def _ro(p: Path) -> sqlite3.Connection | None:
     if not p.exists():
         return None
     c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=30)
+    try:
+        c.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+    except sqlite3.OperationalError:
+        # banco em WAL sem permissão de criar o -shm (leitor do grupo, como o CLI rodando como outro usuário):
+        # sem -wal pendente, o arquivo principal já tem tudo e pode ser lido como imutável
+        c.close()
+        if Path(f"{p}-wal").exists():
+            return None
+        c = sqlite3.connect(f"file:{p}?mode=ro&immutable=1", uri=True, timeout=30)
     c.row_factory = sqlite3.Row
     return c
 
