@@ -1,0 +1,724 @@
+"""Testes offline do ranking histórico de gestores com drawdown (ADR 004 §4, issue #49).
+
+Cobre:
+  - validação de `veiculos.json`, regras de mandato/benchmark e escolha determinística do veículo de referência;
+  - banco `ranking.sqlite` (journal DELETE, tabelas só acréscimo);
+  - métricas puras contra séries sintéticas de resposta conhecida (CAGR, excesso, max drawdown,
+    tempo de recuperação, não recuperado, drawdown relativo, captura alta/baixa, volatilidade,
+    Sortino, rolling 12/36m, beta, bootstrap em blocos, regimes IBOV >= 15% e Selic >= 12%,
+    cobertura e anomalias diárias > 15%);
+  - ingestão CVM com fixtures pequenas (layouts pré e pós-RCVM 175, nunca mistura subclasse,
+    ZIP republicado com hash novo, cadastro + cancelados, BLC_2 master/feeder, antecessora);
+  - benchmarks (CDI acumulado, CSV manual com prioridade sobre proxy ETF, medição de desvio 2025);
+  - pipeline completo: separação por mandato, macro nunca comparado a IBOV, deduplicação master/feeder,
+    sobrevivência de fundos encerrados, cobertura insuficiente sem fabricação, eventos de equipe,
+    direção dos percentis (menor drawdown e menor captura de baixa vencem), fator de reputação e CLI.
+"""
+
+from __future__ import annotations
+
+import calendar
+import io
+import json
+import math
+import sqlite3
+import zipfile
+from datetime import date, timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+from pydantic import ValidationError
+
+from investir.gestoras.ranking import (
+    banco,
+    benchmarks,
+    comandos,
+    cvm,
+    metricas,
+    relatorio,
+    score,
+    series,
+    veiculos,
+)
+
+FIXTURES = Path(__file__).parent / "fixtures" / "gestoras" / "ranking"
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    return tmp_path
+
+
+def _zip_bytes(nome: str, texto: str) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr(nome, texto.encode("latin-1"))
+    return buf.getvalue()
+
+
+def _serie_diaria_de_retornos_mensais(
+    inicio_ano: int,
+    inicio_mes: int,
+    retornos_mensais: list[float],
+    cota_inicial: float = 100.0,
+) -> list[tuple[date, float]]:
+    """Constrói série diária (dias úteis seg-sex) que reproduz exatamente cada retorno mensal fornecido."""
+    # Ponto base no último dia útil do mês anterior
+    a0, m0 = (inicio_ano - 1, 12) if inicio_mes == 1 else (inicio_ano, inicio_mes - 1)
+    d_base = date(a0, m0, calendar.monthrange(a0, m0)[1])
+    while d_base.weekday() >= 5:
+        d_base -= timedelta(days=1)
+
+    pts: list[tuple[date, float]] = [(d_base, cota_inicial)]
+    cota = cota_inicial
+    a, m = inicio_ano, inicio_mes
+    for rm in retornos_mensais:
+        ult = calendar.monthrange(a, m)[1]
+        dias_uteis = [date(a, m, d) for d in range(1, ult + 1) if date(a, m, d).weekday() < 5]
+        fator_dia = (1.0 + rm) ** (1.0 / len(dias_uteis))
+        for d in dias_uteis:
+            cota *= fator_dia
+            pts.append((d, cota))
+        if m == 12:
+            a, m = a + 1, 1
+        else:
+            m += 1
+    return pts
+
+
+# ---------- 1. veiculos.json e escolha determinística ----------
+
+
+def test_veiculos_json_versionado_valido_e_regras_mandato():
+    reg = veiculos.carregar_veiculos()
+    assert reg["schema_version"] == "veiculos-1"
+    assert len(reg["gestores"]) == 32
+    assert len(reg["estrategias"]) >= 40
+    mandatos = {e["mandato"] for e in reg["estrategias"]}
+    assert mandatos == {"long_only", "long_bias", "long_short", "macro"}
+
+    for est in reg["estrategias"]:
+        if est["mandato"] in ("macro", "long_short"):
+            assert est["benchmark"] == "CDI"
+        else:
+            assert est["benchmark"] in ("IBOV", "SMLL", "IDIV")
+        for v in est["veiculos"]:
+            if v["referencia"]:
+                assert v["papel"] != "master"
+
+
+def test_veiculos_validador_recusa_violacoes():
+    # Macro com IBOV -> proibido
+    with pytest.raises(ValidationError):
+        veiculos.EstrategiaDef.model_validate({
+            "id": "spx/macro-errado",
+            "gestora": "spx",
+            "nome": "Macro",
+            "mandato": "macro",
+            "benchmark": "IBOV",
+            "mandato_fonte": "teste",
+            "veiculos": [{"cnpj_classe": "12798221000136", "papel": "independente"}],
+        })
+
+    # Master como referência -> proibido
+    with pytest.raises(ValidationError):
+        veiculos.VeiculoDef.model_validate({
+            "cnpj_classe": "12987189000137",
+            "papel": "master",
+            "referencia": True,
+            "referencia_motivo": "tentativa inválida",
+        })
+
+    # Antecessora sem fonte -> proibido
+    with pytest.raises(ValidationError):
+        veiculos.VeiculoDef.model_validate({
+            "cnpj_classe": "06035405000141",
+            "papel": "feeder",
+            "antecessora": "11111111000111:",
+        })
+
+    # referencia=True sem motivo -> proibido
+    with pytest.raises(ValidationError):
+        veiculos.VeiculoDef.model_validate({
+            "cnpj_classe": "06035405000141",
+            "papel": "feeder",
+            "referencia": True,
+        })
+
+
+def test_escolher_referencia_deterministico_por_idade_e_cotistas():
+    cands = [
+        {"id": "10000000000100:", "papel": "master", "inicio_cadastro": "2000-01-01", "publico_alvo": "Público Geral", "nome": "X MASTER"},
+        {"id": "20000000000100:", "papel": "feeder", "inicio_cadastro": "2005-01-01", "publico_alvo": "Profissional", "nome": "X PRO"},
+        {"id": "30000000000100:", "papel": "feeder", "inicio_cadastro": "2006-01-01", "publico_alvo": "Público Geral", "nome": "X PREV FIA"},
+        {"id": "40000000000100:", "papel": "feeder", "inicio_cadastro": "2010-01-01", "publico_alvo": "Público Geral", "nome": "X FIC A", "mediana_cotistas_12m": 500},
+        {"id": "50000000000100:", "papel": "feeder", "inicio_cadastro": "2010-01-01", "publico_alvo": "Qualificado", "nome": "X FIC B", "mediana_cotistas_12m": 1200},
+    ]
+    ref, regra = veiculos.escolher_referencia(cands)
+    assert ref == "50000000000100:"
+    assert "deterministico" in regra
+
+
+# ---------- 2. Banco e guardas só acréscimo ----------
+
+
+def test_banco_journal_delete_e_so_acrescimo(home):
+    c = banco.abrir()
+    jm = c.execute("PRAGMA journal_mode").fetchone()[0]
+    assert jm.lower() == "delete"
+    assert c.execute("SELECT versao FROM esquema").fetchone()["versao"] == banco.VERSAO_ESQUEMA
+
+    c.execute(
+        "INSERT INTO arquivos VALUES (?,?,?,?,?,?)",
+        ("a" * 64, "https://exemplo/a.zip", "inf:2026-10", "2026-12-04T00:00:00Z", 100, 10),
+    )
+    c.execute(
+        "INSERT INTO execucoes (ts, corte, parametros, entradas_sha, resumo) VALUES (?,?,?,?,?)",
+        ("2026-12-04T00:00:00Z", "2026-11", "{}", "b" * 64, "{}"),
+    )
+    c.commit()
+
+    with pytest.raises(sqlite3.IntegrityError, match="só acréscimo"):
+        c.execute("UPDATE arquivos SET bytes = 200")
+    with pytest.raises(sqlite3.IntegrityError, match="só acréscimo"):
+        c.execute("DELETE FROM execucoes")
+    c.close()
+
+    ro = banco.abrir_leitura()
+    assert ro is not None
+    with pytest.raises(sqlite3.OperationalError):
+        ro.execute("DELETE FROM veiculos")
+    ro.close()
+
+
+# ---------- 3. Métricas puras com séries sintéticas de resposta conhecida ----------
+
+
+def test_cagr_e_excesso_exatos():
+    # 100 -> 121 em exatamente 730,5 dias (2 anos de 365,25d -> 731d com tolerância mínima)
+    s = [(date(2020, 1, 1), 100.0), (date(2022, 1, 1), 121.0)]  # 731 dias (2020 bissexto)
+    esperado = (121.0 / 100.0) ** (365.25 / 731.0) - 1.0
+    assert metricas.cagr(s) == pytest.approx(esperado, rel=1e-12)
+    assert metricas.excesso(0.21, 0.10) == pytest.approx(0.10, rel=1e-12)
+
+
+def test_max_drawdown_e_recuperacao_conhecidos():
+    # 100 -> 120 (pico em d10) -> 90 (vale em d25, DD=-25%) -> 110 (d35) -> 120 (d45, rec=20d) -> 130 (d50)
+    d0 = date(2024, 1, 1)
+    s = [
+        (d0, 100.0),
+        (d0 + timedelta(days=10), 120.0),
+        (d0 + timedelta(days=25), 90.0),
+        (d0 + timedelta(days=35), 110.0),
+        (d0 + timedelta(days=45), 120.0),
+        (d0 + timedelta(days=50), 130.0),
+    ]
+    dd = metricas.max_drawdown(s)
+    assert dd is not None
+    assert dd.valor == pytest.approx(-0.25)
+    assert dd.pico_em == d0 + timedelta(days=10)
+    assert dd.vale_em == d0 + timedelta(days=25)
+
+    dias, rec_d, motivo = metricas.recuperacao_dias(s, dd)
+    assert dias == 20 and rec_d == d0 + timedelta(days=45) and motivo == ""
+
+    # Não recuperado: 100 -> 120 -> 84 (-30%) -> 115
+    s_nr = [
+        (d0, 100.0),
+        (d0 + timedelta(days=5), 120.0),
+        (d0 + timedelta(days=15), 84.0),
+        (d0 + timedelta(days=40), 115.0),
+    ]
+    dd_nr = metricas.max_drawdown(s_nr)
+    assert dd_nr is not None and dd_nr.valor == pytest.approx(-0.30)
+    dias_nr, rec_nr, mot_nr = metricas.recuperacao_dias(s_nr, dd_nr)
+    assert dias_nr is None and rec_nr is None and mot_nr == "nao_recuperado"
+
+    # Monotônica crescente
+    s_up = [(d0, 100.0), (d0 + timedelta(days=10), 110.0), (d0 + timedelta(days=20), 125.0)]
+    dd_up = metricas.max_drawdown(s_up)
+    assert dd_up is not None and dd_up.valor == 0.0
+    assert metricas.recuperacao_dias(s_up, dd_up)[0] == 0
+
+
+def test_drawdown_relativo_exato():
+    # Benchmark sobe 100 -> 100 -> 125 -> 125; fundo fica 100 -> 120 -> 100 -> 125
+    # Razão C/B: 1.0 -> 1.2 (pico) -> 0.8 (vale, dd_rel = 0.8/1.2 - 1 = -1/3) -> 1.0
+    d0 = date(2024, 1, 2)
+    sf = [(d0, 100.0), (d0 + timedelta(days=1), 120.0), (d0 + timedelta(days=2), 100.0), (d0 + timedelta(days=3), 125.0)]
+    sb = [(d0, 100.0), (d0 + timedelta(days=1), 100.0), (d0 + timedelta(days=2), 125.0), (d0 + timedelta(days=3), 125.0)]
+    ddr = metricas.drawdown_relativo(sf, sb)
+    assert ddr is not None
+    assert ddr.valor == pytest.approx(-1.0 / 3.0)
+    assert ddr.pico_em == d0 + timedelta(days=1)
+    assert ddr.vale_em == d0 + timedelta(days=2)
+
+
+def test_captura_alta_baixa_volatilidade_e_beta_exatos():
+    # 12 meses de alta do benchmark (+2%/mês) e 12 de baixa (-2%/mês)
+    # Fundo faz +3%/mês nas altas e -1%/mês nas baixas -> captura_alta = 1.5, captura_baixa = 0.5 exatos!
+    rb = [0.02 if i % 2 == 0 else -0.02 for i in range(24)]
+    rf = [0.03 if i % 2 == 0 else -0.01 for i in range(24)]
+    sf = _serie_diaria_de_retornos_mensais(2024, 1, rf)
+    sb = _serie_diaria_de_retornos_mensais(2024, 1, rb)
+    alin = series.retornos_mensais_alinhados(sf, sb)
+    assert len(alin) == 24
+
+    ca, cb, ka, kb = metricas.captura(alin, min_k=12)
+    assert ka == 12 and kb == 12
+    assert ca == pytest.approx(1.5, rel=1e-9)
+    assert cb == pytest.approx(0.5, rel=1e-9)
+
+    # Com menos de 12 meses de cada lado, devolve None
+    ca_curto, cb_curto, _, _ = metricas.captura(alin[:20], min_k=12)
+    assert ca_curto is None and cb_curto is None
+
+    # Beta exato: rf = 0.01 + 1.0 * rb -> beta = 1.0; testemos também rf2 = 0.005 + 1.5 * rb
+    rf2 = [0.005 + 1.5 * x for x in rb]
+    sf2 = _serie_diaria_de_retornos_mensais(2024, 1, rf2)
+    alin2 = series.retornos_mensais_alinhados(sf2, sb)
+    assert metricas.beta(alin2) == pytest.approx(1.5, rel=1e-9)
+
+    # Volatilidade diária com log-retornos alternados +0.01 e -0.01
+    d0 = date(2024, 1, 2)
+    cota = 100.0
+    s_vol = [(d0, cota)]
+    for i in range(1, 21):
+        cota *= math.exp(0.01 if i % 2 == 1 else -0.01)
+        s_vol.append((d0 + timedelta(days=i), cota))
+    # 20 log-retornos: dez +0.01 e dez -0.01 -> media=0, variância amostral = 20*(0.01^2)/19
+    esp_vol = math.sqrt(20 * (0.01 ** 2) / 19) * math.sqrt(252.0)
+    assert metricas.volatilidade(s_vol) == pytest.approx(esp_vol, rel=1e-12)
+
+
+def test_sortino_exato_e_sem_desvio_baixa():
+    # 12 meses: CDI = +1%/mês fixo; fundo alterna +4% e -2% (excessos mensais: +3% e -3%)
+    rc = [0.01] * 12
+    rf = [0.04 if i % 2 == 0 else -0.02 for i in range(12)]
+    sf = _serie_diaria_de_retornos_mensais(2025, 1, rf)
+    sc = _serie_diaria_de_retornos_mensais(2025, 1, rc)
+
+    val, mot = metricas.sortino(sf, sc)
+    assert mot == "" and val is not None
+
+    cagr_f = metricas.cagr(sf)
+    cagr_c = metricas.cagr(sc)
+    # 6 meses com min(+0.03, 0) = 0; 6 meses com min(-0.03, 0) = -0.03 -> mean(sq) = 0.5 * 0.0009 = 0.00045
+    desvio_esp = math.sqrt(0.00045) * math.sqrt(12.0)
+    assert val == pytest.approx((cagr_f - cagr_c) / desvio_esp, rel=1e-6)
+
+    # Quando fundo sempre bate o CDI, desvio_baixa == 0 -> (None, 'sem_desvio_baixa')
+    sf_sempre = _serie_diaria_de_retornos_mensais(2025, 1, [0.02] * 12)
+    v2, m2 = metricas.sortino(sf_sempre, sc)
+    assert v2 is None and m2 == "sem_desvio_baixa"
+
+
+def test_rolling_excesso_e_bootstrap_confianca():
+    # 48 meses: nos primeiros 24 meses fundo faz +2% vs bench +1%; nos últimos 24 faz +0% vs bench +1%
+    rb = [0.01] * 48
+    rf = [0.02] * 24 + [0.0] * 24
+    sf = _serie_diaria_de_retornos_mensais(2022, 1, rf)
+    sb = _serie_diaria_de_retornos_mensais(2022, 1, rb)
+    alin = series.retornos_mensais_alinhados(sf, sb)
+
+    r12 = metricas.rolling_excesso(alin, 12)
+    assert r12["n_janelas"] == 37
+    # Janelas 0..17 têm mais meses positivos que negativos (18 de 37); janela 18 tem 6 pos e 6 neg (excesso ~ -0.01%/a.a.)
+    assert 0.45 <= r12["pct_excesso"] <= 0.55
+
+    r36 = metricas.rolling_excesso(alin, 36)
+    assert r36["n_janelas"] == 13
+
+    # Série de 60 meses com alfa consistente (+1%/mês sobre bench) -> IC 90% exclui zero -> confiança alta
+    rb60 = [0.01 if i % 3 else -0.01 for i in range(60)]
+    rf60 = [x + 0.01 for x in rb60]
+    alin60 = series.retornos_mensais_alinhados(
+        _serie_diaria_de_retornos_mensais(2021, 1, rf60),
+        _serie_diaria_de_retornos_mensais(2021, 1, rb60),
+    )
+    lo1, hi1 = metricas.bootstrap_excesso(alin60, bloco=6, n_amostras=2000, semente=38)
+    lo2, hi2 = metricas.bootstrap_excesso(alin60, bloco=6, n_amostras=2000, semente=38)
+    assert lo1 == lo2 and hi1 == hi2  # reprodutível pela semente
+    assert lo1 is not None and lo1 > 0.0
+    assert metricas.classificar_confianca(60, lo1, hi1) == "alta"
+    assert metricas.classificar_confianca(60, -0.02, 0.05) == "media"
+    assert metricas.classificar_confianca(24, 0.01, 0.05) == "baixa"
+    assert metricas.classificar_confianca(10, None, None) == "sem_dados"
+
+
+def test_regimes_dados_quedas_ibov_e_juro_alto():
+    d0 = date(2020, 1, 2)
+    # 1) queda -20% recuperada; 2) queda -10% (ignorada); 3) queda -25% não recuperada
+    ibov = [
+        (d0, 100.0),
+        (d0 + timedelta(days=10), 80.0),   # -20%
+        (d0 + timedelta(days=30), 105.0),  # recuperou em d+30
+        (d0 + timedelta(days=40), 95.0),   # -9.5% -> ignorada
+        (d0 + timedelta(days=50), 120.0),  # novo pico
+        (d0 + timedelta(days=70), 90.0),   # -25%
+        (d0 + timedelta(days=90), 100.0),  # ainda abaixo de 120
+    ]
+    quedas = metricas.detectar_quedas_ibov(ibov, limiar=-0.15)
+    assert len(quedas) == 2
+    assert quedas[0]["nome"] == f"regime:queda:{d0.isoformat()}"
+    assert quedas[0]["queda"] == pytest.approx(-0.20)
+    assert quedas[0]["recuperado_em"] == d0 + timedelta(days=30)
+    assert quedas[1]["nome"] == f"regime:queda:{(d0 + timedelta(days=50)).isoformat()}"
+    assert quedas[1]["queda"] == pytest.approx(-0.25)
+    assert quedas[1]["recuperado_em"] is None
+
+    # Selic >= 12% em dois episódios separados
+    selic = (
+        [(date(2022, 1, 1) + timedelta(days=i), 10.5) for i in range(40)]
+        + [(date(2022, 3, 1) + timedelta(days=i), 13.75) for i in range(60)]
+        + [(date(2023, 6, 1) + timedelta(days=i), 10.5) for i in range(60)]
+        + [(date(2025, 1, 1) + timedelta(days=i), 14.25) for i in range(90)]
+    )
+    juros = metricas.detectar_juro_alto(selic, limiar=12.0, min_dias=30)
+    assert len(juros) == 2
+    assert juros[0]["nome"] == "regime:juro_alto:2022-03-01"
+    assert juros[1]["nome"] == "regime:juro_alto:2025-01-01"
+
+
+def test_cobertura_e_anomalias_diarias():
+    sf = _serie_diaria_de_retornos_mensais(2025, 1, [0.01] * 12)
+    ok, info = series.verificar_cobertura(sf, date(2024, 12, 31), date(2025, 12, 31))
+    assert ok and info["motivo"] == ""
+
+    # Buraco de 15 dias úteis no meio -> reprova cobertura
+    sf_buraco = [(d, v) for d, v in sf if not (date(2025, 6, 1) <= d <= date(2025, 6, 25))]
+    ok_b, info_b = series.verificar_cobertura(sf_buraco, date(2024, 12, 31), date(2025, 12, 31))
+    assert not ok_b and info_b["motivo"] == "cobertura" and info_b["max_buraco_uteis"] > 10
+
+    # Retorno diário > 15% sinalizado sem apagar
+    s_anom = [(date(2025, 1, 2), 100.0), (date(2025, 1, 3), 120.0), (date(2025, 1, 6), 121.0)]
+    an = series.anomalias_diarias(s_anom, limiar=0.15)
+    assert len(an) == 1 and an[0]["dia"] == "2025-01-03" and an[0]["retorno"] == pytest.approx(0.20)
+
+
+# ---------- 4. Ingestão CVM com fixtures offline ----------
+
+
+def test_cvm_leitura_dois_layouts_e_nao_troca_subclasse():
+    alvos = {"53154459000106:", "55372147000102:", "06964937000163:", "06035405000141:"}
+    linhas_175, emendas_175, n_csv = cvm.ler_inf_diario_zip(FIXTURES / "inf_diario_fi_202411_amostra.zip", alvos)
+    assert n_csv == 9
+    por_v = {}
+    for vid, dia, cota, pl, cot in linhas_175:
+        por_v.setdefault(vid, []).append((dia, cota))
+
+    # 55372147000102 só tinha subclasses -> 0 linhas na série da classe!
+    assert "55372147000102:" not in por_v
+    # 53154459000106 e 06964937000163 pegam SOMENTE a linha da classe (nunca as subclasses posteriores!)
+    assert por_v["53154459000106:"] == [("2024-11-05", pytest.approx(1358.86695179))]
+    assert por_v["06964937000163:"] == [("2024-11-08", pytest.approx(25.09000692))]
+    assert len(por_v["06035405000141:"]) == 2
+    assert emendas_175["06035405000141:"] == "2024-11-01"
+
+    # Layout legado HIST 2019 (múltiplos CSVs mensais, sem ID_SUBCLASSE)
+    linhas_leg, emendas_leg, _ = cvm.ler_inf_diario_zip(FIXTURES / "inf_diario_fi_2019_hist_amostra.zip", alvos)
+    assert len(linhas_leg) == 3
+    assert emendas_leg == {}
+    assert {l[0] for l in linhas_leg} == {"06035405000141:"}
+
+
+def test_cvm_cadastro_blc2_cancelados_e_zip_republicado(home, tmp_path):
+    c = banco.abrir()
+    veic_teste = tmp_path / "veiculos_teste.json"
+    veic_teste.write_text(json.dumps({
+        "schema_version": "veiculos-1",
+        "gestores": [
+            {"slug": "guepardo", "nome": "Guepardo", "cnpjs_gestor": ["07078144000100"], "mandato_principal": "long_only"}
+        ],
+        "estrategias": [{
+            "id": "guepardo/long-only",
+            "gestora": "guepardo",
+            "nome": "Guepardo",
+            "mandato": "long_only",
+            "benchmark": "IBOV",
+            "mandato_fonte": "teste",
+            "mandato_inferido": False,
+            "mandato_principal": True,
+            "veiculos": [
+                {"cnpj_classe": "12987189000137", "papel": "master"},
+                {"cnpj_classe": "06035405000141", "papel": "feeder", "master": "12987189000137", "referencia": True, "referencia_motivo": "flagship"},
+            ],
+        }],
+        "eventos_equipe": [],
+    }), encoding="utf-8")
+
+    # Servir fixtures via MockTransport (offline!)
+    versao_zip = {"n": 1}
+    z_reg = (FIXTURES / "registro_fundo_classe_amostra.zip").read_bytes()
+    csv_leg = (FIXTURES / "cad_fi_amostra.csv").read_bytes()
+    z_cda = (FIXTURES / "cda_fi_202608_amostra.zip").read_bytes()
+    z_2019 = (FIXTURES / "inf_diario_fi_2019_hist_amostra.zip").read_bytes()
+    z_2024_v1 = (FIXTURES / "inf_diario_fi_202411_amostra.zip").read_bytes()
+    cab175 = "TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;ID_SUBCLASSE;DT_COMPTC;VL_TOTAL;VL_QUOTA;VL_PATRIM_LIQ;CAPTC_DIA;RESG_DIA;NR_COTST\n"
+    z_2024_v2 = _zip_bytes(
+        "inf_diario_fi_202411.csv",
+        cab175 + "CLASSES - FIF;06.035.405/0001-41;;2024-11-29;1000;16.00;106000000;0;0;820\n",
+    )
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        u = str(req.url)
+        if u.endswith("registro_fundo_classe.zip"):
+            return httpx.Response(200, content=z_reg, headers={"content-length": str(len(z_reg))})
+        if u.endswith("cad_fi.csv"):
+            return httpx.Response(200, content=csv_leg, headers={"content-length": str(len(csv_leg))})
+        if u.endswith("cda_fi_202608.zip"):
+            return httpx.Response(200, content=z_cda, headers={"content-length": str(len(z_cda))})
+        if u.endswith("inf_diario_fi_2019.zip"):
+            return httpx.Response(200, content=z_2019, headers={"content-length": str(len(z_2019))})
+        if u.endswith("inf_diario_fi_202411.zip"):
+            body = z_2024_v1 if versao_zip["n"] == 1 else z_2024_v2
+            return httpx.Response(200, content=body, headers={"content-length": str(len(body))})
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as cli:
+        res_cad = cvm.atualizar_cadastro(c, cli, pausa_s=0.0, cda_mes="202608", caminho_veiculos=veic_teste)
+        assert res_cad["veiculos_json"] == 2
+        assert res_cad["cancelados_cadastro"] == 1
+        assert res_cad["divergencias_blc2"] == []
+
+        # Verificar fundo cancelado incluído no universo (sobrevivência)
+        canc = c.execute("SELECT * FROM veiculos WHERE cnpj_classe = '13950081000132'").fetchone()
+        assert canc is not None and canc["origem"] == "cadastro" and canc["cancelado_em"] == "2022-11-12"
+
+        # Verificar vínculo BLC_2 do Porto Alísios (fixture t1)
+        blc2 = cvm.ler_blc2_master_feeder(FIXTURES / "cda_fi_202608_amostra.zip")
+        assert blc2["00398561000190"][0] == "14172679000100"
+
+        # Ingerir HIST 2019 e mensal 2024-11 -> emenda_em registrada!
+        r1 = cvm.atualizar_cotas(c, cli, desde="2019-01", ate="2019-02", lote_meses=0, pausa_s=0.0, caminho_veiculos=veic_teste)
+        r2 = cvm.atualizar_cotas(c, cli, desde="2024-11", ate="2024-11", lote_meses=0, pausa_s=0.0, caminho_veiculos=veic_teste)
+        assert r1["cotas_gravadas"] == 3 and r2["cotas_gravadas"] == 2
+        v_guep = c.execute("SELECT emenda_em FROM veiculos WHERE id = '06035405000141:'").fetchone()
+        assert v_guep["emenda_em"] == "2024-11-01"
+        cota_v1 = c.execute("SELECT cota FROM cotas WHERE veiculo = '06035405000141:' AND dia = '2024-11-29'").fetchone()["cota"]
+        assert cota_v1 == pytest.approx(15.75)
+
+        # ZIP republicado com novo sha256 -> reprocessa cotas e preserva ambos os hashes em `arquivos`
+        versao_zip["n"] = 2
+        cvm.atualizar_cotas(c, cli, desde="2024-11", ate="2024-11", lote_meses=0, pausa_s=0.0, forcar=True, caminho_veiculos=veic_teste)
+        cota_v2 = c.execute("SELECT cota FROM cotas WHERE veiculo = '06035405000141:' AND dia = '2024-11-29'").fetchone()["cota"]
+        assert cota_v2 == pytest.approx(16.00)
+        hashes_2411 = c.execute("SELECT sha256 FROM arquivos WHERE competencia = 'inf:2024-11'").fetchall()
+        assert len(hashes_2411) == 2
+
+    c.close()
+
+
+def test_emenda_antecessora_somente_com_fonte(home):
+    c = banco.abrir()
+    c.execute("INSERT INTO arquivos VALUES (?,?,?,?,?,?)", ("h" * 64, "u", "inf:2024-01", "2026-12-04", 10, 4))
+    c.execute(
+        "INSERT INTO veiculos VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("11111111000111:", "g/e", "g", None, "11111111000111", "", "Novo", "long_only", "IBOV", "independente",
+         None, 1, "fixo", "Normal", "2024-01-01", None, "22222222000122:", "https://cvm.gov.br/ata.pdf", None, "veiculos.json"),
+    )
+    # Antecessora termina em 50.0 em 2023-12-29; novo começa em 100.0 em 2024-01-02 -> fator 2.0 -> 40.0 vira 80.0
+    c.executemany(
+        "INSERT INTO cotas VALUES (?,?,?,?,?,?)",
+        [
+            ("22222222000122:", "2023-12-01", 40.0, None, None, "h" * 64),
+            ("22222222000122:", "2023-12-29", 50.0, None, None, "h" * 64),
+            ("11111111000111:", "2024-01-02", 100.0, None, None, "h" * 64),
+            ("11111111000111:", "2024-01-31", 110.0, None, None, "h" * 64),
+        ],
+    )
+    c.commit()
+    s = series.serie(c, "11111111000111:")
+    assert [d.isoformat() for d, _ in s] == ["2023-12-01", "2023-12-29", "2024-01-02", "2024-01-31"]
+    assert s[0][1] == pytest.approx(80.0) and s[1][1] == pytest.approx(100.0)
+    c.close()
+
+
+# ---------- 5. Benchmarks (manual > proxy_etf, CDI, medição 2025) ----------
+
+
+def test_benchmarks_prioridade_manual_sobre_proxy_e_cdi(home):
+    c = banco.abrir()
+    # CDI acumulado
+    ind = benchmarks.compor_indice_diario([(date(2025, 1, 2), 0.05), (date(2025, 1, 3), 0.05)])
+    assert ind[-1][1] == pytest.approx(1.0005 ** 2)
+    benchmarks.gravar_benchmark(c, "CDI", ind, "bcb:sgs:12", "oficial")
+
+    # Proxy ETF cobrindo 2024-12-30 até 2025-12-30
+    benchmarks.gravar_benchmark(
+        c, "IBOV",
+        [(date(2024, 12, 30), 100.0), (date(2025, 6, 30), 115.0), (date(2025, 12, 30), 134.5)],
+        "cotahist:BOVA11", "proxy_etf",
+    )
+    diff = benchmarks.medir_diferenca_proxy_2025(c)
+    assert diff["IBOV"]["ret_proxy_2025"] == pytest.approx(0.345)
+    assert diff["IBOV"]["diferenca_pp"] == pytest.approx((0.345 - 0.3395) * 100, abs=0.01)
+
+    # Sem manual -> usa proxy_etf
+    pts, qual = benchmarks.serie_benchmark(c, "IBOV", date(2024, 12, 30), date(2025, 12, 30))
+    assert qual == "proxy_etf" and len(pts) == 3
+
+    # Importa CSV manual cobrindo a janela inteira -> oficial_manual vence!
+    benchmarks.importar_csv_manual(c, "IBOV", FIXTURES / "IBOV_manual.csv")
+    pts2, qual2 = benchmarks.serie_benchmark(c, "IBOV", date(2024, 12, 30), date(2025, 12, 30))
+    assert qual2 == "oficial_manual" and pts2[0][1] == pytest.approx(120283.40)
+
+    # Janela mais longa não coberta por nenhum -> ([], "")
+    pts3, qual3 = benchmarks.serie_benchmark(c, "IBOV", date(2020, 1, 1), date(2025, 12, 30))
+    assert pts3 == [] and qual3 == ""
+    c.close()
+
+
+# ---------- 6. Pipeline completo: mandatos, sobrevivência, drawdown no score, CLI e relatório ----------
+
+
+def test_pipeline_completo_mandatos_sobrevivencia_drawdown_e_cli(home, tmp_path):
+    c = banco.abrir()
+    sha = "f" * 64
+    c.execute("INSERT INTO arquivos VALUES (?,?,?,?,?,?)", (sha, "fixture://cotas", "inf:2026-11", "2026-12-04T00:00:00Z", 1000, 1000))
+
+    # 72 meses (2020-12 até 2026-11): inclui stress 2021-22, 2024 e 60m completo
+    ibov_rets = [0.025 if i % 3 != 0 else -0.04 for i in range(72)]
+    # Inserir queda >= 15% explícita em 2022 (meses 12..17)
+    for idx in range(12, 18):
+        ibov_rets[idx] = -0.05
+    cdi_rets = [0.009] * 72
+
+    s_ibov = _serie_diaria_de_retornos_mensais(2020, 12, ibov_rets, 100.0)
+    s_cdi = _serie_diaria_de_retornos_mensais(2020, 12, cdi_rets, 1.0)
+    benchmarks.gravar_benchmark(c, "IBOV", s_ibov, "cotahist:BOVA11", "proxy_etf")
+    benchmarks.gravar_benchmark(c, "CDI", s_cdi, "bcb:sgs:12", "oficial")
+    # Selic >= 12% em 2022–2023
+    s_selic = [(d, 13.75 if date(2022, 3, 1) <= d <= date(2023, 8, 1) else 10.0) for d, _ in s_cdi]
+    benchmarks.gravar_benchmark(c, "SELIC_META", s_selic, "bcb:sgs:432", "oficial")
+
+    def _add_veiculo(vid, est, gestora, mandato, bench, papel, ref, *, cancelado=None, origem="veiculos.json"):
+        cn = vid.split(":")[0]
+        c.execute(
+            "INSERT INTO veiculos VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (vid, est, gestora, cn, cn, "", f"Fundo {est}", mandato, bench, papel,
+             None, ref, "fixo" if ref else None, "Cancelada" if cancelado else "Normal",
+             "2020-01-01", cancelado, None, None, None, origem),
+        )
+
+    def _add_cotas(vid, pts):
+        c.executemany(
+            "INSERT INTO cotas VALUES (?,?,?,?,?,?)",
+            [(vid, d.isoformat(), v, 1e8, 500, sha) for d, v in pts],
+        )
+
+    # 6 estratégias long_only:
+    #   lo1 (consistente: alfa alto e proteção em quedas -> captura_baixa=0.5, menor drawdown!)
+    #   lo2..lo4 (intermediárias)
+    #   lo5 (pior: alfa negativo e amplifica quedas -> captura_baixa=1.4, maior drawdown!)
+    #   lo_master (master de lo1: referencia=0 -> NÃO pode entrar no score!)
+    #   lo_enc (encerrada em 2024-12-31 após 48m -> entra na sobrevivência!)
+    #   lo_vazio (sem cotas -> cobertura insuficiente, score=None!)
+    lo_perfis = [
+        ("10000000000101:", "g1/long-only", "g1", [r * 1.15 + 0.008 if r > 0 else r * 0.50 + 0.003 for r in ibov_rets]),
+        ("10000000000102:", "g2/long-only", "g2", [r * 1.05 + 0.003 if r > 0 else r * 0.85 for r in ibov_rets]),
+        ("10000000000103:", "g3/long-only", "g3", [r * 1.00 + 0.001 if r > 0 else r * 1.00 for r in ibov_rets]),
+        ("10000000000104:", "g4/long-only", "g4", [r * 0.95 - 0.002 if r > 0 else r * 1.15 for r in ibov_rets]),
+        ("10000000000105:", "g5/long-only", "g5", [r * 0.85 - 0.006 if r > 0 else r * 1.40 - 0.003 for r in ibov_rets]),
+    ]
+    for vid, est, g, rets in lo_perfis:
+        _add_veiculo(vid, est, g, "long_only", "IBOV", "feeder", 1)
+        _add_cotas(vid, _serie_diaria_de_retornos_mensais(2020, 12, rets))
+
+    # Master de g1 (deduplicação master/feeder)
+    _add_veiculo("10000000000199:", "g1/long-only", "g1", "long_only", "IBOV", "master", 0)
+    _add_cotas("10000000000199:", _serie_diaria_de_retornos_mensais(2020, 12, lo_perfis[0][3]))
+
+    # Fundo encerrado em 2024-12-31 (49 meses: 2020-12 .. 2024-12)
+    _add_veiculo("10000000000106:", "g6/encerrado", "g6", "long_only", "IBOV", "independente", 1, cancelado="2024-12-31", origem="cadastro")
+    _add_cotas("10000000000106:", _serie_diaria_de_retornos_mensais(2020, 12, [r - 0.01 for r in ibov_rets[:49]]))
+
+    # Fundo sem dados
+    _add_veiculo("10000000000107:", "g7/sem-dados", "g7", "long_only", "IBOV", "independente", 1)
+
+    # 5 estratégias macro (CDI — NUNCA comparadas a IBOV!)
+    for idx, bonus in enumerate((0.004, 0.002, 0.0005, -0.001, -0.003), start=1):
+        vid = f"2000000000010{idx}:"
+        est = f"m{idx}/macro"
+        _add_veiculo(vid, est, f"m{idx}", "macro", "CDI", "feeder", 1)
+        rets_m = [0.009 + bonus + (0.004 if i % 2 == 0 else -0.004) for i in range(72)]
+        _add_cotas(vid, _serie_diaria_de_retornos_mensais(2020, 12, rets_m))
+
+    # 1 estratégia long_bias (grupo < 5 -> score deve ser NULL!)
+    _add_veiculo("30000000000101:", "lb1/long-bias", "lb1", "long_bias", "IBOV", "feeder", 1)
+    _add_cotas("30000000000101:", _serie_diaria_de_retornos_mensais(2020, 12, [r * 0.8 + 0.002 for r in ibov_rets]))
+
+    # Evento de equipe em g1 dentro da janela
+    c.execute(
+        "INSERT INTO eventos_equipe VALUES (?,?,?,?,?,?,?)",
+        ("g1", "2024-04", "mes", "Mudança de analista", "https://exemplo/noticia", "noticia", 0),
+    )
+    c.commit()
+
+    exec_id = score.calcular(c, corte="2026-11")
+    ult = score.ultima_execucao(c)
+    assert ult is not None and ult["id"] == exec_id and ult["corte"] == "2026-11"
+
+    # 1) Long only: g1 é #1 e g5 é o pior ativo; master NÃO aparece em scores; sem-dados tem score=None
+    tab_lo = score.tabela(c, exec_id, "long_only")
+    by_est = {x["estrategia"]: x for x in tab_lo}
+    assert "10000000000199:" not in {x["veiculo"] for x in tab_lo}
+    assert by_est["g1/long-only"]["posicao"] == 1
+    assert by_est["g1/long-only"]["score"] > by_est["g5/long-only"]["score"]
+    assert by_est["g1/long-only"]["confianca"] == "alta"
+    assert any("equipe mudou em 2024-04" in r for r in by_est["g1/long-only"]["ressalvas"])
+
+    # Fundo sem dados não inventa histórico
+    assert by_est["g7/sem-dados"]["score"] is None
+    assert by_est["g7/sem-dados"]["confianca"] == "sem_dados"
+
+    # Fundo encerrado aparece com ressalva e entra na estatística de sobrevivência
+    assert any("encerrado em 2024-12-31" in r for r in by_est["g6/encerrado"]["ressalvas"])
+    assert ult["resumo"]["sobrevivencia"]["long_only"]["60m"]["encerrados_na_janela"] == 1
+
+    # 2) Macro: NUNCA recebe métrica com benchmark IBOV; m1 é #1 e m5 é #5
+    tab_mac = score.tabela(c, exec_id, "macro")
+    assert tab_mac[0]["estrategia"] == "m1/macro" and tab_mac[0]["posicao"] == 1
+    assert tab_mac[-1]["estrategia"] == "m5/macro" and tab_mac[-1]["posicao"] == 5
+    ibov_em_macro = c.execute(
+        "SELECT COUNT(*) FROM metricas m JOIN veiculos v ON v.id = m.veiculo "
+        "WHERE m.execucao = ? AND v.mandato = 'macro' AND m.benchmark = 'IBOV'",
+        (exec_id,),
+    ).fetchone()[0]
+    assert ibov_em_macro == 0
+
+    # 3) Long bias com grupo < 5 -> score=None, métricas cruas preservadas
+    tab_lb = score.tabela(c, exec_id, "long_bias")
+    assert len(tab_lb) == 1 and tab_lb[0]["score"] is None
+    assert tab_lb[0]["metricas"]["60m"]["cagr"]["valor"] is not None
+
+    # 4) Fator de reputação derivado no intervalo [0.8, 1.2] e neutro para confiança baixa/sem_dados
+    assert 0.8 <= score.fator_reputacao(100.0, "alta") <= 1.2
+    assert score.fator_reputacao(100.0, "alta") == 1.2
+    assert score.fator_reputacao(0.0, "media") == 0.8
+    assert score.fator_reputacao(95.0, "baixa") == 1.0
+    assert score.fator_reputacao(None, "alta") == 1.0
+
+    # 5) Linha do tempo traz série normalizada, drawdowns e eventos de equipe
+    lt = score.linha_do_tempo(c, exec_id, "g1/long-only")
+    assert lt["serie"][0]["cota"] == pytest.approx(1.0)
+    assert len(lt["drawdowns"]) == len(lt["serie"])
+    assert len(lt["eventos_equipe"]) == 1
+
+    # 6) Relatório Markdown e CLI ponta a ponta
+    arq_md = tmp_path / "relatorio.md"
+    txt = relatorio.gerar_relatorio(c, exec_id, arq_md, comando="python -m investir.gestoras.ranking.comandos calcular --corte 2026-11")
+    assert arq_md.exists()
+    assert "Long Only (Ações)" in txt and "Macro (Multimercado)" in txt
+    assert "g1/long-only" in txt and "g7/sem-dados" in txt and "g6/encerrado" in txt
+    assert "regime:queda:" in txt and "regime:juro_alto:" in txt
+    c.close()
+
+    # CLI calcular + relatorio + mostrar
+    arq_cli = tmp_path / "cli_rel.md"
+    assert comandos.main(["calcular", "--corte", "2026-11"]) == 0
+    assert comandos.main(["relatorio", "--saida", str(arq_cli)]) == 0
+    assert arq_cli.exists() and "g1/long-only" in arq_cli.read_text(encoding="utf-8")
+    assert comandos.main(["mostrar", "--mandato", "macro"]) == 0
