@@ -1,0 +1,2 @@
+uv run pytest -q (2026-12-04, branch agente/44-decidir-arquitetura-de-fontes-ranking-te)
+301 passed, 1 warning in 54.37s
