@@ -1,0 +1,23 @@
+=== 1. Verificação de branch producao ===
+
+=== 2. Núcleo fase 1 e deploy intocados desde origin/claude/teses-guiadas ===
+(vazio = zero alterações)
+
+=== 3. Verificação de ferramentas MCP (50 total) e proibição de ordens ===
+Total ferramentas MCP: 50 | colisoes com lista ampliada: []
+
+=== 4. Rotas do painel (métodos HTTP) ===
+  POST: /radar/{id}/triagem -> ['POST']
+  POST: /teses/nova -> ['POST']
+  POST: /teses/{id:int}/salvar -> ['POST']
+  POST: /teses/{id:int}/comentar -> ['POST']
+  POST: /teses/{id:int}/registrar -> ['POST']
+Rotas novas do terminal (15): todas somente GET/HEAD
+
+=== 5. Isolamento de imports e padrão INVESTIR_LLM ===
+INVESTIR_LLM padrao: nenhum -> executor(): None
+Imports proibidos no terminal: []
+
+=== 6. Varredura de segredos e caracteres bidi literais no código ===
+Segredos literais encontrados: []
+Caracteres invisiveis/bidi literais em .py: ['src/investir/teses/evidencia.py']

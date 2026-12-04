@@ -18,7 +18,7 @@ from collections import defaultdict, deque
 from contextlib import closing, contextmanager
 from datetime import date, timedelta
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
@@ -34,7 +34,7 @@ AVISO = ('<p class="tr-aviso" role="note"><strong>Material de estudo.</strong> N
 REL = {"fornecedor": "fornece para", "cliente": "é cliente de", "concorrente": "concorre com",
        "gargalo": "é gargalo para", "insumo": "é insumo de", "exposto_a": "está exposta a"}
 CONF = {"alta": ("confiança alta", "feita"), "media": ("confiança média", "pendente"),
-        "baixa": ("confiança baixa", "neutra")}
+        "baixa": ("confiança baixa", "neutra"), None: ("sem confiança", "neutra")}
 SITUACAO = {"sustentada": ("sustentada", "feita"), "hipotese": ("hipótese", "pendente"),
             "refutada": ("refutada", "alerta"), "encerrada": ("encerrada", "neutra")}
 BASE_EXPOSICAO = {"receita_origem": "da receita de quem fornece", "receita_destino": "da receita de quem recebe",
@@ -273,8 +273,10 @@ def _svg(raizes: list[str], arestas: list[dict], c, cache: dict) -> str:
             mx = (xa + xb) / 2
             d = f"M{xa:.0f},{ya:.0f} C{mx:.0f},{ya:.0f} {mx:.0f},{yb:.0f} {xb:.0f},{yb:.0f}"
         o, de = _nome_no(c, a["origem"], cache)["nome"], _nome_no(c, a["destino"], cache)["nome"]
-        dica = f"{o} {REL.get(a['tipo'], a['tipo'])} {de} · {SITUACAO.get(a['situacao'], (a['situacao'],))[0]} · {CONF.get(a['confianca'], (a['confianca'],))[0]}"
-        linhas.append(f'<a href="/explorador/relacao/{e(a["id"])}"><path class="tr-a {e(a["situacao"])} c-{e(a["confianca"])}" d="{d}"><title>{e(dica)}</title></path></a>')
+        conf_rot = CONF.get(a["confianca"], (a["confianca"] or "sem confiança",))[0]
+        conf_cls = a["confianca"] or "nenhuma"
+        dica = f"{o} {REL.get(a['tipo'], a['tipo'])} {de} · {SITUACAO.get(a['situacao'], (a['situacao'],))[0]} · {conf_rot}"
+        linhas.append(f'<a href="/explorador/relacao/{e(a["id"])}"><path class="tr-a {e(a["situacao"])} c-{e(conf_cls)}" d="{d}"><title>{e(dica)}</title></path></a>')
     caixas = []
     for n, (x, y) in sorted(pos.items()):
         no = _nome_no(c, n, cache)
@@ -308,7 +310,9 @@ async def explorador(request: Request) -> Response:
         for t in temas:
             ct = t["conteudo"]
             sub = cadeias.subgrafo(c, ct["nos_raiz"], None, profundidade=3)
-            nomes = [n["nome"] for n in sub["nos"]] + [tk for n in sub["nos"] for tk in n["tickers"]]
+            nomes = ([n["nome"] for n in sub["nos"]]
+                     + [tk for n in sub["nos"] for tk in n["tickers"]]
+                     + [ap for n in sub["nos"] for ap in n.get("apelidos", [])])
             if alvo and alvo not in _texto_busca(ct["titulo"], ct["pergunta"], ct["mecanismo"], *nomes):
                 continue
             sust = sum(a["situacao"] == "sustentada" for a in sub["arestas"])
@@ -405,8 +409,8 @@ async def tema(request: Request) -> Response:
         arvore = _arvore(raizes, arestas, c, cache)
         tabela = _tabela_arestas(sorted(arestas, key=lambda a: (a["situacao"] != "sustentada", a["tipo"], a["id"])), c, cache)
         emp_linhas = "".join(
-            f'<tr><td>{_link_no(x)}</td><td>{x["saltos"]}</td><td>{_pil(*CONF.get(x["confianca"], (x["confianca"], "neutra")))}</td>'
-            f'<td>{_exposicao(x)}</td><td>{" → ".join(f"<a href=/explorador/relacao/{e(i)}>{e(i[:8])}</a>" for i in x["caminho"])}</td></tr>'
+            f'<tr><td>{_link_no(x)}</td><td>{x["saltos"]}</td><td>{_pil(*CONF.get(x["confianca"], (x["confianca"] or "sem confiança", "neutra")))}</td>'
+            f'<td>{_exposicao(x)}</td><td>{" → ".join(f"<a href=\"/explorador/relacao/{e(i)}\">{e(i[:8])}</a>" for i in x["caminho"])}</td></tr>'
             for x in empresas)
         emp = (f'<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr><th>Empresa</th><th>Saltos até o tema</th>'
                f'<th>Confiança do caminho</th><th>Exposição</th><th>Caminho</th></tr></thead><tbody>{emp_linhas}</tbody></table></div>'
@@ -534,7 +538,8 @@ async def relacao(request: Request) -> Response:
 
 
 def _citacao(ev) -> str:
-    url = (f'<a href="{e(ev.url)}" rel="noopener noreferrer" target="_blank">documento original ↗</a>' if ev.url else "sem URL pública")
+    url_ok = ev.url and urlsplit(ev.url).scheme in {"http", "https"}
+    url = (f'<a href="{e(ev.url)}" rel="noopener noreferrer" target="_blank">documento original ↗</a>' if url_ok else "sem URL pública")
     conf = _pil("trecho conferido", "feita") if ev.trecho_conferido else _pil("trecho não conferido", "alerta")
     return (f'<figure class="citacao"><blockquote>{e(ev.trecho)}</blockquote><figcaption>{conf} '
             f'<a href="/evidencia/{e(ev.id)}">{e(ev.id)}</a> · {e(FONTE.get(ev.fonte, ev.fonte))} · {e(ev.localizador)} · '
@@ -621,7 +626,7 @@ async def desk(request: Request) -> Response:
     quatro = _blocos(f"<p>{e(bl['o_que_mudou'])}.</p>", f"<p>{_inicial(e(bl['por_que_importa']))}.</p>",
                      f"<p>{_inicial(e(bl['o_que_investigar']))}.</p>", f"<p>{e(bl['lacunas'])}</p>")
     linhas = "".join(
-        f'<tr><td><a href="/desk/{i["id"]}">#{i["id"]}</a></td><td><a href="/desk/{i["id"]}">{e(i["pergunta"])}</a></td>'
+        f'<tr><td class="tr-nowrap"><a href="/desk/{i["id"]}">#{i["id"]}</a></td><td><a href="/desk/{i["id"]}">{e(i["pergunta"])}</a></td>'
         f'<td>{_estado_pil(i["estado"])}</td><td>{e(i["profundidade"] or "—")}</td>'
         f'<td class="num">{"—" if i["candidatos"] is None else i["candidatos"]}</td><td>{e(_modelos(status[i["id"]]))}</td>'
         f'<td class="num">{_usd(i["custo_lista_usd"])}</td><td class="num">{_ms(i["latencia_ms"])}</td>'
@@ -696,9 +701,11 @@ async def descobrir(request: Request) -> Response:
         try:
             cons = consulta.restringir(consulta.interpretar(q, c), universo)
             cp = tinv._abrir_pesquisa()
+            dados_local = tinv._dados()
             try:
-                r = scout.triar(c, cons, limite=20, cp=cp, dados=tinv._dados())
+                r = scout.triar(c, cons, limite=20, cp=cp, dados=dados_local)
             finally:
+                tinv._fechar_dados(dados_local)
                 if cp is not None:
                     cp.close()
         except sqlite3.OperationalError:
@@ -869,7 +876,7 @@ async def empresas(request: Request) -> Response:
         rel = defaultdict(int)
         if c is not None:
             try:
-                for a in cadeias._estados(c):
+                for a in cadeias._visiveis(cadeias._estados(c), True):
                     rel[a["origem"]] += 1
                     rel[a["destino"]] += 1
             except sqlite3.OperationalError:
@@ -946,6 +953,7 @@ async def empresa(request: Request) -> Response:
                         temas_exp.append((tm, x))
         cadeia_html = _tabela_arestas(arestas, c, cache) if c is not None and arestas else \
             '<p class="vazio">Esta empresa ainda não aparece no grafo de cadeias.</p>'
+        hip_html = [f'Hipótese: {_frase(a, c, cache)}' for a in arestas if a["situacao"] == "hipotese"][:3]
         temas_html = [f'<a href="/explorador/tema/{e(tm["tema"][5:])}">{e(tm["conteudo"]["titulo"])}</a> '
                       f'<span class="mudo">· {x["saltos"]} salto(s), {CONF.get(x["confianca"], (x["confianca"],))[0]}</span>'
                       for tm, x in temas_exp]
@@ -986,7 +994,7 @@ async def empresa(request: Request) -> Response:
         _lista(([f'Radar: {radar_html[0]}'] if radar_html else []) + ([f'Investigação: {inv_html[0]}'] if inv_html else []),
                "Nada novo no radar nem nas investigações."),
         _lista(temas_html, "Não está ligada a nenhum tema econômico por relação sustentada."),
-        _lista([f'Hipótese: {_frase(a, c, cache)}' for a in arestas if a["situacao"] == "hipotese"][:3] + lac_txt[:2],
+        _lista(hip_html + lac_txt[:2],
                "Nada pendente."),
         f"<p>{len(lac_txt)} pergunta(s) aberta(s) sobre a empresa e suas relações.</p>")
     corpo = f"""<p class="tr-voltar"><a href="/empresas">← Empresas</a></p>

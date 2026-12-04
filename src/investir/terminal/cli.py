@@ -138,6 +138,7 @@ def _executar_entrega2(args):
         if cp is not None:
             recursos.callback(cp.close)
         dados = investigacoes._dados()
+        recursos.callback(investigacoes._fechar_dados, dados)
         if args.grupo == "descobrir":
             q = consulta.restringir(consulta.interpretar(args.pergunta, c), args.universo)
             r = scout.triar(c, q, args.data, args.limite, cp, dados)
@@ -227,7 +228,7 @@ def _imprimir_tema(resposta):
 
 def _imprimir_descoberta(r):
     res = r.get("resultado") or r
-    if res is None:
+    if res is None or "filtro_aplicado" not in res:
         print(r.get("fala", ""))
         return
     print(f"Filtro aplicado: {res['filtro_aplicado']}")

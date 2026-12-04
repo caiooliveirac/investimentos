@@ -42,6 +42,8 @@ class _Texto(HTMLParser):
             self._pular += 1
         elif tag in ("p", "br", "li", "h1", "h2", "h3", "h4", "div", "tr"):
             self.partes.append("\n")
+        elif tag in ("td", "th"):
+            self.partes.append(" ")
 
     def handle_endtag(self, tag):
         if tag in self.PULAR and self._pular:

@@ -196,7 +196,7 @@ def rodar(c, cf, cp, pedido: dict, *, dados=None, exe=None, em: date | None = No
 
             if exe is not None:
                 ex.etapa("extrator_cadeias", [x.id for x in profundos],
-                         lambda: _extrair(c, cp, profundos, conta, inv, exe))
+                         lambda: _extrair(c, cp, profundos, conta, inv, exe, em))
 
             ex.etapa("bull_bear", [x.id for x in profundos], lambda: [
                 afirmacoes.extend(agentes.bull_bear(cand, agentes.risco(c, [cand], em), sujeito)) or cand.ticker
@@ -227,14 +227,14 @@ def rodar(c, cf, cp, pedido: dict, *, dados=None, exe=None, em: date | None = No
                      conta, em, ex)
 
 
-def _extrair(c, cp, profundos, conta, inv, exe):
+def _extrair(c, cp, profundos, conta, inv, exe, em: date | None = None):
     """Leitor isolado sobre documentos já no cache que sustentam arestas dos candidatos."""
     from . import cadeias
 
     propostas, recusadas = 0, []
     for cand in profundos:
         no = f"empresa:{cand.id}"
-        viz = cadeias.vizinhos(c, no, incluir_hipoteses=False)
+        viz = cadeias.vizinhos(c, no, em, incluir_hipoteses=False)
         alvos = sorted({no, *(a["origem"] for a in viz), *(a["destino"] for a in viz)})
         evs = [evidencia.obter(c, e) for a in viz for e in a["evidencias"]]
         evs = [e for e in evs if e and e.armazem in {"pesquisa", "teses"}]
@@ -330,6 +330,7 @@ def trabalhar(limite: int = 3, *, cf=None, c=None, cp=None, dados=None, exe=None
                 pilha.callback(cp.close)
         if dados is None:
             dados = _dados()
+            pilha.callback(_fechar_dados, dados)
         feitos = []
         for pedido in fila.pendentes(cf, c)[:limite]:
             try:
@@ -351,6 +352,15 @@ def _dados():
     from ..teses.evidencia import Dados
 
     return Dados()
+
+
+def _fechar_dados(dados) -> None:
+    if dados is None:
+        return
+    for nome in ("mercado", "pesquisa", "radar"):
+        con = getattr(dados, nome, None)
+        if con is not None:
+            con.close()
 
 
 def _ms_entre(a: str | None, b: str | None) -> int | None:
@@ -375,7 +385,7 @@ def status(c, inv: int) -> dict:
     lat = sum(e["latencia_ms"] or 0 for e in etapas)
     custo = round(sum(e["custo_lista_usd"] or 0 for e in etapas), 6)
     em_curso = next((e for e in reversed(etapas) if e["erro"]), None)
-    fala = (f"Investigação {inv}: {atual.replace('_', ' ')}. {len(etapas)} etapa(s), {lat / 1000:.1f} s de processamento, "
+    fala = (f"Investigação {inv}: {(atual or 'desconhecida').replace('_', ' ')}. {len(etapas)} etapa(s), {lat / 1000:.1f} s de processamento, "
             f"{len(chamadas)} chamada(s) de modelo, custo de lista US$ {custo:.2f}.")
     if em_curso:
         fala += f" Erro em {em_curso['agente']}."

@@ -108,7 +108,8 @@ def registrar_aresta(c, entrada, autor, c_pesq=None, client=None, *, offline=Fal
             raise ValueError("use a direção canônica do fornecedor para exposição em custo_destino")
 
         nomes = [{p["nome"], *p["apelidos"], *p["tickers"]} for p in pontas]
-        nivel, motivo, situacao = confianca(evs, *nomes)
+        tem_fato = any(ev.fato_id for ev in evs)
+        nivel, motivo, situacao = confianca(evs, *nomes, tem_fato=tem_fato)
         if situacao == "hipotese":
             ids_lacunas.append(_lacuna(c, sujeito, PERGUNTA_RELACAO,
                                        "O trecho informado não foi localizado.", autor, evs[0].fonte))
@@ -133,7 +134,7 @@ def registrar_aresta(c, entrada, autor, c_pesq=None, client=None, *, offline=Fal
             if l["pergunta"] == PERGUNTA_EXPOSICAO and pct is not None:
                 lacunas.fechar(c, l["id"], "respondida", ev_pct.id)
             if l["pergunta"] == PERGUNTA_RELACAO and situacao == "sustentada":
-                prova = next(ev for ev in evs if ev.trecho_conferido)
+                prova = next(ev for ev in evs if ev.trecho_conferido or ev.fato_id)
                 lacunas.fechar(c, l["id"], "respondida", prova.id)
         if pct is not None:
             evidencia.registrar_afirmacao(
@@ -212,12 +213,6 @@ def subgrafo(c, raizes, em=None, profundidade=2, incluir_hipoteses=True):
             "arestas": [a for a in arestas if a["origem"] in ids and a["destino"] in ids]}
 
 
-def caminho(c, origem, destino, em=None, profundidade=6, incluir_hipoteses=False):
-    if not obter_no(c, origem) or not obter_no(c, destino):
-        return None
-    return _percorrer(_visiveis(_estados(c, em), incluir_hipoteses), [origem], profundidade).get(destino)
-
-
 def empresas_expostas(c, tema_id, em=None, profundidade=3, *, raizes=None):
     raizes = raizes or [tema_id]
     caminhos = _percorrer(_visiveis(_estados(c, em), False), raizes, profundidade)
@@ -294,7 +289,7 @@ def importar_semente(c, semente, autor="semente", c_pesq=None, client=None, *, o
             for l in lacunas.abertas(c, f"tema:{semente.tema.id}"):
                 if l["pergunta"] == pergunta:
                     prova = next(id_ev for id_ev in resultado["evidencias"]
-                                 if evidencia.obter(c, id_ev).trecho_conferido)
+                                 if (ev_ := evidencia.obter(c, id_ev)) and (ev_.trecho_conferido or ev_.fato_id))
                     lacunas.fechar(c, l["id"], "respondida", prova)
         relatorio["arestas"].append(resultado)
         relatorio["lacunas"].extend(resultado["lacunas"])

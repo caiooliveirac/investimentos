@@ -159,12 +159,19 @@ def auditor(c, cp, candidatos: list[Candidato], afirmacoes: list[Afirmacao]) -> 
         if not cand.motivos:
             reprovadas.append({"item": cand.ticker, "motivo": "candidato sem motivo"})
             continue
+        ok = True
         for m in cand.motivos:
             for ref in m.refs:
                 if ref.startswith("r") and len(ref) == 16 and not c.execute(
                         "SELECT 1 FROM arestas WHERE id=?", (ref,)).fetchone():
                     reprovadas.append({"item": cand.ticker, "motivo": f"aresta citada inexistente: {ref}"})
-        aprovadas += 1
+                    ok = False
+                elif ref.startswith("e") and len(ref) == 16 and not c.execute(
+                        "SELECT 1 FROM evidencias WHERE id=?", (ref,)).fetchone():
+                    reprovadas.append({"item": cand.ticker, "motivo": f"evidência citada inexistente: {ref}"})
+                    ok = False
+        if ok:
+            aprovadas += 1
     return {"aprovadas": aprovadas, "reprovadas": reprovadas}
 
 
@@ -176,10 +183,13 @@ def risco(c, candidatos: list[Candidato], em: date) -> list[str]:
         if cand.pais == "BR" and linha and linha["liquidez_brl"] is not None and linha["liquidez_brl"] < LIQUIDEZ_MIN:
             alertas.append(f"{cand.ticker}: liquidez média abaixo de R$ {LIQUIDEZ_MIN:,.0f}/dia")
         no = f"empresa:{cand.id}"
+        em_iso = em.isoformat()
         for r in c.execute(
                 """SELECT a.origem, a.destino, s.exposicao_pct, s.exposicao_base FROM arestas a JOIN arestas_estados s
                    ON s.aresta=a.id WHERE (a.origem=? OR a.destino=?) AND s.exposicao_pct >= 30
-                   AND s.id = (SELECT MAX(id) FROM arestas_estados WHERE aresta=a.id)""", (no, no)):
+                   AND s.situacao = 'sustentada'
+                   AND s.id = (SELECT MAX(id) FROM arestas_estados WHERE aresta=a.id AND publicado_em <= ?)""",
+                (no, no, em_iso)):
             alertas.append(f"{cand.ticker}: dependência de {r['exposicao_pct']:g}% ({r['exposicao_base']}) "
                            f"em {r['destino'] if r['origem'] == no else r['origem']}")
         for nome, m in cand.metricas.items():
