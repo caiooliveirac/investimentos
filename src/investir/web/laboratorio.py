@@ -164,7 +164,7 @@ Os testes só usam o que se sabia em cada data.</p></div></section>
 {calib}
 <section class="bloco"><div class="bloco-topo"><h2>Limites destes testes</h2></div><ul class="es-lista">
 <li>Retornos de preço, sem dividendos e JCP: as regras parecem piores do que seriam na vida real.</li>
-<li>Desdobramentos são detectados por salto de preço; um papel que caiu exatamente pela metade num dia pode ser mal lido.</li>
+<li>Desdobramentos e grupamentos são detectados por salto de preço; qualquer salto de mais de 3 vezes (ou queda de mais de 2/3) num pregão é tratado como evento de capital. Um colapso real dessa ordem some do teste. BDRs e papéis abaixo de R$ 1 ficam fora.</li>
 <li>Papel suspenso ou deslistado sem preço seguinte conta 0% no mês: otimista para quem quebrou.</li>
 <li>Fundamentos antigos não existem aqui (o Fundamentus só dá o retrato de hoje), por isso só a parte técnica é testada no passado.
 A parte fundamentalista entra na calibração da nota conforme os meses passam.</li>
