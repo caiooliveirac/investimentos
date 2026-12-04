@@ -340,3 +340,62 @@ def test_x_respeita_teto_mensal(home):
 def test_feed_rss_como_discussao():
     it = feeds.de_rss({"nome": "Google Alertas: VULC3", "item": "discussao"}, RSS, {"PRIO3"})[0]
     assert it.tipo == "discussao"
+
+
+# ---------- Google Notícias e canais de gestora ----------
+
+GNEWS_XML = """<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
+<item><title>Vulcabras (VULC3) bate recorde de receita - InfoMoney</title><link>https://news.google.com/a1</link>
+<pubDate>Thu, 03 Dec 2026 12:00:00 GMT</pubDate><source url="https://infomoney.com.br">InfoMoney</source>
+<description>Vulcabras (VULC3) bate recorde de receita - InfoMoney</description></item>
+<item><title>Calçados: setor cresce</title><link>https://news.google.com/a2</link>
+<pubDate>Wed, 02 Dec 2026 12:00:00 GMT</pubDate></item>
+<item><title>Notícia velha VULC3</title><link>https://news.google.com/a3</link>
+<pubDate>Mon, 02 Nov 2026 12:00:00 GMT</pubDate></item>
+</channel></rss>""".encode()
+
+
+def test_google_news_url_e_fontes():
+    from investir.radar import feeds
+
+    u = feeds.google_news_url('"Guepardo Investimentos"')
+    assert u.startswith("https://news.google.com/rss/search?q=%22Guepardo+Investimentos%22+when%3A7d")
+    fs = feeds.fontes_google_news({"google_news": [{"nome": "Guepardo", "q": '"Guepardo Investimentos"'}]})
+    assert fs[0]["nome"] == "Notícias · Guepardo" and fs[0]["item"] == "carta" and fs[0]["dias"] == 7
+
+
+def test_de_rss_dias_exigir_ticker_e_resumo_repetido():
+    from investir.radar import feeds
+
+    f = {"nome": "N", "url": "u", "item": "carta", "dias": 7, "exigir_ticker": True}
+    itens = feeds.de_rss(f, GNEWS_XML, {"VULC3"}, hoje=date(2026, 12, 4))
+    assert [i.titulo for i in itens] == ["Vulcabras (VULC3) bate recorde de receita - InfoMoney"]
+    assert itens[0].resumo == "" and itens[0].tickers == ["VULC3"]
+    sem = feeds.de_rss({"nome": "N", "url": "u", "dias": 7}, GNEWS_XML, {"VULC3"}, hoje=date(2026, 12, 4))
+    assert len(sem) == 2
+
+
+def test_noticias_do_papel_agrega_por_dia():
+    from investir.radar import feeds
+
+    it = feeds.noticias_do_papel("VULC3", GNEWS_XML, hoje=date(2026, 12, 4), dias=2)
+    assert it.chave == "gnews:VULC3:2026-12-04" and it.tipo == "discussao"
+    assert it.payload["noticias"] == 2 and it.payload["destaques"][0]["veiculo"] == "InfoMoney"
+    assert feeds.noticias_do_papel("VULC3", GNEWS_XML, hoje=date(2027, 1, 30)) is None
+
+
+YT_XML = """<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">
+<entry><yt:videoId>v1</yt:videoId><title>Carta trimestral: o que mudou na carteira</title>
+<link rel="alternate" href="https://www.youtube.com/watch?v=v1"/><published>2026-12-01T10:00:00+00:00</published></entry>
+<entry><yt:videoId>v2</yt:videoId><title>Live antiga</title>
+<link rel="alternate" href="https://www.youtube.com/watch?v=v2"/><published>2025-01-01T10:00:00+00:00</published></entry>
+</feed>""".encode()
+
+
+def test_youtube_canal_de_gestora_entra_sem_ticker():
+    from investir.radar import discussoes
+
+    opiniao = discussoes.youtube(YT_XML, {"nome": "X"}, {"VULC3"}, hoje=date(2026, 12, 4))
+    assert opiniao == []
+    gestora = discussoes.youtube(YT_XML, {"nome": "Gestora", "todos": True, "item": "carta"}, {"VULC3"}, hoje=date(2026, 12, 4))
+    assert [i.chave for i in gestora] == ["yt:v1"] and gestora[0].tipo == "carta" and gestora[0].forca == 0.3

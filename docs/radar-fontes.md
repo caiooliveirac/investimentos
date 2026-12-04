@@ -1,0 +1,41 @@
+# Fontes do Radar: o que seguimos e por quê
+
+Tudo aqui é gratuito e sem conta. A lista vive em `src/investir/radar/padrao.json`; o servidor pode sobrepor chaves em
+`$INVESTIR_HOME/radar.json` (o resto continua vindo do padrão, então fonte nova no código chega sozinha).
+
+## Critério de escolha
+
+1. **Quem decide alocação fala primeiro.** Gestoras de ações com histórico longo e carta pública (as mesmas do CDA:
+   Dynamo, Verde, SPX, Squadra, Alaska, Genoa, Guepardo, Encore, Atmos, IP, Real Investor...) pesam mais que
+   comentaristas.
+2. **Entrevista com gestor > opinião de influenciador.** Market Makers, Stock Pickers e Outliers entram inteiros
+   (pelo RSS do podcast, para a mesma entrevista não contar duas vezes como convergência). Canais de opinião
+   (Clube do Valor, Fundamentei, Tiago Reis, Sardinha) só entram quando o vídeo cita um papel, como `discussao`.
+3. **Sem enchente.** Cada fonte tem teto por coleta (`max`) e janela (`dias`); notícias por papel viram uma ideia por
+   dia com as manchetes, não uma por notícia. Brazil Journal só entra quando a matéria cita um ticker.
+4. **Nada de raspar o que os termos proíbem.** Fóruns (Status Invest, Investidor10, ADVFN) e o X ficam de fora;
+   o que vale de lá entra à mão (`radar_registrar`) ou, no caso do X, pela API paga se o Caio decidir.
+
+## Lista atual (dez/2026)
+
+| Fonte | Como | Tipo no feed |
+|---|---|---|
+| Google Notícias por gestora/gestor (21 buscas) | RSS de busca, 7 dias, até 5 por coleta | carta |
+| Google Notícias por papel vigiado (teses, convergência, universo; até 15) | RSS de busca, 3 dias, 1 ideia/dia | discussao |
+| Market Makers, Stock Pickers, Outliers | RSS do podcast, 14 dias, até 5 | carta |
+| Verde, Encore, Kapitalo, Ibiuna, XP Asset (YouTube) | RSS do canal, sempre entra, 30 dias | carta |
+| Clube do Valor, Fundamentei, Tiago Reis, Investidor Sardinha (YouTube) | RSS do canal, só se citar papel | discussao |
+| Brazil Journal | RSS, 3 dias, só com ticker | mercado |
+| Brazil Stocks, Socratic Loop, O Investidor (Substack) | RSS, 30 dias, até 5 | carta |
+| Oaktree, Berkshire, Dynamo | página de cartas | carta |
+| CVM CDA (17 gestoras), SEC 13F (7 gurus), fatos relevantes | ver README | gestora/guru/fato |
+
+Sem canal oficial verificado (dez/2026): SPX (canal sem vínculo comprovado), Guepardo, Genoa, Dynamo, Squadra,
+Absolute, Legacy. Eles aparecem pelas entrevistas nos podcasts e pelo Google Notícias.
+
+## Como a lista se ajusta
+
+O **placar das fontes** (`/radar`) mede o retorno das ideias de cada fonte contra o BOVA11, a partir da data do evento.
+Revisão trimestral: fonte com 10+ ideias triadas e placar negativo, ou que você descarta quase sempre, sai da lista;
+fonte que aparece com frequência nas entrevistas e nas notícias ganha entrada própria. A troca é feita pelo Claude
+sem perguntar, porque nada aqui custa dinheiro.

@@ -29,10 +29,12 @@ UA_PADRAO = {"User-Agent": "Mozilla/5.0 (Investir radar pessoal; leitura de dado
 
 
 def carregar_config() -> dict:
+    """padrao.json do código, com as chaves de $INVESTIR_HOME/radar.json por cima (fonte nova no código chega sozinha)."""
+    cfg = json.loads((files("investir.radar") / "padrao.json").read_text())
     f = config.home() / "radar.json"
     if f.exists():
-        return json.loads(f.read_text())
-    return json.loads((files("investir.radar") / "padrao.json").read_text())
+        cfg.update(json.loads(f.read_text()))
+    return cfg
 
 
 def cache_dir() -> Path:
@@ -62,11 +64,11 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
     m = mbase.abrir_leitura()
     validos = mk.tickers_validos(m) if m else None
     res = {}
-    for fonte in cfg.get("feeds", []):
+    for fonte in cfg.get("feeds", []) + feeds.fontes_google_news(cfg):
         try:
             r = cli.get(fonte["url"])
             r.raise_for_status()
-            primeira = not c.execute("SELECT 1 FROM itens WHERE fonte=? AND tipo='carta' LIMIT 1", (fonte["nome"],)).fetchone()
+            primeira = not c.execute("SELECT 1 FROM itens WHERE fonte=? LIMIT 1", (fonte["nome"],)).fetchone()
             if fonte.get("tipo") == "pagina":
                 itens = feeds.de_pagina(fonte, r.text, validos)
             else:
@@ -74,7 +76,7 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
             n = gravar(c, itens)
             if primeira and fonte.get("tipo") == "pagina" and n:
                 # acervo antigo não entra no feed como novidade
-                c.execute("UPDATE itens SET estado='descartado', nota='acervo da primeira coleta' WHERE fonte=? AND tipo='carta' AND estado='novo'", (fonte["nome"],))
+                c.execute("UPDATE itens SET estado='descartado', nota='acervo da primeira coleta' WHERE fonte=? AND estado='novo'", (fonte["nome"],))
                 c.commit()
             res[fonte["nome"]] = n
             registrar_coleta(c, f"feed:{fonte['nome']}", "ok" if itens else "vazio", {"itens": len(itens), "novos": n})
@@ -235,6 +237,22 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
                     itens.append(it)
         res["x"] = {"novos": gravar(c, itens), "gasto_mes_usd": round(discussoes.x_gasto_mes(c), 2), "teto_usd": teto, "erros": erros}
         registrar_coleta(c, "x", "erro" if erros and not itens else ("ok" if itens else "vazio"), res["x"])
+    if cfg.get("google_news_papeis", True) and alvos:
+        itens, erros = [], []
+        for tk in alvos[: int(cfg.get("google_news_max_papeis", 15))]:
+            try:
+                r = cli.get(feeds.google_news_url(tk, "3d"))
+                r.raise_for_status()
+                it = feeds.noticias_do_papel(tk, r.content)
+            except Exception as e:  # noqa: BLE001
+                erros.append(f"{tk}: {e}")
+                if len(erros) >= 3:
+                    break
+                continue
+            if it:
+                itens.append(it)
+        res["google_noticias"] = {"novos": gravar(c, itens), "erros": erros[:3]}
+        registrar_coleta(c, "google_noticias", "erro" if erros and not itens else ("ok" if itens else "vazio"), res["google_noticias"])
     for canal in cfg.get("youtube", []):
         try:
             r = cli.get(discussoes.YT_RSS.format(cid=canal["channel_id"]))

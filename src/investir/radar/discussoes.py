@@ -83,19 +83,26 @@ def de_posts_bluesky(ticker: str, posts: list[dict], hoje: date) -> Item | None:
     )
 
 
-def youtube(conteudo: bytes, canal: dict, validos: set[str] | None) -> list[Item]:
+def youtube(conteudo: bytes, canal: dict, validos: set[str] | None, hoje: date | None = None) -> list[Item]:
+    """Canais de opinião (padrão) só entram quando o vídeo cita um papel. Canais de gestora (`todos: true`,
+    `item: "carta"`) entram sempre: o gestor falando da carteira vale mesmo sem ticker no título.
+    `dias` (padrão 30) evita que a primeira coleta despeje o acervo do canal no feed."""
     d = feedparser.parse(conteudo)
+    hoje = hoje or date.today()
+    limite = hoje - timedelta(days=int(canal.get("dias", 30)))
     out = []
     for e in d.entries[:15]:
         titulo, desc = e.get("title", ""), e.get("summary", "") or e.get("media_description", "")
         tks = achar_tickers(f"{titulo} {desc}", validos)
-        if not tks:
+        if not tks and not canal.get("todos"):
             continue  # só vídeos que citam um papel
         t = e.get("published_parsed")
-        dia = datetime(*t[:6], tzinfo=UTC).date() if t else date.today()
+        dia = datetime(*t[:6], tzinfo=UTC).date() if t else hoje
+        if dia < limite:
+            continue
         out.append(Item(
-            chave=f"yt:{e.get('yt_videoid') or e.get('link')}", tipo="discussao", fonte=f"YouTube · {canal['nome']}",
-            titulo=titulo, resumo=desc[:400], url=e.get("link"), data_evento=dia, tickers=tks, forca=0.4,
+            chave=f"yt:{e.get('yt_videoid') or e.get('link')}", tipo=canal.get("item", "discussao"), fonte=f"YouTube · {canal['nome']}",
+            titulo=titulo, resumo=desc[:400], url=e.get("link"), data_evento=dia, tickers=tks, forca=0.4 if tks else 0.3,
             payload={"origem": "youtube", "canal": canal["nome"]},
         ))
     return out
