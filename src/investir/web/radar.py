@@ -17,6 +17,7 @@ from starlette.responses import HTMLResponse, PlainTextResponse, RedirectRespons
 
 from ..mercado import base as mbase
 from ..radar import base as rbase
+from ..radar import dossie
 from ..radar import jogo
 from ..radar import historico as rhist
 from ..radar import mercado as rk
@@ -127,7 +128,60 @@ def _cartao(it: dict, ctx: dict, m, volta: str, detalhe: bool = False) -> str:
 </article>"""
 
 
-def _lateral(revisar, convergentes, fontes, gestoras: list[dict] | None = None) -> str:
+ACAO_ROTULO = {"revisar": "Revisar tese", "estudar": "Vale estudar", "ler": "Ler e decidir", "ignorar": "Pode ignorar"}
+RELACAO = {"tese": "Sua tese", "universo": "Seu universo", "nova": "Ideia nova"}
+
+
+def _pauta(p: dossie.Pauta, volta: str, aberta: bool = False) -> str:
+    """Um cartão por empresa: por que está aqui, o que aconteceu, o que muda, próximo passo."""
+    ids = [i["id"] for i in p.itens]
+    fatos = "".join(
+        f'<li><span class="rd-quando">{_dia(i["data_evento"])}</span> '
+        f'<span class="rd-ico t-{e(i["tipo"])}" aria-hidden="true">{ICONE.get(i["tipo"], "•")}</span> '
+        f'<a href="/radar/ideia/{i["id"]}">{e(dossie.frase(i))}</a> <span class="rd-quem">· {e(i["fonte"])}</span>'
+        + (f' <a class="rd-fonte-link" href="{e(i["url"])}" rel="noopener noreferrer" target="_blank" aria-label="abrir fonte">↗</a>' if i.get("url") else "")
+        + "</li>"
+        for i in p.itens[:4]
+    )
+    mais = f'<li class="rd-sub">e mais {len(p.itens) - 4} sobre {e(p.ticker)}</li>' if len(p.itens) > 4 else ""
+    muda = "".join(f"<li>{e(x)}</li>" for x in p.muda) or '<li class="rd-sub">Sem nota da metodologia nem preço para este papel ainda.</li>'
+    contra = "".join(f"<li>{e(x)}</li>" for x in p.contra)
+    botoes = "".join(
+        f'<button name="acao" value="{k}" class="rd-b {k}">{v}</button>'
+        for k, v in (("descartar", "Ignorar"), ("guardar", "Guardar"), ("promover", "Virar tese"))
+    )
+    outros = ",".join(str(x) for x in ids[1:])
+    nome = f'<span class="rd-nome">{e(p.nome)}</span>' if p.nome and p.nome != p.ticker else ""
+    return f"""<article class="rd-pauta a-{p.acao_tipo}">
+  <header>
+    <a class="rd-tk grande" href="/ativo/{e(p.ticker)}">{e(p.ticker)}</a>{nome}
+    <span class="rd-rel r-{p.relacao}">{RELACAO[p.relacao]}</span>
+    <span class="rd-sinal {_sinal_cls(p.sinal)}" title="Força do conjunto: melhor ideia, fontes diferentes e peso de cada fonte">{p.sinal}</span>
+  </header>
+  <p class="rd-porque">{e(p.por_que)}</p>
+  <div class="rd-cols">
+    <section><h4>O que aconteceu</h4><ul class="rd-fatos">{fatos}{mais}</ul></section>
+    <section><h4>O que muda para você</h4><ul class="rd-muda">{muda}</ul></section>
+  </div>
+  <p class="rd-proximo"><strong>{ACAO_ROTULO[p.acao_tipo]}.</strong> {e(p.acao)}</p>
+  <details class="rd-contra"{" open" if aberta else ""}><summary>Contra ({len(p.contra)})</summary><ul>{contra}</ul></details>
+  <footer><form method="post" action="/radar/{ids[0]}/triagem" class="rd-acoes">
+    <input type="hidden" name="volta" value="{e(volta)}"><input type="hidden" name="outros" value="{outros}">{botoes}</form></footer>
+</article>"""
+
+
+def _leituras(its: list[dict]) -> str:
+    if not its:
+        return ""
+    li = "".join(
+        f'<li><a href="{e(i["url"] or "/radar/ideia/" + str(i["id"]))}" rel="noopener noreferrer" target="_blank">{e(i["titulo"][:110])}</a>'
+        f'<span class="rd-sub">{e(i["fonte"])} · {_dia(i["data_evento"])}</span></li>' for i in its
+    )
+    return f"""<section><h2>Para ler com calma</h2><ul class="rd-lista">{li}</ul>
+    <p class="rd-dica">Cartas, entrevistas e vídeos de gestores que não citam um papel no título. Contexto, não ideia de compra.</p></section>"""
+
+
+def _lateral(revisar, convergentes, fontes, gestoras: list[dict] | None = None, leituras: str = "") -> str:
     rv = "".join(
         f'<li><a href="/memoria?tipo=tese#ev-{t.id}">#{t.id} {e(t.texto[:70])}</a>'
         f'<span class="rd-sub">{e("; ".join(mot))}</span></li>' for t, mot in revisar[:6]
@@ -144,6 +198,7 @@ def _lateral(revisar, convergentes, fontes, gestoras: list[dict] | None = None) 
     tabela = (f'<table class="rd-tab"><thead><tr><th>Fonte</th><th>Ideias</th><th>vs BOVA11</th><th>Acertos</th></tr></thead><tbody>{fl}</tbody></table>'
               if fl else '<p class="rd-sub">Aparece quando as ideias tiverem pelo menos 30 dias.</p>')
     return f"""<aside class="rd-lateral">
+  {leituras}
   <section><h2>Teses pedindo revisão</h2><ul class="rd-lista">{rv}</ul>
     <p class="rd-dica">Revise pelo Claude: “revise a tese #N com as ideias novas do radar”. Invalidar uma tese vale mais pontos que reafirmar.</p></section>
   <section><h2>Convergência</h2><ul class="rd-lista">{cv}</ul></section>
@@ -181,32 +236,58 @@ async def tela(request: Request) -> Response:
     tipo = tipo if tipo in rbase.TIPOS else None
     estado = request.query_params.get("estado") or "novo"
     estado = estado if estado in rbase.ESTADOS else "novo"
+    lista = request.query_params.get("vista") == "lista" or tipo is not None
+    todas = request.query_params.get("todas") == "1"
     r, mem, m = _conexoes()
     with closing(r):
-        f = jogo.feed(r, mem, m, estado=estado, tipo=tipo)
+        f = jogo.feed(r, mem, m, estado=estado, tipo=tipo, limite=60 if lista else 100000)
         p = jogo.placar(r, mem)
         revisar = jogo.teses_a_revisar(f["teses"], f["todos"])
         fontes = jogo.placar_fontes(f["todos"], m)
         gestoras = rhist.tabela_gestoras(r)
-        ctx = rk.contexto(m, sorted({t for i in f["itens"] for t in i["tickers"]}))
+        tks = sorted({t for i in f["itens"] for t in i["tickers"]})
+        ctx = rk.contexto(m, tks)
+        universo = {x[0] for x in m.execute("SELECT ticker FROM ativos WHERE no_universo=1")} if m is not None else set()
         contagem: dict[str, int] = {}
         for i in f["todos"]:
             if i["estado"] == estado:
                 contagem[i["tipo"]] = contagem.get(i["tipo"], 0) + 1
         ultima = r.execute("SELECT MAX(ts) FROM coletas").fetchone()[0]
         volta = str(request.url.path) + (f"?{request.url.query}" if request.url.query else "")
-        cartoes = "".join(_cartao(i, ctx, m, volta) for i in f["itens"]) or (
-            '<p class="vazio">Nada aqui. O radar coleta às 06:40 e às 22:15; carteiras de fundos e 13F mudam uma vez por mês ou trimestre.</p>')
+        vazio = ('<p class="vazio">Nada aqui. O radar coleta às 06:40 e às 22:15; carteiras de fundos e 13F mudam '
+                 'uma vez por mês ou trimestre.</p>')
+        if lista:
+            cartoes = "".join(_cartao(i, ctx, m, volta) for i in f["itens"]) or vazio
+            leituras = ""
+            topo = _filtros(tipo, estado, contagem)
+        else:
+            ps = dossie.pautas(f["itens"], jogo.teses_por_ticker(f["teses"]), ctx, m, universo)
+            mostrar = ps if todas else ps[:10]
+            cartoes = "".join(_pauta(x, volta) for x in mostrar) or vazio
+            if len(ps) > len(mostrar):
+                cartoes += (f'<p class="rd-mais"><a href="/radar?todas=1{"&estado=" + estado if estado != "novo" else ""}">'
+                            f"Ver as outras {len(ps) - len(mostrar)} empresas</a> · as 10 de cima são as que mais pedem decisão.</p>")
+            leituras = _leituras(dossie.leituras(f["itens"]))
+            n_rev = sum(1 for x in ps if x.acao_tipo == "revisar")
+            n_est = sum(1 for x in ps if x.acao_tipo == "estudar")
+            resumo = (f"<strong>{n_rev}</strong> tese{'s' if n_rev != 1 else ''} sua{'s' if n_rev != 1 else ''} com fato novo · "
+                      f"<strong>{n_est}</strong> ideia{'s' if n_est != 1 else ''} que vale{'m' if n_est != 1 else ''} estudar · "
+                      f"{len(ps)} empresas no total")
+            estados = "".join(
+                f'<a href="/radar{"?estado=" + k if k != "novo" else ""}"{" aria-current=page" if k == estado else ""}>{n}</a>'
+                for k, n in (("novo", "Novas"), ("guardado", "Guardadas"), ("promovido", "Viraram tese"), ("descartado", "Ignoradas")))
+            topo = (f'<nav class="rd-filtros"><p class="rd-resumo-topo">{resumo}</p>'
+                    f'<div class="rd-estados">{estados}<a href="/radar?vista=lista">Uma por fonte</a></div></nav>')
     for c in (mem, m):
         if c is not None:
             c.close()
     corpo = f"""<link rel="stylesheet" href="/static/radar.css">
 <section class="cabeca rd-cabeca"><div><h1>Radar</h1>
-<p>Ideias de quem você respeita, com o contraditório do lado. Nada aqui é recomendação: é matéria-prima para tese.
-Última coleta {quando(ultima)}.</p></div></section>
+<p>Uma empresa por cartão, com o motivo de estar aqui, o que mudou e o que fazer. Primeiro o que mexe nas suas teses,
+depois as ideias novas com mais de uma fonte a favor. Nada aqui é recomendação. Última coleta {quando(ultima)}.</p></div></section>
 {_placar(p)}
-{_filtros(tipo, estado, contagem)}
-<div class="rd-grade"><div class="rd-feed">{cartoes}</div>{_lateral(revisar, f['convergentes'], fontes, gestoras)}</div>"""
+{topo}
+<div class="rd-grade"><div class="rd-feed{" pautas" if not lista else ""}">{cartoes}</div>{_lateral(revisar, f['convergentes'], fontes, gestoras, leituras)}</div>"""
     return HTMLResponse(paginas._layout("Radar", "radar", request.state.email, corpo, paginas.selo(dados.integridade())))
 
 
@@ -260,11 +341,18 @@ async def triagem(request: Request) -> Response:
     if acao not in ACOES:
         return PlainTextResponse("Ação inválida.", status_code=400)
     nota = str(form.get("nota", ""))[:500]
+    outros = [int(x) for x in str(form.get("outros", "")).split(",") if x.strip().isdigit()][:50]
     with closing(rbase.abrir()) as r:
         try:
             rbase.triar(r, iid, acao, nota)
         except ValueError as ex:
             return PlainTextResponse(str(ex), status_code=404)
+        # o cartão de uma empresa junta várias ideias: guardar ou ignorar vale para todas; virar tese só para a principal
+        for o in outros:
+            try:
+                rbase.triar(r, o, "guardar" if acao == "promover" else acao, nota)
+            except ValueError:
+                continue
     volta = str(form.get("volta", "/radar"))
     return RedirectResponse(volta if VOLTA_OK.match(volta) else "/radar", status_code=303)
 

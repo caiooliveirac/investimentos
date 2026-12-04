@@ -209,7 +209,8 @@ def test_painel_radar_e_triagem(home):
     iid = fx.radar_registrar(fonte="Carta X", titulo="Compramos PRIO3", tickers=["PRIO3"])["ideia_id"]
     cli = TestClient(create_app(require_auth=False))
     html = cli.get("/radar").text
-    assert "Compramos PRIO3" in html and "Advogado do diabo" in html and 'href="/radar"' in html
+    assert "Compramos PRIO3" in html and "O que aconteceu" in html and "O que muda para você" in html and 'href="/radar"' in html
+    assert "Advogado do diabo" in cli.get("/radar?vista=lista").text
     assert cli.get(f"/radar/ideia/{iid}").status_code == 200
     # sem cabeçalho de origem: bloqueado (CSRF)
     assert cli.post(f"/radar/{iid}/triagem", data={"acao": "guardar"}).status_code == 405
@@ -538,3 +539,39 @@ def test_recompra_e_participacao_relevante_viram_sinal(home):
     assert its["https://cvm/c1"].payload["sinal"] == "participacao" and its["https://cvm/c1"].forca == 0.55
     assert rk.sinal_cvm("Fato Relevante: Aquisição de ações de própria emissão") == "recompra"
     assert rk.sinal_cvm("Fato Relevante: Resultado do 3T26") is None
+
+
+def test_cartao_por_empresa_junta_fontes_e_triagem_em_grupo(home):
+    _mercado(home)
+    a = fx.radar_registrar(fonte="Carta X", titulo="Compramos PRIO3", tickers=["PRIO3"])["ideia_id"]
+    b = fx.radar_registrar(fonte="Podcast Y", titulo="Gestor fala de PRIO3", tickers=["PRIO3"])["ideia_id"]
+    cli = TestClient(create_app(require_auth=False))
+    html = cli.get("/radar").text
+    assert html.count('class="rd-pauta') == 1 and "Compramos PRIO3" in html and "Gestor fala de PRIO3" in html
+    assert "Ideia nova" in html and "2 fontes independentes" in html
+    r = cli.post(f"/radar/{a}/triagem", data={"acao": "descartar", "outros": f"{b},x", "volta": "/radar"},
+                 headers={"sec-fetch-site": "same-origin"}, follow_redirects=False)
+    assert r.status_code == 303 and 'class="rd-pauta' not in cli.get("/radar").text
+
+
+def test_pautas_priorizam_tese_e_explicam(home):
+    from investir.radar import dossie
+
+    hoje = date(2026, 12, 4)
+    base = {"payload": {}, "url": "", "estado": "novo", "reputacao": 1.0}
+    its = [
+        {**base, "id": 1, "tipo": "gestora", "fonte": "Guepardo", "titulo": "Guepardo abriu posição em VULC3 (5.0% da carteira)",
+         "tickers": ["VULC3"], "data_evento": "2026-11-28", "sinal": 50, "payload": {"movimento": "nova", "peso": 0.05}, "reputacao": 1.1},
+        {**base, "id": 2, "tipo": "insider", "fonte": "CVM", "titulo": "Recompra: programa", "tickers": ["VULC3"],
+         "data_evento": "2026-12-01", "sinal": 40, "payload": {"sinal": "recompra"}},
+        {**base, "id": 3, "tipo": "discussao", "fonte": "Bluesky", "titulo": "x", "tickers": ["PRIO3"], "data_evento": "2026-12-03", "sinal": 30},
+    ]
+    tese = type("T", (), {"id": 7, "texto": "PRIO cresce", "invalidacao": "produção abaixo de 100 mil bpd"})()
+    ctx = {"VULC3": {"nota": {"total": 0.75}, "ret_12m": 0.2, "drawdown_52s": -0.1, "nome": "Vulcabras"}}
+    ps = dossie.pautas(its, {"PRIO3": [tese]}, ctx, None, hoje=hoje)
+    assert [p.ticker for p in ps] == ["PRIO3", "VULC3"]
+    assert ps[0].acao_tipo == "revisar" and "tese #7" in ps[0].por_que and "produção abaixo" in " ".join(ps[0].muda)
+    v = ps[1]
+    assert v.acao_tipo == "estudar" and "Guepardo" in v.por_que and "recompra" in v.por_que and "Gestor com histórico" in v.por_que
+    assert any("passa no corte" in x for x in v.muda) and any("+20% em 12 meses" in x for x in v.muda)
+    assert dossie.frase(its[1]) == "A empresa anunciou recompra de ações"
