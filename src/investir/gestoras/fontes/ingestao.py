@@ -287,6 +287,32 @@ def _obter_robots(
     return cache[chave]
 
 
+def proteger_cliente_publico(cli: httpx.Client) -> None:
+    """Aplica robots e intervalo por host aos jobs de bases públicas, inclusive nos redirects."""
+    cache: dict[str, permissao.Robots] = {}
+    limitador = LimitadorHost()
+    consultando_robots = False
+
+    def conferir(req: httpx.Request) -> None:
+        nonlocal consultando_robots
+        url = str(req.url)
+        if req.url.scheme != "https" or req.url.username or req.url.password:
+            raise PermissionError("fonte pública exige HTTPS sem credenciais na URL")
+        if consultando_robots:
+            limitador.aguardar(url, 0)
+            return
+        consultando_robots = True
+        try:
+            regra = _obter_robots(cli, url, cache)
+        finally:
+            consultando_robots = False
+        if not permissao.caminho_permitido(regra, url) or regra.veta_ia:
+            raise PermissionError(f"robots indisponível ou restritivo em {req.url.host}")
+        limitador.aguardar(url, 0, regra.crawl_delay)
+
+    cli.event_hooks["request"].append(conferir)
+
+
 def _buscar_duplicata_titulo_data(
     c: sqlite3.Connection,
     gestora: str,
@@ -768,13 +794,6 @@ def baixar_pendentes(
     if fonte.estado != "ativa" or fonte.permissao.estado != "verificada":
         return {"fonte": fonte.id, "baixados": 0, "bloqueado": True}
 
-    rcache = robots_cache if robots_cache is not None else {}
-    lim = limitador or LimitadorHost(sleep=sleep)
-    robots, pode, motivo = _checar_robots_fonte(c, fonte, cli, rcache)
-    if not pode:
-        return {"fonte": fonte.id, "baixados": 0, "status": "bloqueado_robots", "motivo": motivo}
-
-    cad = cadastro if cadastro is not None else empresas.carregar_cadastro()
     desde_iso = f"{desde}-01" if desde and len(desde) == 7 else (f"{fonte.backfill_desde}-01" if fonte.backfill_desde else None)
 
     if atualizar:
@@ -818,6 +837,15 @@ def baixar_pendentes(
                ), d.data_referencia DESC, d.indexado_em DESC, d.id LIMIT ?"""
     args.append(lote)
     pendentes = c.execute(sql, args).fetchall()
+    if not pendentes:
+        return {"fonte": fonte.id, "pendentes_avaliados": 0, "tentados": 0, "baixados": 0, "status": "vazio"}
+
+    rcache = robots_cache if robots_cache is not None else {}
+    lim = limitador or LimitadorHost(sleep=sleep)
+    robots, pode, motivo = _checar_robots_fonte(c, fonte, cli, rcache)
+    if not pode:
+        return {"fonte": fonte.id, "baixados": 0, "status": "bloqueado_robots", "motivo": motivo}
+    cad = cadastro if cadastro is not None else empresas.carregar_cadastro()
 
     baixados = 0
     com_texto = 0
@@ -1072,12 +1100,25 @@ def rodar(
 
     alvo_slugs = set(gestoras) if gestoras else None
     fontes = [f for f in registro.fontes_ativas(reg_ativo) if (not alvo_slugs or f.gestora in alvo_slugs)]
-    ultima = dict(c.execute("SELECT fonte, MAX(id) FROM tentativas WHERE etapa='indice' GROUP BY fonte").fetchall())
+    ultima = dict(c.execute(
+        "SELECT fonte, MAX(id) FROM tentativas WHERE etapa IN ('indice','download') GROUP BY fonte",
+    ).fetchall())
     fontes.sort(key=lambda f: (
         f.classe == "noticia", ultima.get(f.id, 0), QUALIDADE_LEITURA.get(f.tipo_documento, 4), f.id,
     ))
     cota = lote if lote is not None else (20 if modo == "backfill" else 5)
     por_casa: dict[str, int] = defaultdict(int)
+    indices_recentes = set()
+    if modo == "backfill":
+        ontem = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+        for r in c.execute(
+            "SELECT resumo FROM rodadas WHERE modo='backfill' AND registro_sha=? AND fim>=?",
+            (reg_sha, ontem),
+        ):
+            for fonte_id, resultado in json.loads(r["resumo"]).get("fontes", {}).items():
+                indice = resultado.get("indice") or {}
+                if indice.get("status") in ("ok", "vazio") and not indice.get("cache"):
+                    indices_recentes.add(fonte_id)
     t_ini = time.monotonic()
     prazo_s = max(1.0, float(max_minutos) * 60.0)
     robots_cache: dict[str, permissao.Robots] = {}
@@ -1106,7 +1147,7 @@ def rodar(
                 continue
 
             inline_cache: dict[str, bytes] = {}
-            idx = indexar(
+            idx = {"fonte": f.id, "status": "ok", "cache": True} if f.id in indices_recentes else indexar(
                 c,
                 f,
                 cli,
@@ -1160,15 +1201,19 @@ def rodar(
             "expurgo": exp,
             "fontes": resultados,
         }
-        ocupado = any(
+        parcial = any(
             r.get("status") in ("backoff", "tempo_esgotado")
-            or (r.get("indice") or {}).get("status") not in (None, "ok", "vazio")
-            or (r.get("download") or {}).get("tentados", 0)
+            or (r.get("indice") or {}).get("status") in ("erro", "bloqueado_robots", "bloqueado_acesso")
+            or (r.get("download") or {}).get("status") in ("bloqueado_robots", "bloqueado_acesso")
+            or (r.get("download") or {}).get("erros", 0)
+            or (r.get("download") or {}).get("bloqueados", 0)
             for r in resultados.values()
         )
-        resumo["status"] = "parcial" if any(
-            r.get("status") in ("backoff", "tempo_esgotado") for r in resultados.values()
-        ) else ("ok" if ocupado else "vazio")
+        ocupado = any(
+            (r.get("indice") or {}).get("novos", 0) or (r.get("download") or {}).get("tentados", 0)
+            for r in resultados.values()
+        )
+        resumo["status"] = "parcial" if parcial else ("ok" if ocupado else "vazio")
         c.execute(
             "UPDATE rodadas SET fim = ?, resumo = ? WHERE id = ?",
             (banco.agora(), json.dumps(resumo, ensure_ascii=False), rodada_id),
@@ -1285,7 +1330,7 @@ def pendentes_de_leitura(
     if limite <= 0 or por_gestora <= 0:
         return []
     reg_ativo = reg if reg is not None else registro.carregar()
-    fontes_llm = {f.id for f in registro.fontes_ativas(reg_ativo) if f.llm}
+    fontes_llm = {f.id: f for f in registro.fontes_ativas(reg_ativo) if f.llm}
     lidos = ja_lidos or set()
     versoes_lidas = versoes_lidas or set()
     leituras_por_casa = leituras_por_casa or {}
@@ -1314,7 +1359,10 @@ def pendentes_de_leitura(
     for r in linhas:
         if r["id"] in lidos or (r["id"], r["sha256"]) in versoes_lidas:
             continue
-        if r["fonte"] not in fontes_llm and not str(r["fonte"]).endswith("/manual"):
+        fonte = fontes_llm.get(r["fonte"])
+        if fonte is None and not str(r["fonte"]).endswith("/manual"):
+            continue
+        if fonte is not None and registro.exclui_url(fonte, r["url"]):
             continue
         por_casa[r["gestora"]].append(dict(r))
 

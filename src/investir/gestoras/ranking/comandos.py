@@ -16,6 +16,7 @@ from pathlib import Path
 
 import httpx
 
+from ..fontes.ingestao import proteger_cliente_publico
 from . import banco, benchmarks, cvm, relatorio, score
 
 
@@ -78,6 +79,7 @@ def _cmd_atualizar(args: argparse.Namespace) -> int:
     c = banco.abrir()
     out: dict = {"desde": desde, "ate": ate}
     with httpx.Client(timeout=180, headers=cvm.UA_CVM, follow_redirects=True) as cli:
+        proteger_cliente_publico(cli)
         if not args.sem_cadastro:
             out["cadastro"] = cvm.atualizar_cadastro(
                 c, cli, pausa_s=args.pausa, cda_mes=args.cda_mes, forcar=args.forcar

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from io import BytesIO
 from datetime import date
 from importlib.resources import files
 from pathlib import Path
+from zipfile import ZipFile
 
 import httpx
 import pytest
@@ -168,7 +170,15 @@ def test_parse_e_formatacao_de_intervalos():
 # ------------------------------------------------------------------ 3. Coletor IPE/CVM (calendário, entregas, guidance, prazo CVM 80)
 def test_coletar_ipe_calendario_guidance_e_prazo_cvm80(env_cat):
     ct, cp, cm = env_cat["ct"], env_cat["cp"], env_cat["cm"]
-    zip_bytes = (FIX / "ipe_cia_aberta_2026.zip").read_bytes()
+    # Reproduz o metadado dos calendários anuais reais: competência futura com assunto sem data.
+    arq = BytesIO()
+    with ZipFile(FIX / "ipe_cia_aberta_2026.zip") as original, ZipFile(arq, "w") as modificado:
+        nome = original.namelist()[0]
+        csv = original.read(nome).replace(
+            b";005410;2026-06-30;Calend", b";005410;2026-12-31;Calend",
+        )
+        modificado.writestr(nome, csv)
+    zip_bytes = arq.getvalue()
 
     def handler(req: httpx.Request) -> httpx.Response:
         assert "ipe_cia_aberta_2026.zip" in str(req.url)

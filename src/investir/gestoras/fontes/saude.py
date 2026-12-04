@@ -39,13 +39,16 @@ def _backoff_entre_rodadas(erros_consecutivos: int) -> timedelta:
     return timedelta(hours=horas)
 
 
-def _metricas_tentativas(c: sqlite3.Connection, fonte_id: str) -> tuple[str | None, int, str | None, str | None, str]:
+def _metricas_tentativas(
+    c: sqlite3.Connection, fonte_id: str, em: datetime,
+) -> tuple[str | None, int, str | None, str | None, str]:
     """Devolve (ultimo_ok, erros_consecutivos, ultimo_erro_ts, ultimo_status, ultimo_detalhe)."""
     linhas = c.execute(
         """SELECT ts, etapa, status, detalhe FROM tentativas
-           WHERE fonte = ? AND etapa IN ('robots', 'indice')
+           WHERE fonte = ? AND ts <= ? AND
+                 (etapa='indice' OR (etapa='robots' AND documento IS NULL AND status<>'ok'))
            ORDER BY id DESC LIMIT 100""",
-        (fonte_id,),
+        (fonte_id, em.isoformat()),
     ).fetchall()
     if not linhas:
         return None, 0, None, None, ""
@@ -56,9 +59,9 @@ def _metricas_tentativas(c: sqlite3.Connection, fonte_id: str) -> tuple[str | No
     if ultimo_ok is None:
         r_ok = c.execute(
             """SELECT ts FROM tentativas
-               WHERE fonte = ? AND etapa IN ('robots', 'indice') AND status IN ('ok','vazio','nao_modificado')
+               WHERE fonte = ? AND ts <= ? AND etapa='indice' AND status IN ('ok','vazio','nao_modificado')
                ORDER BY id DESC LIMIT 1""",
-            (fonte_id,),
+            (fonte_id, em.isoformat()),
         ).fetchone()
         ultimo_ok = r_ok["ts"] if r_ok else None
 
@@ -80,14 +83,14 @@ def _metricas_tentativas(c: sqlite3.Connection, fonte_id: str) -> tuple[str | No
 
 def proxima_tentativa_indice(c: sqlite3.Connection, fonte_id: str, em: datetime | None = None) -> datetime | None:
     """Se a fonte estiver em backoff entre rodadas (`min(6h * 2^(n-1), 7d)`), devolve o timestamp liberado."""
-    _, erros, ultimo_erro_ts, _, _ = _metricas_tentativas(c, fonte_id)
+    agora = em or datetime.now(UTC)
+    _, erros, ultimo_erro_ts, _, _ = _metricas_tentativas(c, fonte_id, agora)
     if erros <= 0 or not ultimo_erro_ts:
         return None
     dt_erro = _parse_ts(ultimo_erro_ts)
     if dt_erro is None:
         return None
     prox = dt_erro + _backoff_entre_rodadas(erros)
-    agora = em or datetime.now(UTC)
     return prox if prox > agora else None
 
 
@@ -100,7 +103,7 @@ def saude(c: sqlite3.Connection, reg: Registro, em: datetime | None = None) -> l
     out: list[Saude] = []
 
     for f in reg.todas_fontes():
-        ultimo_ok, erros, ultimo_erro_ts, ultimo_status, ultimo_detalhe = _metricas_tentativas(c, f.id)
+        ultimo_ok, erros, ultimo_erro_ts, ultimo_status, ultimo_detalhe = _metricas_tentativas(c, f.id, agora)
         doc_row = c.execute(
             """SELECT MAX(COALESCE(
                    (SELECT v.data_referencia FROM versoes v WHERE v.documento = d.id AND v.data_referencia IS NOT NULL ORDER BY v.n DESC LIMIT 1),

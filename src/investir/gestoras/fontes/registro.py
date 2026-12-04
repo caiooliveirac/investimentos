@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from copy import deepcopy
 from importlib.resources import files
 from pathlib import Path
@@ -15,6 +16,12 @@ from .banco import _home_leitura
 from .modelo import ORDEM_PERMISSAO, ORDEM_RETENCAO, Fonte, Gestora, Registro
 
 CHAVES_AJUSTE = frozenset({"limites", "frequencia_dias", "backfill_desde", "parametros", "estado"})
+
+
+def exclui_url(fonte: Fonte, url: str) -> bool:
+    """Aplica o filtro editorial também ao acervo já indexado."""
+    padrao = fonte.parametros.get("excluir_url")
+    return bool(padrao and re.search(padrao, url, re.I))
 
 
 def _caminho_overlay(overlay: Path | None = None) -> Path:

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 from contextlib import ExitStack
 from datetime import UTC, date, datetime, timedelta
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from ...terminal import banco as terminal, modelos
 from ..fontes import registro, saude
@@ -22,7 +23,8 @@ def url_publica(url: str | None) -> str:
     try:
         p = urlsplit(url or "")
         if p.scheme in {"http", "https"} and p.netloc and not p.username and not p.password:
-            return p._replace(query="", fragment="").geturl()
+            caminho = quote(p.path, safe="/%:@!$&'+,;=-._~")
+            return p._replace(path=caminho, query="", fragment="").geturl()
     except ValueError:
         pass
     return ""
@@ -143,21 +145,26 @@ def resumo_ranking(c, ate: str | None = None):
     rows = c.execute(
         """SELECT s.estrategia, s.mandato, s.posicao, s.score, s.confianca, s.ressalvas,
                   v.gestora, v.cnpj_classe, v.id_subclasse, v.benchmark, v.cancelado_em,
-                  d.valor AS drawdown, d.benchmark_qualidade, d.inicio AS inicio_drawdown, d.fim AS fim_drawdown
+                  d.valor AS drawdown, d.inicio AS inicio_drawdown, d.fim AS fim_drawdown,
+                  (SELECT m.benchmark_qualidade FROM metricas m WHERE m.execucao=s.execucao AND m.veiculo=s.veiculo
+                   AND m.metrica='excesso' AND m.benchmark_qualidade IS NOT NULL
+                   AND m.janela IN ('60m','36m','desde_inicio','12m','120m')
+                   ORDER BY CASE m.janela WHEN '60m' THEN 0 WHEN '36m' THEN 1 WHEN 'desde_inicio' THEN 2 ELSE 3 END
+                   LIMIT 1) AS benchmark_qualidade
            FROM scores s JOIN veiculos v ON v.id=s.veiculo
            LEFT JOIN metricas d ON d.execucao=s.execucao AND d.veiculo=s.veiculo
                 AND d.janela='desde_inicio' AND d.metrica='max_drawdown'
            WHERE s.execucao=? ORDER BY s.mandato, s.posicao IS NULL, s.posicao, s.estrategia""",
         (execucao["id"],),
     )
-    return dict(execucao), [dict(r) for r in rows]
+    return dict(execucao), [dict(r) | {"ressalvas": json.loads(r["ressalvas"])} for r in rows]
 
 
 def _contagens_docs(docs, hoje):
     datas = sorted(d["data_efetiva"] for d in docs if d["data_efetiva"] and not d["duplicata"])
     uteis = [d for d in docs if d["classe"] == "primaria" and d["extracao"] in TEXTO
              and d["data_efetiva"] and d["data_efetiva"] <= hoje
-             and d["origem_efetiva"] != "desconhecida" and not d["duplicata"]]
+             and d["origem_efetiva"] != "desconhecida" and not d["duplicata"] and d["oficial"]]
     return {
         "indexados": len(docs), "baixados": sum(d["sha256"] is not None for d in docs),
         "com_texto": sum(d["extracao"] in TEXTO for d in docs),
@@ -165,6 +172,7 @@ def _contagens_docs(docs, hoje):
         "duplicatas": sum(d["duplicata"] for d in docs),
         "sem_data": sum(not d["data_efetiva"] or d["origem_efetiva"] == "desconhecida" for d in docs),
         "data_futura": sum(bool(d["data_efetiva"] and d["data_efetiva"] > hoje) for d in docs),
+        "fora_escopo": sum(d["fora_escopo"] for d in docs),
         "por_classe": dict(Counter(d["classe"] for d in docs)),
         "mais_antigo": datas[0] if datas else None, "mais_novo": datas[-1] if datas else None,
         "uteis": len(uteis), "ultimo_util": max((d["data_efetiva"] for d in uteis), default=None),
@@ -184,6 +192,7 @@ def coletar(em: datetime | None = None, *, dias: int = 30) -> dict:
     ate, desde = em.isoformat(), (em - timedelta(days=dias)).isoformat()
     sete_dias = (em - timedelta(days=7)).isoformat()
     reg = registro.carregar()
+    fontes_registradas = {f.id: f for f in reg.todas_fontes()}
 
     with ExitStack() as stack:
         cf, ct, cr = fontes.abrir_leitura(), terminal.abrir_leitura(), ranking.abrir_leitura()
@@ -193,6 +202,10 @@ def coletar(em: datetime | None = None, *, dias: int = 30) -> dict:
                 c.execute("BEGIN")
         nf, nt = tabelas(cf), tabelas(ct)
         docs = documentos(cf, nf, ate)
+        for d in docs.values():
+            f = fontes_registradas.get(d["fonte"])
+            d["fora_escopo"] = bool(f and registro.exclui_url(f, d["url"]))
+            d["oficial"] = bool(f and f.permissao.estado == "verificada" and not d["fora_escopo"])
         leituras, modos, rejeicoes, teses, mencoes, propostas, cats, por_tese = _atividade(ct, nt, desde, ate)
         atribuicao, custos = _custos(ct, nt, desde, ate, hoje)
         execucao, scores = resumo_ranking(cr, ate)
@@ -201,14 +214,14 @@ def coletar(em: datetime | None = None, *, dias: int = 30) -> dict:
         if "tentativas" in nf:
             for r in cf.execute(
                 """SELECT fonte, status, COALESCE(erro_classe, etapa) AS motivo, COUNT(*) AS n,
-                          SUM(ts>=?) AS n_7d
+                          SUM(ts>=?) AS n_7d, SUM(ts>=?) AS n_janela
                    FROM tentativas WHERE ts BETWEEN ? AND ? AND status IN ('erro','bloqueado_robots','bloqueado_acesso')
-                   GROUP BY fonte, status, motivo""", (sete_dias, min(desde, sete_dias), ate),
+                   GROUP BY fonte, status, motivo""", (sete_dias, desde, min(desde, sete_dias), ate),
             ):
                 # Uma janela curta ainda mostra os últimos sete dias, identificados à parte.
                 erros[r["fonte"]]["erros_7d"] += r["n_7d"]
-                if dias >= 7:
-                    erros[r["fonte"]][f"{r['status']}/{r['motivo']}"] += r["n"]
+                if r["n_janela"]:
+                    erros[r["fonte"]][f"{r['status']}/{r['motivo']}"] += r["n_janela"]
         rodadas = []
         if "rodadas" in nf:
             rodadas = [dict(r) for r in cf.execute(
@@ -222,14 +235,14 @@ def coletar(em: datetime | None = None, *, dias: int = 30) -> dict:
             elegiveis = {d["id"] for d in docs.values() if d["classe"] in {"primaria", "entrevista"}
                          and (d["fonte"] in fontes_llm or d["fonte"].endswith("/manual"))
                          and d["extracao"] in TEXTO and d["data_efetiva"] and d["sha256"]
-                         and d["origem_efetiva"] != "desconhecida" and not d["duplicata"]
+                         and d["origem_efetiva"] != "desconhecida" and not d["duplicata"] and not d["fora_escopo"]
                          and not (d["retencao"] == "efemera" and d["expurgado"])}
 
     def agrupar(docs_grupo, teses_grupo, custos_grupo):
         ids = {d["id"] for d in docs_grupo}
         resultados = Counter()
         rejeitadas = Counter()
-        lidos_total = pendentes = 0
+        lidos_total = pendentes = pendentes_llm = 0
         for d in docs_grupo:
             ls = [r for r in leituras[d["id"]] if r["resultado"] in CONCLUIDAS]
             na_janela = [r for r in ls if r["ts"] >= desde]
@@ -238,6 +251,9 @@ def coletar(em: datetime | None = None, *, dias: int = 30) -> dict:
             versao_lida = any(r["artefato_sha256"] == d["sha256"] for r in ls)
             lidos_total += versao_lida
             pendentes += d["id"] in elegiveis and not versao_lida
+            pendentes_llm += d["id"] in elegiveis and not any(
+                r["artefato_sha256"] == d["sha256"] and r["modo"] == "llm" for r in ls
+            )
             rejeitadas.update(rejeicoes[d["id"]])
         cont = _contagens_docs(docs_grupo, hoje)
         cats_ids = {cid for t in teses_grupo for cid in por_tese[f'gt:{t["tese"]}']}
@@ -246,6 +262,7 @@ def coletar(em: datetime | None = None, *, dias: int = 30) -> dict:
         return {
             "documentos": cont, "frescor_dias": _frescor(cont["ultimo_util"], hoje),
             "leitura": {"lidos": sum(resultados.values()), "lidos_total": lidos_total, "pendentes": pendentes,
+                        "pendentes_llm": pendentes_llm,
                         "sem_empresa": resultados["sem_empresa"], "sem_tese": resultados["sem_tese"],
                         "mencoes": sum(mencoes.get(d, 0) for d in ids),
                         "propostas": sum(propostas.get(d, 0) for d in ids),
@@ -278,7 +295,8 @@ def coletar(em: datetime | None = None, *, dias: int = 30) -> dict:
                 "id": fid, "url": url_publica(f.url) if f else "", "adaptador": f.adaptador if f else None,
                 "estado": f.estado if f else "fora_do_registro",
                 "permissao": f.permissao.estado if f else None,
-                "saude": (s.estado if s.ultimo_ok or s.estado != "saudavel" else "sem_coleta") if s else "sem_coleta",
+                "saude": ((s.estado if s.ultimo_ok or s.estado != "saudavel"
+                           else "erro_recente" if s.erros_consecutivos else "sem_coleta") if s else "sem_coleta"),
                 "ultimo_ok": s.ultimo_ok if s else None, "atrasada": s.atrasada if s else False,
                 "erros_7d": erros[fid]["erros_7d"],
                 "erros": {k: n for k, n in erros[fid].items() if k != "erros_7d"},
@@ -299,7 +317,8 @@ def coletar(em: datetime | None = None, *, dias: int = 30) -> dict:
                 if not f["documentos"]["indexados"]:
                     motivo = "nenhum documento indexado"
                 notas.append(f'{f["id"]}: {motivo}')
-        for chave, rotulo in (("sem_texto", "sem texto"), ("sem_data", "sem data"), ("data_futura", "com data posterior ao corte")):
+        for chave, rotulo in (("sem_texto", "sem texto"), ("sem_data", "sem data"),
+                              ("data_futura", "com data posterior ao corte"), ("fora_escopo", "fora do escopo da fonte")):
             if n_doc[chave]:
                 notas.append(f'{n_doc[chave]} documento(s) {rotulo}')
         if ss and (n := sum(r["score"] is None for r in ss)):

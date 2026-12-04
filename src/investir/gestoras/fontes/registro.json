@@ -206,6 +206,7 @@
           "url": "https://hixcapital.com.br/index.php/conteudo/",
           "parametros": {
             "padrao_link": "\\.pdf",
+            "excluir_url": "/GEO[_-]",
             "reescrever_host": {
               "54.226.246.61": "hixcapital.com.br"
             }

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 from ...terminal import banco as terminal
 from ...teses import evidencia
+from ..catalisadores.modelo import parse_intervalo_texto
 from ..fontes import banco as fontes, registro
 from . import metricas
 
@@ -29,6 +30,10 @@ def _percentual(valor) -> str:
     return "—" if valor is None else f"{valor:.1%}"
 
 
+def _hhi(valor) -> str:
+    return "—" if valor is None else f"{valor:.4f}"
+
+
 def _amostra(caminho: Path | None) -> list[dict]:
     if caminho is None:
         return []
@@ -44,7 +49,7 @@ def _amostra(caminho: Path | None) -> list[dict]:
             r = cf.execute(
                 """SELECT d.gestora, d.fonte, d.url, COALESCE(v.data_referencia, d.data_referencia) AS data,
                           COALESCE(v.data_origem, d.data_origem) AS data_origem,
-                          COALESCE(v.data_precisao, d.data_precisao) AS precisao, d.titulo
+                          COALESCE(v.data_precisao, d.data_precisao) AS precisao, d.titulo, d.autoria
                    FROM versoes v JOIN documentos d ON d.id=v.documento
                    WHERE v.sha256=? AND d.gestora=? AND d.classe='primaria' AND d.duplicata_de IS NULL
                    AND NOT EXISTS (SELECT 1 FROM duplicatas u WHERE u.documento=d.id AND u.versao=v.n)
@@ -54,7 +59,8 @@ def _amostra(caminho: Path | None) -> list[dict]:
             if r is None:
                 raise ValueError(f"documento da amostra indisponível: {item['sha256']}")
             f = reg.fonte(r["fonte"])
-            if f is None or not f.llm or f.retencao != "integral" or not r["data"]:
+            if (f is None or f.estado != "ativa" or not f.llm or f.retencao != "integral" or not r["data"]
+                    or registro.exclui_url(f, r["url"]) or r["data_origem"] == "desconhecida"):
                 raise ValueError(f"fonte sem política de leitura integral ou sem data: {r['fonte']}")
             trecho = item["trecho"]
             if not 20 <= len(trecho) <= 220 or any(s in trecho for s in ("...", "…")):
@@ -71,7 +77,19 @@ def _amostra(caminho: Path | None) -> list[dict]:
                 if chave in vistos:
                     raise ValueError(f"candidata repetida na mesma gestora: {chave}")
                 vistos.add(chave)
-            resultado.append(dict(r) | item | {"url": metricas.url_publica(r["url"])})
+            saida = dict(r) | item | {
+                "url": metricas.url_publica(r["url"]), "publicadora": reg.por_slug()[r["gestora"]].nome,
+            }
+            if medida := item.get("indicador_catalisador"):
+                periodo = parse_intervalo_texto(trecho)
+                if not periodo or item["status"] != "candidata":
+                    raise ValueError("catalisador da amostra exige candidata e intervalo explícito no trecho")
+                ini, fim, precisao = periodo
+                saida["checagem_catalisador"] = {
+                    "inicio": ini.isoformat(), "fim": fim.isoformat(), "precisao": precisao,
+                    "indicador": medida, "estado": "inferido",
+                }
+            resultado.append(saida)
     return resultado
 
 
@@ -82,7 +100,7 @@ def _exemplos(dados) -> dict:
         return exemplos
     with closing(ct):
         tabelas = metricas.tabelas(ct)
-        fontes_integrais = {f.id for f in registro.carregar().todas_fontes() if f.retencao == "integral"}
+        fontes_integrais = {f.id: f for f in registro.carregar().todas_fontes() if f.retencao == "integral"}
         cf = fontes.abrir_leitura()
         docs = {}
         if cf:
@@ -96,7 +114,9 @@ def _exemplos(dados) -> dict:
                    WHERE e.trecho_conferido=1 AND m.pagina IS NOT NULL
                    ORDER BY m.gestora, e.publicado_em DESC, length(e.trecho), e.id""",
             ):
-                if r["gestora"] in vistas or docs.get(r["documento"], {}).get("fonte") not in fontes_integrais:
+                doc = docs.get(r["documento"], {})
+                f = fontes_integrais.get(doc.get("fonte"))
+                if r["gestora"] in vistas or f is None or registro.exclui_url(f, doc["url"]):
                     continue
                 url = metricas.url_publica(r["url"])
                 if url:
@@ -109,18 +129,19 @@ def _exemplos(dados) -> dict:
             estados = set()
             for r in ct.execute(
                 """SELECT a.id, a.sujeito, a.origem, a.tipo, a.data_inicio, a.data_fim, a.precisao,
-                          s.estado, e.url, e.localizador, e.trecho, e.conteudo_sha256
+                          s.estado, s.nota, e.url, e.localizador, e.trecho, e.conteudo_sha256
                    FROM gc_catalisadores a JOIN gc_estados s ON s.id=(
                        SELECT id FROM gc_estados WHERE catalisador=a.id ORDER BY id DESC LIMIT 1
                    ) JOIN evidencias e ON e.id=COALESCE(s.evidencia, a.evidencia)
                    WHERE e.trecho_conferido=1 AND a.origem IN ('ipe','sec','ri','setorial')
-                   ORDER BY a.data_inicio DESC, a.id""",
+                   ORDER BY (a.origem='ri') DESC, a.data_inicio DESC, a.id""",
             ):
                 url = metricas.url_publica(r["url"])
-                if not url or r["estado"] in estados or not r["trecho"]:
+                chave = r["estado"], r["origem"]
+                if not url or chave in estados or not r["trecho"]:
                     continue
                 exemplos["catalisadores"].append(dict(r) | {"url": url, "trecho": " ".join(r["trecho"].split()[:24])})
-                estados.add(r["estado"])
+                estados.add(chave)
     return exemplos
 
 
@@ -154,7 +175,7 @@ def markdown(r: dict) -> str:
         f"Rejeições do pipeline por motivo: {_lista(dict(rejeicoes))}.",
         "",
     ]
-    if propostas == 0:
+    if propostas == 0 and "llm" not in r["leituras_por_modo"]:
         linhas += [
             "A amostra automática de 30 propostas em oito casas ficou em aberto. Sem execução do leitor com "
             "modelo nesta janela, a triagem determinística produz menções e pode registrar lacunas. "
@@ -190,8 +211,7 @@ def markdown(r: dict) -> str:
         "", "## Diversidade e custo", "",
         f"- Maior fatia de leitura **{_percentual(d['maior_fatia_leitura'])}**. "
         f"Maior fatia de teses **{_percentual(d['maior_fatia_teses'])}**.",
-        f"- HHI de leitura **{d['hhi_leitura'] if d['hhi_leitura'] is None else round(d['hhi_leitura'], 4)}**. "
-        f"HHI de teses **{d['hhi_teses'] if d['hhi_teses'] is None else round(d['hhi_teses'], 4)}**. "
+        f"- HHI de leitura **{_hhi(d['hhi_leitura'])}**. HHI de teses **{_hhi(d['hhi_teses'])}**. "
         "HHI soma os quadrados das frações por gestora. Sem observações o índice fica sem valor.",
         f"- Registros LLM sem vínculo histórico com documento **{r['llm']['registros_sem_atribuicao']}**. "
         "O custo de lista soma estimativas conhecidas. Chamadas sem preço constam no JSON.",
@@ -208,16 +228,23 @@ def markdown(r: dict) -> str:
                f"Estados distintos no calendário: {_lista(r['catalisadores'])}."]
     for a in r["exemplos"]["catalisadores"]:
         linhas.append(f"- {a['estado']} · {a['sujeito']} · {a['tipo']} · {a['data_inicio']} a {a['data_fim']} · "
-                      f"{a['localizador']} · “{a['trecho']}” ([fonte oficial]({a['url']})).")
+                      f"{a['localizador']} · “{a['trecho']}”. "
+                      f"{a['nota'] + ' ' if a['nota'] else ''}[Fonte oficial]({a['url']}).")
     if not r["exemplos"]["catalisadores"]:
         linhas.append("Sem exemplo com trecho conferido e URL oficial neste banco.")
+    for a in amostra:
+        if c := a.get("checagem_catalisador"):
+            linhas.append(f"- Inferido na amostra manual · {a['gestora']} · {a['empresa']} · "
+                          f"{c['inicio']} a {c['fim']} ({c['precisao']}) · {c['indicador']} · "
+                          f"“{a['trecho']}” ([p. {a['pagina']}]({a['url']})).")
     if amostra:
         linhas += [
             "", "## Amostra manual de teses candidatas e rejeições", "",
             "A verificação automática confere o trecho literal, a página e o hash. A análise editorial indica "
             "o mecanismo observado ou o motivo da rejeição. As candidatas ainda precisam de verificação da rubrica, "
-            "contraditório e checagem da posição divulgada. Exportadas no JSON com data, precisão e autoria.", "",
-            "| Gestora | Empresa | Data da fonte | Trecho em documento oficial | Resultado da revisão |",
+            "contraditório e checagem da posição divulgada. O JSON registra publicadora, data de referência, "
+            "precisão e autoria individual quando identificada.", "",
+            "| Gestora | Empresa | Referência | Trecho em documento oficial | Resultado da revisão |",
             "|---|---|---|---|---|",
         ]
         for a in amostra:

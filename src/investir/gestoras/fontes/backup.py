@@ -88,7 +88,9 @@ def criar(destino: Path | None = None) -> dict[str, Any]:
     home = config.home()
     ts = datetime.now(UTC)
     pasta = destino or (home / "backups" / ts.strftime("%Y%m%d-%H%M%S"))
-    pasta.mkdir(parents=True, exist_ok=True)
+    pasta.mkdir(parents=True, mode=0o700, exist_ok=True)
+    if any(pasta.iterdir()):
+        raise ValueError("destino de backup deve estar vazio")
 
     bancos_info: list[dict[str, Any]] = []
     for rel in BANCOS:
@@ -97,7 +99,7 @@ def criar(destino: Path | None = None) -> dict[str, Any]:
             continue
         alvo = pasta / rel
         alvo.parent.mkdir(parents=True, exist_ok=True)
-        src = sqlite3.connect(str(origem), timeout=30)
+        src = sqlite3.connect(origem.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
         dst = sqlite3.connect(str(alvo), timeout=30)
         try:
             src.backup(dst)
@@ -140,18 +142,23 @@ def verificar(pasta: Path) -> dict[str, Any]:
     except (OSError, json.JSONDecodeError) as exc:
         return {"ok": False, "erros": [f"manifesto ilegível: {exc}"]}
 
+    if not isinstance(manifesto, dict) or manifesto.get("schema_version") != "backup-1" or not isinstance(manifesto.get("bancos"), list):
+        return {"ok": False, "erros": ["schema do manifesto inválido"]}
     erros: list[str] = []
     conferidos: list[str] = []
     for b in manifesto.get("bancos", []):
-        rel = b["arquivo"]
+        rel = b.get("arquivo") if isinstance(b, dict) else None
+        if rel not in BANCOS or rel in conferidos:
+            erros.append("entrada de banco desconhecida ou repetida no manifesto")
+            continue
         p = pasta / rel
-        if not p.exists():
+        if p.is_symlink() or not p.is_file() or not p.resolve().is_relative_to(pasta.resolve()):
             erros.append(f"arquivo ausente: {rel}")
             continue
-        if p.stat().st_size != b["bytes"]:
+        if p.stat().st_size != b.get("bytes"):
             erros.append(f"tamanho divergente em {rel}")
             continue
-        if _sha_arquivo(p) != b["sha256"]:
+        if _sha_arquivo(p) != b.get("sha256"):
             erros.append(f"sha256 divergente em {rel}")
             continue
         try:

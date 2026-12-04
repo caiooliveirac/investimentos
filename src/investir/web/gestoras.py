@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import UTC, datetime
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from starlette.requests import Request
 from starlette.responses import HTMLResponse
@@ -12,6 +12,7 @@ from starlette.responses import HTMLResponse
 from ..gestoras.cobertura import metricas
 from ..gestoras.fontes import banco as fbanco
 from ..gestoras.ranking import banco as rbanco
+from ..gestoras.ranking import score
 from ..gestoras.teses import banco as gt, historico
 from ..gestoras.teses.modelo import ITEM_ROTULO
 from ..terminal import banco as terminal
@@ -82,6 +83,9 @@ def _linha_cobertura(g, nome):
 COLUNAS = ("Indexados / baixados", "Com texto / úteis", "Lidos / pendentes",
            "Teses comp. / parc.", "Catalisadores", "Frescor (dias)", "Rejeições", "LLM / US$ lista")
 DIAS = (7, 30, 90)
+SAUDE = {"saudavel": "Saudável", "degradada": "Degradada", "quebrada": "Quebrada",
+         "bloqueada": "Bloqueada", "pausada": "Pausada", "sem_coleta": "Sem coleta",
+         "erro_recente": "Erro recente"}
 
 
 def _dias(req):
@@ -124,7 +128,7 @@ def tela(request: Request) -> HTMLResponse:
     )
     linhas = []
     for g in gs:
-        estados = ", ".join(f["saude"].replace("_", " ") for f in g["fontes"]) or "sem arquivo"
+        estados = ", ".join(SAUDE.get(f["saude"], f["saude"]) for f in g["fontes"]) or "Sem arquivo"
         erros = sum(f["erros_7d"] for f in g["fontes"])
         rotulo = _gestora_link(g, dias) + f'<small class="mudo">{e(estados)}</small>'
         linhas.append(_linha_cobertura(g, rotulo) + [_nn(erros)])
@@ -141,7 +145,8 @@ def _linhas_ranking(rows, *, mostra_casa=False):
     for r in rows:
         estrategia = e(r["estrategia"])
         if mostra_casa:
-            estrategia = f'<a href="/gestoras/{quote(r["gestora"])}">{estrategia}</a>'
+            link = f'/gestoras/{quote(r["gestora"])}?{urlencode({"estrategia": r["estrategia"]})}#drawdown'
+            estrategia = f'<a href="{e(link)}">{estrategia}</a>'
         yield (
             e(r["posicao"] if r["posicao"] is not None else "—"), estrategia,
             e(r["cnpj_classe"]) + (f'<small>{e(r["id_subclasse"])}</small>' if r["id_subclasse"] else ""),
@@ -155,7 +160,6 @@ COL_RANKING = ("Posição", "Estratégia", "CNPJ / subclasse", "Benchmark", "Con
 
 def ranking(request: Request) -> HTMLResponse:
     c = rbanco.abrir_leitura()
-    from ..gestoras.ranking.score import MANDATOS_ORDEM
     if c:
         with closing(c):
             meta, rows = metricas.resumo_ranking(c)
@@ -165,13 +169,13 @@ def ranking(request: Request) -> HTMLResponse:
     corpo = _cabeca("Ranking por mandato", f"Corte {meta['corte']} · execução {meta['id']}" if meta else "")
     abas = "".join(
         f'<a href="?mandato={e(m)}"{" aria-current=page" if m == mandato else ""}>{e(m.replace("_", " "))}</a>'
-        for m in MANDATOS_ORDEM
+        for m in score.MANDATOS_ORDEM
     )
     if meta:
         corpo += f'<nav class="subnav" aria-label="Mandatos"><a href="/gestoras/ranking">Todos</a>{abas}</nav>'
-        for m in MANDATOS_ORDEM:
+        for m in score.MANDATOS_ORDEM:
             rs = [r for r in rows if r["mandato"] == m]
-            if rs and (mandato not in MANDATOS_ORDEM or m == mandato):
+            if rs and (mandato not in score.MANDATOS_ORDEM or m == mandato):
                 corpo += _bloco(m.replace("_", " "), _tabela(COL_RANKING, _linhas_ranking(rs, mostra_casa=True)))
     else:
         corpo += _bloco("Dados históricos", '<p>Ainda não há execução calculada no banco de ranking.</p>')
@@ -189,7 +193,7 @@ def gestora(request: Request) -> HTMLResponse:
     for f in g["fontes"]:
         corpo += _bloco(
             f["id"],
-            f'<p>{_url(f["url"], "Abrir fonte oficial")} · {e(f["estado"])} · {e(f["saude"])}'
+            f'<p>{_url(f["url"], "Abrir fonte oficial")} · {e(f["estado"])} · {e(SAUDE.get(f["saude"], f["saude"]))}'
             f' · {_nn(f["erros_7d"])} erros ou bloqueios em sete dias</p>'
             + _tabela(COLUNAS, [_linha_cobertura(f, "")[1:]])
             + f'<p>Última coleta OK {e((f["ultimo_ok"] or "—")[:10])} · '
@@ -218,13 +222,27 @@ def gestora(request: Request) -> HTMLResponse:
             )))
     rows = [x for x in r["ranking"]["estrategias"] if x["gestora"] == slug]
     if rows:
-        corpo += _bloco("Estratégias e drawdowns", _tabela(COL_RANKING, _linhas_ranking(rows)))
+        corpo += _bloco("Estratégias e drawdowns", _tabela(COL_RANKING, _linhas_ranking(rows, mostra_casa=True)))
         cr = rbanco.abrir_leitura()
         if cr:
             with closing(cr):
                 evs = cr.execute(
                     "SELECT data, evento, url FROM eventos_equipe WHERE gestora=? ORDER BY data DESC", (slug,),
                 ).fetchall() if "eventos_equipe" in metricas.tabelas(cr) else []
+                estrategia = request.query_params.get("estrategia")
+                if estrategia in {x["estrategia"] for x in rows}:
+                    linha = score.linha_do_tempo(cr, r["ranking"]["execucao"]["id"], estrategia)
+                    piores = {}
+                    for ponto in linha["drawdowns"]:
+                        ano = ponto["dia"][:4]
+                        if ano not in piores or ponto["drawdown"] < piores[ano]["drawdown"]:
+                            piores[ano] = ponto
+                    corpo += '<div id="drawdown">' + _bloco(
+                        f'Drawdown · {estrategia}',
+                        _tabela(("Ano", "Data do pior ponto", "Drawdown"), (
+                            (e(ano), e(p["dia"]), _pct(p["drawdown"])) for ano, p in piores.items()
+                        )) if piores else '<p class="mudo">Sem série de cotas para este corte.</p>',
+                    ) + '</div>'
             if evs:
                 corpo += _bloco("Eventos de equipe", _tabela(("Data", "Evento"), (
                     (e(x["data"]), _url(x["url"], x["evento"])) for x in evs

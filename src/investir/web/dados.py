@@ -7,6 +7,7 @@ Nenhuma chamada de rede acontece aqui (o BCB é consultado só pelo ritual).
 from __future__ import annotations
 
 import hashlib
+import os
 import json
 import re
 import sqlite3
@@ -23,7 +24,7 @@ from ..store import Store
 
 
 def _conn() -> sqlite3.Connection | None:
-    p = config.db_path()
+    p = Path(os.environ.get("INVESTIR_HOME", Path.home() / ".investir")) / "investir.sqlite"
     if not p.exists():
         return None
     c = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
@@ -191,7 +192,7 @@ class RV:
 
 def _servico() -> tuple[RendaVariavel, float]:
     pol = config.load_policy()
-    p = config.db_path()
+    p = Path(os.environ.get("INVESTIR_HOME", Path.home() / ".investir")) / "investir.sqlite"
     store = _StoreLeitura(p) if p.exists() else Store(":memory:")
     nucleo = {t for c in pol.core for t in TICKER_NUCLEO.findall(c.instrument)}
     rv = RendaVariavel(store, Mercado(config.home() / "mercado.sqlite"), pol.renda_variavel, nucleo)

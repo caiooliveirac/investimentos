@@ -7,6 +7,7 @@ Tabelas de proveniência e resultado (`arquivos`, `execucoes`, `metricas`, `scor
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -188,10 +189,11 @@ def abrir(caminho: Path | None = None) -> sqlite3.Connection:
 
 
 def abrir_leitura(caminho: Path | None = None) -> sqlite3.Connection | None:
-    p = caminho or caminho_banco()
+    raiz = Path(os.environ.get("INVESTIR_HOME", Path.home() / ".investir"))
+    p = caminho or raiz / "gestoras" / "ranking.sqlite"
     if not p.exists():
         return None
-    c = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+    c = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA query_only = ON")
     return c

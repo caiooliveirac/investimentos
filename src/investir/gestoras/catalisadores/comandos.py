@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from contextlib import closing
 from datetime import date, timedelta
@@ -12,9 +13,12 @@ from typing import Any
 
 import httpx
 
+import httpx
+
 from ...mercado import base as mbase, noticias as mnot
 from ...pesquisa import banco as pbanco
 from ...terminal import banco as tbanco
+from ..fontes.ingestao import proteger_cliente_publico
 from ...teses import oficina
 from . import banco as calendario, fontes
 
@@ -91,14 +95,17 @@ def _cmd_coletar(args: argparse.Namespace) -> int:
                 em_br = escopo["cnpjs"] | {f"cvm:{x}" for x in escopo["cvm_ids"]} | escopo["tickers"] | set(args.emissor_ipe)
                 if em_br:
                     with mnot.cliente() as cli:
+                        proteger_cliente_publico(cli)
                         res["ipe"] = fontes.coletar_ipe(c, cli, ano=args.ano, emissores=em_br, cp=cp, cm=cm)
                 else:
                     res["ipe"] = {"status": "sem_emissores_br_no_escopo"}
             if tudo or args.sec:
-                if escopo["ciks"]:
-                    res["sec"] = fontes.coletar_sec(c, cp, ciks=escopo["ciks"])
+                if escopo["ciks"] and os.environ.get("INVESTIR_SEC_UA"):
+                    with httpx.Client(timeout=90, follow_redirects=True) as cli:
+                        proteger_cliente_publico(cli)
+                        res["sec"] = fontes.coletar_sec(c, cp, ciks=escopo["ciks"], client=cli)
                 else:
-                    res["sec"] = {"status": "sem_emissores_sec_no_escopo"}
+                    res["sec"] = {"status": "ua_sec_ausente" if escopo["ciks"] else "sem_emissores_sec_no_escopo"}
             if tudo or args.falsificadores:
                 res["falsificadores"] = fontes.dos_falsificadores(c)
         finally:

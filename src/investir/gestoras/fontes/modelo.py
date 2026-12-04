@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from datetime import date
 from typing import Any, Literal
@@ -101,6 +102,11 @@ class Fonte(Reg):
     def _regras(self) -> Fonte:
         if not self.id.startswith(self.gestora + "/"):
             raise ValueError("id da fonte deve começar pelo slug da gestora")
+        if padrao := self.parametros.get("excluir_url"):
+            try:
+                re.compile(padrao, re.I)
+            except (re.error, TypeError) as exc:
+                raise ValueError("parâmetro excluir_url inválido") from exc
         p = self.permissao
         if self.estado == "ativa" and p.estado != "verificada":
             raise ValueError("fonte ativa exige permissão verificada")
