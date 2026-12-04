@@ -68,13 +68,13 @@ def google_news_url(termo: str, janela: str = "7d") -> str:
 
 
 def fontes_google_news(cfg: dict) -> list[dict]:
-    """Uma fonte RSS por gestora/gestor de `google_news` (o que a imprensa publica sobre eles e o que eles dizem)."""
+    """Uma fonte RSS por gestora/gestor de `google_news` (notícia é pista/`lead`, nunca `carta`)."""
     out = []
     for g in cfg.get("google_news", []):
         out.append({
             "nome": f"Notícias · {g['nome']}", "url": google_news_url(g["q"], g.get("janela", "7d")),
-            "item": g.get("item", "carta"), "max": g.get("max", 10), "dias": g.get("dias", 7),
-            "exigir_ticker": g.get("exigir_ticker", False), "forca": g.get("forca", 0.4),
+            "item": g.get("item", "lead"), "max": g.get("max", 5), "dias": g.get("dias", 7),
+            "exigir_ticker": g.get("exigir_ticker", False), "forca": g.get("forca", 0.35),
         })
     return out
 

@@ -30,7 +30,10 @@ UA_PADRAO = {"User-Agent": "Mozilla/5.0 (Investir radar pessoal; leitura de dado
 
 
 def carregar_config() -> dict:
-    """padrao.json do código, com as chaves de $INVESTIR_HOME/radar.json por cima (fonte nova no código chega sozinha)."""
+    """padrao.json do código, com as chaves de $INVESTIR_HOME/radar.json por cima (fonte nova no código chega sozinha).
+
+    A chave `gestoras_fontes` (ADR 004 §2.3) é lida separadamente por `investir.gestoras.fontes.registro`.
+    """
     cfg = json.loads((files("investir.radar") / "padrao.json").read_text())
     f = config.home() / "radar.json"
     if f.exists():
@@ -62,18 +65,50 @@ def rodar_mercado(c: sqlite3.Connection) -> dict:
 
 
 def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
+    from datetime import UTC, datetime, timedelta
+    from urllib.parse import urlsplit
+
+    from ..gestoras.fontes import permissao
+
     m = mbase.abrir_leitura()
     validos = mk.tickers_validos(m) if m else None
     res = {}
+    robots_cache: dict[str, permissao.Robots] = {}
+    corte_semana = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
+
     for fonte in cfg.get("feeds", []) + feeds.fontes_google_news(cfg):
         try:
-            r = cli.get(fonte["url"])
+            p = urlsplit(fonte["url"])
+            chave_host = f"{p.scheme}://{p.netloc}".lower()
+            if chave_host not in robots_cache:
+                robots_cache[chave_host] = permissao.ler_robots(cli, fonte["url"])
+            rob = robots_cache[chave_host]
+            if rob.erro or not permissao.caminho_permitido(rob, fonte["url"]):
+                motivo = rob.erro or "robots.txt bloqueia o caminho"
+                registrar_coleta(c, f"feed:{fonte['nome']}", "vazio", {"bloqueado_robots": True, "motivo": motivo})
+                res[fonte["nome"]] = f"bloqueado_robots: {motivo}"
+                continue
+
+            r = cli.get(fonte["url"], headers={"User-Agent": permissao.UA})
             r.raise_for_status()
             primeira = not c.execute("SELECT 1 FROM itens WHERE fonte=? LIMIT 1", (fonte["nome"],)).fetchone()
             if fonte.get("tipo") == "pagina":
                 itens = feeds.de_pagina(fonte, r.text, validos)
             else:
                 itens = feeds.de_rss(fonte, r.content, validos)
+
+            # Cota semanal de leads (notícias/podcasts): máx 5 por fonte por semana (ADR 004 §3.7)
+            if fonte.get("item") == "lead":
+                ja_semana = int(
+                    c.execute(
+                        "SELECT COUNT(*) FROM itens WHERE fonte=? AND tipo='lead' AND coletado_em>=?",
+                        (fonte["nome"], corte_semana),
+                    ).fetchone()[0]
+                    or 0
+                )
+                folga = max(0, 5 - ja_semana)
+                itens = itens[:folga]
+
             n = gravar(c, itens)
             if primeira and fonte.get("tipo") == "pagina" and n:
                 # acervo antigo não entra no feed como novidade

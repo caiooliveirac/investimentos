@@ -26,6 +26,7 @@ TIPOS = {
     "fato": "Fato relevante",  # CVM IPE, via mercado.noticias
     "insider": "Administradores",  # negociação de administradores (CVM IPE)
     "carta": "Carta",  # carta de gestora, memo, análise publicada (RSS ou página)
+    "lead": "Pista",  # notícia ou entrevista sem transcrição autorizada (nunca vira carta)
     "mercado": "Mercado",  # anomalia de preço/volume no mercado.sqlite
     "discussao": "Discussão",  # Bluesky e YouTube citando o papel
     "manual": "Você",  # tweet, artigo ou dica registrada à mão pelo Claude

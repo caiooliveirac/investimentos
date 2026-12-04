@@ -1,0 +1,1803 @@
+{
+  "schema_version": "gestoras-1",
+  "gestoras": [
+    {
+      "slug": "guepardo",
+      "nome": "Guepardo Investimentos",
+      "site": "https://www.guepardoinvest.com.br",
+      "cnpj_gestora": [
+        "07.078.144/0001-00"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Guepardo"
+      ],
+      "fontes": [
+        {
+          "id": "guepardo/cartas",
+          "gestora": "guepardo",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://www.guepardoinvest.com.br/cartas-da-gestora/",
+          "parametros": {
+            "padrao_link": "Carta-\\d+.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.guepardoinvest.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://www.guepardoinvest.com.br/politica-de-privacidade/",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 95,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.guepardoinvest.com.br",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": ""
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "squadra",
+      "nome": "Squadra Investimentos",
+      "site": "https://www.squadrainvest.com.br",
+      "cnpj_gestora": [
+        "09.267.871/0001-40"
+      ],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Squadra"
+      ],
+      "fontes": [
+        {
+          "id": "squadra/cartas",
+          "gestora": "squadra",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://www.squadrainvest.com.br/cartas/",
+          "parametros": {
+            "padrao_link": "\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.squadrainvest.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 365,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.squadrainvest.com.br",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "PDFs recentes criptografados com AES sem senha de abertura (lidos por pypdf + cryptography)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "bogari",
+      "nome": "Bogari Capital (Bogari Gestão de Investimentos Ltda.)",
+      "site": "https://bogaricapital.com.br",
+      "cnpj_gestora": [
+        "08.947.719/0001-46"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Bogari"
+      ],
+      "fontes": [
+        {
+          "id": "bogari/cartas",
+          "gestora": "bogari",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://bogaricapital.com.br/biblioteca/cartas/",
+          "parametros": {
+            "padrao_link": "\\.pdf"
+          },
+          "data_ordem": [
+            "rotulo_pagina",
+            "pdf_texto",
+            "nome_arquivo"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://bogaricapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": null,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://bogaricapital.com.br",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Arquivo parado desde abril/2021; data real vem do rótulo da página (t2)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "hix",
+      "nome": "HIX Capital (HIX Investimentos Ltda.)",
+      "site": "https://hixcapital.com.br",
+      "cnpj_gestora": [
+        "14.205.023/0001-47"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [
+        {
+          "id": "hix/cartas",
+          "gestora": "hix",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://hixcapital.com.br/index.php/conteudo/",
+          "parametros": {
+            "padrao_link": "\\.pdf",
+            "reescrever_host": {
+              "54.226.246.61": "hixcapital.com.br"
+            }
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://hixcapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://hixcapital.com.br/index.php/politicas-duplicate-110/",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 185,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://hixcapital.com.br",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Links antigos apontam para IP 54.226.246.61, reescrito para hixcapital.com.br (t2)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "brasil-capital",
+      "nome": "Brasil Capital (BC Gestão de Recursos Ltda.)",
+      "site": "https://brasilcapital.com",
+      "cnpj_gestora": [
+        "08.752.088/0001-00"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [
+        {
+          "id": "brasil-capital/cartas",
+          "gestora": "brasil-capital",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://brasilcapital.com/cartas-de-gestao/",
+          "parametros": {
+            "padrao_link": "\\.pdf",
+            "paginacao": {
+              "tipo": "ajax",
+              "url": "https://brasilcapital.com/wp-admin/admin-ajax.php?action=alm_get_posts&post_type=cartas&offset={offset}&posts_per_page=100&repeater=default&theme_repeater=null&order=DESC&orderby=date",
+              "offset_inicial": 8,
+              "passo": 100,
+              "max": 5
+            }
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://brasilcapital.com/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://brasilcapital.com/politica-de-uso-e-privacidade/",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 95,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://brasilcapital.com",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": ""
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "ip-capital",
+      "nome": "IP Capital Partners (Investidor Profissional Gestão de Recursos Ltda.)",
+      "site": "https://ip-capitalpartners.com",
+      "cnpj_gestora": [
+        "32.319.907/0001-04"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "IP Capital"
+      ],
+      "fontes": [
+        {
+          "id": "ip-capital/relatorios",
+          "gestora": "ip-capital",
+          "classe": "primaria",
+          "tipo_documento": "relatorio",
+          "adaptador": "lista_html",
+          "url": "https://ip-capitalpartners.com/relatorios/",
+          "parametros": {
+            "padrao_link": "\\.pdf",
+            "paginacao": {
+              "tipo": "pagina",
+              "padrao": "https://ip-capitalpartners.com/relatorios/pages/all/{page}/",
+              "inicio": 2,
+              "max": 25
+            }
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "rotulo_pagina",
+            "nome_arquivo"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://ip-capitalpartners.com/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://ip-capitalpartners.com/politica-de-privacidade/",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 180,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://ip-capitalpartners.com",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": ""
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "dynamo",
+      "nome": "Dynamo Administração de Recursos Ltda",
+      "site": "https://www.dynamo.com.br/",
+      "cnpj_gestora": [
+        "72.116.353/0001-62"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Dynamo"
+      ],
+      "fontes": [
+        {
+          "id": "dynamo/cartas",
+          "gestora": "dynamo",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://www.dynamo.com.br/pt/cartas-dynamo",
+          "parametros": {
+            "padrao_link": "\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "vetada",
+            "robots_url": "https://www.dynamo.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": true,
+            "termos_url": "https://www.dynamo.com.br/privacidade/",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "metadados",
+          "llm": false,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 95,
+          "backfill_desde": "2021-12",
+          "estado": "pausada",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.dynamo.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Bloqueado em t2: robots.txt veta agentes de IA (ClaudeBot, GPTBot, anthropic-ai, etc.). Pausado sem coleta até decisão do dono ou autorização (ADR 004 §11)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "encore",
+      "nome": "Encore Asset Management",
+      "site": "https://encore.am/",
+      "cnpj_gestora": [
+        "37.947.185/0001-56"
+      ],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Encore"
+      ],
+      "fontes": [
+        {
+          "id": "encore/cartas",
+          "gestora": "encore",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "json_indice",
+          "url": "https://encore.am/midias/?categoria=cartas&q=&ano=&mes=&sort=published_desc&page=1&lang=br",
+          "parametros": {
+            "formato": "encore",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "data_ordem": [
+            "rotulo_pagina",
+            "pdf_texto",
+            "nome_arquivo"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://encore.am/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://encoresite.blob.core.windows.net/media/2022/07/Encore.AM-Politica-de-privacidade-e-seguranca.pdf",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": null,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://encore.am/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Cartas escritas pararam em 2022; published_at da API é falso em itens antigos (t2) e não é usado."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "real-investor",
+      "nome": "Real Investor Asset Management Ltda",
+      "site": "https://www.realinvestor.com.br/",
+      "cnpj_gestora": [
+        "11.570.951/0001-12"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Real Investor"
+      ],
+      "fontes": [
+        {
+          "id": "real-investor/relatorio-acoes",
+          "gestora": "real-investor",
+          "classe": "primaria",
+          "tipo_documento": "relatorio",
+          "adaptador": "url_fixa",
+          "url": "https://www.realinvestor.com.br/fundos/real-investor-fic-fif-acoes-rl",
+          "parametros": {
+            "padrao_link": "Relatorio-de-Gestao.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.realinvestor.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://www.realinvestor.com.br/politica-privacidade",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": null,
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.realinvestor.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Site expõe apenas o relatório do mês corrente; histórico construído por snapshot mensal."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "trigono",
+      "nome": "Trígono Capital Ltda",
+      "site": "https://trigonocapital.com/",
+      "cnpj_gestora": [
+        "28.925.400/0001-27"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [
+        {
+          "id": "trigono/resenhas",
+          "gestora": "trigono",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "wp_posts",
+          "url": "https://trigonocapital.com/wp-json/wp/v2/posts?categories=20&per_page=100",
+          "parametros": {
+            "extrair_pdf": true,
+            "padrao_pdf": "(Comentario|COMENTARIO|Resenha|RESENHA).*\\.pdf",
+            "fallback_html": true
+          },
+          "data_ordem": [
+            "nome_arquivo",
+            "rotulo_pagina",
+            "pdf_texto",
+            "api"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://trigonocapital.com/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://trigonocapital.com/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": ""
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "constellation",
+      "nome": "Constellation Investimentos e Participações",
+      "site": "https://constellation.com.br/",
+      "cnpj_gestora": [
+        "06.182.127/0001-55"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [
+        {
+          "id": "constellation/relatorios",
+          "gestora": "constellation",
+          "classe": "primaria",
+          "tipo_documento": "relatorio",
+          "adaptador": "url_fixa",
+          "url": "https://constellation.com.br/pra-voce/acoes/",
+          "parametros": {
+            "padrao_link": "\\.pdf",
+            "excluir_url": "(Regulamento|Lamina|Politica|Formulario)"
+          },
+          "data_ordem": [
+            "nome_arquivo",
+            "pdf_texto",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://constellation.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": null,
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://constellation.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Apenas mês corrente; PDFs recentes são imagem sem texto (sem OCR nesta missão)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "spx",
+      "nome": "SPX Capital (SPX Gestão de Recursos Ltda.)",
+      "site": "https://www.spxcapital.com.br/",
+      "cnpj_gestora": [
+        "12.330.774/0001-60"
+      ],
+      "mandato_principal": "macro",
+      "nomes_radar": [
+        "SPX"
+      ],
+      "fontes": [
+        {
+          "id": "spx/laminas-acoes",
+          "gestora": "spx",
+          "classe": "primaria",
+          "tipo_documento": "lamina",
+          "adaptador": "url_fixa",
+          "url": "https://www.spxcapital.com.br/fundo/falcon/",
+          "parametros": {
+            "padrao_link": "FALCON.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "rotulo_pagina",
+            "nome_arquivo"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.spxcapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://www.spxcapital.com.br/privacy-policy/",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": null,
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.spxcapital.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Cartas mensais exigem cadastro (não coletadas); apenas lâmina pública do mês corrente."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "arx",
+      "nome": "ARX Investimentos Ltda (grupo BNY)",
+      "site": "https://www.arxinvestimentos.com.br/",
+      "cnpj_gestora": [
+        "04.408.128/0001-40"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [],
+      "sem_arquivo": "A ARX não publica cartas de gestão no site; só lâminas mensais ('Material de Divulgação') do mês corrente em URL fixa, e a página de comunicação reúne links de imprensa externa. robots.txt não existe (404)."
+    },
+    {
+      "slug": "navi",
+      "nome": "Navi Capital",
+      "site": "https://www.navi.com.br/",
+      "cnpj_gestora": [
+        "27.133.825/0001-30"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [
+        {
+          "id": "navi/relatorios",
+          "gestora": "navi",
+          "classe": "primaria",
+          "tipo_documento": "relatorio",
+          "adaptador": "wp_media",
+          "url": "https://www.navi.com.br/wp-json/wp/v2/media?search=relatorionavi&per_page=100",
+          "parametros": {
+            "padrao_link": "relatorionavi.*\\.pdf"
+          },
+          "data_ordem": [
+            "nome_arquivo",
+            "pdf_texto",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.navi.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.navi.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Apenas relatórios mensais numéricos via WP REST API; seção Cartas vazia (t2)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "perfin",
+      "nome": "Perfin (Perfin Equities – estratégia Perfin Foresight)",
+      "site": "https://www.perfin.com.br/",
+      "cnpj_gestora": [
+        "04.232.804/0001-77",
+        "43.020.918/0001-05"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [
+        {
+          "id": "perfin/relatorios",
+          "gestora": "perfin",
+          "classe": "primaria",
+          "tipo_documento": "relatorio",
+          "adaptador": "wp_media",
+          "url": "https://www.perfin.com.br/wp-json/wp/v2/media?search=Relatorio-Mensal-Perfin-Foresight&per_page=100",
+          "parametros": {
+            "padrao_link": "Relatorio-Mensal-Perfin.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.perfin.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://www.perfin.com.br/privacidade-e-protecao-de-dados/",
+            "termos_restricao": "sem_redistribuicao",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "efemera",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.perfin.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Restrição de reprodução no rodapé -> retencao=efemera (7 dias). Pasta WP é mês seguinte ao de referência."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "atmos",
+      "nome": "Atmos Capital",
+      "site": "https://www.atmoscapital.com.br/",
+      "cnpj_gestora": [
+        "10.957.035/0001-77"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Atmos"
+      ],
+      "fontes": [
+        {
+          "id": "atmos/cartas",
+          "gestora": "atmos",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://www.atmoscapital.com.br/cartas.php",
+          "parametros": {
+            "padrao_link": "Carta-Atmos.*\\.pdf"
+          },
+          "data_ordem": [
+            "rotulo_pagina",
+            "pdf_texto",
+            "nome_arquivo"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.atmoscapital.com.br/robots.txt",
+            "robots_http": 404,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 185,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.atmoscapital.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Data real está no rótulo da página (ex.: 'Carta 33 - 1H25'); nome do arquivo é apenas sequencial."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "oceana",
+      "nome": "Oceana Investimentos",
+      "site": "https://www.oceanainvestimentos.com.br/",
+      "cnpj_gestora": [
+        "09.326.542/0001-23"
+      ],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [],
+      "fontes": [
+        {
+          "id": "oceana/cartas",
+          "gestora": "oceana",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://www.oceanainvestimentos.com.br/carta-de-gestao/",
+          "parametros": {
+            "padrao_link": "Carta.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.oceanainvestimentos.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 185,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.oceanainvestimentos.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": ""
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "sharp",
+      "nome": "Sharp Capital",
+      "site": "https://sharpcapital.com.br/",
+      "cnpj_gestora": [
+        "27.957.477/0001-16"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [
+        {
+          "id": "sharp/cartas",
+          "gestora": "sharp",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://sharpcapital.com.br/relatorios-de-gestao/",
+          "parametros": {
+            "padrao_link": "Carta-Sharp.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://sharpcapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://sharpcapital.com.br/",
+            "termos_restricao": "sem_redistribuicao",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "efemera",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 365,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://sharpcapital.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Aviso legal veda cópia/reprodução -> retencao=efemera (7 dias)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "absoluto",
+      "nome": "Absoluto Partners",
+      "site": "https://www.absolutopartners.com/",
+      "cnpj_gestora": [
+        "32.541.657/0001-52"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [
+        {
+          "id": "absoluto/cartas",
+          "gestora": "absoluto",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://www.absolutopartners.com/documentos",
+          "parametros": {
+            "padrao_link": "Carta-Anual.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.absolutopartners.com/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 365,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.absolutopartners.com/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": ""
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "opportunity",
+      "nome": "Opportunity (Opportunity Asset / Opportunity Total / Opportunity Lógica)",
+      "site": "https://www.opportunity.com.br/",
+      "cnpj_gestora": [
+        "01.608.570/0001-21",
+        "33.857.830/0001-99"
+      ],
+      "mandato_principal": "macro",
+      "nomes_radar": [],
+      "fontes": [
+        {
+          "id": "opportunity/cartas",
+          "gestora": "opportunity",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://www.opportunity.com.br/Home/Destaques",
+          "parametros": {
+            "padrao_link": "CartaGestao.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "vetada",
+            "robots_url": "https://www.opportunity.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://www.opportunity.com.br/Legais/Notas",
+            "termos_restricao": "uso_vedado",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "metadados",
+          "llm": false,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2021-12",
+          "estado": "pausada",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.opportunity.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Bloqueado em t2: Notas Legais vedam expressamente qualquer tipo de utilização, cópia ou reprodução sem autorização."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "az-quest",
+      "nome": "AZ Quest Investimentos",
+      "site": "https://azquest.com.br/",
+      "cnpj_gestora": [
+        "04.506.394/0001-05"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [
+        {
+          "id": "az-quest/cartas",
+          "gestora": "az-quest",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://azquest.com.br/comunicacao-gestor.php",
+          "parametros": {
+            "padrao_link": "/arquivos/carta/.*\\.pdf"
+          },
+          "data_ordem": [
+            "rotulo_pagina",
+            "nome_arquivo",
+            "pdf_texto"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://azquest.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://azquest.com.br/arquivos/documento/Pol%C3%ADtica-de-Privacidade.pdf",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://azquest.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "PDFs recentes são imagem sem texto (sem OCR); robots.txt responde 200 'Página não encontrada.'."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "tarpon",
+      "nome": "Tarpon Investimentos (Tarpon Gestora de Recursos / Tarpon Public Equities)",
+      "site": "https://tarpon.com.br/",
+      "cnpj_gestora": [
+        "35.098.801/0001-16"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [],
+      "sem_arquivo": "A Tarpon não publica cartas no site; há apenas o relatório de performance mensal corrente (1 página, sem comentário de gestão) em URL fixa sobrescrita a cada mês, e a página de Publicações está vazia. Disclaimer proíbe reprodução sem autorização."
+    },
+    {
+      "slug": "tempo",
+      "nome": "Tempo Capital Gestão de Recursos",
+      "site": "https://tempocapital.com.br/",
+      "cnpj_gestora": [
+        "00.533.944/0001-24"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [],
+      "sem_arquivo": "Site estático antigo (PHP) com cotas, regulamentos e lâmina; não há cartas nem relatórios de gestão publicados. Cadastro no site só oferece 'informações de cotas diárias'."
+    },
+    {
+      "slug": "kinea",
+      "nome": "Kinea Investimentos (Itaú) — parte de ações",
+      "site": "https://www.kinea.com.br/",
+      "cnpj_gestora": [
+        "08.604.187/0001-44",
+        "40.430.971/0001-96"
+      ],
+      "mandato_principal": "macro",
+      "nomes_radar": [],
+      "fontes": [
+        {
+          "id": "kinea/gama",
+          "gestora": "kinea",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "wp_media",
+          "url": "https://www.kinea.com.br/wp-json/wp/v2/media?search=Carta-do-Gestor-Gama&per_page=100",
+          "parametros": {
+            "padrao_link": "Carta-do-Gestor-Gama.*\\.pdf",
+            "excluir_url": "sumario"
+          },
+          "data_ordem": [
+            "nome_arquivo",
+            "pdf_texto",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.kinea.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://www.itau.com.br/termos-de-uso",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.kinea.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Cartas mensais do Kinea Gama (ações); *sumario*.pdf excluído conforme robots.txt."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "velt",
+      "nome": "VELT Partners Investimentos (ex-M Square)",
+      "site": "https://www.velt.com/",
+      "cnpj_gestora": [
+        "23.862.803/0001-50"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Velt"
+      ],
+      "fontes": [
+        {
+          "id": "velt/materiais",
+          "gestora": "velt",
+          "classe": "primaria",
+          "tipo_documento": "relatorio",
+          "adaptador": "graphql",
+          "url": "https://www.velt.com/funds",
+          "parametros": {
+            "endpoint": "https://graphql.datocms.com/",
+            "token_env": "INVESTIR_VELT_DATOCMS_TOKEN",
+            "query": "{ allFunds { name materialDeDivulgacao { date title pdfFile { url } } } }",
+            "caminho_lista": "data.allFunds",
+            "sublista": "materialDeDivulgacao"
+          },
+          "data_ordem": [
+            "api",
+            "nome_arquivo",
+            "pdf_texto"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.velt.com/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://www.velt.com/privacy-policy",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.velt.com/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Cartas aos cotistas exigem cadastro (não coletadas); materiais públicos via GraphQL exigem INVESTIR_VELT_DATOCMS_TOKEN."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "moat",
+      "nome": "Moat Capital Gestão de Recursos",
+      "site": "https://www.moat.com.br/",
+      "cnpj_gestora": [
+        "18.730.786/0001-68"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Moat"
+      ],
+      "fontes": [
+        {
+          "id": "moat/cartas",
+          "gestora": "moat",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "rss",
+          "url": "https://www.moat.com.br/feed/",
+          "parametros": {
+            "paginacao_rss": "?paged={page}",
+            "max_paginas": 8,
+            "padrao_link": "(trimestre|semestre|carta)"
+          },
+          "data_ordem": [
+            "rotulo_pagina",
+            "nome_arquivo",
+            "api",
+            "pdf_texto"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.moat.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 185,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.moat.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": ""
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "alaska",
+      "nome": "Alaska Asset Management (Alaska Investimentos Ltda.)",
+      "site": "https://www.alaska-asset.com.br/",
+      "cnpj_gestora": [
+        "11.752.203/0001-50"
+      ],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Alaska"
+      ],
+      "fontes": [
+        {
+          "id": "alaska/cartas",
+          "gestora": "alaska",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://www.alaska-asset.com.br/cartas/",
+          "parametros": {
+            "padrao_link": "/pdf/cartas/.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.alaska-asset.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://www.alaska-asset.com.br/cartas/",
+            "termos_restricao": "sem_redistribuicao",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "efemera",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.alaska-asset.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Aviso legal restringe reprodução -> retencao=efemera (7 dias)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "verde",
+      "nome": "Verde Asset Management",
+      "site": "https://www.verdeasset.com.br/",
+      "cnpj_gestora": [
+        "19.749.539/0001-76"
+      ],
+      "mandato_principal": "macro",
+      "nomes_radar": [
+        "Verde"
+      ],
+      "fontes": [
+        {
+          "id": "verde/acoes",
+          "gestora": "verde",
+          "classe": "primaria",
+          "tipo_documento": "relatorio",
+          "adaptador": "json_indice",
+          "url": "https://www.verdeasset.com.br/public/fundos/data/relatorios/118.json",
+          "parametros": {
+            "formato": "verde",
+            "base_url": "https://www.verdeasset.com.br",
+            "prefixo_titulo": "Verde AM Ações · Relatório de Gestão"
+          },
+          "data_ordem": [
+            "api",
+            "nome_arquivo",
+            "pdf_texto"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.verdeasset.com.br/robots.txt",
+            "robots_http": 404,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://www.verdeasset.com.br/tpl/verde_footer.html",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.verdeasset.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": ""
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "genoa",
+      "nome": "Genoa Capital",
+      "site": "https://www.genoacapital.com.br/",
+      "cnpj_gestora": [
+        "34.276.448/0001-54"
+      ],
+      "mandato_principal": "macro",
+      "nomes_radar": [
+        "Genoa"
+      ],
+      "fontes": [
+        {
+          "id": "genoa/cartas",
+          "gestora": "genoa",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://www.genoacapital.com.br/relatorios.html",
+          "parametros": {
+            "padrao_link": "(CartaMensal|Relatorio_Semestral).*\\.pdf"
+          },
+          "data_ordem": [
+            "nome_arquivo",
+            "pdf_texto",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.genoacapital.com.br/robots.txt",
+            "robots_http": 404,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://www.genoacapital.com.br/docs/Politica_Protecao_Dados.pdf",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.genoacapital.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Carta mensal da casa (macro) e relatórios semestrais do Genoa Arpa (RV)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "truxt",
+      "nome": "Truxt Investimentos",
+      "site": "https://www.truxt.com.br/",
+      "cnpj_gestora": [
+        "23.890.968/0001-36"
+      ],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Truxt"
+      ],
+      "fontes": [],
+      "sem_arquivo": "O site não publica cartas de gestão, só lâminas mensais de rentabilidade em PDF e políticas. Robots permite."
+    },
+    {
+      "slug": "charles-river",
+      "nome": "Charles River Capital",
+      "site": "https://charlesriver.com.br/",
+      "cnpj_gestora": [
+        "17.723.993/0001-22"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Charles River"
+      ],
+      "fontes": [
+        {
+          "id": "charles-river/cartas",
+          "gestora": "charles-river",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://charlesriver.com.br/conteudo/",
+          "parametros": {
+            "padrao_link": "Carta.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "rotulo_pagina",
+            "nome_arquivo"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://charlesriver.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://charlesriver.com.br/termos-e-condicoes/",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": null,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://charlesriver.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Apenas 3 cartas temáticas espaçadas (2018, 2022, 2025)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "organon",
+      "nome": "Organon Capital",
+      "site": "https://organoncapital.com.br/",
+      "cnpj_gestora": [
+        "36.588.627/0001-52"
+      ],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Organon"
+      ],
+      "fontes": [
+        {
+          "id": "organon/cartas",
+          "gestora": "organon",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://organoncapital.com.br/cartas/",
+          "parametros": {
+            "padrao_link": "Carta.*\\.pdf"
+          },
+          "data_ordem": [
+            "nome_arquivo",
+            "pdf_texto",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://organoncapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://organoncapital.com.br/politica-de-privacidade/",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 185,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://organoncapital.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": "Todos os PDFs reenviados em /wp-content/uploads/2026/07/ (pasta ignorada; data vem do nome/PDF)."
+        }
+      ],
+      "sem_arquivo": null
+    }
+  ]
+}
