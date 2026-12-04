@@ -34,10 +34,18 @@ Absolute, Legacy. Eles aparecem pelas entrevistas nos podcasts e pelo Google Not
 
 ## Como a lista se ajusta
 
-O **placar das fontes** (`/radar`) mede o retorno das ideias de cada fonte contra o BOVA11, a partir da data do evento.
-Revisão trimestral: fonte com 10+ ideias triadas e placar negativo, ou que você descarta quase sempre, sai da lista;
-fonte que aparece com frequência nas entrevistas e nas notícias ganha entrada própria. A troca é feita pelo Claude
-sem perguntar, porque nada aqui custa dinheiro.
+Não esperamos meses de acompanhamento próprio. Cada fonte começa com um **peso** (0,8 a 1,2) que multiplica o sinal das
+suas ideias no feed:
+
+- **Gestoras: histórico público.** `investir-radar historico` pega o maior fundo de ações de cada gestora na CDA, lê a
+  cota no Informe Diário da CVM e calcula o retorno ao ano em 1, 3 e 5 anos contra Ibovespa e CDI (BCB, série 12).
+  Excesso médio de +5% a.a. sobre o Ibovespa vira peso 1,10; -5% a.a. vira 0,90. Roda uma vez por mês e aparece em
+  "Histórico das gestoras" no /radar. O peso vale também para as notícias e vídeos da gestora.
+- **Canais sem cota para medir:** peso inicial em `reputacao_inicial` no padrao.json, com o motivo. Entrevista com
+  gestor pesa mais; quem vende assinatura ou mede alcance, e não acerto, pesa menos.
+- **Placar próprio:** o retorno das ideias de cada fonte contra o BOVA11 desde o evento (/radar). Quando uma fonte
+  tiver 10+ ideias com 30+ dias, o placar próprio prevalece; fonte com placar negativo, ou que você descarta quase
+  sempre, sai da lista. A troca é feita pelo Claude sem perguntar, porque nada aqui custa dinheiro.
 
 ## Testado e descartado
 

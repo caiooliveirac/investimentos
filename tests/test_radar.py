@@ -399,3 +399,126 @@ def test_youtube_canal_de_gestora_entra_sem_ticker():
     assert opiniao == []
     gestora = discussoes.youtube(YT_XML, {"nome": "Gestora", "todos": True, "item": "carta"}, {"VULC3"}, hoje=date(2026, 12, 4))
     assert [i.chave for i in gestora] == ["yt:v1"] and gestora[0].tipo == "carta" and gestora[0].forca == 0.3
+
+
+# ---------- histórico público (placar inicial) ----------
+
+def _zip(nome: str, texto: str) -> bytes:
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr(nome, texto.encode("latin-1"))
+    return b.getvalue()
+
+
+def test_fundos_por_gestora_escolhe_o_maior_fundo_de_acoes():
+    from investir.radar import historico
+
+    cab = "TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;DENOM_SOCIAL;DT_COMPTC;TP_APLIC;TP_ATIVO;QT_POS_FINAL;VL_MERC_POS_FINAL;CD_ATIVO;DS_ATIVO\n"
+    linhas = [
+        "FI;11.111.111/0001-11;GUEPARDO INSTITUCIONAL FIA;2026-09-30;Ações;Ação ordinária;100;1000000;VULC3;VULCABRAS",
+        "FI;22.222.222/0001-22;GUEPARDO VALOR FIA;2026-09-30;Ações;Ação ordinária;100;5000000;VULC3;VULCABRAS",
+        "FI;22.222.222/0001-22;GUEPARDO VALOR FIA;2026-09-30;Ações;Ação ordinária;100;500000;ALOS3;ALLOS",
+        "FI;33.333.333/0001-33;GUEPARDO PREVIDENCIA FIA;2026-09-30;Ações;Ação ordinária;100;9000000;VULC3;VULCABRAS",
+    ]
+    z = _zip("cda_fi_BLC_4_202609.csv", cab + "\n".join(linhas))
+    f = historico.fundos_por_gestora(z, [{"nome": "Guepardo", "padroes": ["^GUEPARDO"]}])
+    assert f["Guepardo"][0][:2] == ("22222222000122", "GUEPARDO VALOR FIA") and len(f["Guepardo"]) == 2
+
+
+def test_cotas_do_mes_pega_ultima_cota_e_prefere_a_classe():
+    from investir.radar import historico
+
+    cab = "TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;ID_SUBCLASSE;DT_COMPTC;VL_TOTAL;VL_QUOTA;VL_PATRIM_LIQ\n"
+    linhas = [
+        "CLASSES - FIF;22.222.222/0001-22;;2026-11-27;1;10,5;1",
+        "CLASSES - FIF;22.222.222/0001-22;;2026-11-30;1;11,0;1",
+        "CLASSES - FIF;22.222.222/0001-22;SUB1;2026-11-30;1;99,0;1",
+        "CLASSES - FIF;99.999.999/0001-99;;2026-11-30;1;5,0;1",
+    ]
+    z = _zip("inf_diario_fi_202611.csv", cab + "\n".join(linhas))
+    assert historico.cotas_do_mes(z, {"22222222000122"}, "202611") == {"22222222000122": ("2026-11-30", 11.0)}
+
+
+def test_cdi_ibov_e_fator():
+    from investir.radar import historico
+
+    serie = [{"data": "30/11/2025", "valor": "1"}, {"data": "01/12/2025", "valor": "1"}, {"data": "02/12/2025", "valor": "1"}]
+    assert historico.fator_cdi(serie, "2025-11-30", "2025-12-02") == pytest.approx(1.01 ** 2)
+    y = {"chart": {"result": [{"timestamp": [1764547200], "indicators": {"quote": [{"close": [150000.0]}]}}]}}
+    assert historico.ibov_mensal(y) == {"202512": 150000.0}
+    f, motivo = historico.fator_gestora([{"horizonte": 12, "retorno": 0.20, "ibov": 0.10}, {"horizonte": 36, "retorno": None, "ibov": 0.1}])
+    assert f == pytest.approx(1.2) and "1a +10.0%" in motivo
+    assert historico.fator_gestora([{"horizonte": 12, "retorno": -0.5, "ibov": 0.2}])[0] == 0.8
+    assert historico.meses_atras("202611", 12) == "202511" and historico.meses_atras("202601", 1) == "202512"
+
+
+def test_fator_da_fonte_casa_nome_inteiro():
+    from investir.radar import historico
+
+    rep = {"Encore": {"fator": 1.1}, "IP Capital": {"fator": 0.9}, "Market Makers": {"fator": 1.1}}
+    assert historico.fator_da_fonte("Encore", rep) == 1.1
+    assert historico.fator_da_fonte("YouTube · Encore", rep) == 1.1
+    assert historico.fator_da_fonte("Notícias · IP Capital", rep) == 0.9
+    assert historico.fator_da_fonte("Market Makers (podcast)", rep) == 1.1
+    assert historico.fator_da_fonte("Encoremais", rep) == 1.0
+
+
+def test_reputacao_pesa_no_sinal_e_aparece_no_painel(tmp_path):
+    from investir.radar import base, historico, jogo
+
+    c = base.abrir(tmp_path / "r.sqlite")
+    hoje = date(2026, 12, 4)
+    base.gravar(c, [base.Item(chave="a", tipo="carta", fonte="YouTube · Tiago Reis", titulo="t", data_evento=hoje, forca=0.5),
+                    base.Item(chave="b", tipo="carta", fonte="Encore", titulo="t", data_evento=hoje, forca=0.5)])
+    assert {i["sinal"] for i in jogo.feed(c, None, None, hoje=hoje)["itens"]} == {50}
+    historico.preparar(c)
+    historico.gravar_reputacao(c, "Tiago Reis", 0.9, "publicado", "x")
+    historico.gravar_historico(c, "Encore", "ENCORE FIA", "1", 12, "2025-11-28", "2026-11-30", 0.3, 0.14, 0.1)
+    historico.gravar_reputacao(c, "Encore", 1.2, "cvm", "x")
+    s = {i["fonte"]: i["sinal"] for i in jogo.feed(c, None, None, hoje=hoje)["itens"]}
+    assert s == {"YouTube · Tiago Reis": 45, "Encore": 60}
+    t = historico.tabela_gestoras(c)
+    assert t[0]["gestora"] == "Encore" and t[0]["prazos"][12]["fundo"] == pytest.approx(0.3) and t[0]["fator"] == 1.2
+    from investir.web import radar as wr
+
+    html = wr._historico(t)
+    assert "Histórico das gestoras" in html and "+30.0%" in html and "×1.20" in html
+
+
+def test_rodar_historico_ponta_a_ponta(tmp_path, monkeypatch):
+    import httpx
+
+    from investir.radar import base, coletor
+
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    cab4 = "TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;DENOM_SOCIAL;DT_COMPTC;TP_APLIC;TP_ATIVO;QT_POS_FINAL;VL_MERC_POS_FINAL;CD_ATIVO;DS_ATIVO\n"
+    cda = _zip("cda_fi_BLC_4_202609.csv", cab4 + "FI;22.222.222/0001-22;ENCORE LONG FIA;2026-09-30;Ações;Ação;1;100;VULC3;V")
+    (coletor.cache_dir() / "cda_fi_202609.zip").write_bytes(cda)
+    cabd = "TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;ID_SUBCLASSE;DT_COMPTC;VL_TOTAL;VL_QUOTA;VL_PATRIM_LIQ\n"
+    cotas = {"202611": "2.0", "202511": "1.6", "202311": "1.0"}
+
+    def resp(req: httpx.Request) -> httpx.Response:
+        u = str(req.url)
+        for ym, q in cotas.items():
+            if u.endswith(f"inf_diario_fi_{ym}.zip"):
+                body = _zip(f"inf_diario_fi_{ym}.csv", cabd + f"X;22.222.222/0001-22;;{ym[:4]}-{ym[4:]}-28;1;{q};1")
+                return httpx.Response(200, content=body, headers={"content-length": str(len(body))})
+        if "bcdata.sgs.12" in u:
+            return httpx.Response(200, json=[{"data": "01/12/2025", "valor": "0.05"}])
+        if "BVSP" in u:
+            ts = {"202511": 1762000000, "202611": 1793500000, "202311": 1699000000}
+            return httpx.Response(200, json={"chart": {"result": [{"timestamp": list(ts.values()),
+                                   "indicators": {"quote": [{"close": [100.0, 120.0, 80.0]}]}}]}})
+        return httpx.Response(404)
+
+    c = base.abrir()
+    cfg = {"gestoras": [{"nome": "Encore", "padroes": ["^ENCORE"]}], "reputacao_inicial": {"Tiago Reis": {"fator": 0.9, "motivo": "m"}}}
+    with httpx.Client(transport=httpx.MockTransport(resp)) as cli:
+        r = coletor.rodar_historico(c, cfg, cli, hoje=date(2026, 12, 4))
+        assert r["fundos"] == {"Encore": "ENCORE LONG FIA"} and "Encore" in r["fatores"]
+        assert coletor.rodar_historico(c, cfg, cli, hoje=date(2026, 12, 20))["status"] == "em dia"
+    h = {x["horizonte"]: x for x in c.execute("SELECT * FROM historico").fetchall()}
+    assert set(h) == {12, 36} and h[12]["retorno"] == pytest.approx(0.25) and h[12]["ibov"] == pytest.approx(0.2)
+    rep = {x["chave"]: x["fator"] for x in c.execute("SELECT * FROM reputacao")}
+    assert rep["Tiago Reis"] == 0.9 and rep["Encore"] > 1
+    assert not list(coletor.cache_dir().glob("inf_diario_fi_*.zip"))

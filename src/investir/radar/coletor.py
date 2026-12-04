@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import date
 import json
 import logging
 import os
@@ -20,7 +21,7 @@ import httpx
 
 from .. import config
 from ..mercado import base as mbase
-from . import cda, discussoes, feeds, sec13f
+from . import cda, discussoes, feeds, historico, sec13f
 from . import mercado as mk
 from .base import abrir, gravar, registrar_coleta
 
@@ -266,8 +267,87 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
     return res
 
 
+def _zip_inf_diario(cli: httpx.Client, ym: str) -> Path | None:
+    """Zip mensal do Informe Diário; meses antigos só existem no anual (HIST)."""
+    try:
+        return _baixar(cli, historico.INF_URL.format(ym=ym), cache_dir() / f"inf_diario_fi_{ym}.zip")
+    except httpx.HTTPStatusError:
+        try:
+            return _baixar(cli, historico.INF_HIST.format(ano=ym[:4]), cache_dir() / f"inf_diario_fi_{ym[:4]}.zip")
+        except httpx.HTTPStatusError:
+            return None
+
+
+def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: date | None = None) -> dict:
+    """Placar inicial: retorno do fundo principal de cada gestora (CVM) em 1, 3 e 5 anos contra Ibovespa e CDI,
+    e o peso inicial dos canais de opinião. Roda uma vez por mês (o resto do tempo devolve 'em dia')."""
+    historico.preparar(c)
+    fim_ym = historico.meses_atras(historico.hoje_ym(hoje), 1)  # último mês fechado
+    for chave, r in (cfg.get("reputacao_inicial") or {}).items():
+        historico.gravar_reputacao(c, chave, float(r["fator"]), "publicado", r.get("motivo", ""))
+    c.commit()
+    feito = c.execute("SELECT valor FROM ajustes WHERE chave='historico_mes'").fetchone() if c.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='ajustes'").fetchone() else None
+    if feito and feito[0] == fim_ym:
+        return {"status": "em dia", "mes": fim_ym}
+    cdas = sorted(cache_dir().glob("cda_fi_*.zip"))
+    if not cdas:
+        meses = cda.meses_disponiveis(cli.get(cda.BASE_URL).text)
+        cdas = [_baixar(cli, f"{cda.BASE_URL}cda_fi_{meses[-2]}.zip", cache_dir() / f"cda_fi_{meses[-2]}.zip")]
+    # o mês mais recente da CDA vem incompleto; o penúltimo tem os fundos grandes
+    fundos = historico.fundos_por_gestora(cdas[-2] if len(cdas) > 1 else cdas[-1], cfg.get("gestoras", []))
+    principal = {g: xs[0] for g, xs in fundos.items() if xs}
+    cnpjs = {x[0] for x in principal.values()}
+    pontos = {fim_ym: None, **{historico.meses_atras(fim_ym, h): None for h in historico.HORIZONTES}}
+    for ym in pontos:
+        z = _zip_inf_diario(cli, ym)
+        pontos[ym] = historico.cotas_do_mes(z, cnpjs, ym) if z else {}
+    ini_iso = min(pontos)
+    ini_br = f"01/{ini_iso[4:]}/{ini_iso[:4]}"
+    fim_br = date.today().strftime("%d/%m/%Y") if hoje is None else hoje.strftime("%d/%m/%Y")
+    try:
+        cdi = cli.get(historico.CDI_URL.format(ini=ini_br, fim=fim_br), timeout=60).json()
+    except Exception as e:  # noqa: BLE001
+        log.warning("CDI indisponível: %s", e)
+        cdi = []
+    try:
+        ibov = historico.ibov_mensal(cli.get(historico.IBOV_URL, timeout=60).json())
+    except Exception as e:  # noqa: BLE001
+        log.warning("Ibovespa indisponível: %s", e)
+        ibov = {}
+    res: dict = {"fundos": {g: x[1] for g, x in principal.items()}, "sem_fundo": sorted(
+        g["nome"] for g in cfg.get("gestoras", []) if g["nome"] not in principal)}
+    fatores = {}
+    for g, (cnpj, nome, _) in principal.items():
+        fim = pontos[fim_ym].get(cnpj)
+        linhas = []
+        for h in historico.HORIZONTES:
+            ym = historico.meses_atras(fim_ym, h)
+            ini = pontos[ym].get(cnpj)
+            if not fim or not ini:
+                continue
+            ret = fim[1] / ini[1] - 1
+            fc = historico.fator_cdi(cdi, ini[0], fim[0]) if cdi else None
+            ib = ibov[fim_ym] / ibov[ym] - 1 if ym in ibov and fim_ym in ibov else None
+            historico.gravar_historico(c, g, nome, cnpj, h, ini[0], fim[0], ret, fc - 1 if fc else None, ib)
+            linhas.append({"horizonte": h, "retorno": ret, "ibov": ib})
+        f = historico.fator_gestora(linhas)
+        if f:
+            historico.gravar_reputacao(c, g, f[0], "cvm", f"{nome}. {f[1]}")
+            fatores[g] = f[0]
+    c.execute("CREATE TABLE IF NOT EXISTS ajustes (chave TEXT PRIMARY KEY, valor TEXT)")
+    if fatores:
+        c.execute("INSERT OR REPLACE INTO ajustes VALUES ('historico_mes', ?)", (fim_ym,))
+    c.commit()
+    for velho in cache_dir().glob("inf_diario_fi_*.zip"):
+        velho.unlink(missing_ok=True)  # 20-40 MB cada; só servem uma vez por mês
+    res["fatores"] = fatores
+    registrar_coleta(c, "historico", "ok" if fatores else "vazio", res)
+    return res
+
+
 def rodar(fontes: list[str] | None = None) -> dict:
-    fontes = fontes or ["mercado", "feeds", "cda", "13f", "discussoes"]
+    fontes = fontes or ["mercado", "feeds", "cda", "13f", "discussoes", "historico"]
     cfg = carregar_config()
     c = abrir()
     out: dict = {}
@@ -284,6 +364,8 @@ def rodar(fontes: list[str] | None = None) -> dict:
                     out[f] = rodar_13f(c, cfg)
                 elif f == "discussoes":
                     out[f] = rodar_discussoes(c, cfg, cli)
+                elif f == "historico":
+                    out[f] = rodar_historico(c, cfg, cli)
                 else:
                     out[f] = "fonte desconhecida"
             except Exception as e:  # noqa: BLE001

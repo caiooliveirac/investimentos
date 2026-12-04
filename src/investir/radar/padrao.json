@@ -349,5 +349,44 @@
   ],
   "_google_news": "O que a imprensa publica sobre cada gestora/gestor (entrevistas, cartas citadas, apostas). Entra como 'carta', força 0.4, até 5 por coleta, últimos 7 dias. Por papel, 'google_news_papeis' traz uma ideia por dia com as manchetes dos papéis vigiados.",
   "google_news_papeis": true,
-  "google_news_max_papeis": 15
+  "google_news_max_papeis": 15,
+  "reputacao_inicial": {
+    "Market Makers": {
+      "fator": 1.1,
+      "motivo": "Entrevistas longas com gestores de ações, com contraditório; fonte primária de tese."
+    },
+    "Stock Pickers": {
+      "fator": 1.1,
+      "motivo": "Entrevistas semanais com gestores de renda variável sobre papéis específicos."
+    },
+    "Outliers": {
+      "fator": 1.05,
+      "motivo": "Conversas longas com gestoras (SPX, Guepardo, Moat); menos frequente."
+    },
+    "Brazil Journal": {
+      "fator": 1.05,
+      "motivo": "Jornalismo de negócios com apuração própria; fonte de fatos, não de opinião."
+    },
+    "Clube do Valor": {
+      "fator": 1.05,
+      "motivo": "Análise value de longo prazo há anos; vende assinatura, então pesa a convicção com cuidado."
+    },
+    "Fundamentei": {
+      "fator": 1.0,
+      "motivo": "Foco em dados e fundamentos, sem recomendação de compra."
+    },
+    "XP Asset": {
+      "fator": 0.95,
+      "motivo": "Canal institucional com muito vídeo de produto."
+    },
+    "Tiago Reis": {
+      "fator": 0.9,
+      "motivo": "Casa de research que vende assinatura (Suno): conflito de interesse e viés de marketing."
+    },
+    "Investidor Sardinha": {
+      "fator": 0.85,
+      "motivo": "Maior alcance do varejo nos relatórios FInfluence da ANBIMA, mas alcance mede audiência, não acerto."
+    }
+  },
+  "_reputacao_inicial": "Peso inicial (0,8 a 1,2) que multiplica o sinal das ideias de cada fonte. Gestoras ganham o peso pelo retorno do fundo principal na CVM (investir-radar historico); estes são os canais sem cota para medir. O placar próprio do radar corrige depois."
 }

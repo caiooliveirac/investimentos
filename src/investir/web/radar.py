@@ -18,6 +18,7 @@ from starlette.responses import HTMLResponse, PlainTextResponse, RedirectRespons
 from ..mercado import base as mbase
 from ..radar import base as rbase
 from ..radar import jogo
+from ..radar import historico as rhist
 from ..radar import mercado as rk
 from . import dados, paginas
 from .paginas import MESES, e, quando
@@ -126,7 +127,7 @@ def _cartao(it: dict, ctx: dict, m, volta: str, detalhe: bool = False) -> str:
 </article>"""
 
 
-def _lateral(revisar, convergentes, fontes) -> str:
+def _lateral(revisar, convergentes, fontes, gestoras: list[dict] | None = None) -> str:
     rv = "".join(
         f'<li><a href="/memoria?tipo=tese#ev-{t.id}">#{t.id} {e(t.texto[:70])}</a>'
         f'<span class="rd-sub">{e("; ".join(mot))}</span></li>' for t, mot in revisar[:6]
@@ -148,7 +149,29 @@ def _lateral(revisar, convergentes, fontes) -> str:
   <section><h2>Convergência</h2><ul class="rd-lista">{cv}</ul></section>
   <section><h2>Placar das fontes</h2>{tabela}
     <p class="rd-dica">Retorno de preço desde o evento, menos o BOVA11. Fonte com placar ruim perde a sua atenção, não importa a fama.</p></section>
+  {_historico(gestoras or [])}
 </aside>"""
+
+
+def _pct(x: float | None) -> str:
+    return "" if x is None else f"{x * 100:+.1f}%"
+
+
+def _historico(gestoras: list[dict]) -> str:
+    """Histórico público das gestoras: retorno ao ano do fundo principal contra o Ibovespa, e o peso que isso dá às ideias."""
+    if not gestoras:
+        return ""
+    linhas = []
+    for g in gestoras[:17]:
+        p = g["prazos"]
+        cel = "".join(
+            f'<td class="n {"pos" if p[h]["ibov"] is not None and p[h]["fundo"] > p[h]["ibov"] else "neg"}" '
+            f'title="Ibovespa {_pct(p[h]["ibov"])} · CDI {_pct(p[h]["cdi"])} ao ano">{_pct(p[h]["fundo"])}</td>'
+            if h in p else '<td class="n rd-sub">–</td>' for h in (12, 36, 60))
+        linhas.append(f'<tr><td title="{e(g["fundo"] or "")}">{e(g["gestora"])}</td>{cel}<td class="n">×{g["fator"]:.2f}</td></tr>')
+    return f"""<section><h2>Histórico das gestoras</h2>
+    <table class="rd-tab"><thead><tr><th>Gestora</th><th>1a</th><th>3a</th><th>5a</th><th>Peso</th></tr></thead><tbody>{"".join(linhas)}</tbody></table>
+    <p class="rd-dica">Cota do fundo de ações principal (CVM), ao ano. Em verde, bateu o Ibovespa no prazo; passe o mouse para ver Ibovespa e CDI. O peso multiplica o sinal das ideias da gestora.</p></section>"""
 
 
 # ---------- rotas ----------
@@ -164,6 +187,7 @@ async def tela(request: Request) -> Response:
         p = jogo.placar(r, mem)
         revisar = jogo.teses_a_revisar(f["teses"], f["todos"])
         fontes = jogo.placar_fontes(f["todos"], m)
+        gestoras = rhist.tabela_gestoras(r)
         ctx = rk.contexto(m, sorted({t for i in f["itens"] for t in i["tickers"]}))
         contagem: dict[str, int] = {}
         for i in f["todos"]:
@@ -182,7 +206,7 @@ async def tela(request: Request) -> Response:
 Última coleta {quando(ultima)}.</p></div></section>
 {_placar(p)}
 {_filtros(tipo, estado, contagem)}
-<div class="rd-grade"><div class="rd-feed">{cartoes}</div>{_lateral(revisar, f['convergentes'], fontes)}</div>"""
+<div class="rd-grade"><div class="rd-feed">{cartoes}</div>{_lateral(revisar, f['convergentes'], fontes, gestoras)}</div>"""
     return HTMLResponse(paginas._layout("Radar", "radar", request.state.email, corpo, paginas.selo(dados.integridade())))
 
 

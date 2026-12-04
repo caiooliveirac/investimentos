@@ -18,6 +18,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from . import historico
 from . import mercado as mk
 from .base import linha
 
@@ -115,14 +116,15 @@ def convergencia(itens: list[dict], janela_dias: int = 90, hoje: date | None = N
     return out
 
 
-def sinal(it: dict, conv: dict[str, set[str]], por_tk: dict[str, list[Tese]], hoje: date | None = None) -> int:
+def sinal(it: dict, conv: dict[str, set[str]], por_tk: dict[str, list[Tese]], hoje: date | None = None,
+          reputacao: float = 1.0) -> int:
     hoje = hoje or date.today()
     idade = max(0, (hoje - date.fromisoformat(it["data_evento"])).days)
     frescor = 0.5 ** (idade / MEIA_VIDA.get(it["tipo"], 20))
     n_fontes = max((len(conv.get(tk, ())) for tk in it["tickers"]), default=1)
     bonus_conv = 1 + 0.15 * min(3, max(0, n_fontes - 1))
     bonus_tese = 1.15 if any(por_tk.get(tk) for tk in it["tickers"]) else 1.0
-    return round(min(100, 100 * it["forca"] * (0.35 + 0.65 * frescor) * bonus_conv * bonus_tese))
+    return round(min(100, 100 * it["forca"] * (0.35 + 0.65 * frescor) * bonus_conv * bonus_tese * reputacao))
 
 
 # ---------- advogado do diabo ----------
@@ -278,8 +280,10 @@ def feed(radar: sqlite3.Connection, mem: sqlite3.Connection | None, m: sqlite3.C
     por_tk = teses_por_ticker(lista_teses)
     conv = convergencia(todos, hoje=hoje)
     sel = [i for i in todos if (estado is None or i["estado"] == estado) and (tipo is None or i["tipo"] == tipo)]
+    rep = historico.reputacao(radar)
     for i in sel:
-        i["sinal"] = sinal(i, conv, por_tk, hoje)
+        i["reputacao"] = historico.fator_da_fonte(i["fonte"], rep)
+        i["sinal"] = sinal(i, conv, por_tk, hoje, i["reputacao"])
         i["fontes_ticker"] = max((len(conv.get(tk, ())) for tk in i["tickers"]), default=0)
         i["teses"] = [t for tk in i["tickers"] for t in por_tk.get(tk, [])]
     sel.sort(key=lambda i: (-i["sinal"], i["data_evento"]), reverse=False)
