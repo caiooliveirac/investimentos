@@ -88,6 +88,23 @@ investir-terminal custos [--desde AAAA-MM-DD]
 
 `INVESTIR_SEC_UA` (User-Agent com contato, exigido pela SEC) vem do ambiente e nunca do repositório.
 
+## Trabalhador em produção (systemd)
+
+Em produção (`/opt/investir`), a fila de investigações é processada automaticamente a cada 5 minutos pelas units
+`deploy/investir-terminal.service` (`Type=oneshot`, `investir-terminal trabalhar --limite 3`) e
+`deploy/investir-terminal.timer` (`OnCalendar=*:0/5`, `Persistent=true`). Como o serviço é `oneshot`, o systemd não
+sobrepõe execuções caso uma rodada ultrapasse 5 minutos.
+
+O script `deploy/investir-atualizar.sh` cria `/var/lib/investir/terminal` e `/var/lib/investir/terminal-fila`
+(`investir:investir 750`), instala as units em `/etc/systemd/system/` e habilita `investir-terminal.timer`. A unit roda
+como `User=investir` com `ProtectSystem=strict`, `ProtectHome=true`, `ReadOnlyPaths=/var/lib/investir` e escrita
+restrita a `/var/lib/investir/terminal` e `/var/lib/investir/terminal-fila` (`pesquisa.sqlite`, `mercado.sqlite`,
+`radar.sqlite` e triagens são lidos apenas em `mode=ro`).
+
+Variáveis opcionais podem ser definidas fora do repositório em `/etc/investir/terminal.env` (`EnvironmentFile=-...`).
+O padrão permanece **determinístico** (`INVESTIR_LLM=nenhum`, custo zero); o modo LLM via CLIs de assinatura
+(`claude`/`codex`) não é suportado sob `ProtectHome=true`.
+
 ## Proteção contra instruções em fontes
 
 1. **Leitor:** o modelo só vê `DIRETIVA` + lista fechada de ids de nós + o documento saneado (sem controles,
@@ -141,5 +158,6 @@ emissores EUA (SIC) e companyfacts de MU, NVDA e FN. As sementes da entrega 1 fo
   bull/bear é determinístico (casos opostos como inferências a testar).
 - **Extrator de cadeias** só roda com `INVESTIR_LLM` configurado e orçamento; a demonstração rodou sem modelo
   (custo zero). Os testes cobrem o caminho com executores falsos.
-- Units systemd do trabalhador (seção 7.3) não foram criadas: instalação depende de decisão do dono e o deploy está
-  fora do escopo.
+- **Modo LLM na unit de produção:** `deploy/investir-terminal.service` roda com `ProtectHome=true` e em modo
+  determinístico por padrão (`INVESTIR_LLM=nenhum`); CLIs de assinatura (`claude`/`codex`) exigem credenciais no
+  `$HOME` e não são suportadas nessa unit isolada.
