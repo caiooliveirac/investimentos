@@ -125,10 +125,11 @@ def registrar_tese(
 
 @mcp.tool()
 def registrar_tese_empresa(tese: EquityThesis) -> dict:
-    """Registra dossiê estruturado de stock picking v2. Valida estrutura, não veracidade.
-    Estado inicial: pending_verification. Não autoriza alocação ou execução financeira.
-    """
-    return register_equity_thesis(_store(), tese)
+    """Registra tese estruturada de stock picking v2. Valida estrutura e, se citados, o dossiê (hash) e os
+    fatos (ids do pesquisa.sqlite); não valida veracidade. Estado inicial: pending_verification, bloqueada
+    na política de renda variável. Não autoriza alocação ou execução financeira."""
+    from .pesquisa import banco
+    return register_equity_thesis(_store(), tese, banco.conectar())
 
 
 @mcp.tool()
@@ -261,6 +262,7 @@ def verificar_integridade() -> dict:
 
 # Ferramentas do radar (feed de ideias) registram-se neste mesmo servidor.
 from .radar import ferramentas as _radar  # noqa: E402,F401
+from .pesquisa import ferramentas as _pesquisa  # noqa: E402,F401
 
 
 def main() -> None:

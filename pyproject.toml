@@ -34,6 +34,7 @@ investir-web = "investir.web.app:main"
 investir-mercado = "investir.mercado.coletor:main"
 investir-pontuar = "investir.cli:pontuar"
 investir-radar = "investir.radar.coletor:main"
+investir-pesquisa = "investir.pesquisa.cli:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

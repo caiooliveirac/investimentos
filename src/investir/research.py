@@ -61,6 +61,9 @@ class Invalidation(Record):
 
 class EquityThesis(Record):
     schema_version: Literal["2"] = "2"
+    # Ligação com a camada de evidência: pacote congelado (evento 'dossie') e fatos do pesquisa.sqlite.
+    dossie_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    fato_ids: list[Text] = Field(default_factory=list)
     issuer_id: Text
     instrument_id: Text
     ticker: Text
@@ -123,9 +126,28 @@ class EquityThesis(Record):
         return self
 
 
-def register_equity_thesis(store, thesis: EquityThesis) -> dict:
-    """Append an unverified research submission, not an investment decision."""
+def register_equity_thesis(store, thesis: EquityThesis, pesquisa=None) -> dict:
+    """Append an unverified research submission, not an investment decision.
+
+    `pesquisa` (conexão do pesquisa.sqlite), quando dada, confere se os fato_ids existem. O dossiê citado
+    precisa estar registrado na memória (evento 'dossie'). A tese entra como pending_verification e a
+    política de renda variável a mantém bloqueada até verificação.
+    """
+    ref = None
+    if thesis.dossie_hash:
+        ev = [e for e in store.todos("dossie") if e["payload"].get("hash_pacote") == thesis.dossie_hash]
+        if not ev:
+            raise ValueError("dossie_hash não registrado na memória")
+        ref = ev[-1]["id"]
+    if thesis.fato_ids and pesquisa is not None:
+        faltam = [f for f in thesis.fato_ids
+                  if not pesquisa.execute("SELECT 1 FROM fatos WHERE id=?", (f,)).fetchone()]
+        if faltam:
+            raise ValueError(f"fatos inexistentes: {faltam}")
     payload = thesis.model_dump(mode="json")
     payload["research_status"] = "pending_verification"
-    event_id = store.append("tese", payload, author=f"{thesis.analyst}/{thesis.model}")
+    payload["tickers"] = [thesis.ticker.strip().upper()]  # contrato lido pela política de RV
+    payload["tema"] = f"tese v2 {thesis.ticker}"
+    payload["tese"] = thesis.variant_view
+    event_id = store.append("tese", payload, author=f"{thesis.analyst}/{thesis.model}", ref=ref)
     return {"evento_id": event_id, "research_status": "pending_verification"}

@@ -1,0 +1,115 @@
+"""Taxa-base (visão de fora): com que frequência empresas parecidas entregaram o que o preço exige?
+
+Ideia de Kahneman/Mauboussin (The Base Rate Book): antes de discutir a história, olhar a distribuição
+empírica. Usamos o próprio corte transversal das fontes primárias:
+- Brasil: receita (3.01) e EBIT (3.05) consolidados de todas as companhias na DFP da CVM, 2014-2025.
+- EUA: frames XBRL da SEC (um valor anual por empresa) para as tags de receita.
+
+Limitações declaradas: viés de sobrevivência (empresa que deixou de entregar DFP some da janela),
+crescimento nominal (Brasil inclui inflação; EUA em USD), aquisições contam como crescimento.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
+from statistics import median
+
+from . import cvm, sec
+from .valuation import cagr
+
+FINANCEIRAS = ("banc", "intermedia", "segur", "previd", "arrendamento mercantil", "securitiz", "crédito", "holding")
+
+
+def _quantis(xs: list[float]) -> dict:
+    s = sorted(xs)
+    q = lambda p: s[min(len(s) - 1, max(0, round(p * (len(s) - 1))))]
+    return {"n": len(s), "p10": q(0.1), "p25": q(0.25), "p50": q(0.5), "p75": q(0.75), "p90": q(0.9)}
+
+
+def fracao_acima(amostra: list[float], x: float) -> float:
+    s = sorted(amostra)
+    return (len(s) - bisect_left(s, x)) / len(s) if s else float("nan")
+
+
+def percentil(amostra: list[float], x: float) -> float:
+    s = sorted(amostra)
+    return bisect_right(s, x) / len(s) if s else float("nan")
+
+
+def series_br(c: sqlite3.Connection) -> tuple[dict[str, dict[int, float]], dict[str, dict[int, float]], set[str]]:
+    """receita e ebit anuais por emissor cvm (como publicados, última versão)."""
+    rec: dict[str, dict[int, float]] = defaultdict(dict)
+    ebit: dict[str, dict[int, float]] = defaultdict(dict)
+    rows = c.execute(
+        "SELECT emissor, conceito, fim, valor FROM fatos WHERE emissor LIKE 'cvm:%' AND conceito IN ('receita','ebit') "
+        "AND inicio IS NOT NULL AND substr(fim,6,5)='12-31' AND substr(inicio,6,5)='01-01' ORDER BY publicado_em"
+    )
+    for em, conc, fim, v in rows:
+        (rec if conc == "receita" else ebit)[em][int(fim[:4])] = v
+    cad = cvm.cadastro(c)
+    fin = {f"cvm:{cd}" for cd, d in cad.items() if any(k in (d.get("setor") or "").lower() for k in FINANCEIRAS)}
+    return rec, ebit, fin
+
+
+def cagrs(series: dict[str, dict[int, float]], anos: int, minimo_base: float, excluir: set[str] = frozenset(),
+          maximo_base: float = float("inf")) -> list[dict]:
+    out = []
+    for em, s in series.items():
+        if em in excluir:
+            continue
+        for a0, v0 in s.items():
+            v1 = s.get(a0 + anos)
+            if v1 is None or not minimo_base <= v0 <= maximo_base:
+                continue
+            g = cagr(v0, v1, anos)
+            if g is not None:
+                out.append({"emissor": em, "inicio": a0, "g": g})
+    return out
+
+
+def margens_sustentadas(rec: dict, ebit: dict, anos: int, minimo_base: float, excluir: set[str]) -> list[dict]:
+    """Margem EBIT média em janelas de `anos` anos (empresas com receita >= minimo_base no início)."""
+    out = []
+    for em, s in rec.items():
+        if em in excluir:
+            continue
+        for a0 in s:
+            janela = [(s.get(a), ebit.get(em, {}).get(a)) for a in range(a0, a0 + anos)]
+            if any(r is None or e is None or r <= 0 for r, e in janela) or s[a0] < minimo_base:
+                continue
+            out.append({"emissor": em, "inicio": a0, "margem": sum(e / r for r, e in janela) / anos,
+                        "minima": min(e / r for r, e in janela)})
+    return out
+
+
+def resumo(amostra: list[dict], chave: str, alvo: float, descricao: str) -> dict:
+    xs = [a[chave] for a in amostra]
+    if not xs:
+        return {"descricao": descricao, "n": 0, "alvo": alvo, "nota": "amostra vazia"}
+    por_emissor = len({a["emissor"] for a in amostra})
+    return {
+        "descricao": descricao, "alvo": alvo, "emissores": por_emissor, **_quantis(xs),
+        "fracao_que_atingiu_alvo": fracao_acima(xs, alvo), "percentil_do_alvo": percentil(xs, alvo),
+        "mediana": median(xs),
+    }
+
+
+TAGS_RECEITA_US = ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"]
+
+
+def series_us(c: sqlite3.Connection, anos: range) -> tuple[dict[str, dict[int, float]], list[str]]:
+    rec: dict[str, dict[int, float]] = defaultdict(dict)
+    artefatos = []
+    for tag in TAGS_RECEITA_US:
+        for ano in anos:
+            try:
+                sha, dados = sec.frame(c, tag, f"CY{ano}")
+            except RuntimeError:
+                continue
+            artefatos.append(sha)
+            for x in dados:
+                em = f"sec:{int(x['cik']):010d}"
+                rec[em][ano] = max(rec[em].get(ano, 0.0), float(x["val"]))
+    return rec, artefatos

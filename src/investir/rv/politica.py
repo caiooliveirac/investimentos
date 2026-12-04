@@ -86,6 +86,9 @@ def estado_tese(
 
     if not tickers:
         est.motivos.append("tese sem ticker: não habilita compra")
+    if p.get("schema_version") == "2" and p.get("research_status") != "verificada":
+        # Pesquisa v2 (dossiê/debate) só pode virar candidata depois de verificação humana registrada.
+        est.motivos.append(f"pesquisa {p.get('research_status') or 'sem status'}: requer verificação independente")
     contest = sum(1 for e in relacionados if e["type"] == "contestacao")
     if contest < pol.contestacoes_minimas:
         est.motivos.append(f"precisa de {pol.contestacoes_minimas} contestação(ões); tem {contest}")
