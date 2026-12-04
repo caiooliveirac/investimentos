@@ -134,10 +134,13 @@ def _layout(titulo: str, ativo: str, email: str, corpo: str, selo: str = "", scr
 <link rel="icon" href="/static/icone.svg" type="image/svg+xml">
 <link rel="icon" href="/static/icone-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" sizes="180x180">
-<link rel="manifest" href="/static/manifest.json">
+<link rel="manifest" href="/static/manifest.json" crossorigin="use-credentials">
 <meta name="apple-mobile-web-app-title" content="Investir">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#029b58">
 <link rel="stylesheet" href="/static/painel.css">
+<script src="/static/pwa.js" defer></script>
 {scripts}
 </head>
 <body>
@@ -169,8 +172,11 @@ def selo(integ) -> str:
 
 # ---------- Hoje ----------
 
-def hoje(r: Resumo, email: str) -> str:
-    partes = [_cabecalho(r), _cascata(r)]
+def hoje(r: Resumo, email: str, salvo: bool = False) -> str:
+    partes = [_cabecalho(r)]
+    if salvo:
+        partes.append('<p class="aviso-salvo" role="status">Dados salvos. O ritual recalcula a proposta em alguns segundos; recarregue a página para ver.</p>')
+    partes.append(_cascata(r))
     partes.append('<div class="grade">')
     partes.append(_macro(r))
     partes.append(_reserva(r))
@@ -183,11 +189,13 @@ def _cabecalho(r: Resumo) -> str:
     p = r.proposta
     if p is None:
         manchete = "Ainda não há proposta registrada."
-        sub = (
-            "O ritual das 7h roda assim que existir o arquivo de estado com dívidas, reserva e aporte do mês. "
-            "Até lá, o painel mostra só os dados do Banco Central."
-        )
-        status = '<span class="pilula neutra">Aguardando seus dados</span>'
+        if r.estado:
+            sub = "Seus dados já estão salvos. A proposta aparece quando o ritual rodar (às 7h, ou logo depois de você salvar)."
+            status = '<span class="pilula pendente">Aguardando o ritual</span>'
+        else:
+            sub = ('Falta o que só você sabe: dinheiro do mês, gastos, reserva e dívidas. '
+                   '<a href="/dados">Preencher meus dados</a> leva dois minutos.')
+            status = '<span class="pilula neutra">Aguardando seus dados</span>'
     else:
         total = sum((D(a["amount"]) for a in p.get("allocations", [])), Decimal(0))
         if p.get("status") == "alerta":
@@ -207,6 +215,7 @@ def _cabecalho(r: Resumo) -> str:
   <p class="data">{data_longa(r.hoje)}</p>
   <h1>{manchete}</h1>
   <div class="cabeca-meta">{status}<p class="sub">{sub}</p></div>
+  <p class="editar-dados"><a href="/dados">{"Atualizar" if r.estado else "Preencher"} meus dados</a></p>
 </section>"""
 
 
@@ -229,11 +238,13 @@ def _cascata(r: Resumo) -> str:
     allocs = (r.proposta or {}).get("allocations", [])
     por_regra: dict[str, list[dict]] = {}
     for a in allocs:
-        por_regra.setdefault(a["rule"], []).append(a)
+        # A reserva inicial (1 mês, antes de amortizar) aparece no degrau da reserva.
+        por_regra.setdefault("2-reserva" if a["rule"] == "1b-reserva-inicial" else a["rule"], []).append(a)
     total = sum((D(a["amount"]) for a in allocs), Decimal(0))
     descr = {
         "1-divida-cara": "CET acima do Tesouro Selic líquido, ou rotativo e cheque especial.",
-        "2-reserva": f"Até {e(r.politica.reserve_target_months)} meses de despesas essenciais.",
+        "2-reserva": (f"{e(r.politica.starter_reserve_months)} mês de despesas antes de amortizar dívida cara comum; "
+                      f"depois, até {e(r.politica.reserve_target_months)} meses."),
         "3-nucleo": "Classes abaixo do peso-alvo recebem primeiro, sem vender nada.",
         "4-aguardar": f"Sobras abaixo de {brl(r.politica.min_ticket, False)} esperam rendendo.",
     }
@@ -260,8 +271,13 @@ def _cascata(r: Resumo) -> str:
 </li>""")
     notas = (r.proposta or {}).get("notes", [])
     notas_html = "".join(f"<li>{e(n)}</li>" for n in notas)
+    faltando = r.faltando
+    aviso = (f'<p class="aviso-parcial" role="note"><strong>Conta parcial.</strong> Faltam {e(" e ".join(faltando))}, '
+             'então o valor a destinar está alto demais. Pague as faturas antes de qualquer amortização extra e '
+             '<a href="/dados">complete os dados</a> quando puder.</p>') if faltando else ""
     return f"""<section class="bloco cascata">
   <header class="bloco-topo"><h2>Cascata</h2><p>Ordem fixa. O dinheiro só desce um degrau quando o de cima está resolvido.</p></header>
+  {aviso}
   <ol class="degraus">{"".join(linhas)}</ol>
   {f'<ul class="notas">{notas_html}</ul>' if notas_html else ''}
 </section>"""

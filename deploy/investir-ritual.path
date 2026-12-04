@@ -1,0 +1,9 @@
+[Unit]
+Description=Investir: roda o ritual quando "Meus dados" é salvo no painel
+
+[Path]
+PathChanged=/var/lib/investir/entrada/estado.json
+Unit=investir-ritual.service
+
+[Install]
+WantedBy=multi-user.target

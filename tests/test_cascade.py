@@ -46,9 +46,23 @@ def test_avalanche_paga_maior_custo_primeiro():
         Debt(name="pessoal", kind=DebtKind.PESSOAL, balance=D(1000), monthly_rate=D("0.04")),
         Debt(name="consignado", kind=DebtKind.CONSIGNADO, balance=D(1000), monthly_rate=D("0.018")),
     ]
-    p = propose(state(cash="1500", debts=debts), Policy())
+    p = propose(state(cash="1500", reserve="1000", debts=debts), Policy())
     assert [a.destination for a in p.allocations[:2]] == ["amortizar: pessoal", "amortizar: consignado"]
     assert p.allocations[1].amount == D("500.00")
+
+
+def test_reserva_inicial_antes_de_amortizar_divida_cara_comum():
+    # Sem nenhuma reserva: rotativo primeiro, depois 1 mês de despesas, depois o financiamento caro.
+    debts = [
+        Debt(name="carro", kind=DebtKind.FINANCIAMENTO, balance=D(100000), monthly_rate=D("0.023")),
+        Debt(name="cartão", kind=DebtKind.CARTAO_ROTATIVO, balance=D(200), monthly_rate=D("0.12")),
+    ]
+    p = propose(state(cash="5000", expenses="1000", debts=debts), Policy(core=core()))
+    assert [(a.rule, a.amount) for a in p.allocations] == [
+        ("1-divida-cara", D("200.00")), ("1b-reserva-inicial", D("1000.00")), ("1-divida-cara", D("3800.00"))]
+    # Com a reserva inicial já feita, vai tudo para a dívida.
+    p = propose(state(cash="5000", reserve="1000", expenses="1000", debts=debts[:1]), Policy(core=core()))
+    assert [a.rule for a in p.allocations] == ["1-divida-cara"]
 
 
 def test_divida_barata_nao_recebe_amortizacao():
