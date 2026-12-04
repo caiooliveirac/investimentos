@@ -20,3 +20,7 @@ $ uv run pytest -q
 
 --- origin/claude/teses-guiadas 9b2ceac ---
 174 passed, 1 warning in 7.90s
+
+--- Verificação da branch documental após o primeiro commit ---
+$ uv run pytest -q
+174 passed, 1 warning in 6.59s

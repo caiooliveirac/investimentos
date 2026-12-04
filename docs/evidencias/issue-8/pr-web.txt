@@ -1,0 +1,17 @@
+Páginas públicas consultadas em 2026-12-04 (UTC), HTTP 200.
+URLs: https://github.com/caiooliveirac/investimentos/pull/<n>
+A API REST pública devolveu limite de requisições.
+
+PR   Marcador estruturado do próprio número na página
+1    state=OPEN
+2    sem campo state identificado; selo HTML title="Status: Open"
+3    state=OPEN
+4    state=MERGED, mergedTime=2026-12-04T00:25:16Z
+5    state=MERGED, mergedTime=2026-12-04T00:57:21Z
+6    state=OPEN
+11   state=OPEN
+
+Para 4 e 5, o HTML também contém selos genéricos "Status: Open".
+Usou-se o estado estruturado associado ao número da PR, corroborado
+pelos commits de merge encontrados no Git. Para a associação de SHA
+e ramo, ver pr-refs.txt.
