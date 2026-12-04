@@ -1,5 +1,5 @@
 [Unit]
-Description=Investir: painel web somente leitura (127.0.0.1:8410, atrás do Cloudflare Tunnel + Access)
+Description=Investir: painel web (127.0.0.1:8410, atrás do Cloudflare Tunnel + Access; memória somente leitura)
 After=network-online.target
 Wants=network-online.target
 
@@ -35,6 +35,8 @@ ReadOnlyPaths=/var/lib/investir
 ReadWritePaths=-/var/lib/investir/radar
 # Exceção: a oficina de teses (rascunhos versionados, comentários, pedidos de registro). A memória continua só leitura.
 ReadWritePaths=-/var/lib/investir/teses
+# Exceção: fila de pedidos de investigação do Research Desk. O terminal e a memória continuam só leitura.
+ReadWritePaths=-/var/lib/investir/terminal-fila
 
 [Install]
 WantedBy=multi-user.target

@@ -1,6 +1,12 @@
 /* Explorador, Research Desk e Empresas. Usa as variáveis de painel.css. */
 .tr-aviso { margin: 8px 0 24px; padding: 12px 16px; border-radius: 10px; background: var(--ocre-fundo); color: var(--tinta);
   font-size: 13.5px; border: 1px solid color-mix(in srgb, var(--ocre) 30%, transparent); }
+.tr-banner { margin: 0 0 20px; padding: 13px 16px; border-radius: 10px; font-size: 14px; border: 1px solid var(--linha);
+  background: var(--superficie); color: var(--tinta); }
+.tr-banner.ok { background: var(--verde-fundo); border-color: color-mix(in srgb, var(--verde) 35%, transparent); }
+.tr-banner.aviso { background: var(--ocre-fundo); border-color: color-mix(in srgb, var(--ocre) 35%, transparent); }
+.tr-banner.erro { background: var(--tijolo-fundo); border-color: color-mix(in srgb, var(--tijolo) 35%, transparent); }
+.tr-banner a { font-weight: 600; }
 .tr-voltar { margin: 18px 0 0; font-size: 13.5px; }
 .tr-voltar a { color: var(--tinta-2); text-decoration: none; }
 .tr-pergunta { font: 400 18px/1.4 var(--serif); margin: 6px 0 8px; color: var(--tinta-2); }

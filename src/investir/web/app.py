@@ -1,15 +1,16 @@
-"""Painel web do Investir: somente leitura, atrás do Cloudflare Access.
+"""Painel web do Investir: atrás do Cloudflare Access (memória e terminal em modo somente leitura).
 
-Rotas (todas GET):
+Rotas (GET, salvo as três exceções de escrita abaixo):
   /             hoje: proposta da cascata, macro, reserva, dívidas, integridade
   /memoria      linha do tempo da memória só de acréscimo (?tipo=)
   /politica     política de alocação vigente
   /api/resumo   o mesmo que /, em JSON
   /saude        verificação de vida (sem dados)
 
-Terminal de research (web/terminal.py, só leitura):
+Terminal de research (web/terminal.py):
   /explorador, /explorador/tema/{id}, /explorador/no/{id}, /explorador/relacao/{id}, /evidencia/{id}
   /desk (Research Desk), /desk/descobrir, /desk/{id}     (/research redireciona para /desk)
+  POST /desk/pedir                                       única escrita: grava só em terminal-fila/fila.sqlite
   /empresas, /empresas/{ticker}
   /catalisadores, /laboratorio                             áreas anunciadas, ainda sem dados
   /patrimonio                                              redireciona para / (Hoje)
@@ -55,9 +56,13 @@ class Guarda(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next) -> Response:
         if request.method not in ("GET", "HEAD"):
-            # Escritas: triagem do radar (radar.sqlite) e oficina de teses (teses.sqlite), vindas do próprio painel.
-            # A memória continua somente leitura para o painel.
-            rota_ok = radar.ROTA_POST.match(request.url.path) or teses.ROTA_POST.match(request.url.path)
+            # Escritas: triagem do radar (radar.sqlite), oficina de teses (teses.sqlite) e fila de investigações
+            # (terminal-fila/fila.sqlite), vindas do próprio painel. Memória e terminal.sqlite continuam só leitura.
+            rota_ok = (
+                radar.ROTA_POST.match(request.url.path)
+                or teses.ROTA_POST.match(request.url.path)
+                or terminal.ROTA_POST.match(request.url.path)
+            )
             if not (request.method == "POST" and rota_ok and radar.mesma_origem(request)):
                 return PlainTextResponse("Somente leitura.", status_code=405)
         if request.url.path != "/saude":
@@ -192,6 +197,7 @@ def create_app(verifier: auth.Verifier | None = None, *, require_auth: bool = Tr
             Route("/explorador/relacao/{id}", terminal.relacao),
             Route("/evidencia/{id}", terminal.evidencia),
             Route("/desk", terminal.desk),
+            Route("/desk/pedir", terminal.pedir, methods=["POST"]),
             Route("/desk/descobrir", terminal.descobrir),
             Route("/desk/{id:int}", terminal.investigacao),
             Route("/research", terminal.research),
