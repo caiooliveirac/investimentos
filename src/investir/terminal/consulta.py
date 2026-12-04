@@ -137,7 +137,8 @@ def _filtros_numericos(t: _Texto, vocab: Vocabulario) -> list[Filtro]:
     ops = _por_tamanho(vocab.operadores)
     filtros = []
     for termo, metrica in _por_tamanho(vocab.metricas):
-        while (pos := t.achar(termo)) is not None:
+        inicio = 0
+        while (pos := t.achar(termo, inicio)) is not None:
             a, b = pos
             depois = t.s[b:b + 40]
             achou = None
@@ -147,18 +148,22 @@ def _filtros_numericos(t: _Texto, vocab: Vocabulario) -> list[Filtro]:
                     achou = (op, m)
                     break
             if not achou:
-                t.consumir(a, b)
-                break
+                inicio = max(b, inicio + 1)
+                continue
             op, m = achou
+            fim = b + m.end()
+            if any(t.usado[a:fim]):
+                inicio = max(b, inicio + 1)
+                continue
             valor = float(m.group(1).replace(",", "."))
             unidade = m.group(2)
             if unidade == "%":
                 valor /= 100
             elif unidade in _ESCALA:
                 valor *= _ESCALA[unidade]
-            fim = b + m.end()
             filtros.append(Filtro(metrica=metrica, operador=op, limiar=valor, origem_termo=t.s[a:fim].strip()))
             t.consumir(a, fim)
+            inicio = fim
     return filtros
 
 
