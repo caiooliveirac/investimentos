@@ -18,8 +18,8 @@ CREATE TABLE IF NOT EXISTS evidencias (
     fonte TEXT NOT NULL,
     url TEXT,
     localizador TEXT NOT NULL,
-    publicado_em TEXT NOT NULL,
-    as_of TEXT NOT NULL,
+    publicado_em TEXT NOT NULL CHECK (date(publicado_em) IS NOT NULL AND date(publicado_em) = publicado_em),
+    as_of TEXT NOT NULL CHECK (date(as_of) IS NOT NULL AND date(as_of) = as_of),
     coletado_em TEXT NOT NULL,
     registrado_em TEXT NOT NULL,
     conteudo_sha256 TEXT NOT NULL CHECK (length(conteudo_sha256) = 64 AND conteudo_sha256 NOT GLOB '*[^0-9a-f]*'),
@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS lacunas_fechamentos (
     ts TEXT NOT NULL,
     como TEXT NOT NULL CHECK (como IN ('respondida', 'descartada')),
     evidencia TEXT REFERENCES evidencias(id),
-    nota TEXT NOT NULL DEFAULT ''
+    nota TEXT NOT NULL DEFAULT '',
+    CHECK (como <> 'respondida' OR evidencia IS NOT NULL)
 );
 
 CREATE TABLE IF NOT EXISTS falsificadores (
@@ -76,8 +77,10 @@ CREATE TABLE IF NOT EXISTS falsificadores_checagens (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     falsificador TEXT NOT NULL REFERENCES falsificadores(id),
     ts TEXT NOT NULL,
+    em TEXT NOT NULL,
     valor REAL, cumpriu INTEGER CHECK (cumpriu IN (0, 1)),
-    ref TEXT, detalhe TEXT NOT NULL DEFAULT ''
+    ref TEXT, detalhe TEXT NOT NULL DEFAULT '',
+    UNIQUE (falsificador, em)
 );
 
 CREATE TABLE IF NOT EXISTS nos (
@@ -153,6 +156,9 @@ BEGIN
     SELECT RAISE(ABORT, 'evidência inexistente') WHERE EXISTS (
         SELECT 1 FROM json_each(NEW.evidencias) j
         LEFT JOIN evidencias e ON e.id = j.value WHERE e.id IS NULL
+    );
+    SELECT RAISE(ABORT, 'data de publicação diverge das evidências') WHERE NEW.publicado_em <> (
+        SELECT MAX(e.publicado_em) FROM json_each(NEW.evidencias) j JOIN evidencias e ON e.id = j.value
     );
     SELECT RAISE(ABORT, 'evidência conferida obrigatória') WHERE NEW.situacao = 'sustentada'
         AND NOT EXISTS (

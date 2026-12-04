@@ -30,6 +30,7 @@ def fechar(c, id_, como, evidencia=None, nota=""):
 
 
 def abertas(c, sujeito=None, limite=None, *, em=None):
+    em = em.isoformat() if em is not None else None
     sql = """
         SELECT l.* FROM lacunas l
         WHERE (? IS NULL OR l.sujeito=?)

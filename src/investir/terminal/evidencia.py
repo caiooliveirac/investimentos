@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
-import zipfile
 import re
+import zipfile
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -14,7 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from ..pesquisa import artefatos, cvm, sec
+from ..pesquisa import artefatos, banco as pesquisa, cvm, sec
 from ..teses import evidencia as oficina
 from ..teses.modelo import hash_conteudo
 from .banco import agora, gravar
@@ -28,8 +29,6 @@ HOSTS = {
 
 
 def evidencia_id(conteudo_sha: str, localizador: str, trecho: str) -> str:
-    import hashlib
-
     chave = f"{conteudo_sha}|{localizador}|{oficina.normalizar(trecho)}"
     return "e" + hashlib.sha256(chave.encode()).hexdigest()[:15]
 
@@ -51,12 +50,24 @@ def extrair_texto(bruto: bytes) -> str:
     return bruto.decode("utf-8-sig", "replace")
 
 
+def _bruto_oficina(sha: str):
+    if not re.fullmatch(r"[a-f0-9]{64}", sha):
+        raise ValueError("sha256 inválido")
+    pasta = oficina.dir_artefatos()
+    candidatos = [pasta / f"{sha}.{ext}" for ext in ("pdf", "html", "txt")]
+    caminho = next((p for p in candidatos if p.is_file()), None)
+    if caminho is None:
+        raise FileNotFoundError(f"artefato ausente na pesquisa e na oficina: {sha}")
+    bruto = caminho.read_bytes()
+    if hashlib.sha256(bruto).hexdigest() != sha:
+        raise ValueError(f"artefato {sha} adulterado na oficina")
+    return caminho, bruto
+
+
 def texto_do(armazem: str, sha: str, cpesq=None) -> str:
     if armazem == "teses":
-        texto = oficina.texto_do_artefato(sha)
-        if texto is None:
-            raise FileNotFoundError(sha)
-        return texto
+        _, bruto = _bruto_oficina(sha)
+        return extrair_texto(bruto)
     if cpesq is None:
         with closing(abrir_pesquisa()) as c:
             return texto_do(armazem, sha, c)
@@ -225,6 +236,7 @@ def resolver_fre(c_pesq, doc: DocumentoFRE, client=None, *, offline=False):
                    f"Parte_Relacionada={doc.parte_relacionada} · Objeto_Contrato")
     return sha, localizador, date.fromisoformat(escolhido["DT_RECEB"]), date.fromisoformat(ref), trechos
 
+
 def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline=False) -> Evidencia:
     if c_pesq is None:
         abrir = abrir_pesquisa if offline else pesquisa.conectar
@@ -232,7 +244,9 @@ def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline
             return registrar(c, entrada, cp, client, offline=offline)
 
     armazem = "pesquisa"
+    url = entrada.url
     localizador, publicado, periodo = entrada.localizador, entrada.publicado_em, entrada.as_of
+    trechos_fre = None
     if entrada.fato_id:
         fato = c_pesq.execute("SELECT * FROM fatos WHERE id=?", (entrada.fato_id,)).fetchone()
         if fato is None:
@@ -253,22 +267,29 @@ def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline
         sha = entrada.sha256 or _obter(c_pesq, entrada.url, entrada.fonte, client, offline=offline)
 
     row = c_pesq.execute("SELECT * FROM artefatos WHERE sha256=?", (sha,)).fetchone()
+    if row is None and entrada.sha256:
+        caminho, bruto = _bruto_oficina(sha)
+        armazem = "teses"
+        meta_path = caminho.with_suffix(".json")
+        meta = json.loads(meta_path.read_text()) if meta_path.is_file() else {}
+        url_oficina = meta.get("url")
+        if entrada.fonte in {"sec", "cvm"} and urlsplit(url_oficina or "").hostname not in HOSTS[entrada.fonte]:
+            raise ValueError("a URL da oficina não confirma o provedor declarado")
+        row = {"provedor": entrada.fonte, "url": url_oficina, "tipo": tipo_do(bruto),
+               "coletado_em": datetime.fromtimestamp(caminho.stat().st_mtime, UTC).isoformat(),
+               "termos": artefatos.TERMOS.get(entrada.fonte, "")}
     if row is None:
         raise FileNotFoundError(f"artefato ausente: {sha}")
     if row["provedor"] != entrada.fonte:
         raise ValueError("fonte diverge do provedor do artefato")
-    if periodo > publicado:
+    if periodo > publicado and not entrada.documento_fre:
         raise ValueError("as_of não pode ser posterior à publicação")
-    if entrada.fato_id:
-        # A data, o valor e a proveniência são do fato armazenado pela pesquisa.
-        trecho, conferido = "", False
-    else:
-        trecho = entrada.trecho
-        conferido = conferir_trecho(trecho, texto_do(armazem, sha, c_pesq))
+    # A data, o valor e a proveniência de um fato vêm da pesquisa.
+    trecho = "" if entrada.fato_id else entrada.trecho
     if trechos_fre is not None:
-        conferido = any(conferir_trecho(entrada.trecho, trecho, entrada.ancora) for trecho in trechos_fre)
-    elif entrada.trecho:
-        conferido = conferir_trecho(entrada.trecho, texto_do(armazem, sha, c_pesq), entrada.ancora)
+        conferido = any(conferir_trecho(trecho, texto, entrada.ancora) for texto in trechos_fre)
+    elif trecho:
+        conferido = conferir_trecho(trecho, texto_do(armazem, sha, c_pesq), entrada.ancora)
     else:
         conferido = False
     termos = row["termos"]
@@ -276,7 +297,7 @@ def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline
         termos += f" Gravação offline ({row['tipo'].removeprefix('recorte/')}), hash dos bytes gravados."
         localizador += " · recorte gravado"
     item = Evidencia(
-        id=evidencia_id(sha, localizador, trecho), fonte=entrada.fonte, url=row["url"],
+        id=evidencia_id(sha, localizador, trecho), fonte=entrada.fonte, url=url or row["url"],
         localizador=localizador, publicado_em=publicado, as_of=periodo,
         coletado_em=datetime.fromisoformat(row["coletado_em"]).astimezone(UTC),
         registrado_em=agora(), conteudo_sha256=sha, armazem=armazem, trecho=trecho,

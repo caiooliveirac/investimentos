@@ -5,6 +5,9 @@ import re
 from collections import defaultdict, deque
 from datetime import UTC
 from urllib.parse import urlsplit
+from zipfile import BadZipFile
+
+from pypdf.errors import PyPdfError
 
 from ..teses.evidencia import normalizar as normalizar_texto
 from ..teses.modelo import hash_conteudo
@@ -13,6 +16,8 @@ from .banco import agora, gravar
 from .modelo import Afirmacao, Lacuna
 
 NIVEL = {None: 0, "baixa": 1, "media": 2, "alta": 3}
+PERGUNTA_EXPOSICAO = "Qual é a exposição percentual desta relação?"
+PERGUNTA_RELACAO = "Qual documento comprova a relação?"
 
 
 def garantir_no(c, no):
@@ -95,7 +100,7 @@ def registrar_aresta(c, entrada, autor, c_pesq=None, client=None, *, offline=Fal
             ev_pct.trecho_conferido and evidencia.contem_numero(ev_pct.trecho, pct, percentual=True)
         ):
             pct, base = None, None
-            ids_lacunas.append(_lacuna(c, sujeito, "Qual é a exposição percentual desta relação?",
+            ids_lacunas.append(_lacuna(c, sujeito, PERGUNTA_EXPOSICAO,
                                        "A participação não foi conferida no trecho indicado.", autor, evs[0].fonte))
         if origem != entrada.origem and base in {"receita_origem", "receita_destino"}:
             base = {"receita_origem": "receita_destino", "receita_destino": "receita_origem"}[base]
@@ -105,7 +110,7 @@ def registrar_aresta(c, entrada, autor, c_pesq=None, client=None, *, offline=Fal
         nomes = [{p["nome"], *p["apelidos"], *p["tickers"]} for p in pontas]
         nivel, motivo, situacao = confianca(evs, *nomes)
         if situacao == "hipotese":
-            ids_lacunas.append(_lacuna(c, sujeito, "Qual documento comprova a relação?",
+            ids_lacunas.append(_lacuna(c, sujeito, PERGUNTA_RELACAO,
                                        "O trecho informado não foi localizado.", autor, evs[0].fonte))
         ids = sorted({ev.id for ev in evs})
         publicado = max(ev.publicado_em for ev in evs).isoformat()
@@ -124,6 +129,12 @@ def registrar_aresta(c, entrada, autor, c_pesq=None, client=None, *, offline=Fal
                     :evidencias,:publicado_em,:ts,:autor,:nota)""",
                 campos | {"aresta": id_, "evidencias": json.dumps(ids), "ts": agora(), "autor": autor},
             )
+        for l in lacunas.abertas(c, sujeito):
+            if l["pergunta"] == PERGUNTA_EXPOSICAO and pct is not None:
+                lacunas.fechar(c, l["id"], "respondida", ev_pct.id)
+            if l["pergunta"] == PERGUNTA_RELACAO and situacao == "sustentada":
+                prova = next(ev for ev in evs if ev.trecho_conferido)
+                lacunas.fechar(c, l["id"], "respondida", prova.id)
         if pct is not None:
             evidencia.registrar_afirmacao(
                 c, Afirmacao(sujeito=sujeito, tipo="fato_publicado", texto=f"Exposição divulgada: {pct:g}%",
@@ -134,6 +145,7 @@ def registrar_aresta(c, entrada, autor, c_pesq=None, client=None, *, offline=Fal
 
 
 def _estados(c, em=None, registro_ate=None, aresta=None):
+    em = em.isoformat() if em is not None else None
     ts = None
     if registro_ate is not None:
         ts = (registro_ate if registro_ate.tzinfo else registro_ate.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
@@ -253,6 +265,8 @@ def gargalos(c, em=None, *, tema_id=None, raizes=None):
 def importar_semente(c, semente, autor="semente", c_pesq=None, client=None, *, offline=False):
     from . import explorador, falsificadores
 
+    if any(l.sujeito != f"tema:{semente.tema.id}" for l in semente.lacunas):
+        raise ValueError("lacunas da semente devem pertencer ao tema")
     with gravar(c):
         for no in semente.nos:
             garantir_no(c, no)
@@ -267,7 +281,7 @@ def importar_semente(c, semente, autor="semente", c_pesq=None, client=None, *, o
     for entrada in semente.arestas:
         try:
             resultado = registrar_aresta(c, entrada, autor, c_pesq, client, offline=offline)
-        except (KeyError, RuntimeError, ValueError, FileNotFoundError) as exc:
+        except (KeyError, RuntimeError, ValueError, OSError, BadZipFile, PyPdfError) as exc:
             id_ = aresta_id(entrada.origem, entrada.tipo, entrada.destino)
             relatorio["erros"].append({"aresta": id_, "motivo": str(exc)})
             relatorio["lacunas"].append(_lacuna(
@@ -275,6 +289,13 @@ def importar_semente(c, semente, autor="semente", c_pesq=None, client=None, *, o
                 "A fonte ainda não pôde ser validada para a relação candidata.", autor, entrada.evidencias[0].fonte,
             ))
             continue
+        pergunta = f"Qual evidência confirma {entrada.origem} → {entrada.destino} ({entrada.tipo})?"
+        if resultado["situacao"] == "sustentada":
+            for l in lacunas.abertas(c, f"tema:{semente.tema.id}"):
+                if l["pergunta"] == pergunta:
+                    prova = next(id_ev for id_ev in resultado["evidencias"]
+                                 if evidencia.obter(c, id_ev).trecho_conferido)
+                    lacunas.fechar(c, l["id"], "respondida", prova)
         relatorio["arestas"].append(resultado)
         relatorio["lacunas"].extend(resultado["lacunas"])
         chave = "sustentadas" if resultado["situacao"] == "sustentada" else "hipoteses"

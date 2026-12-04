@@ -32,8 +32,8 @@ def listar(c, sujeitos, em):
         if r["sujeito"] not in sujeitos:
             continue
         checagem = c.execute(
-            """SELECT * FROM falsificadores_checagens WHERE falsificador=? AND substr(ts,1,10)<=?
-               ORDER BY ts DESC,id DESC LIMIT 1""", (r["id"], em),
+            """SELECT falsificador,ts,em,valor,cumpriu,ref,detalhe FROM falsificadores_checagens WHERE falsificador=? AND em<=?
+               ORDER BY em DESC,id DESC LIMIT 1""", (r["id"], em.isoformat()),
         ).fetchone()
         out.append(dict(r) | {"medida": json.loads(r["medida"]),
                               "ultima_checagem": dict(checagem) if checagem else None})
@@ -52,8 +52,8 @@ def checar(c, dados=None, hoje=None, sujeito=None):
         rows = c.execute(
             """SELECT x.* FROM falsificadores x WHERE x.checar_ate<=? AND (? IS NULL OR x.sujeito=?)
                AND NOT EXISTS (SELECT 1 FROM falsificadores_checagens v
-                   WHERE v.falsificador=x.id AND substr(v.ts,1,10)=?) ORDER BY x.id""",
-            (hoje, sujeito, sujeito, hoje),
+                   WHERE v.falsificador=x.id AND v.em=?) ORDER BY x.id""",
+            (hoje.isoformat(), sujeito, sujeito, hoje.isoformat()),
         )
         for r in rows:
             f = Falsificador.model_validate({k: r[k] for k in Falsificador.model_fields if k != "medida"}
@@ -66,9 +66,9 @@ def checar(c, dados=None, hoje=None, sujeito=None):
             ref = f"{leitura.fonte} · {leitura.data}" if leitura else None
             detalhe = "" if leitura else "sem dado disponível para a data"
             c.execute(
-                """INSERT INTO falsificadores_checagens(falsificador,ts,valor,cumpriu,ref,detalhe)
-                   VALUES (?,?,?,?,?,?)""",
-                (r["id"], f"{hoje.isoformat()}{agora()[10:]}", valor, cumpriu, ref, detalhe),
+                """INSERT INTO falsificadores_checagens(falsificador,ts,em,valor,cumpriu,ref,detalhe)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (r["id"], agora(), hoje.isoformat(), valor, cumpriu, ref, detalhe),
             )
             if leitura is None:
                 lacunas.registrar(c, Lacuna(

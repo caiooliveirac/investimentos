@@ -5,7 +5,7 @@ import gzip
 import hashlib
 import json
 from contextlib import ExitStack
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from ..pesquisa import artefatos, banco as pesquisa
@@ -23,7 +23,14 @@ def _gravar_fixture(c, manifesto: Path):
             bruto = gzip.decompress(bruto)
         if hashlib.sha256(bruto).hexdigest() != gravacao["sha256"]:
             raise ValueError(f"gravação adulterada: {caminho.name}")
-        artefatos.registrar(c, gravacao["url"], gravacao["fonte"], bruto, gravacao.get("tipo", ""))
+        fonte = gravacao["fonte"]
+        termos = artefatos.TERMOS.get(fonte, "")
+        if gravacao.get("nota"):
+            termos = f"{termos} {gravacao['nota']}".strip()
+        artefatos.registrar(
+            c, gravacao["url"], fonte, bruto, gravacao.get("tipo", ""),
+            coletado_em=datetime.fromisoformat(gravacao["coletado_em"]), termos=termos,
+        )
 
 
 def _parser():
@@ -103,6 +110,10 @@ def _executar(args):
 def _imprimir_tema(resposta):
     print(resposta["fala"])
     print(f"Hash {resposta['hash']}")
+    for fato in resposta["fatos"]:
+        texto = " ".join(fato["texto"].split())
+        texto = "".join(c if c.isprintable() else " " for c in texto)
+        print(f"Fato publicado [{', '.join(fato['evidencias'])}] {texto}")
     for ev in resposta["evidencias"]:
         print(f"{ev['id']} | {ev['publicado_em']} | {ev['localizador']} | {ev['conteudo_sha256']} | {ev['url']}")
     for empresa in resposta["empresas"]:

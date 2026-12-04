@@ -37,7 +37,7 @@ def salvar_tema(c, tema, autor, versao_base=None):
 
 
 def _tema(c, tema_id, n=None):
-    r = c.execute("SELECT * FROM temas_versoes WHERE tema=? AND (? IS NULL OR n=?) ORDER BY n DESC LIMIT 1",
+    r = c.execute("SELECT tema,n,ts,autor,conteudo,hash FROM temas_versoes WHERE tema=? AND (? IS NULL OR n=?) ORDER BY n DESC LIMIT 1",
                   (tema_id, n, n)).fetchone()
     return dict(r) | {"conteudo": json.loads(r["conteudo"])} if r else None
 
@@ -136,6 +136,7 @@ def explorar(c, tema_id, em=None, desde=None):
         "estimativas": por_tipo["estimativa"], "lacunas": abertas, "falsificadores": checagens,
         "evidencias": [ev.model_dump(mode="json") for ev in evidencias.values()],
         "blocos": resumo, "as_of": em.isoformat(), "desde": desde.isoformat(),
+        "nao_e_recomendacao": True,
     }
     resposta["hash"] = hash_conteudo(_estavel(resposta))
     sustentadas = sum(a["situacao"] == "sustentada" for a in grafo["arestas"])
@@ -166,14 +167,20 @@ def rascunho_tese_guiada(c, c_oficina, tema_id, ticker, autor):
             if not ev.trecho_conferido:
                 continue
             if ev_id not in citacoes:
+                sha = ev.conteudo_sha256
                 if ev.armazem == "pesquisa":
                     with closing(evidencia.abrir_pesquisa()) as cp:
-                        bruto = artefatos.ler(cp, ev.conteudo_sha256)
-                    fonte_oficina.guardar(bruto, evidencia.tipo_do(bruto), ev.url)
+                        bruto = artefatos.ler(cp, sha)
+                    if ev.fonte == "cvm" and "Objeto_Contrato" in ev.localizador:
+                        # A oficina trabalha com PDF, HTML e texto. Preserva
+                        # a origem do trecho do ZIP no campo origem abaixo.
+                        bruto = ev.trecho.encode()
+                    salvo = fonte_oficina.guardar(bruto, evidencia.tipo_do(bruto), ev.url)
+                    sha = salvo["sha256"]
                 citacoes[ev_id] = Citacao(
                     id=f"c{len(citacoes) + 1}", gestora=gestora, documento="cvm" if ev.fonte == "cvm" else "outro",
                     titulo=ev.localizador, url=ev.url, publicado_em=ev.publicado_em, localizador=ev.localizador,
-                    trecho=ev.trecho, artefato_sha256=ev.conteudo_sha256,
+                    trecho=ev.trecho, artefato_sha256=sha,
                 )
             refs.append(citacoes[ev_id].id)
         premissas.append(Premissa(
@@ -190,5 +197,7 @@ def rascunho_tese_guiada(c, c_oficina, tema_id, ticker, autor):
     rascunho = TeseGuiada(ticker=ticker, emissor=emissor, gestora=gestora, titulo=f"{ticker} · {atual['titulo']}",
                          resumo=atual["mecanismo"], citacoes=list(citacoes.values()), premissas=premissas,
                          invalidacoes=invalidacoes, horizonte_meses=atual["horizonte_meses"],
-                         origem={"tema": tema_id, "versao": resultado["tema"]["n"], "hash": resultado["hash"]})
+                         origem={"tema": tema_id, "versao": resultado["tema"]["n"], "hash": resultado["hash"],
+                                 "evidencias": {cit.id: {"id": id_, "sha256": evidencia.obter(c, id_).conteudo_sha256}
+                                                for id_, cit in citacoes.items()}})
     return oficina.criar(c_oficina, rascunho, autor)
