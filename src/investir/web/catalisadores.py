@@ -33,14 +33,21 @@ def _digitos(s: str) -> str:
     return re.sub(r"\D", "", s or "")
 
 
+TICKER = re.compile(r"^[A-Z0-9]{4}(3|4|5|6|7|8|11)$")
+
+
 def _mapa_tickers(m: sqlite3.Connection | None) -> tuple[dict[str, list[str]], set[str]]:
+    """CNPJ -> tickers negociados nos últimos 45 dias (o FCA traz códigos velhos, convertidos e lixo)."""
     por_cnpj: dict[str, list[str]] = defaultdict(list)
     universo: set[str] = set()
     if m is None:
         return por_cnpj, universo
     try:
+        desde = (date.today() - timedelta(days=45)).isoformat()
+        vivos = {r[0] for r in m.execute("SELECT DISTINCT ticker FROM precos WHERE data >= ?", (desde,))}
         for r in m.execute("SELECT ticker, cnpj FROM emissores ORDER BY ticker"):
-            por_cnpj[_digitos(r["cnpj"])].append(r["ticker"])
+            if TICKER.match(r["ticker"] or "") and (not vivos or r["ticker"] in vivos):
+                por_cnpj[_digitos(r["cnpj"])].append(r["ticker"])
         universo = {r[0] for r in m.execute("SELECT ticker FROM ativos WHERE no_universo=1")}
     except sqlite3.OperationalError:
         pass
@@ -121,14 +128,21 @@ def _por_que(ev: dict, teses_tk: dict[str, list[dict]]) -> tuple[str, str]:
                 "Antes da data, escreva o que você espera (receita, margem, dívida); depois, compare.")
     if tipo == "assembleia":
         assunto = (ev.get("detalhe", {}).get("assunto") or "").lower()
+        tipo_ag = (ev.get("detalhe", {}).get("tipo_ag") or "").upper()
         if re.search(r"dividend|provento|jcp|juros sobre", assunto):
             motivo = "A pauta fala de proventos."
         elif re.search(r"incorpora|fus[aã]o|cis[aã]o|aquisi", assunto):
             motivo = "A pauta fala de incorporação, fusão ou aquisição: pode mudar a empresa."
         elif re.search(r"capital|desdobr|grupament|bonifica", assunto):
             motivo = "A pauta mexe no capital social ou na quantidade de ações."
+        elif tipo_ag.startswith("AGDEB") or "debentur" in tipo_ag.lower():
+            motivo = "Assembleia de debenturistas: mexe com quem tem a dívida da empresa, não com o acionista, salvo se a pauta for renegociação."
+        elif tipo_ag.startswith("AGESP"):
+            motivo = "Assembleia especial de uma classe de ações (por exemplo, preferencialistas)."
+        elif tipo_ag.startswith("AGO"):
+            motivo = "Assembleia ordinária: aprova contas, administração e destinação do lucro."
         else:
-            motivo = "Assembleia de acionistas: aprova contas, administração e destinação do lucro."
+            motivo = "Assembleia extraordinária: leia a pauta, é onde aparecem mudanças de estatuto, capital e operações."
         return (("Sua tese está nesta empresa. " if teses else "") + motivo, "Leia o edital (link) e veja se algo muda a tese.")
     return "", ""
 

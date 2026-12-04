@@ -71,11 +71,11 @@ def assembleias(linhas: list[dict], desde: date) -> list[dict]:
         if not cat.startswith("assembleia") or "convoca" not in esp and "edital" not in esp:
             continue
         quando = _data(l.get("Data_Referencia", ""))
-        if not quando or quando < desde:
-            continue
+        if not quando or quando < desde or quando > desde + timedelta(days=730):
+            continue  # data absurda na fonte (ex.: 3026) fica fora
         tipo_ag = (l.get("Tipo") or "").strip() or "Assembleia"
         cnpj = _cnpj(l.get("CNPJ_Companhia", ""))
-        assunto = (l.get("Assunto") or "").strip()
+        assunto = "; ".join(x.strip() for x in (l.get("Assunto") or "").split("||") if x.strip())
         chave = f"ag:{cnpj}:{quando}:{tipo_ag}"
         out[chave] = {
             "chave": chave, "tipo": "assembleia", "cnpj": cnpj, "empresa": (l.get("Nome_Companhia") or "").strip(),
@@ -157,6 +157,9 @@ def resultados(ent: dict[tuple[str, str], tuple[date, str, str]], hoje: date, ho
             if prox_ref in refs:
                 continue
             estimada = _mesmo_dia(rec, rec.year + 1)
+            # Quem entregou atrasado no ano passado não serve de calendário (prazo da CVM: 45 dias no ITR, 3 meses na DFP).
+            if (estimada - date.fromisoformat(prox_ref)).days > 100:
+                continue
             if hoje <= estimada <= hoje + timedelta(days=horizonte):
                 out.append({
                     "chave": f"res:{cnpj}:{prox_ref}", "tipo": "resultado", "cnpj": cnpj, "empresa": nome,

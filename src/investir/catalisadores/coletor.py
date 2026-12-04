@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 from datetime import date
 
@@ -9,6 +10,7 @@ from . import base, cvm, macro
 
 
 def main(argv: list[str] | None = None) -> None:
+    argparse.ArgumentParser(prog="investir-catalisadores", description=__doc__).parse_args(argv)
     hoje = date.today()
     c = base.abrir()
     saida = {}

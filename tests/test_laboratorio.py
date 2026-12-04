@@ -113,3 +113,18 @@ def test_mes_aberto_fica_fora():
 def test_carteira_teses_sem_mercado():
     r = acompanhamento.carteira_teses([{"ticker": "X", "desde": "2026-01-01"}], None)
     assert r["n"] == 0 and r["acima"] == 0
+
+
+def test_quebra_de_unidade_nao_vira_retorno_e_bdr_fica_fora(tmp_path):
+    c = historico.conectar(tmp_path / "q.sqlite")
+    dias = _dias(date(2020, 1, 1), 80)
+    for k, d in enumerate(dias):
+        c.execute("INSERT INTO precos VALUES ('TOYB3',?,?,?)", (d, 0.05 if k < 40 else 0.05 * 230000, 5e6))
+        c.execute("INSERT INTO precos VALUES ('AMZO34',?,?,?)", (d, 50.0, 5e6))
+    c.commit()
+    p = mensal.montar(c, None)
+    assert "AMZO34" not in p.series
+    s = p.series["TOYB3"]
+    ms = sorted(s)
+    assert max(s[b].fechamento / s[a].fechamento for a, b in zip(ms, ms[1:])) < 1.01
+    assert s[ms[0]].bruto == 0.05 and "TOYB3" not in backtest.universo(p, ms[0])  # papel de centavos fora

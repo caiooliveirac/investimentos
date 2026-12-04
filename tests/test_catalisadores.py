@@ -101,3 +101,10 @@ def test_calendario_oficial_do_copom_versionado():
     datas = [e["data"] for e in ev if e["tipo"] == "copom"]
     assert "2026-12-09" in datas and len([d for d in datas if d.startswith("2027")]) == 8
     assert all(e["url"].startswith("https://www.bcb.gov.br/") for e in ev)
+
+
+def test_atrasado_nao_vira_calendario_e_data_absurda_fica_fora():
+    ent = cvm.entregas([{"CNPJ_CIA": "1", "DT_REFER": "2025-06-30", "DENOM_CIA": "X", "DT_RECEB": "2025-12-05", "LINK_DOC": ""}])
+    assert not [x for x in cvm.resultados(ent, date(2026, 12, 1)) if not x["confirmada"]]
+    out = cvm.assembleias([_ipe(Data_Referencia="3026-04-30"), _ipe(Assunto="Contas||Dividendos")], date(2026, 12, 1))
+    assert len(out) == 1 and out[0]["detalhe"]["assunto"] == "Contas; Dividendos"

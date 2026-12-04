@@ -1,8 +1,8 @@
 """Testes walk-forward mensais, só com o que se sabia em cada data.
 
 Regras fixadas antes de olhar o resultado (para não ajustar a régua ao gosto):
-- Universo do mês t: ações com volume médio diário ≥ R$ 1 mi no mês t (o mesmo corte da metodologia)
-  e pelo menos 15 pregões no mês. Empresas que depois saíram da bolsa entram enquanto negociavam.
+- Universo do mês t: ações e units (sem BDR) com volume médio diário ≥ R$ 1 mi no mês t (o mesmo corte da
+  metodologia), pelo menos 15 pregões no mês e preço ≥ R$ 1. Empresas que depois saíram da bolsa entram enquanto negociavam.
 - Sinais calculados com fechamentos até o fim do mês t; a carteira é montada no fechamento de t e
   carregada até o fechamento de t+1. Peso igual.
 - Se o papel não tem preço em t+1 (suspenso ou deslistado), o retorno usa o primeiro preço seguinte em
@@ -27,6 +27,7 @@ LIQUIDEZ_MINIMA = 1_000_000.0
 PREGOES_MINIMOS = 15
 CUSTO_POR_LADO = 0.0025
 QUINTIS = 5
+PRECO_MINIMO = 1.0  # R$: papel de centavos tem saltos de tick que parecem retorno
 
 
 def mes_mais(m: str, k: int) -> str:
@@ -56,7 +57,7 @@ def universo(p: Painel, m: str) -> list[str]:
         if t == REFERENCIA:
             continue
         x = s.get(m)
-        if x and x.pregoes >= PREGOES_MINIMOS and x.volume_medio >= LIQUIDEZ_MINIMA:
+        if x and x.pregoes >= PREGOES_MINIMOS and x.volume_medio >= LIQUIDEZ_MINIMA and x.bruto >= PRECO_MINIMO:
             out.append(t)
     return out
 
