@@ -28,11 +28,11 @@ git -C "$REPO" worktree remove --force "$TESTE/src"
 
 git -C "$REPO" checkout -q --detach "$NOVO"
 ( cd "$REPO" && "$UV" sync -q --frozen )
-for u in investir-web.service investir-mercado.service investir-mercado.timer investir-ritual.service investir-ritual.timer investir-atualizar.service investir-atualizar.timer; do
+for u in investir-web.service investir-mercado.service investir-mercado.timer investir-ritual.service investir-ritual.timer investir-radar.service investir-radar.timer investir-atualizar.service investir-atualizar.timer; do
   [ -f "$REPO/deploy/$u" ] && install -m 644 "$REPO/deploy/$u" /etc/systemd/system/
 done
 install -m 755 "$REPO/deploy/investir-atualizar.sh" /usr/local/sbin/investir-atualizar
 systemctl daemon-reload
-systemctl enable -q --now investir-mercado.timer investir-ritual.timer investir-atualizar.timer
+systemctl enable -q --now investir-mercado.timer investir-ritual.timer investir-radar.timer investir-atualizar.timer
 systemctl restart investir-web
 echo "Atualizado para ${NOVO:0:7}"
