@@ -294,7 +294,7 @@ def ler(
 ) -> dict[str, Any]:
     """Executa o leitor isolado sobre o documento. Sem `exe`, devolve vazio sem chamar modelo."""
     if exe is None:
-        return {"propostas": [], "propostas_ids": [], "rejeicoes_esquema": [], "chamadas": [], "modelo": "nenhum"}
+        return {"propostas": [], "propostas_ids": [], "rejeicoes_esquema": [], "erros_execucao": [], "chamadas": [], "modelo": "nenhum"}
 
     versao = doc.get("versao") or {}
     sha = versao.get("sha256") or doc.get("sha256") or ""
@@ -303,7 +303,9 @@ def ler(
 
     brutas: list[PropostaTese] = []
     rejeicoes_esquema: list[dict[str, Any]] = []
+    erros_execucao: list[dict[str, Any]] = []
     chamadas_ids: list[int] = []
+    chamadas_validas = 0
     modelo_usado = "desconhecido"
 
     for idx, bloco in enumerate(blocos, 1):
@@ -315,7 +317,11 @@ def ler(
         if resposta is None:
             cid = tmod.gravar_chamada(c, reg, False)
             chamadas_ids.append(cid)
-            rejeicoes_esquema.append({"bloco": idx, "motivo": reg.get("erro") or "resposta vazia do modelo"})
+            mot = reg.get("erro") or "resposta vazia do modelo"
+            if reg.get("erro"):
+                erros_execucao.append({"bloco": idx, "motivo": mot})
+            else:
+                rejeicoes_esquema.append({"bloco": idx, "motivo": mot})
             continue
         try:
             saida = SaidaLeitor.model_validate(resposta)
@@ -326,6 +332,7 @@ def ler(
             continue
         cid = tmod.gravar_chamada(c, reg, True)
         chamadas_ids.append(cid)
+        chamadas_validas += 1
         brutas.extend(saida.propostas)
 
     fundidas = _fundir_propostas(brutas)
@@ -345,6 +352,8 @@ def ler(
         "propostas": propostas_gravadas,
         "propostas_ids": [p["id"] for p in propostas_gravadas],
         "rejeicoes_esquema": rejeicoes_esquema,
+        "erros_execucao": erros_execucao,
+        "chamadas_validas": chamadas_validas,
         "chamadas": chamadas_ids,
         "modelo": modelo_usado,
     }

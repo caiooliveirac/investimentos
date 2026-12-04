@@ -13,7 +13,7 @@ from ...radar.base import sem_acento
 from ...terminal import evidencia as tev, falsificadores as tfals, lacunas as tlac, leitor as tleitor, modelos as tmod
 from ...terminal.modelo import EvidenciaEntrada, Falsificador, Lacuna
 from ...teses.evidencia import pagina_do_trecho
-from ..catalisadores.modelo import parse_intervalo_texto
+from ..catalisadores.modelo import parse_intervalo_texto, parse_intervalos_texto
 from ..fontes import registro as freg
 from . import banco, entidades
 from .modelo import (
@@ -51,11 +51,19 @@ _ECONOMIA_RE = re.compile(
     re.I,
 )
 
-# Números citados no resumo (ignora códigos como 2T26, WEGE3, 1º, p. 2)
-_NUM_RESUMO_RE = re.compile(
-    r"(?<![A-Za-z0-9.,/])(-?\d+(?:[.,]\d+)?)\s*(%|percent\b|por\s+cento\b|x\b)?(?![A-Za-z0-9º°ª])",
+# Números citados no resumo e nos trechos (suporta PT-BR 1.200,50, sinal Unicode −, moeda e unidades coladas)
+_SINAL_UNI_RE = re.compile(r"[−–—]")
+_NUM_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9/])(?P<moeda>(?:R\$|US\$|EUR|\$)\s*)?"
+    r"(?P<num>[+-]?\d+(?:[.,]\d{3})*(?:[.,]\d+)?|[+-]?\d+(?:[.,]\d+)?)"
+    r"\s*(?P<unid>%|percent\b|por\s+cento\b|p\.?p\.?\b|bps\b|x\b|vezes\b|"
+    r"bilh[õo]es\b|bilh[ãa]o\b|bi\b|bn\b|"
+    r"milh[õo]es\b|milh[ãa]o\b|mi\b|mn\b|"
+    r"mil\b|k\b|m\b|b\b)?(?![A-Za-z0-9º°ª])",
     re.I,
 )
+_PRECISAO_RANK: dict[str, int] = {"ano": 1, "semestre": 2, "trimestre": 3, "mes": 4, "dia": 5}
+_AUTORIA_STOP = frozenset({"A", "O", "AS", "OS", "DE", "DA", "DO", "DAS", "DOS", "E", "EM", "POR", "PARA", "GESTORA", "EQUIPE"})
 
 ESQUEMA_SEGUNDA_CHECAGEM: dict[str, Any] = {
     "type": "object",
@@ -84,40 +92,129 @@ def _eh_pdf(doc: dict[str, Any], texto: str) -> bool:
     return versao.get("extracao") == "pypdf" or "[página 1]" in texto
 
 
-def _extrair_numeros_resumo(resumo: str) -> list[tuple[float, bool, bool]]:
-    """Extrai `(valor, eh_percentual, eh_multiplo_x)` do resumo para conferir contra os trechos (Portão 6)."""
-    if not resumo:
-        return []
-    # Remove períodos (2T26, 1S27, 2020..2035 quando ano isolado) para evitar falso positivo em anos de calendário
-    out: list[tuple[float, bool, bool]] = []
-    for m in _NUM_RESUMO_RE.finditer(resumo):
-        raw = m.group(1)
-        suf = (m.group(2) or "").strip().lower()
-        eh_pct = suf in ("%", "percent", "por cento") or suf.startswith("por")
-        eh_x = suf == "x"
-        val_str = raw.replace(",", ".")
+def _normalizar_unidade(raw: str) -> str:
+    u = sem_acento((raw or "").strip()).lower()
+    if u in ("%", "percent", "por cento"):
+        return "pct"
+    if u in ("pp", "p.p", "p.p."):
+        return "pp"
+    if u == "bps":
+        return "bps"
+    if u in ("x", "vezes"):
+        return "x"
+    if u in ("bi", "bn", "b", "bilhao", "bilhoes"):
+        return "bi"
+    if u in ("mi", "mn", "m", "milhao", "milhoes"):
+        return "mi"
+    if u in ("mil", "k"):
+        return "mil"
+    return ""
+
+
+def _parse_valores_num(raw: str) -> list[float]:
+    """Interpreta número em formato PT-BR ou EN (incl. milhares 1.200 / 1.200,50 / 1,200.50)."""
+    s = raw.strip().lstrip("+")
+    neg = s.startswith("-")
+    corpo = s[1:] if neg else s
+    sinal = -1.0 if neg else 1.0
+    if "." in corpo and "," in corpo:
+        if corpo.rfind(",") > corpo.rfind("."):
+            norm = corpo.replace(".", "").replace(",", ".")
+        else:
+            norm = corpo.replace(",", "")
         try:
-            val = float(val_str)
+            return [sinal * float(norm)]
         except ValueError:
+            return []
+    if "." in corpo:
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", corpo):
+            return [sinal * float(corpo.replace(".", ""))]
+        try:
+            return [sinal * float(corpo)]
+        except ValueError:
+            return []
+    if "," in corpo:
+        out: list[float] = []
+        if re.fullmatch(r"\d{1,3}(?:,\d{3})+", corpo):
+            out.append(sinal * float(corpo.replace(",", "")))
+        try:
+            val_dec = sinal * float(corpo.replace(",", "."))
+            if val_dec not in out:
+                out.append(val_dec)
+        except ValueError:
+            pass
+        return out
+    try:
+        return [sinal * float(corpo)]
+    except ValueError:
+        return []
+
+
+def _extrair_tokens_numericos(texto: str) -> list[tuple[list[float], str, bool]]:
+    """Devolve `[(valores_possiveis, unidade_norm, tem_moeda)]` encontrados em `texto`."""
+    if not texto:
+        return []
+    norm_txt = _SINAL_UNI_RE.sub("-", texto)
+    out: list[tuple[list[float], str, bool]] = []
+    for m in _NUM_TOKEN_RE.finditer(norm_txt):
+        raw = m.group("num")
+        unid = _normalizar_unidade(m.group("unid") or "")
+        tem_moeda = bool((m.group("moeda") or "").strip())
+        # Em caso de código como 2T26 / 1S27 / 3Q25 já bloqueado pelo lookbehind/lookahead; ignora "1" de "p. 1"
+        if m.start() >= 2 and norm_txt[max(0, m.start() - 4) : m.start()].lower().endswith(("p. ", "p.")):
             continue
-        # Ignora anos de calendário soltos (1990..2040 sem % nem x) — datas são conferidas nos catalisadores/doc
-        if not eh_pct and not eh_x and val.is_integer() and 1990 <= int(val) <= 2040:
+        vals = _parse_valores_num(raw)
+        if not vals:
             continue
-        out.append((val, eh_pct, eh_x))
+        out.append((vals, unid, tem_moeda))
     return out
 
 
-def _numero_no_trecho(trecho: str, valor: float, eh_pct: bool, eh_x: bool) -> bool:
-    if tev.contem_numero(trecho, valor, percentual=eh_pct):
-        return True
-    if eh_x:
-        # `terminal.evidencia.contem_numero` usa `(?!\w)` que recusa `8x`; conferimos `8x` / `8,0x` / `8 vezes`
-        for m in re.finditer(r"(?<![\w.,+−-])(-?\d+(?:[.,]\d+)?)\s*(?:x\b|vezes\b)", trecho, re.I):
-            try:
-                if abs(float(m.group(1).replace(",", ".")) - valor) < 1e-9:
+def _extrair_numeros_resumo(resumo: str) -> list[tuple[float, str]]:
+    """Extrai `(valor, unidade_norm)` do resumo para conferir contra os trechos (Portão 6)."""
+    if not resumo:
+        return []
+    out: list[tuple[float, str]] = []
+    for vals, unid, tem_moeda in _extrair_tokens_numericos(resumo):
+        val = vals[0]
+        # Só isenta anos de calendário soltos (1990..2040) quando NÃO têm moeda nem unidade
+        if not unid and not tem_moeda and val.is_integer() and 1990 <= int(val) <= 2040:
+            continue
+        out.append((val, unid))
+    return out
+
+
+def _escala_fator(unid: str) -> float | None:
+    return {"mil": 1e3, "mi": 1e6, "bi": 1e9}.get(unid)
+
+
+def _numero_no_trecho(trecho: str, valor: float, unidade: str = "") -> bool:
+    eh_pct = unidade == "pct"
+    norm_trecho = _SINAL_UNI_RE.sub("-", trecho)
+    tokens = _extrair_tokens_numericos(norm_trecho)
+    fator_alvo = _escala_fator(unidade)
+
+    for vals_t, unid_t, _ in tokens:
+        for vt in vals_t:
+            if abs(vt - valor) < 1e-6:
+                if not unidade:
                     return True
-            except ValueError:
-                continue
+                if unid_t == unidade:
+                    return True
+                if unidade in ("pct", "pp") and unid_t in ("pct", "pp"):
+                    return True
+            # Equivalência entre escalas (ex.: 1.200 milhões <-> 1,2 bilhão)
+            if fator_alvo is not None:
+                fator_t = _escala_fator(unid_t)
+                if fator_t is not None and abs(vt * fator_t - valor * fator_alvo) <= max(1.0, abs(valor * fator_alvo) * 1e-4):
+                    return True
+            # Equivalência percentual decimal (ex.: 0.18 <-> 18%)
+            if eh_pct and unid_t == "pct" and abs(vt - valor * 100.0) < 1e-4:
+                return True
+    if not unidade and tev.contem_numero(norm_trecho, valor, percentual=False):
+        return True
+    if eh_pct and tev.contem_numero(norm_trecho, valor, percentual=True):
+        return True
     return False
 
 
@@ -125,11 +222,39 @@ def _resumo_numeros_conferem(resumo: str, trechos: list[Trecho]) -> tuple[bool, 
     nums = _extrair_numeros_resumo(resumo)
     if not nums:
         return True, ""
-    for val, eh_pct, eh_x in nums:
-        if not any(_numero_no_trecho(t.texto, val, eh_pct, eh_x) for t in trechos):
-            suf = "%" if eh_pct else ("x" if eh_x else "")
+    for val, unid in nums:
+        if not any(_numero_no_trecho(t.texto, val, unid) for t in trechos):
+            suf = {"pct": "%", "x": "x"}.get(unid, f" {unid}" if unid else "")
             return False, f"número {val:g}{suf} citado no resumo não consta nos trechos literais"
     return True, ""
+
+
+def _entidade_consta_no_texto(ent: entidades.Entidade, nome_citado: str, texto: str) -> bool:
+    """Confere se a empresa resolvida (ticker, nome ou nome_citado) aparece no documento."""
+    norm_txt = sem_acento(texto)
+    candidatos: list[str] = []
+    for tk in ent.tickers:
+        if tk and len(tk) >= 2:
+            candidatos.append(sem_acento(tk))
+    for nm in (nome_citado, ent.nome):
+        n = entidades.normalizar_nome(nm)
+        if n and len(n) >= 2:
+            candidatos.append(n)
+        s = sem_acento(nm).strip()
+        if s and len(s) >= 2:
+            candidatos.append(s)
+    for cand in dict.fromkeys(candidatos):
+        if re.search(rf"(?<![A-Z0-9]){re.escape(cand)}(?![A-Z0-9])", norm_txt):
+            return True
+    return False
+
+
+def _autoria_consta_em(autoria: str, alvo_texto: str) -> bool:
+    tokens = [t for t in re.findall(r"[A-Z0-9]{3,}", sem_acento(autoria)) if t not in _AUTORIA_STOP]
+    if not tokens:
+        return True
+    alvo_norm = sem_acento(alvo_texto)
+    return any(re.search(rf"(?<![A-Z0-9]){re.escape(tok)}(?![A-Z0-9])", alvo_norm) for tok in tokens)
 
 
 def _parece_marketing(proposta: PropostaTese, itens: list[ItemRubrica]) -> bool:
@@ -161,8 +286,8 @@ def pre_validar(
     """Aplica os portões 1 a 8 da ADR 004 §5.5 em ordem estrita (o primeiro que falha decide)."""
     versao = doc.get("versao") or {}
     classe = doc.get("classe")
-    data_ref = doc.get("data_referencia") or versao.get("data_referencia")
-    data_origem = doc.get("data_origem") or versao.get("data_origem") or "desconhecida"
+    data_ref = versao.get("data_referencia") or doc.get("data_referencia")
+    data_origem = versao.get("data_origem") or doc.get("data_origem") or "desconhecida"
     eh_pdf = _eh_pdf(doc, texto)
     ressalvas: list[str] = []
 
@@ -195,15 +320,28 @@ def pre_validar(
             "detalhe": "documento com data de origem desconhecida",
             "empresa": None,
         }
-    data_prec = doc.get("data_precisao") or versao.get("data_precisao") or "dia"
+    data_prec = versao.get("data_precisao") or doc.get("data_precisao") or "dia"
     if data_prec != "dia":
         ressalvas.append(f"data_precisao:{data_prec}")
 
-    # Portão 3: empresa resolvida para entidade única (ou nao_listada)
+    # Portão 3: empresa resolvida para entidade única (ou nao_listada) e presente no texto
     ctx_ent = " ".join(t.texto for it in proposta.itens for t in it.trechos)[:1000]
-    res_ent = entidades.resolver(proposta.ticker or proposta.nome_citado, dic, contexto=ctx_ent)
-    if res_ent.estado == "desconhecida" and proposta.ticker:
-        res_ent = entidades.resolver(proposta.nome_citado, dic, contexto=ctx_ent)
+    res_tk = entidades.resolver(proposta.ticker, dic, contexto=ctx_ent) if proposta.ticker else None
+    res_nm = entidades.resolver(proposta.nome_citado, dic, contexto=ctx_ent)
+    if (
+        res_tk is not None
+        and res_tk.entidade is not None
+        and res_nm.entidade is not None
+        and res_tk.entidade.id != res_nm.entidade.id
+    ):
+        return {
+            "ok": False,
+            "classificacao": "rejeitada",
+            "motivo": "empresa_nao_resolvida",
+            "detalhe": f"divergência entre ticker '{proposta.ticker}' ({res_tk.entidade.id}) e nome '{proposta.nome_citado}' ({res_nm.entidade.id})",
+            "empresa": None,
+        }
+    res_ent = res_tk if (res_tk is not None and res_tk.estado != "desconhecida") else res_nm
     if res_ent.estado == "ambigua":
         cands = ", ".join(f"{e.nome} ({e.id})" for e in res_ent.candidatas)
         tlac.registrar(
@@ -234,7 +372,8 @@ def pre_validar(
     ent = res_ent.entidade
 
     # Verificação de autoria (default 'a gestora' quando carta não é assinada)
-    autoria = (proposta.autoria or doc.get("autoria") or "a gestora").strip()
+    autoria_doc = (doc.get("autoria") or "").strip()
+    autoria = (proposta.autoria or autoria_doc or "a gestora").strip()
     if not autoria:
         return {
             "ok": False,
@@ -271,8 +410,15 @@ def pre_validar(
                 "detalhe": "trecho de autoria sem página identificável no PDF",
                 "empresa": ent.id,
             }
-        if len(atxt) >= 20:
+        if proposta.autoria and proposta.autoria.strip().lower() != "a gestora" and not _autoria_consta_em(proposta.autoria, atxt):
+            autoria = autoria_doc or "a gestora"
+            ressalvas.append("autoria_nao_conferida")
+        elif len(atxt) >= 20:
             autoria_trecho_validado = Trecho(texto=atxt, pagina=apg)
+    elif proposta.autoria and proposta.autoria.strip().lower() != "a gestora" and proposta.autoria.strip() != autoria_doc:
+        if not _autoria_consta_em(proposta.autoria, texto):
+            autoria = autoria_doc or "a gestora"
+            ressalvas.append("autoria_nao_conferida")
 
     # Portões 4, 5 e 6 em todos os itens da rubrica
     propostos_por_item = {it.item: it for it in proposta.itens}
@@ -375,26 +521,46 @@ def pre_validar(
                 "detalhe": f"contexto suspeito no catalisador '{pc.descricao[:80]}'",
                 "empresa": ent.id,
             }
-        # Confere se a data proposta pelo leitor existe no trecho; se o trecho não tiver data, zera as datas (sem fabricar!)
-        parsed_trecho = parse_intervalo_texto(ctxt)
+        # Confere se a data e precisão propostas existem literalmente no trecho (nunca fabrica dia/precisão!)
+        intervalos_trecho = parse_intervalos_texto(ctxt)
         d_ini: date | None = None
         d_fim: date | None = None
         prec = None
         if pc.data_inicio and pc.data_fim and pc.precisao:
-            if parsed_trecho is not None:
+            if intervalos_trecho:
                 try:
-                    d_ini = date.fromisoformat(pc.data_inicio[:10])
-                    d_fim = date.fromisoformat(pc.data_fim[:10])
-                    prec = pc.precisao
-                    if d_fim < d_ini:
-                        d_ini, d_fim, prec = parsed_trecho
+                    p_ini = date.fromisoformat(pc.data_inicio[:10])
+                    p_fim = date.fromisoformat(pc.data_fim[:10])
+                    p_prec = pc.precisao
                 except ValueError:
-                    d_ini, d_fim, prec = parsed_trecho
+                    p_ini = p_fim = None
+                    p_prec = None
+                if p_ini is not None and p_fim is not None and p_fim >= p_ini and (p_ini, p_fim, p_prec) in intervalos_trecho:
+                    d_ini, d_fim, prec = p_ini, p_fim, p_prec
+                else:
+                    # Verifica intervalo composto entre duas expressões do trecho (sem aumentar precisão!)
+                    composto = (
+                        p_ini is not None
+                        and p_fim is not None
+                        and p_fim >= p_ini
+                        and any(a == p_ini and _PRECISAO_RANK.get(p_prec or "", 99) <= _PRECISAO_RANK.get(pr, 0) for a, _, pr in intervalos_trecho)
+                        and any(b == p_fim and _PRECISAO_RANK.get(p_prec or "", 99) <= _PRECISAO_RANK.get(pr, 0) for _, b, pr in intervalos_trecho)
+                    )
+                    if composto:
+                        d_ini, d_fim, prec = p_ini, p_fim, p_prec
+                    else:
+                        # Substitui por intervalo literal do trecho (preferindo o do mesmo ano proposto, se houver)
+                        escolhido = next(
+                            (iv for iv in intervalos_trecho if p_ini is not None and iv[0].year == p_ini.year),
+                            intervalos_trecho[-1],
+                        )
+                        d_ini, d_fim, prec = escolhido
+                        ressalvas.append("catalisador_data_ajustada_ao_trecho")
             else:
                 # Leitor inventou data que não consta no trecho -> remove data e registra ressalva
                 ressalvas.append("catalisador_data_removida_sem_trecho")
-        elif parsed_trecho is not None:
-            d_ini, d_fim, prec = parsed_trecho
+        elif intervalos_trecho:
+            d_ini, d_fim, prec = intervalos_trecho[-1]
 
         cats_validados.append(
             CatalisadorCitado(
@@ -407,6 +573,16 @@ def pre_validar(
                 medida=pc.medida,
             )
         )
+
+    # Confere se a empresa resolvida realmente consta no texto do documento (após Portão 4 verificar literalidade)
+    if any(it.origem == "gestora" for it in itens_validados) and not _entidade_consta_no_texto(ent, proposta.nome_citado, texto):
+        return {
+            "ok": False,
+            "classificacao": "rejeitada",
+            "motivo": "empresa_nao_resolvida",
+            "detalhe": f"empresa '{proposta.nome_citado}' ({ent.id}) não consta no texto do documento",
+            "empresa": None,
+        }
 
     # Portão 8 (marketing): verifica antes de cair em menção simples para classificar marketing com precisão
     if _parece_marketing(proposta, itens_validados):
@@ -570,6 +746,8 @@ def _segunda_checagem_llm(
     itens: list[ItemRubrica],
     conta: tmod.Conta | None,
     exe: tmod.Executor | None,
+    empresa: str = "",
+    lado: str = "",
 ) -> tuple[list[ItemRubrica], list[str], int | None]:
     """Portão 9 (opcional com modelo): 'o trecho sustenta o resumo?' → sustenta | nao_sustenta | ambiguo."""
     if exe is None or conta is None:
@@ -585,20 +763,21 @@ def _segunda_checagem_llm(
     ]
     if not alvos:
         return itens, [], None
+    pacote_txt = json.dumps({"empresa": empresa, "lado": lado, "itens": alvos}, ensure_ascii=False)
     prompt = (
         f"{tmod.DIRETIVA}\n\n"
         "Você é o VERIFICADOR DE EVIDÊNCIA. Para cada item abaixo, compare `resumo` com os `trechos` literais.\n"
         "Responda `sustenta` apenas se os trechos comprovam o resumo sem extrapolação; `nao_sustenta` se o resumo "
         "afirma algo que não está nos trechos; `ambiguo` se o apoio é parcial ou implícito.\n\n"
-        f"{json.dumps(alvos, ensure_ascii=False)}\n"
+        f"{tmod.embrulhar(pacote_txt, tmod.sha(pacote_txt)[:16], 'gestoras.verificador')}\n"
     )
     resp, reg = tmod.chamar(c, None, "gestoras.verificador", prompt, ESQUEMA_SEGUNDA_CHECAGEM, conta, exe)
     if not reg:
-        return itens, [], None
+        return itens, ["segunda_checagem_indisponivel"], None
     ok = isinstance(resp, dict) and isinstance(resp.get("veredictos"), list)
     cid = tmod.gravar_chamada(c, reg, ok)
     if not ok or not resp:
-        return itens, [], cid
+        return itens, ["segunda_checagem_falhou"], cid
 
     decisoes = {v["item"]: v for v in resp["veredictos"] if isinstance(v, dict) and "item" in v}
     novos: list[ItemRubrica] = []
@@ -638,19 +817,19 @@ def avaliar_final(
     versao = doc.get("versao") or {}
     sha = versao.get("sha256") or doc.get("sha256") or ""
     ent: entidades.Entidade = pre["entidade"]
-    data_ref_str = doc.get("data_referencia") or versao.get("data_referencia")
+    data_ref_str = versao.get("data_referencia") or doc.get("data_referencia")
     data_doc = date.fromisoformat(str(data_ref_str)[:10])
     data_pub_str = doc.get("data_publicacao")
     data_pub = date.fromisoformat(str(data_pub_str)[:10]) if data_pub_str else data_doc
     if data_pub < data_doc:
         data_pub = data_doc
-    data_origem = doc.get("data_origem") or versao.get("data_origem") or "rotulo_pagina"
-    data_prec = doc.get("data_precisao") or versao.get("data_precisao") or "dia"
+    data_origem = versao.get("data_origem") or doc.get("data_origem") or "rotulo_pagina"
+    data_prec = versao.get("data_precisao") or doc.get("data_precisao") or "dia"
     fonte_ev = _fonte_evidencia(doc)
 
     # Portão 9: segunda checagem opcional com modelo
     itens, ressalvas_v2, chamada_verif = _segunda_checagem_llm(
-        c, itens=pre["itens"], conta=conta, exe=exe_verificador
+        c, itens=pre["itens"], conta=conta, exe=exe_verificador, empresa=ent.nome, lado=proposta.lado
     )
     ressalvas = list(pre["ressalvas"]) + ressalvas_v2
     if parecer and parecer.get("independencia") == "mesma_familia":
@@ -845,7 +1024,18 @@ def persistir_avaliacao(
 
     fals_ids: list[str] = []
     emissor_f = ent.id.removeprefix("empresa:") if ent.id.startswith(("empresa:cvm:", "empresa:sec:")) else None
+    item_fals = next((it for it in tese.itens if it.item == "falsificadores" and it.origem == "gestora"), None)
+    trechos_fals = item_fals.trechos if item_fals is not None else []
     for fm in proposta.falsificadores_medidos:
+        if not trechos_fals:
+            continue
+        lim = float(fm.medida.limiar)
+        conferido = any(
+            _numero_no_trecho(tr.texto, lim, "") or _numero_no_trecho(tr.texto, lim, "pct")
+            for tr in trechos_fals
+        )
+        if not conferido:
+            continue
         fid = tfals.registrar(
             c,
             Falsificador(

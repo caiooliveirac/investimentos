@@ -103,7 +103,8 @@ def _validar_estado_evidencia(
                 f"estado 'inferido' exige regra admitida (texto_da_gestora, prazo_regulatorio ou checar_ate); recebido: {regra!r}"
             )
         if regra.split(":", 1)[0].strip() == "texto_da_gestora":
-            if not evidencia or tev.obter(c, evidencia) is None:
+            ev = tev.obter(c, evidencia) if evidencia else None
+            if ev is None or not (ev.trecho_conferido or ev.fato_id):
                 raise ValueError("regra 'texto_da_gestora' exige evidência conferida do trecho")
         return
 
@@ -257,7 +258,13 @@ def _enriquecer(c: sqlite3.Connection, row: sqlite3.Row, hoje: date) -> dict[str
     d["evidencia_vigente"] = d["estado_evidencia"] or d["evidencia"]
     d["intervalo_fmt"] = formatar_intervalo(d["data_inicio"], d["data_fim"], d["precisao"])
     data_fim_dt = date.fromisoformat(d["data_fim"])
-    d["vencido_sem_confirmacao"] = bool(estado_atual in ("confirmado", "inferido") and data_fim_dt < hoje)
+    foi_substituido = (
+        c.execute("SELECT 1 FROM gc_catalisadores WHERE substitui = ? LIMIT 1", (d["id"],)).fetchone() is not None
+    )
+    d["substituido"] = foi_substituido
+    d["vencido_sem_confirmacao"] = bool(
+        estado_atual in ("confirmado", "inferido") and not foi_substituido and data_fim_dt < hoje
+    )
     d["vinculos"] = [
         dict(v)
         for v in c.execute(

@@ -24,9 +24,18 @@ _NAO_LISTADA_SUFIXOS_RE = re.compile(
 )
 _NAO_LISTADA_CTX_RE = re.compile(
     r"\b(?:capital\s+fechado|empresa\s+fechada|companhia\s+fechada|estrangeira|listada\s+(?:em|na|nos)|"
-    r"bolsa\s+de|nyse|nasdaq|euronext|lse|tsx|tokyo|hong\s+kong|taiwan|europa|eua)\b",
+    r"bolsa\s+de|nyse|nasdaq|euronext|lse|tsx|tokyo|hong\s+kong)\b",
     re.I,
 )
+# Palavras comuns em PT-BR/EN que coincidem com nomes de empresas: exigem inicial maiúscula no texto
+_PALAVRAS_COMUNS_MAIUSCULA = frozenset({
+    "VALE", "VISA", "RUMO", "DIRECIONAL", "CLARO", "VIBRA", "STONE", "META", "PORTO",
+    "VIVO", "INTER", "MULTI", "LOCAL", "REAL", "ALTO", "VERDE", "PRIME", "TOTAL",
+    "GERAL", "NOVA", "UNIAO", "ATIVO", "ATIVA", "VALOR", "CLASSE", "REDE", "GRUPO",
+    "CAMPO", "NORTE", "OURO", "TERRA", "AGUA", "VIDA", "CASA", "MUNDO", "TEMPO",
+    "PONTO", "LINHA", "BASE", "MARCA", "FORCA", "FOCO", "PARTE", "MEIO", "APPLE",
+    "SHELL", "TARGET", "BLOCK", "MATCH", "UNITY", "ORACLE", "COMPASS", "AURORA",
+})
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 
@@ -551,9 +560,11 @@ def mencoes(texto: str, dic: Dicionario) -> list[dict]:
                 if _sobrepoe(abs_ini, abs_fim):
                     continue
                 literal = trecho_pag[orig_rel_ini:orig_rel_fim]
-                # Siglas curtas (<= 3 letras, ex.: WEG, JBS, B3, XP, GPS, PRIO) exigem caixa alta no texto
-                # (ou capitalizada apenas se não for palavra comum; para <=3 letras exigimos maiúsculas exatas)
+                # Siglas curtas (<= 3 letras, ex.: WEG, JBS, B3, XP, GPS, PRIO) exigem caixa alta no texto;
+                # palavras comuns PT-BR/EN (ex.: vale, visa, rumo, direcional, claro, vibra, meta) exigem inicial maiúscula.
                 if curto and literal != literal.upper():
+                    continue
+                if norm in _PALAVRAS_COMUNS_MAIUSCULA and not any(ch.isupper() for ch in literal):
                     continue
                 par = _paragrafo_no_offset(texto, ini_pag, fim_pag, abs_ini, abs_fim - abs_ini)
                 res = resolver(literal, dic, contexto=par)

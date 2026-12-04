@@ -13,13 +13,11 @@ from typing import Any
 
 import httpx
 
-import httpx
-
 from ...mercado import base as mbase, noticias as mnot
 from ...pesquisa import banco as pbanco
 from ...terminal import banco as tbanco
+from ...teses import evidencia as tevid, oficina
 from ..fontes.ingestao import proteger_cliente_publico
-from ...teses import oficina
 from . import banco as calendario, fontes
 
 
@@ -87,7 +85,8 @@ def _cmd_coletar(args: argparse.Namespace) -> int:
     res: dict[str, Any] = {}
     with closing(tbanco.conectar()) as c, closing(pbanco.conectar()) as cp:
         cm = mbase.abrir_leitura()
-        co = tbanco.abrir_leitura(tbanco._home_leitura() / "teses" / "teses.sqlite")
+        p_of = tbanco._home_leitura() / "teses" / "teses.sqlite"
+        co = tevid._ro(p_of) if p_of.is_file() else None
         try:
             escopo = fontes.escopo_emissores(c, cp=cp, cm=cm, c_oficina=co)
             res["escopo"] = {k: len(v) for k, v in escopo.items()}
@@ -95,14 +94,15 @@ def _cmd_coletar(args: argparse.Namespace) -> int:
                 em_br = escopo["cnpjs"] | {f"cvm:{x}" for x in escopo["cvm_ids"]} | escopo["tickers"] | set(args.emissor_ipe)
                 if em_br:
                     with mnot.cliente() as cli:
-                        proteger_cliente_publico(cli)
+                        proteger_cliente_publico(cli, verificar_veta_ia=False)
                         res["ipe"] = fontes.coletar_ipe(c, cli, ano=args.ano, emissores=em_br, cp=cp, cm=cm)
                 else:
                     res["ipe"] = {"status": "sem_emissores_br_no_escopo"}
             if tudo or args.sec:
-                if escopo["ciks"] and os.environ.get("INVESTIR_SEC_UA"):
-                    with httpx.Client(timeout=90, follow_redirects=True) as cli:
-                        proteger_cliente_publico(cli)
+                sec_ua = os.environ.get("INVESTIR_SEC_UA")
+                if escopo["ciks"] and sec_ua:
+                    with httpx.Client(timeout=90, headers={"User-Agent": sec_ua}, follow_redirects=True) as cli:
+                        proteger_cliente_publico(cli, verificar_veta_ia=False)
                         res["sec"] = fontes.coletar_sec(c, cp, ciks=escopo["ciks"], client=cli)
                 else:
                     res["sec"] = {"status": "ua_sec_ausente" if escopo["ciks"] else "sem_emissores_sec_no_escopo"}

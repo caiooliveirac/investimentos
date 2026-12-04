@@ -141,15 +141,36 @@ def tela(request: Request) -> HTMLResponse:
     return _pagina(request, "Cobertura de gestoras", corpo)
 
 
+def _fmt_cnpj(cnpj: str | None) -> str:
+    if not cnpj:
+        return "—"
+    d = "".join(ch for ch in str(cnpj) if ch.isdigit())
+    if len(d) == 14:
+        return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}"
+    return str(cnpj)
+
+
 def _linhas_ranking(rows, *, mostra_casa=False):
     for r in rows:
         estrategia = e(r["estrategia"])
         if mostra_casa:
             link = f'/gestoras/{quote(r["gestora"])}?{urlencode({"estrategia": r["estrategia"]})}#drawdown'
             estrategia = f'<a href="{e(link)}">{estrategia}</a>'
+        badges = []
+        if r.get("cancelado_em"):
+            badges.append(f'<span class="pilula neutra" title="Fundo encerrado em {e(r["cancelado_em"])}">encerrado</span>')
+        ress_extra = [
+            str(x) for x in (r.get("ressalvas") or [])
+            if not (r.get("cancelado_em") and str(x).lower() == "encerrado")
+        ]
+        if ress_extra:
+            txt_res = "; ".join(ress_extra[:3])
+            badges.append(f'<small class="mudo" title="{e(txt_res)}">{e(txt_res[:70])}</small>')
+        if badges:
+            estrategia += " " + " ".join(badges)
         yield (
             e(r["posicao"] if r["posicao"] is not None else "—"), estrategia,
-            e(r["cnpj_classe"]) + (f'<small>{e(r["id_subclasse"])}</small>' if r["id_subclasse"] else ""),
+            e(_fmt_cnpj(r["cnpj_classe"])) + (f'<small>{e(r["id_subclasse"])}</small>' if r["id_subclasse"] else ""),
             e(r["benchmark"]) + f'<small>{e(r["benchmark_qualidade"] or "sem série")}</small>',
             e(r["confianca"]), e(f'{r["score"]:.1f}' if r["score"] is not None else "—"), _pct(r["drawdown"]),
         )
@@ -250,40 +271,101 @@ def gestora(request: Request) -> HTMLResponse:
     return _pagina(request, g["nome"], corpo)
 
 
+ORIGEM_ITEM = {
+    "gestora": ("Gestora", "feita"),
+    "propria": ("Hipótese própria", "pendente"),
+    "ausente": ("Ausente", "neutra"),
+}
+
+
+def _formatar_diff(diff: dict) -> list[str]:
+    itens_txt: list[str] = []
+    q = diff.get("qualidade") or {}
+    if q.get("antes") != q.get("depois"):
+        itens_txt.append(f"Rubrica: {q.get('antes')}/7 → {q.get('depois')}/7")
+    lado = diff.get("lado") or {}
+    if lado.get("mudou"):
+        itens_txt.append(f"Lado: {lado.get('antes')} → {lado.get('depois')}")
+    for chave, info in (diff.get("itens") or {}).items():
+        st = info.get("status")
+        if st and st != "igual":
+            rot = ITEM_ROTULO.get(chave, chave)
+            itens_txt.append(
+                f"{rot}: {st} ({info.get('origem_antes')} → {info.get('origem_depois')}, "
+                f"{info.get('trechos_antes', 0)} → {info.get('trechos_depois', 0)} trecho(s))"
+            )
+    if (diff.get("posicao") or {}).get("mudou"):
+        itens_txt.append("Posição divulgada (CDA): alterada entre as versões")
+    cats = diff.get("catalisadores") or {}
+    for c_ent in cats.get("entraram") or []:
+        itens_txt.append(f"Catalisador adicionado: {c_ent.get('descricao', '')}")
+    for c_sai in cats.get("sairam") or []:
+        itens_txt.append(f"Catalisador removido: {c_sai.get('descricao', '')}")
+    if not itens_txt:
+        itens_txt.append("Sem mudança estrutural nos trechos literais entre as duas versões.")
+    return itens_txt
+
+
 def tese(request: Request) -> HTMLResponse:
     tid = request.path_params["id"]
     ct = terminal.abrir_leitura()
     t, versoes, rejeicoes = None, [], []
+    afirmacoes_mapa: dict[str, dict] = {}
     if ct:
         with closing(ct):
             t = gt.obter_tese(ct, tid)
             if t:
                 versoes = historico.versoes(ct, tid)
                 rejeicoes = [x for x in gt.rejeicoes(ct, gestora=t["gestora"]) if x["documento"] == t["documento"]]
+                v_ids = list(t["conteudo"].get("hipoteses_proprias") or [])
+                for it in t["conteudo"].get("itens") or []:
+                    v_ids.extend(it.get("afirmacoes") or [])
+                unicos = sorted(set(v_ids))
+                if unicos and "afirmacoes" in metricas.tabelas(ct):
+                    marc = ",".join("?" * len(unicos))
+                    for r in ct.execute(
+                        f"SELECT id, tipo, texto, autor FROM afirmacoes WHERE id IN ({marc})", unicos
+                    ).fetchall():
+                        afirmacoes_mapa[r["id"]] = dict(r)
     if t is None:
         return _pagina(request, "Tese indisponível", _cabeca("Tese indisponível"), 404)
     v = t["conteudo"]
     corpo = _cabeca(v["nome_citado"], f'{v["autoria"]} · {t["data_documento"]} · {t["estado"]}')
     linhas = []
     for item in v["itens"]:
+        rot_orig, tom_orig = ORIGEM_ITEM.get(item["origem"], (item["origem"], "neutra"))
+        orig_html = f'<span class="pilula {tom_orig}">{e(rot_orig)}</span>'
         citacoes = " ".join(f'<a href="/evidencia/{quote(ev)}">Evidência {e(ev[:8])}</a>' for ev in item["evidencias"])
-        linhas.append((e(ITEM_ROTULO[item["item"]]), e(item["origem"]), e(item["resumo"]), citacoes))
-    corpo += _bloco("Rubrica da tese", _tabela(("Item", "Origem", "Resumo", "Trechos"), linhas))
+        if not citacoes and item.get("afirmacoes"):
+            citacoes = " · ".join(
+                e(afirmacoes_mapa[aid]["texto"][:120]) if aid in afirmacoes_mapa else e(aid)
+                for aid in item["afirmacoes"]
+            )
+        linhas.append((e(ITEM_ROTULO[item["item"]]), orig_html, e(item["resumo"]), citacoes or "—"))
+    corpo += _bloco("Rubrica da tese", _tabela(("Item", "Origem", "Resumo", "Trechos / base"), linhas))
     corpo += _bloco("Versões", _tabela(("Versão", "Documento", "Rubrica"), (
         (e(x["n"]), e(x["data_documento"]), f'{x["qualidade"]}/7') for x in versoes
     )))
     if len(versoes) > 1:
         diff = historico.diff(versoes[-2], versoes[-1])
-        corpo += _bloco("Mudanças entre as duas últimas versões", _lista(
-            [f"{k.replace('_', ' ')} · {valor}" for k, valor in diff.items() if valor]
-        ))
+        corpo += _bloco("Mudanças entre as duas últimas versões", _lista(_formatar_diff(diff)))
     pos = v.get("posicao")
     if pos:
-        corpo += _bloco("Posição divulgada", _lista([
+        corpo += _bloco("Posição divulgada (separada da tese)", _lista([
             f'{pos["fonte"]} · {pos["competencia"]} · defasagem de {pos["defasagem_dias"]} dias · {pos["variacao"]}'
         ]))
     if v["hipoteses_proprias"]:
-        corpo += _bloco("Hipóteses próprias", _lista(v["hipoteses_proprias"]))
+        hips_txt = []
+        for aid in v["hipoteses_proprias"]:
+            af = afirmacoes_mapa.get(aid)
+            if af:
+                hips_txt.append(f'[{af["tipo"]}] {af["texto"]} ({aid})')
+            else:
+                hips_txt.append(aid)
+        corpo += _bloco(
+            "Hipóteses próprias (análise independente — não atribuídas à gestora)",
+            _lista(hips_txt),
+        )
     if rejeicoes:
         corpo += _bloco("Rejeições do documento", _lista([x["motivo"].replace("_", " ") for x in rejeicoes]))
     return _pagina(request, v["nome_citado"], corpo)
