@@ -1,0 +1,23 @@
+[Unit]
+Description=Investir: pesquisa semanal (DFP/ITR de todas as companhias, carteiras CDA das gestoras, triagem qualidade × retorno implícito → radar)
+After=network-online.target investir-mercado.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=investir
+Group=investir
+Environment=INVESTIR_HOME=/var/lib/investir
+WorkingDirectory=/opt/investir
+EnvironmentFile=-/etc/investir/radar.env
+ExecStart=/opt/investir/.venv/bin/investir-pesquisa conviccao
+ExecStart=/opt/investir/.venv/bin/investir-pesquisa triagem --ingerir
+TimeoutStartSec=90min
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+# Escreve só na pesquisa e no radar; lê mercado.sqlite e a política.
+ReadOnlyPaths=/var/lib/investir
+ReadWritePaths=/var/lib/investir/pesquisa /var/lib/investir/radar
+PrivateTmp=true

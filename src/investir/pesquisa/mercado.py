@@ -86,9 +86,18 @@ def rf_ust10(c: sqlite3.Connection, em: date) -> Dado:
     return _gravar(c, Dado("rf:UST10Y", d, v / 100, "fracao", sha, f"FRED DGS10 em {d}", "FRED"))
 
 
-def rf_prefixado(c: sqlite3.Connection, em: date, anos_alvo: float = 10) -> Dado:
+_MEMO: dict = {}
+
+
+def _tesouro(c: sqlite3.Connection) -> tuple[str, list[dict]]:
     sha = artefatos.obter(c, TESOURO, "tesouro", max_idade=timedelta(days=1))
-    rd = csv.DictReader(io.StringIO(artefatos.ler(c, sha).decode("latin-1")), delimiter=";")
+    if ("tesouro", sha) not in _MEMO:
+        _MEMO[("tesouro", sha)] = list(csv.DictReader(io.StringIO(artefatos.ler(c, sha).decode("latin-1")), delimiter=";"))
+    return sha, _MEMO[("tesouro", sha)]
+
+
+def rf_prefixado(c: sqlite3.Connection, em: date, anos_alvo: float = 10) -> Dado:
+    sha, rd = _tesouro(c)
     linhas = []
     for r in rd:
         if not r["Tipo Titulo"].startswith("Tesouro Prefixado"):
@@ -108,12 +117,15 @@ def rf_prefixado(c: sqlite3.Connection, em: date, anos_alvo: float = 10) -> Dado
 # ------------------------------------------------------------------ Damodaran
 def _tabela(c: sqlite3.Connection, arquivo: str) -> tuple[str, list[str], list[list[str]]]:
     sha = artefatos.obter(c, DAMO.format(f=arquivo), "damodaran", max_idade=timedelta(days=30))
+    if ("damo", sha) in _MEMO:
+        return _MEMO[("damo", sha)]
     t = artefatos.ler(c, sha).decode("latin-1")
     cel = lambda r: [" ".join(html.unescape(re.sub(r"<[^>]+>", "", x)).split())
                      for x in re.findall(r"<t[dh].*?</t[dh]>", r, re.S | re.I)]
     linhas = [cel(r) for r in re.findall(r"<tr.*?</tr>", t, re.S | re.I)]
     i = next(k for k, l in enumerate(linhas) if l and l[0] in ("Industry Name", "Country"))
-    return sha, linhas[i], linhas[i + 1:]
+    _MEMO[("damo", sha)] = (sha, linhas[i], linhas[i + 1:])
+    return _MEMO[("damo", sha)]
 
 
 def _num(s: str) -> float:
@@ -153,8 +165,7 @@ def setor(c: sqlite3.Connection, industria: str) -> dict[str, Dado]:
 
 def juro_real_ipca(c: sqlite3.Connection, em: date, anos_alvo: float = 10) -> Dado:
     """Taxa real do Tesouro IPCA+ mais perto de `anos_alvo`, para a inflação implícita."""
-    sha = artefatos.obter(c, TESOURO, "tesouro", max_idade=timedelta(days=1))
-    rd = csv.DictReader(io.StringIO(artefatos.ler(c, sha).decode("latin-1")), delimiter=";")
+    sha, rd = _tesouro(c)
     linhas = []
     for r in rd:
         if not r["Tipo Titulo"].startswith("Tesouro IPCA+"):

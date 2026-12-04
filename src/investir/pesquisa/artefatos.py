@@ -52,11 +52,14 @@ def _esperar(host: str) -> None:
         _ultimo[host] = time.monotonic()
 
 
-def registrar(c: sqlite3.Connection, url: str, provedor: str, conteudo: bytes, tipo: str = "") -> str:
+def registrar(c: sqlite3.Connection, url: str, provedor: str, conteudo: bytes, tipo: str = "",
+              guardar: bool = True) -> str:
+    """guardar=False: registra hash, URL e data, mas não guarda o bruto (arquivos grandes dos quais só
+    extraímos poucas linhas, como a CDA de fundos). O hash ainda permite conferir uma nova cópia."""
     sha = hashlib.sha256(conteudo).hexdigest()
-    rel = Path(sha[:2]) / sha
+    rel = Path(sha[:2]) / sha if guardar else Path("")
     destino = raiz() / "brutos" / rel
-    if not destino.exists():
+    if guardar and not destino.exists():
         destino.parent.mkdir(parents=True, exist_ok=True)
         tmp = destino.with_suffix(".tmp")
         tmp.write_bytes(conteudo)
@@ -65,7 +68,7 @@ def registrar(c: sqlite3.Connection, url: str, provedor: str, conteudo: bytes, t
         c.execute(
             "INSERT INTO artefatos VALUES (?,?,?,?,?,?,?,?)",
             (sha, url, provedor, datetime.now(UTC).isoformat(timespec="seconds"), len(conteudo), tipo,
-             str(rel), TERMOS.get(provedor, "")),
+             str(rel) if guardar else "", TERMOS.get(provedor, "") + ("" if guardar else " Bruto não guardado (só o extrato).")),
         )
         c.commit()
     return sha
@@ -75,6 +78,8 @@ def ler(c: sqlite3.Connection, sha: str) -> bytes:
     row = c.execute("SELECT caminho FROM artefatos WHERE sha256=?", (sha,)).fetchone()
     if not row:
         raise KeyError(f"artefato {sha} não registrado")
+    if not row["caminho"]:
+        raise FileNotFoundError(f"artefato {sha} registrado sem bruto guardado")
     dado = (raiz() / "brutos" / row["caminho"]).read_bytes()
     if hashlib.sha256(dado).hexdigest() != sha:
         raise ValueError(f"artefato {sha} adulterado no disco")

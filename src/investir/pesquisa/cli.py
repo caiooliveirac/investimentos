@@ -50,6 +50,11 @@ def main(argv: list[str] | None = None) -> int:
     a = sub.add_parser("debate"); a.add_argument("ticker")
     a.add_argument("--proponente", default="claude"); a.add_argument("--cetico", default="codex")
     sub.add_parser("falsificadores")
+    a = sub.add_parser("conviccao", help="baixa/atualiza 24 meses de carteiras CDA das gestoras do radar")
+    a.add_argument("--meses", type=int, default=24)
+    a = sub.add_parser("triagem", help="mercado inteiro: qualidade × retorno implícito × convicção; grava no radar")
+    a.add_argument("--limite", type=int); a.add_argument("--sem-radar", action="store_true")
+    a.add_argument("--ingerir", action="store_true", help="reingere DFP/ITR de todas as companhias antes")
     a = sub.add_parser("exportar"); a.add_argument("tickers", nargs="+"); a.add_argument("--para", required=True)
     args = ap.parse_args(argv)
     c = banco.conectar()
@@ -87,6 +92,34 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{papel}: {r['rodada1'][papel]['veredito']} -> {r['rodada2'][papel]['veredito_final']} · "
                   f"árbitro {r['arbitro'][papel]['contagem']} · motor {v.get('por_acao')}")
         print("custo", json.dumps(r["custo"]["custo_lista_total_usd"]), "·", f)
+    elif args.cmd == "conviccao":
+        from ..radar.coletor import carregar_config
+        from . import conviccao
+        r = conviccao.backfill(c, carregar_config().get("gestoras", []), meses=args.meses)
+        print(json.dumps({"novos": list(r["novos"]), "completos": r["completos"]}, ensure_ascii=False))
+    elif args.cmd == "triagem":
+        from . import conviccao, triagem
+        if args.ingerir:
+            print(json.dumps(cvm.ingerir_todas(c, range(2014, hoje.year), range(hoje.year - 1, hoje.year + 1))))
+        merc = config.home() / "mercado.sqlite"
+        res = triagem.rodar(c, merc, hoje, args.limite)
+        triagem.juntar_conviccao(res, conviccao.medir(c, merc))
+        d = banco.raiz() / "triagem"
+        d.mkdir(exist_ok=True)
+        f = d / f"{hoje.isoformat()}.json"
+        f.write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str))
+        dest = triagem.destaques(res)
+        if not args.sem_radar:
+            from ..radar import base as rbase
+            rc = rbase.abrir()
+            n = rbase.gravar(rc, triagem.itens_radar(res))
+            rbase.registrar_coleta(rc, "triagem", "ok", f"{len(res['linhas'])} empresas, {n} itens novos")
+            print(f"radar: {n} itens novos")
+        print(f"{len(res['linhas'])} empresas, {len(res['falhas'])} falhas, {len(dest)} destaques -> {f}")
+        for l in dest[:15]:
+            e = l["expectativa"]
+            print(f"  {l['ticker']:6} q={l['nota_qualidade']:.2f} TIR={e['retorno_implicito'] or 0:.1%} "
+                  f"WACC={l['wacc']:.1%} conv={(l.get('conviccao') or {}).get('n_convictas', 0)} {l['quadrante']}")
     elif args.cmd == "falsificadores":
         store = Store(config.db_path())
         for ev in store.todos("tese"):

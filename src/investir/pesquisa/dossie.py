@@ -218,6 +218,21 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
         lac.append("preço de fonte única e não oficial (Yahoo); conferir antes de qualquer decisão")
     sp = reg.serie(preco)
     acoes = acoes_f.valor
+    if e.startswith("cvm:"):
+        # escala da composição do capital conferida pelo LPA do último exercício
+        luc = [f for f in F.anuais(c, e, "lucro_controladores", em)]
+        lpa = [f for f in F.anuais(c, e, "lpa_basico", em)]
+        ac_ano = _saldo_em(c, e, "acoes_em_circulacao", luc[-1].fim, em) if luc else None
+        if luc and lpa and ac_ano and lpa[-1].fim == luc[-1].fim:
+            from .cvm import escala_acoes
+            k, nota = escala_acoes(ac_ano.valor, luc[-1].valor, lpa[-1].valor)
+            reg.fato(luc[-1]), reg.fato(lpa[-1]), reg.fato(ac_ano)
+            acoes *= k
+            reg.calc("escala_acoes", k, nota, [luc[-1].id, lpa[-1].id, ac_ano.id])
+            if "INCERTA" in nota or "não verificável" in nota:
+                lac.append(nota)
+        else:
+            lac.append("escala das ações não conferida (sem LPA/lucro no último exercício)")
     mcap = preco.valor * acoes
     divida_total = bal["divida"] + bal["arrendamentos"]
     ev_mercado = mcap + divida_total + bal["minoritarios"] - bal["caixa"]
@@ -314,8 +329,8 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
                                  "Δreceita/Δcapital investido em 5 anos (marginal); média se o marginal sair de [0,3; 10]", []),
         "wacc_inicial": (w["wacc"], "WACC calculado", ["c:wacc"]),
         "wacc_terminal": (w["wacc"], "regra: mesmo WACC (sem convergência de risco)", ["c:wacc"]),
-        "roic_terminal": (mean([mean(roic5), setor["EVA.html:ROC"].valor]),
-                          "média entre ROIC médio 5a da empresa e ROC do setor (Damodaran): vantagem decai pela metade",
+        "roic_terminal": (max(mean([mean(roic5), setor["EVA.html:ROC"].valor]), w["wacc"]),
+                          "média entre ROIC médio 5a da empresa e ROC do setor (Damodaran): vantagem decai pela metade; piso = WACC (sem destruição de valor na perpetuidade)",
                           [reg.serie(setor["EVA.html:ROC"])]),
         "divida": (divida_total, "empréstimos + arrendamentos no último balanço", bal["ids"]),
         "caixa": (bal["caixa"], "caixa + aplicações financeiras no último balanço", bal["ids"]),

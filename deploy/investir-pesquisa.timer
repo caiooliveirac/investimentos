@@ -1,0 +1,10 @@
+[Unit]
+Description=Investir: pesquisa aos sábados 07:30 (depois da coleta de sexta; ITR/DFP e CDA mudam devagar)
+
+[Timer]
+OnCalendar=Sat *-*-* 07:30:00 America/Bahia
+Persistent=true
+RandomizedDelaySec=600
+
+[Install]
+WantedBy=timers.target
