@@ -63,6 +63,11 @@ def registrar(sub: argparse._SubParsersAction) -> None:
     a.add_argument("--execucao", type=int, default=None)
     a.set_defaults(func=_cmd_linha_do_tempo)
 
+    a = rsub.add_parser("importar-benchmark", help="importa CSV oficial manual da B3 (IBOV, SMLL ou IDIV)")
+    a.add_argument("--codigo", required=True, choices=tuple(benchmarks.BENCHMARKS_BOLSA))
+    a.add_argument("--arquivo", required=True, type=Path)
+    a.set_defaults(func=_cmd_importar_benchmark)
+
 
 def _exec_ou_ultima(c, execucao: int | None) -> int:
     if execucao is not None:
@@ -158,6 +163,16 @@ def _cmd_linha_do_tempo(args: argparse.Namespace) -> int:
     lt = score.linha_do_tempo(c, exec_id, args.estrategia)
     c.close()
     print(_json(lt))
+    return 0
+
+
+def _cmd_importar_benchmark(args: argparse.Namespace) -> int:
+    c = banco.abrir()
+    try:
+        res = benchmarks.importar_csv_manual(c, args.codigo, args.arquivo)
+    finally:
+        c.close()
+    print(_json(res))
     return 0
 
 

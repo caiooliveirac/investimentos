@@ -39,8 +39,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-.gest-tabela th {
+.gest-tabela th,
+.gest-tabela td {
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .gest-tabela th:first-child,

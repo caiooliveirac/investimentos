@@ -92,11 +92,16 @@ def _verificar_cda_posterior(
         ).fetchone()
         if r_antes is None or (r_antes["peso"] or 0) <= 0:
             continue
-        # Verifica se há sinal de sigilo na tabela itens para o mês posterior
+        # Verifica se há sinal de sigilo na tabela itens para o mesmo ativo no período posterior
         try:
+            fim_pos = _fim_competencia(p_depois)
+            lim_sig = fim_pos.isoformat() if fim_pos else data_documento.isoformat()
             sig = cr.execute(
-                "SELECT 1 FROM itens WHERE tipo='gestora' AND fonte=? AND payload LIKE '%talvez_sigilo%' LIMIT 1",
-                (nome,),
+                """SELECT 1 FROM itens
+                   WHERE tipo='gestora' AND fonte=? AND tickers LIKE ?
+                     AND data_evento >= ? AND payload LIKE '%talvez_sigilo%'
+                   LIMIT 1""",
+                (nome, f'%"{tk}"%', data_documento.isoformat()),
             ).fetchone()
             if sig is not None:
                 continue
@@ -132,17 +137,25 @@ def _verificar_cda_posterior(
 def _catalisador_ocorrido(c: sqlite3.Connection, sujeito: str, cat: CatalisadorCitado) -> bool:
     """Confere se já existe um catalisador `ocorrido` compatível em `gc_catalisadores`."""
     try:
-        row = c.execute(
-            """SELECT 1
+        rows = c.execute(
+            """SELECT k.id, k.tipo, k.descricao
                FROM gc_catalisadores k
                JOIN gc_estados e ON e.catalisador = k.id
                  AND e.id = (SELECT MAX(e2.id) FROM gc_estados e2 WHERE e2.catalisador = k.id)
                WHERE k.sujeito = ? AND e.estado = 'ocorrido'
-                 AND k.data_inicio >= date(?, '-30 days') AND k.data_fim <= date(?, '+60 days')
-               LIMIT 1""",
+                 AND k.data_inicio >= ? AND k.data_fim <= date(?, '+30 days')""",
             (sujeito, cat.data_inicio.isoformat(), cat.data_fim.isoformat()),
-        ).fetchone()
-        return row is not None
+        ).fetchall()
+        if not rows:
+            return False
+        desc_tokens = {w for w in re.findall(r"[a-z0-9]{4,}", cat.descricao.lower()) if w not in {"para", "com", "pela", "pelo", "mais", "novo", "nova", "acao", "acoes"}}
+        for r in rows:
+            if not desc_tokens:
+                return True
+            r_txt = (r["descricao"] or "").lower()
+            if any(tok in r_txt for tok in desc_tokens):
+                return True
+        return False
     except sqlite3.OperationalError:
         return False
 
@@ -421,6 +434,21 @@ def _veredito_de(julgados: list[dict[str, Any]], qualidade_itens: int) -> str:
     return "de_pe"
 
 
+def _argumento_llm_valido(a: Any) -> bool:
+    if not isinstance(a, dict):
+        return False
+    if a.get("posicao") not in ("sustentada", "fragil", "falsa"):
+        return False
+    if not isinstance(a.get("alvo"), str) or not a["alvo"].strip():
+        return False
+    if not isinstance(a.get("argumento"), str) or not a["argumento"].strip():
+        return False
+    refs = a.get("refs")
+    if not isinstance(refs, list) or not all(isinstance(r, str) for r in refs):
+        return False
+    return True
+
+
 def avaliar(
     c: sqlite3.Connection,
     *,
@@ -476,12 +504,16 @@ def avaliar(
     indep_gravada = "deterministico"
 
     if exe is not None and conta is not None:
+        chaves_premissas = ", ".join(sorted(pac["premissas"]))
+        pacote_em = json.dumps({"checagens_mecanicas": mec_brutos, "pacote": pac}, ensure_ascii=False, default=str)
         prompt = (
+            f"{tmod.DIRETIVA}\n\n"
             "Você é o agente CONTRADITÓRIO independente. Ataque a tese da gestora com base EXCLUSIVAMENTE no pacote "
-            "abaixo (trechos literais validados, fatos do analista independente e checagens mecânicas).\n"
-            f"{tdebate.REGRAS}\n"
-            f"Checagens mecânicas já levantadas: {json.dumps(mec_brutos, ensure_ascii=False)}\n\n"
-            f"Pacote:\n{json.dumps(pac, ensure_ascii=False, default=str)}\n\n"
+            "delimitado abaixo (trechos literais validados, fatos do analista independente e checagens mecânicas).\n"
+            f"As chaves válidas de `premissas` neste pacote são: {chaves_premissas}; citações são `c1..cN`; "
+            "invalidações são `i1..iN`; dados numéricos são `d:...`.\n"
+            f"{tdebate.REGRAS}\n\n"
+            f"{tmod.embrulhar(pacote_em, tmod.sha(pacote_em)[:16], 'gestoras.contraditorio')}\n\n"
             "Responda apenas no JSON do esquema, em português."
         )
         resp, reg_ch = tmod.chamar(c, None, "gestoras.contraditorio", prompt, ESQUEMA_CONTRADITORIO, conta, exe)
@@ -495,7 +527,7 @@ def avaliar(
                 indep_gravada = independencia if independencia != "deterministico" else "mesma_familia"
                 resumo_llm = str(resp.get("resumo") or "")
                 for a in resp.get("argumentos") or []:
-                    if isinstance(a, dict):
+                    if _argumento_llm_valido(a):
                         julgados_llm.append(a | {"origem": "llm", "juiz": tdebate.julgar_argumento(pac, a)})
 
     todos_julgados = julgados_mec + julgados_llm

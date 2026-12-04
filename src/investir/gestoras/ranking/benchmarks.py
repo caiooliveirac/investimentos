@@ -358,7 +358,10 @@ def serie_benchmark(
     if cod in ("CDI", "SELIC_META"):
         pts = _ler_benchmark_qualidade(c, cod, "oficial")
         if _cobre_janela(pts, inicio, fim):
-            return [(d, v) for d, v in pts if inicio <= d <= fim], "oficial"
+            filtrados = [(d, v) for d, v in pts if d <= fim]
+            anteriores = [p for p in filtrados if p[0] < inicio]
+            dentro = [p for p in filtrados if p[0] >= inicio]
+            return ([anteriores[-1], *dentro] if anteriores else dentro), "oficial"
         return [], ""
 
     for qual in ("oficial_manual", "proxy_etf"):

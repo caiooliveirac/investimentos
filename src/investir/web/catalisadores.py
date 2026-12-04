@@ -404,7 +404,11 @@ async def detalhe(request: Request) -> Response:
     with _terminal() as c:
         if c is None or not gcal.tabelas_existem(c):
             return _vazio(request, "Calendário de catalisadores ainda não disponível neste servidor.")
-        det = gcal.detalhe(c, cid, hoje=hoje)
+        try:
+            det = gcal.detalhe(c, cid, hoje=hoje)
+            teses_nomes = _nomes_teses_gt(c) if det is not None else {}
+        except sqlite3.OperationalError:
+            return _vazio(request, "Calendário de catalisadores temporariamente indisponível.")
         if det is None:
             return _pagina(
                 request,
@@ -413,7 +417,6 @@ async def detalhe(request: Request) -> Response:
                 '<p class="vazio">Catalisador não encontrado.</p>',
                 status=404,
             )
-        teses_nomes = _nomes_teses_gt(c)
 
     rot_est, tom_est = ESTADOS_ROTULO.get(det["estado"], (det["estado"], "neutra"))
     selos = _pil(rot_est, tom_est)

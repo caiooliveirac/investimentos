@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import random
@@ -163,6 +164,33 @@ def _classificar_exc_rede(exc: Exception) -> str:
     return "timeout"
 
 
+def _host_publico(url: str) -> tuple[bool, str]:
+    """Garante esquema HTTPS, sem credenciais e sem host loopback/privado (anti-SSRF)."""
+    p = urlsplit(url)
+    if p.scheme != "https" or not p.hostname or p.username or p.password:
+        return False, "URL exige HTTPS público sem credenciais"
+    host = p.hostname.lower().rstrip(".")
+    if host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
+        return False, f"host local não permitido: {host}"
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            return False, f"endereço IP não público não permitido: {host}"
+    except ValueError:
+        pass
+    return True, ""
+
+
+def _robots_bloqueia_fonte(fonte: Fonte, rob: permissao.Robots, url: str) -> bool:
+    permite, veta_ia, _ = permissao.avaliar_url(rob, url)
+    if not permite:
+        return True
+    if veta_ia and not fonte.permissao.autorizacao:
+        if fonte.llm or fonte.retencao != "metadados" or not fonte.permissao.robots_veta_ia:
+            return True
+    return False
+
+
 def _baixar_com_retries(
     cli: httpx.Client,
     url: str,
@@ -193,6 +221,9 @@ def _baixar_com_retries(
         try:
             destino, regra = url, robots
             verbo, corpo, cabecalhos = metodo, corpo_json, hdrs
+            ok_u, mot_u = _host_publico(destino)
+            if not ok_u:
+                raise _ErroHTTP("bloqueado_acesso", "http_4xx", None, mot_u, tent)
             for salto in range(6):
                 limitador.aguardar(destino, fonte.limites.intervalo_s, regra.crawl_delay)
                 with cli.stream(verbo, destino, headers=cabecalhos, json=corpo, follow_redirects=False) as r:
@@ -202,15 +233,15 @@ def _baixar_com_retries(
                         break
                     alvo = urljoin(destino, proximo)
                     atual, nova = urlsplit(destino), urlsplit(alvo)
-                    if salto == 5 or nova.scheme != "https" or nova.username or nova.password or _LOGIN_PATH_RE.search(nova.path):
+                    ok_alvo, _ = _host_publico(alvo)
+                    if salto == 5 or not ok_alvo or _LOGIN_PATH_RE.search(nova.path):
                         raise _ErroHTTP("bloqueado_acesso", "http_4xx", r.status_code, "redirecionamento não permitido", tent)
                     if atual.netloc != nova.netloc:
                         if verbo == "POST":
                             raise _ErroHTTP("bloqueado_acesso", "http_4xx", r.status_code, "POST redirecionado a outro host", tent)
                         cabecalhos = {"User-Agent": permissao.UA}
                     regra = _obter_robots(cli, alvo, cache)
-                    if (regra.erro or not permissao.caminho_permitido(regra, alvo)
-                            or (regra.veta_ia and not fonte.permissao.autorizacao)):
+                    if regra.erro or _robots_bloqueia_fonte(fonte, regra, alvo):
                         raise _ErroHTTP("bloqueado_robots", "http_4xx", None, "robots bloqueia destino do redirecionamento", tent)
                     if r.status_code == 303 or (r.status_code in (301, 302) and verbo == "POST"):
                         verbo, corpo = "GET", None
@@ -279,15 +310,17 @@ def _obter_robots(
     cli: httpx.Client,
     url: str,
     cache: dict[str, permissao.Robots],
+    *,
+    user_agent: str | None = None,
 ) -> permissao.Robots:
     p = urlsplit(url)
     chave = f"{p.scheme}://{p.netloc}".lower()
     if chave not in cache:
-        cache[chave] = permissao.ler_robots(cli, url)
+        cache[chave] = permissao.ler_robots(cli, url, user_agent=user_agent)
     return cache[chave]
 
 
-def proteger_cliente_publico(cli: httpx.Client) -> None:
+def proteger_cliente_publico(cli: httpx.Client, *, verificar_veta_ia: bool = True) -> None:
     """Aplica robots e intervalo por host aos jobs de bases públicas, inclusive nos redirects."""
     cache: dict[str, permissao.Robots] = {}
     limitador = LimitadorHost()
@@ -296,19 +329,22 @@ def proteger_cliente_publico(cli: httpx.Client) -> None:
     def conferir(req: httpx.Request) -> None:
         nonlocal consultando_robots
         url = str(req.url)
-        if req.url.scheme != "https" or req.url.username or req.url.password:
-            raise PermissionError("fonte pública exige HTTPS sem credenciais na URL")
+        ok_u, mot_u = _host_publico(url)
+        if not ok_u:
+            raise PermissionError(mot_u)
         if consultando_robots:
             limitador.aguardar(url, 0)
             return
         consultando_robots = True
         try:
-            regra = _obter_robots(cli, url, cache)
+            ua_req = req.headers.get("User-Agent")
+            regra = _obter_robots(cli, url, cache, user_agent=ua_req)
         finally:
             consultando_robots = False
-        if not permissao.caminho_permitido(regra, url) or regra.veta_ia:
+        permite, veta_ia, delay = permissao.avaliar_url(regra, url)
+        if not permite or (verificar_veta_ia and veta_ia):
             raise PermissionError(f"robots indisponível ou restritivo em {req.url.host}")
-        limitador.aguardar(url, 0, regra.crawl_delay)
+        limitador.aguardar(url, 0, delay)
 
     cli.event_hooks["request"].append(conferir)
 
@@ -453,7 +489,7 @@ def indexar(
         rob_req = _obter_robots(cli, url_req, rcache)
         if rob_req.erro:
             raise _ErroHTTP("erro", "timeout", None, "robots indisponível no endereço do índice")
-        if not permissao.caminho_permitido(rob_req, url_req) or (rob_req.veta_ia and not fonte.permissao.autorizacao):
+        if _robots_bloqueia_fonte(fonte, rob_req, url_req):
             raise _ErroHTTP("bloqueado_robots", "http_4xx", None, "robots bloqueia endereço do índice")
         if fonte.adaptador == "graphql":
             params = fonte.parametros or {}
@@ -532,7 +568,7 @@ def indexar(
             ignorados_cota += 1
             continue
 
-        data_doc = datas.datar(achado, fonte, texto_primeira_pagina=None)
+        data_doc = datas.datar(achado, fonte, texto_primeira_pagina=None, hoje=agora.date())
         periodo = ""
         if fonte.adaptador == "url_fixa":
             periodo = data_doc.referencia.strftime("%Y-%m") if data_doc.referencia else agora.strftime("%Y-%m")
@@ -834,9 +870,9 @@ def baixar_pendentes(
     sql += """ ORDER BY EXISTS (
                    SELECT 1 FROM tentativas t WHERE t.documento = d.id
                    AND t.status = 'erro'
-               ), d.data_referencia DESC, d.indexado_em DESC, d.id LIMIT ?"""
-    args.append(lote)
-    pendentes = c.execute(sql, args).fetchall()
+               ), d.data_referencia DESC, d.indexado_em DESC, d.id"""
+    pendentes_brutos = c.execute(sql, args).fetchall()
+    pendentes = [d for d in pendentes_brutos if not registro.exclui_url(fonte, d["url"])][:lote]
     if not pendentes:
         return {"fonte": fonte.id, "pendentes_avaliados": 0, "tentados": 0, "baixados": 0, "status": "vazio"}
 
@@ -896,7 +932,7 @@ def baixar_pendentes(
                 )
                 erros += 1
                 continue
-            if not permissao.caminho_permitido(rob_doc, url_doc) or (rob_doc.veta_ia and not fonte.permissao.autorizacao):
+            if _robots_bloqueia_fonte(fonte, rob_doc, url_doc):
                 _registrar_tentativa(
                     c, fonte=fonte.id, documento=doc_id, etapa="download", status="bloqueado_robots",
                     robots_sha256=rob_doc.sha256, detalhe="robots.txt bloqueia URL do documento",
@@ -996,13 +1032,26 @@ def baixar_pendentes(
             continue
         prox_n = (ult_v["n"] + 1) if ult_v is not None else 1
 
-        # Releitura da data real com o texto da 1ª página em mãos
-        achado_re = Achado(url=url_doc, titulo=doc["titulo"], rotulo=doc["titulo"], data_api=doc["data_publicacao"])
+        # Releitura da data real com o texto da 1ª página em mãos (sem perder data_api/rotulo_pagina já conhecida)
+        hoje_dl = (agora_dt or datetime.now(UTC)).date()
         p1 = _primeira_pagina(ext["texto"]) if ext["extracao"] in ("pypdf", "html", "texto") else None
-        data_relida = datas.datar(achado_re, fonte, texto_primeira_pagina=p1)
-        data_ref_v = data_relida.referencia.isoformat() if data_relida.referencia else doc["data_referencia"]
-        data_prec_v = data_relida.precisao if data_relida.referencia else doc["data_precisao"]
-        data_orig_v = data_relida.origem if data_relida.referencia else doc["data_origem"]
+        data_ref_v = doc["data_referencia"]
+        data_prec_v = doc["data_precisao"]
+        data_orig_v = doc["data_origem"]
+        orig_atual = doc["data_origem"] or "desconhecida"
+        pos_pdf = fonte.data_ordem.index("pdf_texto") if "pdf_texto" in fonte.data_ordem else None
+        pos_atual = fonte.data_ordem.index(orig_atual) if orig_atual in fonte.data_ordem else None
+        if p1 and pos_pdf is not None and (not data_ref_v or orig_atual == "desconhecida" or pos_atual is None or pos_pdf < pos_atual):
+            achou_p1 = datas.extrair_data_texto(p1)
+            if achou_p1 is not None and not datas._eh_futura(achou_p1[0], achou_p1[1], hoje_dl):
+                data_ref_v, data_prec_v, data_orig_v = achou_p1[0].isoformat(), achou_p1[1], "pdf_texto"
+        if not data_ref_v or (data_orig_v or "desconhecida") == "desconhecida":
+            achado_re = Achado(url=url_doc, titulo=doc["titulo"], rotulo=doc["titulo"], data_api=doc["data_publicacao"])
+            data_relida = datas.datar(achado_re, fonte, texto_primeira_pagina=p1, hoje=hoje_dl)
+            if data_relida.referencia is not None:
+                data_ref_v = data_relida.referencia.isoformat()
+                data_prec_v = data_relida.precisao
+                data_orig_v = data_relida.origem
 
         c.execute(
             """INSERT INTO versoes
@@ -1234,8 +1283,7 @@ def expurgar(
 ) -> dict[str, Any]:
     """Apaga bruto e texto extraído de versões `retencao='efemera'` já lidas ou vencidas (>7 dias), mantendo `<sha>.json`."""
     agora = em or datetime.now(UTC)
-    if agora.tzinfo is None:
-        agora = agora.replace(tzinfo=UTC)
+    agora = agora.astimezone(UTC) if agora.tzinfo is not None else agora.replace(tzinfo=UTC)
     corte = (agora - timedelta(days=PRAZO_EFEMERA_DIAS)).isoformat(timespec="seconds")
     lidos_set = lidos or set()
     pasta = tevid.dir_artefatos()
@@ -1245,7 +1293,9 @@ def expurgar(
            FROM versoes v
            WHERE v.retencao = 'efemera'
              AND v.sha256 IS NOT NULL
-             AND NOT EXISTS (SELECT 1 FROM expurgos e WHERE e.sha256 = v.sha256)"""
+             AND NOT EXISTS (
+                 SELECT 1 FROM expurgos e WHERE e.sha256 = v.sha256 AND e.ts >= v.coletado_em
+             )"""
     ).fetchall()
 
     expurgados: list[str] = []
@@ -1325,6 +1375,7 @@ def pendentes_de_leitura(
     versoes_lidas: set[tuple[str, str]] | None = None,
     leituras_por_casa: dict[str, int] | None = None,
     reg: Registro | None = None,
+    hoje: date | None = None,
 ) -> list[dict[str, Any]]:
     """Fila de leitura em rodízio por gestora (ADR 004 §3.7 e §3.8): só primária/entrevista, llm=true, com texto e data."""
     if limite <= 0 or por_gestora <= 0:
@@ -1334,6 +1385,7 @@ def pendentes_de_leitura(
     lidos = ja_lidos or set()
     versoes_lidas = versoes_lidas or set()
     leituras_por_casa = leituras_por_casa or {}
+    hoje_iso = (hoje or date.today()).isoformat()
 
     linhas = c.execute(
         """SELECT d.id, d.gestora, d.fonte, d.url, d.classe, d.tipo, d.titulo, d.autoria,
@@ -1347,12 +1399,14 @@ def pendentes_de_leitura(
            WHERE d.classe IN ('primaria', 'entrevista')
              AND d.duplicata_de IS NULL
              AND NOT EXISTS (SELECT 1 FROM duplicatas dup WHERE dup.documento = d.id AND dup.versao = v.n)
-             AND NOT EXISTS (SELECT 1 FROM expurgos ex WHERE ex.sha256 = v.sha256 AND v.retencao = 'efemera')
+             AND NOT EXISTS (SELECT 1 FROM expurgos ex WHERE ex.sha256 = v.sha256 AND ex.ts >= v.coletado_em AND v.retencao = 'efemera')
              AND v.extracao IN ('pypdf', 'html', 'texto')
              AND v.sha256 IS NOT NULL
              AND COALESCE(v.data_origem, d.data_origem) <> 'desconhecida'
              AND COALESCE(v.data_referencia, d.data_referencia) IS NOT NULL
-           ORDER BY COALESCE(v.data_referencia, d.data_referencia) DESC, d.indexado_em DESC, d.id ASC"""
+             AND COALESCE(v.data_referencia, d.data_referencia) <= ?
+           ORDER BY COALESCE(v.data_referencia, d.data_referencia) DESC, d.indexado_em DESC, d.id ASC""",
+        (hoje_iso,),
     ).fetchall()
 
     por_casa: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -1369,8 +1423,8 @@ def pendentes_de_leitura(
     if not por_casa:
         return []
 
-    # Rodízio por gestora; com >=4 gestoras na fila e limite >=4, nenhuma gestora passa de 25% do lote
-    teto_casa = min(por_gestora, max(1, limite // 4)) if (len(por_casa) >= 4 and limite >= 4) else por_gestora
+    # Rodízio por gestora; com >=4 gestoras na fila, nenhuma gestora passa de 25% do lote (ou 1 se limite < 4)
+    teto_casa = min(por_gestora, max(1, limite // 4)) if len(por_casa) >= 4 else por_gestora
     for docs in por_casa.values():
         docs.sort(key=lambda d: (d["classe"] != "primaria", QUALIDADE_LEITURA.get(d["tipo"], 4)))
     ordem_casas = sorted(por_casa, key=lambda g: (
@@ -1475,11 +1529,19 @@ def reclassificar_noticias(
     caminho_radar: Path | None = None,
 ) -> dict[str, Any]:
     """Lista ou reclassifica itens antigos de Google News em `radar.sqlite` de `carta` para `lead` (ADR 004 §3.9)."""
+    if aplicar and reverter is not None:
+        raise ValueError("não combine --aplicar com --reverter na mesma execução")
     path_r = caminho_radar or rbase.caminho()
     if not path_r.exists():
         return {"aplicado": False, "encontrados": 0, "itens": []}
 
-    rc = rbase.abrir(path_r)
+    somente_leitura = not aplicar and reverter is None
+    if somente_leitura:
+        rc = tevid._ro(path_r)
+        if rc is None:
+            return {"aplicado": False, "encontrados": 0, "itens": []}
+    else:
+        rc = rbase.abrir(path_r)
     try:
         if reverter is not None:
             dados = json.loads(Path(reverter).read_text(encoding="utf-8"))
@@ -1502,22 +1564,41 @@ def reclassificar_noticias(
         if not aplicar:
             return {"aplicado": False, "encontrados": len(itens), "itens": itens}
 
-        bk = backup.recente(horas=24)
+        bk = backup.recente(horas=24, bancos_obrigatorios=("radar/radar.sqlite",))
         if bk is None:
             raise RuntimeError(
-                "backup recente (<24h) obrigatório antes de aplicar reclassificação; "
+                "backup recente (<24h) contendo radar/radar.sqlite é obrigatório antes de aplicar reclassificação; "
                 "rode `investir-gestoras backup criar`"
             )
         ids = [i["id"] for i in itens]
         arq_ids = bk / "reclassificados.json"
+        if not ids:
+            return {
+                "aplicado": True,
+                "reclassificados": 0,
+                "arquivo_reversao": str(arq_ids) if arq_ids.exists() else None,
+                "ids": [],
+            }
+        # Preserva IDs anteriores se rodar novamente dentro do mesmo backup
+        ids_acumulados = list(ids)
+        if arq_ids.exists():
+            try:
+                ant = json.loads(arq_ids.read_text(encoding="utf-8"))
+                ids_acumulados = sorted({int(x) for x in ant.get("ids", [])} | set(ids))
+            except (OSError, json.JSONDecodeError, ValueError):
+                pass
         arq_ids.write_text(
-            json.dumps({"criado_em": banco.agora(), "de": "carta", "para": "lead", "ids": ids}, ensure_ascii=False, indent=2) + "\n",
+            json.dumps(
+                {"criado_em": banco.agora(), "de": "carta", "para": "lead", "ids": ids_acumulados},
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
             encoding="utf-8",
         )
-        if ids:
-            marc = ",".join("?" * len(ids))
-            rc.execute(f"UPDATE itens SET tipo = 'lead' WHERE id IN ({marc})", ids)
-            rc.commit()
+        marc = ",".join("?" * len(ids))
+        rc.execute(f"UPDATE itens SET tipo = 'lead' WHERE id IN ({marc})", ids)
+        rc.commit()
         return {"aplicado": True, "reclassificados": len(ids), "arquivo_reversao": str(arq_ids), "ids": ids}
     finally:
         rc.close()

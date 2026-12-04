@@ -73,7 +73,7 @@ def fontes_google_news(cfg: dict) -> list[dict]:
     for g in cfg.get("google_news", []):
         out.append({
             "nome": f"Notícias · {g['nome']}", "url": google_news_url(g["q"], g.get("janela", "7d")),
-            "item": g.get("item", "lead"), "max": g.get("max", 5), "dias": g.get("dias", 7),
+            "item": "lead", "max": g.get("max", 5), "dias": g.get("dias", 7),
             "exigir_ticker": g.get("exigir_ticker", False), "forca": g.get("forca", 0.35),
         })
     return out

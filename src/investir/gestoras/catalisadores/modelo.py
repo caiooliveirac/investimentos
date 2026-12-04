@@ -106,65 +106,74 @@ def _ultimo_dia(ano: int, mes: int) -> date:
     return date(ano, mes, calendar.monthrange(ano, mes)[1])
 
 
-def parse_intervalo_texto(texto: str) -> tuple[date, date, Precisao] | None:
-    """Extrai `(data_inicio, data_fim, precisao)` de uma expressão de data/intervalo no texto.
+_HORA_CAT_RE = re.compile(r"(?<![A-Za-z0-9])[12]h[0-5]\d(?![A-Za-z0-9])")
 
-    Preserva intervalos ("2º semestre de 2027" -> 2027-07-01..2027-12-31, 'semestre').
-    Devolve `None` quando não há data ou intervalo explícito (nunca inventa data).
+
+def parse_intervalos_texto(texto: str) -> list[tuple[date, date, Precisao]]:
+    """Extrai todos os intervalos `(data_inicio, data_fim, precisao)` explícitos no texto, sem sobreposição.
+
+    Preserva intervalos ("2º semestre de 2027" / "2º sem. 2027" -> 2027-07-01..2027-12-31, 'semestre').
+    Devolve lista vazia quando não há data ou intervalo explícito (nunca inventa data).
     """
     if not texto or not texto.strip():
-        return None
-    norm = sem_acento(texto)
+        return []
+    limpo = _HORA_CAT_RE.sub(" ", texto)
+    norm = sem_acento(limpo)
+
+    usados: list[tuple[int, int]] = []
+    achados: list[tuple[int, date, date, Precisao]] = []
+
+    def _livre(a: int, b: int) -> bool:
+        return not any(not (b <= x or a >= y) for x, y in usados)
+
+    def _registrar(a: int, b: int, ini: date, fim: date, prec: Precisao) -> None:
+        if _livre(a, b):
+            usados.append((a, b))
+            achados.append((a, ini, fim, prec))
 
     # 1. Dia exato: "15 de maio de 2027", "15/05/2027", "2027-05-15"
-    m = re.search(rf"(?<!\d)(\d{{1,2}})\s+DE\s+({_MESES_PAT})\s+DE\s+(\d{{4}})(?!\d)", norm)
-    if m:
+    for m in re.finditer(rf"(?<!\d)(\d{{1,2}})\s+DE\s+({_MESES_PAT})\s+DE\s+(\d{{4}})(?!\d)", norm):
         try:
             d = date(int(m.group(3)), _MESES_MAP[m.group(2)], int(m.group(1)))
-            return d, d, "dia"
+            _registrar(m.start(), m.end(), d, d, "dia")
         except ValueError:
             pass
-    m = re.search(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)", norm)
-    if m:
+    for m in re.finditer(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)", norm):
         try:
             d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-            return d, d, "dia"
+            _registrar(m.start(), m.end(), d, d, "dia")
         except ValueError:
             pass
-    m = re.search(r"(?<!\d)(\d{2})/(\d{2})/(\d{4})(?!\d)", norm)
-    if m:
+    for m in re.finditer(r"(?<!\d)(\d{2})/(\d{2})/(\d{4})(?!\d)", norm):
         try:
             d = date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
-            return d, d, "dia"
+            _registrar(m.start(), m.end(), d, d, "dia")
         except ValueError:
             pass
 
-    # 2. Semestre: "2º semestre de 2027", "segundo semestre de 2027", "2S27", "1H2027"
-    m = re.search(
-        r"(?:([12])[Oº°.]?|PRIMEIRO|SEGUNDO)\s*SEMESTRE(?:\s+DE)?\s+(\d{4}|\d{2})(?!\d)", norm
-    )
-    if m:
+    # 2. Semestre: "2º semestre de 2027", "2º sem. 2027", "segundo semestre de 2027", "2S27", "1H2027"
+    for m in re.finditer(
+        r"(?:([12])[Oº°.]?|PRIMEIRO|SEGUNDO)\s*SEM(?:\.|ESTRE)?(?:\s+DE)?\s+(\d{4}|\d{2})(?!\d)", norm
+    ):
         sem = int(m.group(1)) if m.group(1) else (1 if "PRIMEIRO" in m.group(0) else 2)
         ano = _ano4(m.group(2))
         if ano:
             ini = date(ano, 1 if sem == 1 else 7, 1)
             fim = _ultimo_dia(ano, 6 if sem == 1 else 12)
-            return ini, fim, "semestre"
-    m = re.search(r"(?<![A-Z0-9])([12])\s*[SH]\s*[-_/]?\s*(\d{4}|\d{2})(?!\d)", norm)
-    if m:
+            _registrar(m.start(), m.end(), ini, fim, "semestre")
+    for m in re.finditer(r"(?<![A-Z0-9])([12])\s*[SH]\s*[-_/]?\s*(\d{4}|\d{2})(?!\d)", norm):
         sem = int(m.group(1))
         ano = _ano4(m.group(2))
         if ano:
             ini = date(ano, 1 if sem == 1 else 7, 1)
             fim = _ultimo_dia(ano, 6 if sem == 1 else 12)
-            return ini, fim, "semestre"
+            _registrar(m.start(), m.end(), ini, fim, "semestre")
 
-    # 3. Trimestre: "3º trimestre de 2027", "terceiro trimestre de 2027", "3T27", "Q2 2027"
-    m = re.search(
-        r"(?:([1-4])[Oº°.]?|PRIMEIRO|SEGUNDO|TERCEIRO|QUARTO)\s*TRIMESTRE(?:\s+DE)?\s+(\d{4}|\d{2})(?!\d)",
+    # 3. Trimestre: "3º trimestre de 2027", "3º tri. 2027", "terceiro trimestre de 2027", "3T27", "Q2 2027"
+    for m in re.finditer(
+        r"(?:([1-4])[Oº°.]?|PRIMEIRO|SEGUNDO|TERCEIRO|QUARTO)\s*TRI(?:\.|MESTRE)?(?:\s+DE)?\s+(\d{4}|\d{2})(?!\d)",
         norm,
-    )
-    if m:
+    ):
         if m.group(1):
             tri = int(m.group(1))
         else:
@@ -174,41 +183,60 @@ def parse_intervalo_texto(texto: str) -> tuple[date, date, Precisao] | None:
         ano = _ano4(m.group(2))
         if ano:
             mes_ini = (tri - 1) * 3 + 1
-            return date(ano, mes_ini, 1), _ultimo_dia(ano, mes_ini + 2), "trimestre"
-    m = re.search(r"(?<![A-Z0-9])([1-4])\s*[TQ]\s*[-_/]?\s*(\d{4}|\d{2})(?!\d)", norm)
-    if m:
+            _registrar(m.start(), m.end(), date(ano, mes_ini, 1), _ultimo_dia(ano, mes_ini + 2), "trimestre")
+    for m in re.finditer(r"(?<![A-Z0-9])([1-4])\s*[TQ]\s*[-_/]?\s*(\d{4}|\d{2})(?!\d)", norm):
         tri = int(m.group(1))
         ano = _ano4(m.group(2))
         if ano:
             mes_ini = (tri - 1) * 3 + 1
-            return date(ano, mes_ini, 1), _ultimo_dia(ano, mes_ini + 2), "trimestre"
-    m = re.search(r"(?<![A-Z0-9])[TQ]([1-4])\s*[-_/]?\s*(\d{4}|\d{2})(?!\d)", norm)
-    if m:
+            _registrar(m.start(), m.end(), date(ano, mes_ini, 1), _ultimo_dia(ano, mes_ini + 2), "trimestre")
+    for m in re.finditer(r"(?<![A-Z0-9])[TQ]([1-4])\s*[-_/]?\s*(\d{4}|\d{2})(?!\d)", norm):
         tri = int(m.group(1))
         ano = _ano4(m.group(2))
         if ano:
             mes_ini = (tri - 1) * 3 + 1
-            return date(ano, mes_ini, 1), _ultimo_dia(ano, mes_ini + 2), "trimestre"
+            _registrar(m.start(), m.end(), date(ano, mes_ini, 1), _ultimo_dia(ano, mes_ini + 2), "trimestre")
 
-    # 4. Mês: "maio de 2027", "mai/2027", "05/2027"
-    m = re.search(rf"(?<![A-Z])({_MESES_PAT})(?:\s+(?:DE\s+)?(\d{{4}})|[-_/]\s*(\d{{4}}|\d{{2}}))(?![\d%,])", norm)
-    if m:
-        ano = _ano4(m.group(2) or m.group(3))
+    # 4. Mês: "maio de 2027", "mai/2027", "05/2027" (evita "rolled out 2026" em inglês casando OUT sem separador)
+    for m in re.finditer(
+        rf"(?<![A-Z])({_MESES_PAT})(?:(\s+DE\s+|\s+)(\d{{4}})|([-_/])\s*(\d{{4}}|\d{{2}}))(?![\d%,])", norm
+    ):
+        mes_tok = m.group(1)
+        sep_esp = m.group(2)
+        if mes_tok == "OUT" and sep_esp is not None and "DE" not in sep_esp:
+            continue
+        ano = _ano4(m.group(3) or m.group(5))
         if ano:
-            mes = _MESES_MAP[m.group(1)]
-            return date(ano, mes, 1), _ultimo_dia(ano, mes), "mes"
-    m = re.search(r"(?<!\d)(0[1-9]|1[0-2])/(20\d{2})(?!\d)", norm)
-    if m:
+            mes = _MESES_MAP[mes_tok]
+            _registrar(m.start(), m.end(), date(ano, mes, 1), _ultimo_dia(ano, mes), "mes")
+    for m in re.finditer(r"(?<!\d)(0[1-9]|1[0-2])/(20\d{2})(?!\d)", norm):
         mes, ano = int(m.group(1)), int(m.group(2))
-        return date(ano, mes, 1), _ultimo_dia(ano, mes), "mes"
+        _registrar(m.start(), m.end(), date(ano, mes, 1), _ultimo_dia(ano, mes), "mes")
 
     # 5. Ano explícito: "em 2027", "ao longo de 2028", "no ano de 2027", "para 2027"
-    m = re.search(r"\b(?:EM|PARA|ATE|NO\s+ANO\s+DE|AO\s+LONGO\s+DE|DURANTE)\s+(20\d{2})(?!\d)", norm)
-    if m:
+    for m in re.finditer(r"\b(?:EM|PARA|ATE|NO\s+ANO\s+DE|AO\s+LONGO\s+DE|DURANTE)\s+(20\d{2})(?!\d)", norm):
         ano = int(m.group(1))
-        return date(ano, 1, 1), date(ano, 12, 31), "ano"
+        _registrar(m.start(), m.end(), date(ano, 1, 1), date(ano, 12, 31), "ano")
 
-    return None
+    achados.sort(key=lambda item: item[0])
+    vistos: set[tuple[date, date, Precisao]] = set()
+    out: list[tuple[date, date, Precisao]] = []
+    for _, ini, fim, prec in achados:
+        tupla = (ini, fim, prec)
+        if tupla not in vistos:
+            vistos.add(tupla)
+            out.append(tupla)
+    return out
+
+
+def parse_intervalo_texto(texto: str) -> tuple[date, date, Precisao] | None:
+    """Extrai `(data_inicio, data_fim, precisao)` de uma expressão de data/intervalo no texto.
+
+    Preserva intervalos ("2º semestre de 2027" -> 2027-07-01..2027-12-31, 'semestre').
+    Devolve `None` quando não há data ou intervalo explícito (nunca inventa data).
+    """
+    todos = parse_intervalos_texto(texto)
+    return todos[0] if todos else None
 
 
 def formatar_intervalo(data_inicio: date | str, data_fim: date | str, precisao: str) -> str:

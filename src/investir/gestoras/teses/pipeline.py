@@ -42,7 +42,7 @@ def _fonte_permite_leitura(doc: dict[str, Any], reg: freg.Registro | None) -> bo
         if f.id == doc.get("fonte"):
             return bool(f.estado == "ativa" and f.llm and f.permissao.estado == "verificada"
                         and not freg.exclui_url(f, doc["url"]))
-    return True
+    return False
 
 
 def _persistir_leitura_completa(
@@ -267,8 +267,8 @@ def ler_documento(
             )
             return {"leitura": lid, "documento": doc_id, "resultado": "sem_tese", "modo": modo, "teses": [], "rejeicoes": rejs}
 
-        data_ref_str = doc.get("data_referencia") or versao.get("data_referencia")
-        data_origem = doc.get("data_origem") or versao.get("data_origem") or "desconhecida"
+        data_ref_str = versao.get("data_referencia") or doc.get("data_referencia")
+        data_origem = versao.get("data_origem") or doc.get("data_origem") or "desconhecida"
         if not data_ref_str or data_origem == "desconhecida":
             rejeicoes_diretas.append({"motivo": "sem_data", "detalhe": "documento sem data de origem conhecida"})
             lid, _, rejs = _persistir_leitura_completa(
@@ -483,17 +483,45 @@ def ler_documento(
                     "rejeicoes": [],
                 }
 
+            erros_exec_leitor = res_leitor.get("erros_execucao") or []
+            chamadas_ok_leitor = int(res_leitor.get("chamadas_validas") or 0)
             etapas.append(
                 {
                     "etapa": "leitor",
                     "inicio": t_leit_ini,
                     "fim": tbanco.agora(),
                     "entradas_sha": tmod.sha(sha),
-                    "saida_sha": tmod.sha(json.dumps([p["hash"] for p in res_leitor["propostas"]])),
-                    "erro": None,
+                    "saida_sha": tmod.sha(json.dumps([p["hash"] for p in res_leitor["propostas"]])) if chamadas_ok_leitor else None,
+                    "erro": erros_exec_leitor[0]["motivo"][:400] if erros_exec_leitor and not chamadas_ok_leitor else None,
                     "chamada": res_leitor["chamadas"][-1] if res_leitor["chamadas"] else None,
                 }
             )
+            # Se todos os blocos falharam por erro de execução do modelo, registra 'erro' (não queima doc nem expurga efêmera!)
+            if erros_exec_leitor and chamadas_ok_leitor == 0 and not res_leitor["propostas"]:
+                err_msg = "; ".join(e["motivo"] for e in erros_exec_leitor)[:300]
+                lid, _, _ = _persistir_leitura_completa(
+                    c,
+                    doc=doc,
+                    sha=sha,
+                    modo=modo,
+                    leitor_rotulo=leitor_rotulo,
+                    resultado="erro",
+                    resumo={"erro": err_msg, "blocos_com_erro": len(erros_exec_leitor)},
+                    etapas=etapas,
+                    mencoes_triagem=res_tri["mencoes"],
+                    itens_propostas=[],
+                    rejeicoes_diretas=[],
+                    cp=cp,
+                )
+                return {
+                    "leitura": lid,
+                    "documento": doc_id,
+                    "resultado": "erro",
+                    "modo": modo,
+                    "erro": err_msg,
+                    "teses": [],
+                    "rejeicoes": [],
+                }
             for rej_esq in res_leitor["rejeicoes_esquema"]:
                 rejeicoes_diretas.append({"motivo": "esquema_invalido", "detalhe": rej_esq["motivo"]})
 
@@ -671,6 +699,7 @@ def ler_documento(
                 itens_propostas.append(p_entry | {"parecer": par, "avaliacao": av})
 
             if teto_atingido is not None:
+                # Não persiste versões parciais ao interromper por teto, preservando reprocessamento limpo na próxima janela
                 lid, teses_g, rejs_g = _persistir_leitura_completa(
                     c,
                     doc=doc,
@@ -678,11 +707,11 @@ def ler_documento(
                     modo=modo,
                     leitor_rotulo=leitor_rotulo,
                     resultado="teto",
-                    resumo={"erro": teto_atingido[:300], "teses_parciais": len(itens_propostas)},
+                    resumo={"erro": teto_atingido[:300], "propostas_interrompidas": len(res_leitor["propostas"])},
                     etapas=etapas,
                     mencoes_triagem=res_tri["mencoes"],
-                    itens_propostas=itens_propostas,
-                    rejeicoes_diretas=rejeicoes_diretas,
+                    itens_propostas=[],
+                    rejeicoes_diretas=[],
                     cp=cp,
                 )
                 return {

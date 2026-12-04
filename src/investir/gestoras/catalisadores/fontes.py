@@ -1,8 +1,8 @@
 """Fontes oficiais e reconciliação do calendário de catalisadores: IPE/CVM, SEC, teses, falsificadores, RI e setorial (ADR 004 §6.1–§6.3).
 
 Prazos regulatórios conferidos nos textos normativos oficiais:
-- CVM ITR: 45 dias após encerramento dos 1º, 2º e 3º trimestres (Resolução CVM nº 80/2022, art. 31, § 1º).
-- CVM DFP: 3 meses após encerramento do exercício social (Resolução CVM nº 80/2022, art. 29, § 2º).
+- CVM ITR: 45 dias após encerramento dos 1º, 2º e 3º trimestres (Resolução CVM nº 80/2022, art. 31, II).
+- CVM DFP: 3 meses após encerramento do exercício social para emissor nacional (Resolução CVM nº 80/2022, art. 30, II, "a").
 - SEC Form 10-K: 60 dias (Large Accelerated Filer), 75 dias (Accelerated Filer), 90 dias (Non-Accelerated / SRC)
   após o encerramento do exercício fiscal (SEC Form 10-K General Instruction A(2); 17 CFR 240.12b-2).
 - SEC Form 10-Q: 40 dias (Large Accelerated / Accelerated Filer), 45 dias (Non-Accelerated / SRC)
@@ -37,12 +37,12 @@ PRAZOS_REGULATORIOS: dict[str, dict[str, Any]] = {
     "cvm_itr": {
         "regra": "prazo_regulatorio:cvm_80_art31_45d",
         "dias": 45,
-        "norma": "Resolução CVM nº 80/2022, art. 31, § 1º (ITR em até 45 dias do fim do trimestre)",
+        "norma": "Resolução CVM nº 80/2022, art. 31, II (ITR em até 45 dias do fim do trimestre)",
     },
     "cvm_dfp": {
         "regra": "prazo_regulatorio:cvm_80_art29_3m",
         "meses": 3,
-        "norma": "Resolução CVM nº 80/2022, art. 29, § 2º (DFP em até 3 meses do encerramento do exercício social)",
+        "norma": "Resolução CVM nº 80/2022, art. 30, II, 'a' (DFP em até 3 meses do encerramento do exercício social)",
     },
     "sec_10k_large": {
         "regra": "prazo_regulatorio:sec_10k_60d_large_accelerated",
@@ -281,6 +281,8 @@ def coletar_ipe(
     `empresa:cvm:5410`) ou tickers.
     """
     calendario.preparar(c)
+    if not emissores:
+        return {"ano": ano, "confirmados": 0, "ocorridos": 0, "inferidos": 0, "ignorados_sem_data": 0, "ids": []}
     hoje_ef = hoje or date.today()
     url_zip = f"{mnot.CVM}IPE/DADOS/ipe_cia_aberta_{ano}.zip"
     r = cli.get(url_zip)
@@ -846,25 +848,54 @@ def reconciliar(c: sqlite3.Connection, hoje: date | None = None) -> dict[str, An
             )
             corrigidos.add(x["id"])
     todos = [x for x in todos if x["id"] not in corrigidos]
-    abertos = [x for x in todos if x["estado"] in ("confirmado", "inferido")]
+    abertos = [x for x in todos if x["estado"] in ("confirmado", "inferido") and not x.get("substituido")]
     entregas = [x for x in todos if x["estado"] == "ocorrido" and x["origem"] in ("ipe", "sec") and x["evidencia_vigente"]]
 
     reconciliados: list[dict[str, Any]] = []
     vencidos_sem_confirmacao = 0
 
+    def _forma_periodica(desc: str) -> str | None:
+        up = sem_acento(desc or "").upper()
+        for f in ("DFP", "ITR", "10-K", "10-Q", "20-F"):
+            if re.search(rf"(?<![A-Z0-9]){re.escape(f)}(?![A-Z0-9])", up):
+                return f
+        return None
+
     for ab in abertos:
         ini_ab = date.fromisoformat(ab["data_inicio"])
         fim_ab = date.fromisoformat(ab["data_fim"])
+        eh_prazo_reg = (ab.get("regra") or "").startswith("prazo_regulatorio")
+        forma_ab = _forma_periodica(ab.get("descricao") or "")
         casou = None
         for ent in entregas:
             if ent["id"] == ab["id"] or ent["sujeito"] != ab["sujeito"]:
                 continue
-            compativel = ent["tipo"] == ab["tipo"] or (
-                ab["origem"] == "gestora" and ent["tipo"] in ("resultado", "evento_corporativo", "guidance", "regulatorio")
-            )
-            if not compativel:
+            if ent["tipo"] != ab["tipo"]:
                 continue
             dt_ent = date.fromisoformat(ent["data_inicio"])
+            # Prazo regulatório (ITR/DFP/10-Q/10-K/20-F) só pode ser fechado após o início da janela legal
+            # (nunca antes de encerrar o trimestre/exercício!), e sem cruzar DFP <-> ITR.
+            if eh_prazo_reg:
+                if not (ini_ab <= dt_ent <= (fim_ab + timedelta(days=30))):
+                    continue
+                forma_ent = _forma_periodica(ent.get("descricao") or "")
+                if forma_ab and forma_ent and forma_ab != forma_ent:
+                    continue
+                casou = ent
+                break
+            # Para catalisadores de gestora, evita fechar eventos narrativos genéricos contra entregas não relacionadas
+            if ab["origem"] == "gestora":
+                if not (ini_ab <= dt_ent <= (fim_ab + timedelta(days=30))):
+                    continue
+                toks_ab = {
+                    w for w in re.findall(r"[a-z0-9]{4,}", sem_acento(ab.get("descricao") or "").lower())
+                    if w not in {"para", "pela", "pelo", "mais", "esperado", "esperada", "previsto", "prevista", "janela"}
+                }
+                desc_ent = sem_acento(ent.get("descricao") or "").lower()
+                if toks_ab and not any(tok in desc_ent for tok in toks_ab):
+                    continue
+                casou = ent
+                break
             if (ini_ab - timedelta(days=15)) <= dt_ent <= (fim_ab + timedelta(days=30)):
                 casou = ent
                 break

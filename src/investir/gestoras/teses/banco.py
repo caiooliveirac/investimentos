@@ -129,7 +129,19 @@ def preparar(c: sqlite3.Connection) -> None:
     """Cria as tabelas `gt_*` e as guardas só-acréscimo em `terminal.sqlite` (idempotente)."""
     if c.in_transaction and tabelas_existem(c):
         return
-    c.executescript("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;" + SCHEMA_GT + GUARDAS_GT)
+    extra = ""
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chamadas_modelo'").fetchone():
+        extra = """
+CREATE TABLE IF NOT EXISTS chamadas_modelo_documentos (
+    chamada INTEGER PRIMARY KEY REFERENCES chamadas_modelo(id),
+    documento TEXT NOT NULL, gestora TEXT NOT NULL, fonte TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS chamadas_modelo_documentos_update BEFORE UPDATE ON chamadas_modelo_documentos
+    BEGIN SELECT RAISE(ABORT, 'só acréscimo'); END;
+CREATE TRIGGER IF NOT EXISTS chamadas_modelo_documentos_delete BEFORE DELETE ON chamadas_modelo_documentos
+    BEGIN SELECT RAISE(ABORT, 'só acréscimo'); END;
+"""
+    c.executescript("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;" + SCHEMA_GT + GUARDAS_GT + extra)
 
 
 def tabelas_existem(c: sqlite3.Connection | None) -> bool:

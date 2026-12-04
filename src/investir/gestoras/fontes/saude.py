@@ -6,6 +6,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
+from . import registro
 from .modelo import Registro
 
 
@@ -41,17 +42,18 @@ def _backoff_entre_rodadas(erros_consecutivos: int) -> timedelta:
 
 def _metricas_tentativas(
     c: sqlite3.Connection, fonte_id: str, em: datetime,
-) -> tuple[str | None, int, str | None, str | None, str]:
-    """Devolve (ultimo_ok, erros_consecutivos, ultimo_erro_ts, ultimo_status, ultimo_detalhe)."""
+) -> tuple[str | None, int, str | None, str | None, str | None, str]:
+    """Devolve (ultimo_ok, erros_consecutivos, ultimo_erro_ts, primeiro_erro_ts, ultimo_status, ultimo_detalhe)."""
+    em_utc = em.astimezone(UTC) if em.tzinfo is not None else em.replace(tzinfo=UTC)
     linhas = c.execute(
         """SELECT ts, etapa, status, detalhe FROM tentativas
            WHERE fonte = ? AND ts <= ? AND
                  (etapa='indice' OR (etapa='robots' AND documento IS NULL AND status<>'ok'))
            ORDER BY id DESC LIMIT 100""",
-        (fonte_id, em.isoformat()),
+        (fonte_id, em_utc.isoformat()),
     ).fetchall()
     if not linhas:
-        return None, 0, None, None, ""
+        return None, 0, None, None, None, ""
 
     ultimo_status = linhas[0]["status"]
     ultimo_detalhe = linhas[0]["detalhe"] or ""
@@ -61,16 +63,18 @@ def _metricas_tentativas(
             """SELECT ts FROM tentativas
                WHERE fonte = ? AND ts <= ? AND etapa='indice' AND status IN ('ok','vazio','nao_modificado')
                ORDER BY id DESC LIMIT 1""",
-            (fonte_id, em.isoformat()),
+            (fonte_id, em_utc.isoformat()),
         ).fetchone()
         ultimo_ok = r_ok["ts"] if r_ok else None
 
     erros = 0
     ultimo_erro_ts: str | None = None
+    primeiro_erro_ts: str | None = None
     for r in linhas:
         if r["status"] == "erro":
             if ultimo_erro_ts is None:
                 ultimo_erro_ts = r["ts"]
+            primeiro_erro_ts = r["ts"]
             erros += 1
         elif r["status"] in ("ok", "vazio", "nao_modificado"):
             break
@@ -78,13 +82,14 @@ def _metricas_tentativas(
             continue
         else:
             break
-    return ultimo_ok, erros, ultimo_erro_ts, ultimo_status, ultimo_detalhe
+    return ultimo_ok, erros, ultimo_erro_ts, primeiro_erro_ts, ultimo_status, ultimo_detalhe
 
 
 def proxima_tentativa_indice(c: sqlite3.Connection, fonte_id: str, em: datetime | None = None) -> datetime | None:
     """Se a fonte estiver em backoff entre rodadas (`min(6h * 2^(n-1), 7d)`), devolve o timestamp liberado."""
     agora = em or datetime.now(UTC)
-    _, erros, ultimo_erro_ts, _, _ = _metricas_tentativas(c, fonte_id, agora)
+    agora = agora.astimezone(UTC) if agora.tzinfo is not None else agora.replace(tzinfo=UTC)
+    _, erros, ultimo_erro_ts, _, _, _ = _metricas_tentativas(c, fonte_id, agora)
     if erros <= 0 or not ultimo_erro_ts:
         return None
     dt_erro = _parse_ts(ultimo_erro_ts)
@@ -97,23 +102,27 @@ def proxima_tentativa_indice(c: sqlite3.Connection, fonte_id: str, em: datetime 
 def saude(c: sqlite3.Connection, reg: Registro, em: datetime | None = None) -> list[Saude]:
     """Calcula a saúde de todas as fontes do registro sem mutar nenhuma tabela."""
     agora = em or datetime.now(UTC)
-    if agora.tzinfo is None:
-        agora = agora.replace(tzinfo=UTC)
+    agora = agora.astimezone(UTC) if agora.tzinfo is not None else agora.replace(tzinfo=UTC)
     hoje = agora.date()
     out: list[Saude] = []
 
     for f in reg.todas_fontes():
-        ultimo_ok, erros, ultimo_erro_ts, ultimo_status, ultimo_detalhe = _metricas_tentativas(c, f.id, agora)
-        doc_row = c.execute(
-            """SELECT MAX(COALESCE(
+        ultimo_ok, erros, ultimo_erro_ts, primeiro_erro_ts, ultimo_status, ultimo_detalhe = _metricas_tentativas(c, f.id, agora)
+        doc_rows = c.execute(
+            """SELECT d.url, COALESCE(
                    (SELECT v.data_referencia FROM versoes v WHERE v.documento = d.id AND v.data_referencia IS NOT NULL ORDER BY v.n DESC LIMIT 1),
                    d.data_referencia
-               )) AS ult_data
+               ) AS data_ref
                FROM documentos d
                WHERE d.fonte = ? AND d.duplicata_de IS NULL""",
             (f.id,),
-        ).fetchone()
-        ultimo_doc = doc_row["ult_data"] if doc_row and doc_row["ult_data"] else None
+        ).fetchall()
+        datas_validas = [
+            r["data_ref"]
+            for r in doc_rows
+            if r["data_ref"] and not registro.exclui_url(f, r["url"])
+        ]
+        ultimo_doc = max(datas_validas) if datas_validas else None
         dias_sem_doc: int | None = None
         if ultimo_doc:
             try:
@@ -141,11 +150,12 @@ def saude(c: sqlite3.Connection, reg: Registro, em: datetime | None = None) -> l
             motivo = ultimo_detalhe or ultimo_status
         else:
             dt_ok = _parse_ts(ultimo_ok)
+            dt_prim_erro = _parse_ts(primeiro_erro_ts)
             sem_ok_7d = bool(
                 erros > 0
                 and (
                     (dt_ok is not None and (agora - dt_ok) >= timedelta(days=7))
-                    or (dt_ok is None and ultimo_erro_ts is not None and (agora - (_parse_ts(ultimo_erro_ts) or agora)) >= timedelta(days=7))
+                    or (dt_ok is None and dt_prim_erro is not None and (agora - dt_prim_erro) >= timedelta(days=7))
                 )
             )
             if erros >= 8 or sem_ok_7d:
