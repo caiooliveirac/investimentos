@@ -244,12 +244,10 @@ class Dados:
                 r = _q1(self.radar, "SELECT periodo, peso FROM carteiras WHERE fonte=? AND ativo=? "
                                     "ORDER BY periodo DESC LIMIT 1", (f"cda:{m.parametro}", ticker))
                 ult = _q1(self.radar, "SELECT MAX(periodo) p FROM carteiras WHERE fonte=?", (f"cda:{m.parametro}",))
-                if ult and ult["p"]:
-                    if r and r["periodo"] == ult["p"] and r["peso"] is not None:
-                        return Leitura(float(r["peso"]), r["periodo"], f"CVM CDA ({m.parametro})")
-                    # a gestora reportou o mês e o papel não está: peso zero (sigilo fica de fora: sem dado)
-                    if not r or r["periodo"] < ult["p"]:
-                        return Leitura(0.0, ult["p"], f"CVM CDA ({m.parametro}), papel ausente")
+                if ult and ult["p"] and r and r["periodo"] == ult["p"] and r["peso"] is not None:
+                    return Leitura(float(r["peso"]), r["periodo"], f"CVM CDA ({m.parametro})")
+                # Papel ausente no mês mais recente NÃO vira peso zero: pode ser venda ou sigilo (arquivo CONFID,
+                # sem ticker). Sem prova de venda, fica sem dado; o juiz não aceita zero inferido.
         return None
 
 

@@ -139,7 +139,8 @@ def test_gestora_que_zerou_e_metrica_sem_dado(home):
     t = TeseGuiada.model_validate(base(premissas=[
         base()["premissas"][2], {"id": "p4", "texto": "caixa", "medida": {"metrica": "fato:fco_ttm", "operador": ">", "limiar": 0}}]))
     v = verificar(t, Dados())
-    assert v["premissas"]["p3"]["estado"] == "violada" and v["premissas"]["p3"]["valor"] == 0.0
+    # ausente no mês mais recente pode ser venda OU sigilo (CONFID): sem dado, nunca zero inferido
+    assert v["premissas"]["p3"]["estado"] == "sem_dado" and "d:gestora:peso:Guepardo" not in v["dados"]
     assert v["premissas"]["p4"]["estado"] == "sem_dado"  # sem emissor e sem pesquisa.sqlite
 
 
@@ -295,6 +296,9 @@ def test_painel_cria_edita_comenta_e_pede_registro(home):
     r = cli.post("/teses/1/salvar", data=ruim, headers=mo)
     assert r.status_code == 400 and "medida ou diga como verificar" in r.text and "ROE alto" in r.text  # o que digitou volta
 
+    r = cli.post("/teses/1/salvar", data=form | {"base_n": "2", "probabilidade": "1"}, headers=mo, follow_redirects=False)
+    assert r.status_code == 303 and O.ultima(O.abrir(), 1)["tese"].probabilidade == 0.01  # 1 no campo % = 1%
+    form["base_n"] = "3"
     # conflito de versão: o formulário devolvido continua na versão-base antiga (não sobrescreve a edição alheia)
     r = cli.post("/teses/1/salvar", data=form | {"base_n": "1", "resumo": "outra"}, headers=mo)
     assert r.status_code == 409 and 'name="base_n" value="1"' in r.text

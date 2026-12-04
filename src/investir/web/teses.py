@@ -446,7 +446,7 @@ def dados_do_form(form, ticker: str, base: dict) -> dict:
     h = _f(form, "horizonte_meses")
     d["horizonte_meses"] = int(h) if h else None
     p = _float(_f(form, "probabilidade"))
-    d["probabilidade"] = None if p is None else (p / 100 if p > 1 else p)
+    d["probabilidade"] = None if p is None else p / 100  # campo em %; 1 = 1%
     d["revisar_em"] = _f(form, "revisar_em") or None
 
     def itens(letra: str, campos_vazios: tuple[str, ...]):
