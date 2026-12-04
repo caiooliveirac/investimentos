@@ -89,4 +89,3 @@ fila {"cancelado na fila": 1, "concluida": 1, "sem execução": 1} 2026-12-04T18
 radar 3 URL inválida
 radar 2 sem sondagem
 radar 1 sem sondagem
-
