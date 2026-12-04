@@ -189,30 +189,6 @@
       "dias": 3,
       "exigir_ticker": true,
       "forca": 0.45
-    },
-    {
-      "nome": "Brazil Stocks (Substack)",
-      "url": "https://brazilstocks.substack.com/feed",
-      "item": "carta",
-      "max": 5,
-      "dias": 30,
-      "forca": 0.45
-    },
-    {
-      "nome": "Socratic Loop (Substack)",
-      "url": "https://socraticloop.substack.com/feed",
-      "item": "carta",
-      "max": 5,
-      "dias": 30,
-      "forca": 0.45
-    },
-    {
-      "nome": "O Investidor (Substack)",
-      "url": "https://falainvestidor.substack.com/feed",
-      "item": "carta",
-      "max": 5,
-      "dias": 30,
-      "forca": 0.45
     }
   ],
   "bluesky": true,
@@ -244,9 +220,7 @@
     },
     {
       "nome": "XP Asset",
-      "channel_id": "UC-jNfX6MhcLLfMATynctQBQ",
-      "todos": true,
-      "item": "carta"
+      "channel_id": "UC-jNfX6MhcLLfMATynctQBQ"
     },
     {
       "nome": "Clube do Valor",

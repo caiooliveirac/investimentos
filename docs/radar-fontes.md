@@ -23,10 +23,9 @@ Tudo aqui é gratuito e sem conta. A lista vive em `src/investir/radar/padrao.js
 | Google Notícias por gestora/gestor (21 buscas) | RSS de busca, 7 dias, até 5 por coleta | carta |
 | Google Notícias por papel vigiado (teses, convergência, universo; até 15) | RSS de busca, 3 dias, 1 ideia/dia | discussao |
 | Market Makers, Stock Pickers, Outliers | RSS do podcast, 14 dias, até 5 | carta |
-| Verde, Encore, Kapitalo, Ibiuna, XP Asset (YouTube) | RSS do canal, sempre entra, 30 dias | carta |
-| Clube do Valor, Fundamentei, Tiago Reis, Investidor Sardinha (YouTube) | RSS do canal, só se citar papel | discussao |
+| Verde, Encore, Kapitalo, Ibiuna (YouTube) | RSS do canal, sempre entra, 30 dias | carta |
+| XP Asset, Clube do Valor, Fundamentei, Tiago Reis, Investidor Sardinha (YouTube) | RSS do canal, só se citar papel | discussao |
 | Brazil Journal | RSS, 3 dias, só com ticker | mercado |
-| Brazil Stocks, Socratic Loop, O Investidor (Substack) | RSS, 30 dias, até 5 | carta |
 | Oaktree, Berkshire, Dynamo | página de cartas | carta |
 | CVM CDA (17 gestoras), SEC 13F (7 gurus), fatos relevantes | ver README | gestora/guru/fato |
 
@@ -39,3 +38,8 @@ O **placar das fontes** (`/radar`) mede o retorno das ideias de cada fonte contr
 Revisão trimestral: fonte com 10+ ideias triadas e placar negativo, ou que você descarta quase sempre, sai da lista;
 fonte que aparece com frequência nas entrevistas e nas notícias ganha entrada própria. A troca é feita pelo Claude
 sem perguntar, porque nada aqui custa dinheiro.
+
+## Testado e descartado
+
+- Substacks (Brazil Stocks, Socratic Loop, O Investidor): o Substack devolve 403 para o servidor (dez/2026).
+- XP Asset como canal de gestora: 12 vídeos de produto na primeira coleta; agora só entra quando cita papel.
