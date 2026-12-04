@@ -703,6 +703,8 @@ def test_desk_sem_bancos_funciona_e_nao_cria_terminal(painel, home):
     assert not (home / "terminal" / "terminal.sqlite").exists()
 
 
+@pytest.mark.skipif(hasattr(__import__("os"), "geteuid") and __import__("os").geteuid() == 0,
+                    reason="root ignora permissão de diretório (o deploy roda os testes como root)")
 def test_desk_fila_nao_gravavel_retorna_erro_claro_sem_500(painel, home):
     import os
     from investir.terminal import fila
