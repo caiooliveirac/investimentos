@@ -75,9 +75,9 @@ def texto_do(armazem: str, sha: str, cpesq=None) -> str:
 
 
 def abrir_pesquisa():
-    from .banco import abrir_leitura, raiz
+    from .banco import _home_leitura, abrir_leitura
 
-    c = abrir_leitura(raiz().parent / "pesquisa" / "pesquisa.sqlite")
+    c = abrir_leitura(_home_leitura() / "pesquisa" / "pesquisa.sqlite")
     if c is None:
         raise FileNotFoundError("cache de pesquisa ausente")
     return c

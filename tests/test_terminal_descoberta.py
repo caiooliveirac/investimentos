@@ -579,3 +579,275 @@ def test_modelos_chamar_mede_limite_em_bytes_utf8(mundo):
     grande = lambda prompt, esquema: {"resposta": {"x": "á" * 9000}, "modelo": "falso"}
     resp, reg = modelos.chamar(c, None, "teste", "p", {}, modelos.Conta(1, 60), grande)
     assert resp is None and "acima de" in (reg["erro"] or "")
+
+
+# ------------------------------------------------------------------ issue #28: §7 e teto diário
+def test_metrica_sem_operador_permanece_no_texto_livre():
+    q = consulta.interpretar("empresas com receita de nuvem")
+    assert not q.filtros
+    assert "receita" in q.texto_livre
+    assert "software" in q.setores
+
+
+def test_metrica_sem_operador_nao_impede_segunda_ocorrencia_com_operador():
+    q = consulta.interpretar("receita de nuvem e receita > 1 bi")
+    assert [(f.metrica, f.operador, f.limiar) for f in q.filtros] == [("universo:receita", ">", 1e9)]
+    assert "receita" in q.texto_livre
+    assert "software" in q.setores
+
+
+def test_multiplos_filtros_da_mesma_metrica():
+    q = consulta.interpretar("receita > 1 bi e receita < 10 bi")
+    assert [(f.metrica, f.operador, f.limiar) for f in q.filtros] == [
+        ("universo:receita", ">", 1e9), ("universo:receita", "<", 1e10)]
+
+
+def test_cli_leitura_nao_cria_sqlite_em_home_vazio(tmp_path, monkeypatch, capsys):
+    import sys
+    from investir.terminal import cli
+
+    home = tmp_path / "home_vazio"
+    monkeypatch.setenv("INVESTIR_HOME", str(home))
+    monkeypatch.delenv("INVESTIR_LLM", raising=False)
+    monkeypatch.delenv("INVESTIR_LLM_TETO_USD_DIA", raising=False)
+    monkeypatch.delenv("INVESTIR_LLM_TETO_CHAMADAS_DIA", raising=False)
+
+    def rodar_cli(*argv):
+        monkeypatch.setattr(sys, "argv", ["investir-terminal", *argv])
+        cli.main()
+        return capsys.readouterr().out
+
+    assert json.loads(rodar_cli("universo", "contagem")) == {}
+    custos = json.loads(rodar_cli("custos"))
+    assert custos["total"]["chamadas"] == 0 and custos["hoje"]["chamadas"] == 0
+    assert custos["tetos"] == {"usd_dia": 2.0, "chamadas_dia": 200, "fuso": "UTC"}
+
+    desc = json.loads(rodar_cli("descobrir", "saúde no Brasil", "--json"))
+    assert desc["candidatos"] == [] and "não tem dados" in desc["fala"]
+    assert "não tem dados" in rodar_cli("descobrir", "saúde no Brasil")
+
+    st = json.loads(rodar_cli("investigacao", "status", "99"))
+    assert st["estado"] is None and "99" in st["fala"]
+    cons = json.loads(rodar_cli("investigacao", "consultar", "99"))
+    assert cons["resultado"] is None and "99" in cons["fala"]
+    assert json.loads(rodar_cli("investigacao", "listar")) == []
+    assert "não tem dados" in json.loads(rodar_cli("investigacao", "voz"))["fala"]
+    assert "99" in json.loads(rodar_cli("investigacao", "voz", "--id", "99"))["fala"]
+
+    assert not home.exists() or list(home.rglob("*.sqlite*")) == []
+
+
+def test_cli_leitura_com_terminal_populado_nao_cria_fila(tmp_path, monkeypatch, capsys):
+    import sys
+    from investir.terminal import cli
+
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    monkeypatch.delenv("INVESTIR_LLM", raising=False)
+    c = banco.conectar()
+    try:
+        universo.carregar(c, "BR", [l for l in UNIVERSO if l["pais"] == "BR"], "fixture BR")
+    finally:
+        c.close()
+    assert not fila.caminho().exists()
+
+    for argv in (
+        ("universo", "contagem"),
+        ("custos",),
+        ("descobrir", "saúde no Brasil", "--json"),
+        ("investigacao", "listar"),
+        ("investigacao", "status", "1"),
+        ("investigacao", "consultar", "1"),
+        ("investigacao", "voz"),
+    ):
+        monkeypatch.setattr(sys, "argv", ["investir-terminal", *argv])
+        cli.main()
+        capsys.readouterr()
+
+    assert not fila.caminho().exists()
+
+
+def test_abrir_leitura_e_fila_leitura_sem_criar_e_mesmo_caminho(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    assert banco.abrir_leitura() is None
+    assert banco.abrir_fila_leitura() is None
+    assert list(tmp_path.rglob("*.sqlite*")) == []
+
+    c = banco.conectar()
+    cf = fila.abrir()
+    c.close()
+    cf.close()
+    assert (banco.raiz() / "terminal.sqlite").exists()
+    assert fila.caminho().exists()
+
+    cro = banco.abrir_leitura()
+    cfro = banco.abrir_fila_leitura()
+    assert cro is not None and cfro is not None
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            cro.execute("INSERT INTO nos VALUES ('tema:x','tema','X',NULL,NULL,'[]',0,'','2026-01-01')")
+        with pytest.raises(sqlite3.OperationalError):
+            cfro.execute("INSERT INTO pedidos(ts,origem,autor,pergunta,parametros,hash) VALUES ('t','cli','a','abc','{}','h')")
+    finally:
+        cro.close()
+        cfro.close()
+
+
+def test_teto_diario_usd_bloqueia_proxima_chamada_e_registra_motivo(mundo, monkeypatch):
+    c, cp, cf, _ = mundo
+    monkeypatch.setenv("INVESTIR_LLM_TETO_USD_DIA", "0.05")
+    monkeypatch.setenv("INVESTIR_LLM_TETO_CHAMADAS_DIA", "200")
+    chamadas = [0]
+
+    def falso(prompt, esquema):
+        chamadas[0] += 1
+        return {
+            "resposta": {"paises": ["BR"], "setores": ["saude"], "temas": [], "filtros": []},
+            "modelo": "claude-teste", "agente": "claude",
+            "uso": {"input_tokens": 50, "output_tokens": 10},
+            "custo_lista_usd": 0.05, "cobranca": "assinatura",
+        }
+
+    conta = modelos.Conta(5, 60)
+    assert consulta.interpretar_llm("saúde no Brasil", c, conta, None, falso) is not None
+    assert chamadas[0] == 1
+
+    with pytest.raises(modelos.OrcamentoEsgotado, match="teto diário"):
+        consulta.interpretar_llm("saúde no Brasil", c, conta, None, falso)
+    assert chamadas[0] == 1
+
+    reg = c.execute("SELECT valida, erro FROM chamadas_modelo ORDER BY id DESC LIMIT 1").fetchone()
+    assert reg["valida"] == 0 and "teto diário" in reg["erro"]
+
+    rel = modelos.custos(c)
+    assert rel["hoje"]["chamadas"] == 1
+    assert rel["hoje"]["bloqueadas_teto"] == 1
+    assert rel["hoje"]["custo_lista_usd"] == 0.05
+    assert rel["tetos"] == {"usd_dia": 0.05, "chamadas_dia": 200, "fuso": "UTC"}
+
+    # Investigação completa com o teto já atingido não quebra: cai em aguardando_dados com lacuna
+    pid = fila.pedir(cf, "saúde no Brasil", {"universo": "br", "profundidade": "completa", "limite": 5}, "cli", "t")
+    res = investigacoes.rodar(c, cf, cp, fila.obter(cf, pid), exe=falso, em=EM)
+    assert chamadas[0] == 1
+    assert _estados(c, pid)[-1] == "aguardando_dados"
+    assert res.conclusao == "aguardar_dados"
+    assert any("teto diário" in l.pergunta for l in res.lacunas)
+
+
+def test_teto_diario_atingido_entre_etapas_preserva_resultado_parcial(mundo, monkeypatch):
+    c, cp, cf, _ = mundo
+    monkeypatch.setenv("INVESTIR_LLM_TETO_USD_DIA", "0.05")
+    monkeypatch.setenv("INVESTIR_LLM_TETO_CHAMADAS_DIA", "200")
+    chamadas = [0]
+
+    def falso(prompt, esquema):
+        chamadas[0] += 1
+        resp = {"paises": ["US"], "setores": ["semicondutores"], "temas": [], "filtros": []} if "paises" in esquema["properties"] else {"arestas": []}
+        return {
+            "resposta": resp, "modelo": "claude-teste", "agente": "claude",
+            "uso": {"input_tokens": 50, "output_tokens": 10},
+            "custo_lista_usd": 0.05, "cobranca": "assinatura",
+        }
+
+    pid = fila.pedir(cf, "fornecedores de Gamma GPU", {"universo": "br_eua", "profundidade": "completa", "limite": 5},
+                     "cli", "t")
+    res = investigacoes.rodar(c, cf, cp, fila.obter(cf, pid), exe=falso, em=EM)
+    # interprete gasta 0.05 e passa; extrator_cadeias bate no teto sem chamar o executor
+    assert chamadas[0] == 1
+    assert _estados(c, pid)[-1] == "aguardando_dados"
+    assert res.conclusao == "aguardar_dados"
+    assert [x.ticker for x in res.candidatos] == ["ALFM", "BFAB"]
+    assert any("teto diário" in l.pergunta for l in res.lacunas)
+
+
+def test_teto_diario_chamadas_bloqueia_quando_custo_none(mundo, monkeypatch):
+    c, *_ = mundo
+    monkeypatch.setenv("INVESTIR_LLM_TETO_USD_DIA", "2.00")
+    monkeypatch.setenv("INVESTIR_LLM_TETO_CHAMADAS_DIA", "2")
+    chamadas = [0]
+
+    def falso_sem_custo(prompt, esquema):
+        chamadas[0] += 1
+        return {
+            "resposta": {"paises": ["BR"], "setores": ["saude"], "temas": [], "filtros": []},
+            "modelo": "codex-teste", "agente": "codex",
+            "uso": {"input_tokens": 40, "output_tokens": 10},
+            "custo_lista_usd": None, "cobranca": "assinatura",
+        }
+
+    conta = modelos.Conta(5, 60)
+    assert consulta.interpretar_llm("saúde no Brasil", c, conta, None, falso_sem_custo) is not None
+    assert consulta.interpretar_llm("saúde no Brasil", c, conta, None, falso_sem_custo) is not None
+    assert chamadas[0] == 2
+
+    with pytest.raises(modelos.OrcamentoEsgotado, match="teto diário"):
+        consulta.interpretar_llm("saúde no Brasil", c, conta, None, falso_sem_custo)
+    assert chamadas[0] == 2
+
+    rel = modelos.custos(c)
+    assert rel["hoje"]["chamadas"] == 2
+    assert rel["hoje"]["bloqueadas_teto"] == 1
+    assert rel["hoje"]["custo_lista_usd"] == 0.0
+    assert rel["tetos"]["chamadas_dia"] == 2
+
+
+def test_teto_diario_considera_apenas_dia_utc_atual(mundo, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    c, *_ = mundo
+    ontem = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    modelos.gravar_chamada(c, {
+        "investigacao": None, "agente": "interprete", "executor": "claude", "modelo": "m",
+        "inicio": ontem, "latencia_ms": 10, "tokens_entrada": 10, "tokens_saida": 10,
+        "custo_lista_usd": 99.0, "cobranca": "assinatura", "prompt_sha": "a" * 64,
+        "resposta_sha": "b" * 64, "valida": 1, "erro": None,
+    }, True)
+    monkeypatch.setenv("INVESTIR_LLM_TETO_USD_DIA", "0.10")
+    monkeypatch.setenv("INVESTIR_LLM_TETO_CHAMADAS_DIA", "1")
+    falso = lambda prompt, esquema: {
+        "resposta": {"paises": ["BR"], "setores": ["saude"], "temas": [], "filtros": []},
+        "modelo": "m", "agente": "claude", "custo_lista_usd": 0.01, "cobranca": "assinatura",
+    }
+    assert consulta.interpretar_llm("saúde no Brasil", c, modelos.Conta(2, 60), None, falso) is not None
+
+
+def test_modo_nenhum_nao_le_nem_grava_custo(mundo, monkeypatch):
+    c, cp, cf, _ = mundo
+    monkeypatch.setenv("INVESTIR_LLM_TETO_USD_DIA", "invalido")
+    monkeypatch.setenv("INVESTIR_LLM_TETO_CHAMADAS_DIA", "invalido")
+
+    for valor in (None, "nenhum"):
+        if valor is None:
+            monkeypatch.delenv("INVESTIR_LLM", raising=False)
+        else:
+            monkeypatch.setenv("INVESTIR_LLM", valor)
+        queries = []
+        c.set_trace_callback(queries.append)
+        try:
+            assert modelos.chamar(c, None, "interprete", "p", {}, modelos.Conta(2, 60)) == (None, {})
+            assert queries == []
+            pid = fila.pedir(cf, "saúde no Brasil", {"universo": "br", "profundidade": "completa", "limite": 5},
+                             "cli", "t")
+            res = investigacoes.rodar(c, cf, cp, fila.obter(cf, pid), em=EM)
+        finally:
+            c.set_trace_callback(None)
+        assert res is not None and _estados(c, pid)[-1] == "concluida"
+        assert not any("chamadas_modelo" in q for q in queries)
+        assert c.execute("SELECT COUNT(*) FROM chamadas_modelo").fetchone()[0] == 0
+
+
+def test_tetos_diarios_invalidos_falham_claro(monkeypatch):
+    for val in ("-1", "abc", "nan", "inf"):
+        monkeypatch.setenv("INVESTIR_LLM_TETO_USD_DIA", val)
+        with pytest.raises(ValueError, match="INVESTIR_LLM_TETO_USD_DIA"):
+            modelos.teto_usd_dia()
+    for val in ("-5", "abc", "1.5"):
+        monkeypatch.setenv("INVESTIR_LLM_TETO_CHAMADAS_DIA", val)
+        with pytest.raises(ValueError, match="INVESTIR_LLM_TETO_CHAMADAS_DIA"):
+            modelos.teto_chamadas_dia()
+
+
+def test_arquitetura_10_7_alinhada_com_mcp():
+    doc = Path(__file__).resolve().parents[1] / "docs" / "terminal-research" / "arquitetura.md"
+    secao = doc.read_text().split("### 10.7 MCP da entrega 2", 1)[1].split("### 10.8", 1)[0]
+    for nome in NOVAS:
+        assert f"def {nome}(" in secao, nome

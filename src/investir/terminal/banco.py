@@ -258,9 +258,13 @@ def conectar(caminho: Path | None = None) -> sqlite3.Connection:
     return c
 
 
-def abrir_leitura(caminho: Path | None = None) -> sqlite3.Connection | None:
-    h = Path(os.getenv("INVESTIR_HOME", Path.home() / ".investir"))
-    p = Path(caminho or h / "terminal" / "terminal.sqlite").resolve()
+def _home_leitura() -> Path:
+    """Mesmo diretório base de `config.home()`, mas sem criar pastas no disco."""
+    return Path(os.environ.get("INVESTIR_HOME", Path.home() / ".investir"))
+
+
+def _abrir_ro(caminho: Path) -> sqlite3.Connection | None:
+    p = Path(caminho).resolve()
     try:
         c = sqlite3.connect(p.as_uri() + "?mode=ro", uri=True, timeout=30)
     except sqlite3.OperationalError:
@@ -269,6 +273,14 @@ def abrir_leitura(caminho: Path | None = None) -> sqlite3.Connection | None:
         raise
     c.row_factory = sqlite3.Row
     return c
+
+
+def abrir_leitura(caminho: Path | None = None) -> sqlite3.Connection | None:
+    return _abrir_ro(Path(caminho or _home_leitura() / "terminal" / "terminal.sqlite"))
+
+
+def abrir_fila_leitura(caminho: Path | None = None) -> sqlite3.Connection | None:
+    return _abrir_ro(Path(caminho or _home_leitura() / "terminal-fila" / "fila.sqlite"))
 
 
 @contextmanager
