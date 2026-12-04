@@ -295,6 +295,11 @@ def test_painel_cria_edita_comenta_e_pede_registro(home):
     r = cli.post("/teses/1/salvar", data=ruim, headers=mo)
     assert r.status_code == 400 and "medida ou diga como verificar" in r.text and "ROE alto" in r.text  # o que digitou volta
 
+    # conflito de versão: o formulário devolvido continua na versão-base antiga (não sobrescreve a edição alheia)
+    r = cli.post("/teses/1/salvar", data=form | {"base_n": "1", "resumo": "outra"}, headers=mo)
+    assert r.status_code == 409 and 'name="base_n" value="1"' in r.text
+    assert cli.post("/teses/1/salvar", data=form | {"base_n": "1", "resumo": "outra"}, headers=mo).status_code == 409
+
     html = cli.get("/teses/1").text
     assert "receita líquida de R$ 776 milhões" in html and "Documento não baixado" in html and "De pé" in html
     assert "Teses" in cli.get("/teses").text

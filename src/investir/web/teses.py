@@ -504,12 +504,17 @@ async def salvar(request: Request) -> Response:
             d = dados_do_form(form, v["tese"].ticker, base)
         except ValueError as ex:
             return HTMLResponse(_layout("Editar tese", "teses", email, form_edicao(tid, v["n"], base, f"Valor inválido: {ex}"), sel), status_code=400)
+        base_n = int(_f(form, "base_n") or v["n"]) if _f(form, "base_n").isdigit() else v["n"]
         try:
             t = TeseGuiada.model_validate(d)
-            base_n = int(_f(form, "base_n") or v["n"])
             O.salvar(c, tid, t, email, _f(form, "nota"), base_n)
         except (ValidationError, ValueError) as ex:
-            return HTMLResponse(_layout("Editar tese", "teses", email, form_edicao(tid, v["n"], d, _erro_validacao(ex)), sel), status_code=400)
+            erro = _erro_validacao(ex)
+            if base_n != v["n"]:
+                # conflito: o formulário devolvido continua preso à versão-base; salvar de novo exige recarregar
+                erro = (f"A tese mudou desde a versão {base_n} (atual: {v['n']}). Abra a versão atual em outra aba, "
+                        f"compare e refaça a edição. Seu texto está abaixo para copiar. {erro}")
+            return HTMLResponse(_layout("Editar tese", "teses", email, form_edicao(tid, base_n, d, erro), sel), status_code=409 if base_n != v["n"] else 400)
     return RedirectResponse(f"/teses/{tid}", status_code=303)
 
 
