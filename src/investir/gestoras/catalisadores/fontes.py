@@ -397,12 +397,11 @@ def coletar_ipe(
         )
 
         if modo == "calendario":
-            # Extrai a data explícita do evento escrita no Assunto (ou Data_Referencia quando posterior à entrega)
+            # Data_Referencia identifica a competência do formulário, inclusive calendários anuais.
+            # Só o assunto com data explícita identifica uma data de evento neste recorte do IPE.
             parsed = parse_intervalo_texto(assunto)
             if parsed is not None:
                 d_ini, d_fim, prec = parsed
-            elif dt_ref is not None and dt_ref >= dt_entrega:
-                d_ini, d_fim, prec = dt_ref, dt_ref, "dia"
             else:
                 # Calendário sem data explícita do evento -> nunca inventa data usando data da coleta/entrega
                 ignorados_sem_data += 1
@@ -785,12 +784,17 @@ def anexar_oficial(
     else:
         raise ValueError("informe --arquivo ou --url para anexar documento oficial")
 
+    localizador = f"{origem}:{Path(arquivo).name if arquivo else 'documento oficial'}"
+    texto = tevid.texto_do_artefato(meta["sha256"])
+    pagina = tevid.pagina_do_trecho(trecho, texto) if texto else None
+    if pagina:
+        localizador = f"p. {pagina} · {localizador}"
     ev = tev.registrar(
         c,
         EvidenciaEntrada(
             fonte=fonte_evidencia,
             sha256=meta["sha256"],
-            localizador=f"{origem}:{Path(arquivo).name if arquivo else url}",
+            localizador=localizador,
             publicado_em=publicado_em,
             as_of=publicado_em,
             trecho=trecho,
@@ -829,6 +833,19 @@ def reconciliar(c: sqlite3.Connection, hoje: date | None = None) -> dict[str, An
     calendario.preparar(c)
     hoje_ef = hoje or date.today()
     todos = calendario.calendario(c, de=date(2000, 1, 1), ate=date(2045, 12, 31), hoje=hoje_ef)
+    corrigidos = set()
+    for x in todos:
+        prefixo = "Calendário CVM: "
+        if (x["origem"] == "ipe" and x["autor"] == "gestoras.catalisadores.ipe"
+                and x["estado"] != "invalidado" and x["descricao"].startswith(prefixo)
+                and x["evidencia"] and not parse_intervalo_texto(x["descricao"].removeprefix(prefixo))):
+            calendario.mudar_estado(
+                c, x["id"], "invalidado", evidencia=x["evidencia"],
+                autor="gestoras.catalisadores.reconciliacao",
+                nota="Data_Referencia é competência do calendário. O assunto do protocolo não traz data de evento.",
+            )
+            corrigidos.add(x["id"])
+    todos = [x for x in todos if x["id"] not in corrigidos]
     abertos = [x for x in todos if x["estado"] in ("confirmado", "inferido")]
     entregas = [x for x in todos if x["estado"] == "ocorrido" and x["origem"] in ("ipe", "sec") and x["evidencia_vigente"]]
 
@@ -868,6 +885,7 @@ def reconciliar(c: sqlite3.Connection, hoje: date | None = None) -> dict[str, An
         "hoje": hoje_ef.isoformat(),
         "abertos_avaliados": len(abertos),
         "reconciliados": len(reconciliados),
+        "calendarios_sem_data_invalidados": len(corrigidos),
         "vencidos_sem_confirmacao": vencidos_sem_confirmacao,
         "detalhes": reconciliados,
     }

@@ -638,9 +638,11 @@ def test_backfill_retomavel_janela_3_5_anos_e_expurgo_efemera(home):
         # 2ª chamada backfill retoma e baixa o de 2024, ignorando o de 2018 (< 2021-12)
         r2 = ingestao.rodar(reg, modo="backfill", lote=5, desde="2021-12", cli=cli, sleep=lambda _: None)
         assert r2["baixados_total"] == 1
+        assert r2["fontes"]["sharp/cartas"]["indice"]["cache"]
         # 3ª chamada: nada pendente
         r3 = ingestao.rodar(reg, modo="backfill", lote=5, desde="2021-12", cli=cli, sleep=lambda _: None)
         assert r3["baixados_total"] == 0
+        assert r3["status"] == "vazio"
 
     with banco.abrir() as c:
         vers = c.execute("SELECT documento, sha256 FROM versoes").fetchall()

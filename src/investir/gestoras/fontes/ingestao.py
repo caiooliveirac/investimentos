@@ -15,7 +15,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from pypdf import PdfReader
@@ -34,6 +34,7 @@ BACKOFF_TENTATIVAS_S: tuple[float, ...] = (2.0, 8.0, 30.0)
 MIN_CHARS_TEXTO = 40
 PRAZO_EFEMERA_DIAS = 7
 MAX_NOTICIAS_SEMANA = 5
+QUALIDADE_LEITURA = {"carta": 0, "relatorio": 1, "transcricao": 2, "entrevista": 2, "lamina": 3}
 _PAGINA_RE = re.compile(r"\[página \d+\]")
 _TITULO_PONT_RE = re.compile(r"[^a-z0-9]+")
 _CF_CHALLENGE_RE = re.compile(r"(?:Just a moment|Attention Required!|cdn-cgi/challenge-platform|cf-browser-verification)", re.I)
@@ -175,6 +176,7 @@ def _baixar_com_retries(
     metodo: str = "GET",
     corpo_json: dict[str, Any] | None = None,
     sleep: Callable[[float], None] = time.sleep,
+    robots_cache: dict[str, permissao.Robots] | None = None,
 ) -> tuple[int, bytes, httpx.Headers, int, int]:
     """Executa requisição com rate limit, limite de bytes, retries com backoff+jitter e detecção de bloqueio.
 
@@ -185,16 +187,34 @@ def _baixar_com_retries(
     max_tentativas = 3
     ultimo_erro: _ErroHTTP | None = None
 
+    cache = robots_cache if robots_cache is not None else {}
     for tent in range(1, max_tentativas + 1):
-        limitador.aguardar(url, fonte.limites.intervalo_s, robots.crawl_delay)
         t0 = time.monotonic()
         try:
-            if metodo == "POST":
-                with cli.stream("POST", url, headers=hdrs, json=corpo_json, follow_redirects=True) as r:
-                    status_code, raw, resp_headers = _ler_resposta_limitada(r, limite_b, esperando_pdf)
-            else:
-                with cli.stream("GET", url, headers=hdrs, follow_redirects=True) as r:
-                    status_code, raw, resp_headers = _ler_resposta_limitada(r, limite_b, esperando_pdf)
+            destino, regra = url, robots
+            verbo, corpo, cabecalhos = metodo, corpo_json, hdrs
+            for salto in range(6):
+                limitador.aguardar(destino, fonte.limites.intervalo_s, regra.crawl_delay)
+                with cli.stream(verbo, destino, headers=cabecalhos, json=corpo, follow_redirects=False) as r:
+                    proximo = r.headers.get("Location") if r.is_redirect else None
+                    if not proximo:
+                        status_code, raw, resp_headers = _ler_resposta_limitada(r, limite_b, esperando_pdf)
+                        break
+                    alvo = urljoin(destino, proximo)
+                    atual, nova = urlsplit(destino), urlsplit(alvo)
+                    if salto == 5 or nova.scheme != "https" or nova.username or nova.password or _LOGIN_PATH_RE.search(nova.path):
+                        raise _ErroHTTP("bloqueado_acesso", "http_4xx", r.status_code, "redirecionamento não permitido", tent)
+                    if atual.netloc != nova.netloc:
+                        if verbo == "POST":
+                            raise _ErroHTTP("bloqueado_acesso", "http_4xx", r.status_code, "POST redirecionado a outro host", tent)
+                        cabecalhos = {"User-Agent": permissao.UA}
+                    regra = _obter_robots(cli, alvo, cache)
+                    if (regra.erro or not permissao.caminho_permitido(regra, alvo)
+                            or (regra.veta_ia and not fonte.permissao.autorizacao)):
+                        raise _ErroHTTP("bloqueado_robots", "http_4xx", None, "robots bloqueia destino do redirecionamento", tent)
+                    if r.status_code == 303 or (r.status_code in (301, 302) and verbo == "POST"):
+                        verbo, corpo = "GET", None
+                    destino = alvo
             lat_ms = int((time.monotonic() - t0) * 1000)
             if status_code == 304:
                 return 304, b"", resp_headers, lat_ms, tent
@@ -220,7 +240,7 @@ def _baixar_com_retries(
             raise
         except httpx.HTTPError as exc:
             cls = _classificar_exc_rede(exc)
-            ultimo_erro = _ErroHTTP("erro", cls, None, f"{type(exc).__name__}: {exc}", tent)
+            ultimo_erro = _ErroHTTP("erro", cls, None, type(exc).__name__, tent)
             if tent < max_tentativas:
                 base_wait = BACKOFF_TENTATIVAS_S[min(tent - 1, len(BACKOFF_TENTATIVAS_S) - 1)]
                 sleep(base_wait * (1.0 + random.uniform(0.0, 0.2)))
@@ -265,6 +285,32 @@ def _obter_robots(
     if chave not in cache:
         cache[chave] = permissao.ler_robots(cli, url)
     return cache[chave]
+
+
+def proteger_cliente_publico(cli: httpx.Client) -> None:
+    """Aplica robots e intervalo por host aos jobs de bases públicas, inclusive nos redirects."""
+    cache: dict[str, permissao.Robots] = {}
+    limitador = LimitadorHost()
+    consultando_robots = False
+
+    def conferir(req: httpx.Request) -> None:
+        nonlocal consultando_robots
+        url = str(req.url)
+        if req.url.scheme != "https" or req.url.username or req.url.password:
+            raise PermissionError("fonte pública exige HTTPS sem credenciais na URL")
+        if consultando_robots:
+            limitador.aguardar(url, 0)
+            return
+        consultando_robots = True
+        try:
+            regra = _obter_robots(cli, url, cache)
+        finally:
+            consultando_robots = False
+        if not permissao.caminho_permitido(regra, url) or regra.veta_ia:
+            raise PermissionError(f"robots indisponível ou restritivo em {req.url.host}")
+        limitador.aguardar(url, 0, regra.crawl_delay)
+
+    cli.event_hooks["request"].append(conferir)
 
 
 def _buscar_duplicata_titulo_data(
@@ -405,8 +451,10 @@ def indexar(
 
     def _obter(url_req: str) -> bytes:
         rob_req = _obter_robots(cli, url_req, rcache)
-        if not permissao.caminho_permitido(rob_req, url_req):
-            raise _ErroHTTP("bloqueado_robots", "http_4xx", None, f"robots bloqueia {urlsplit(url_req).path}")
+        if rob_req.erro:
+            raise _ErroHTTP("erro", "timeout", None, "robots indisponível no endereço do índice")
+        if not permissao.caminho_permitido(rob_req, url_req) or (rob_req.veta_ia and not fonte.permissao.autorizacao):
+            raise _ErroHTTP("bloqueado_robots", "http_4xx", None, "robots bloqueia endereço do índice")
         if fonte.adaptador == "graphql":
             params = fonte.parametros or {}
             tok_env = params.get("token_env")
@@ -423,6 +471,7 @@ def indexar(
                 metodo="POST",
                 corpo_json={"query": params.get("query", "")},
                 sleep=sleep,
+                robots_cache=rcache,
             )
             return raw
         _, raw, _, _, _ = _baixar_com_retries(
@@ -433,6 +482,7 @@ def indexar(
             limitador=lim,
             headers_extra=headers_extra,
             sleep=sleep,
+            robots_cache=rcache,
         )
         return raw
 
@@ -469,9 +519,9 @@ def indexar(
             erro_classe="parse",
             latencia_ms=int((time.monotonic() - t0) * 1000),
             robots_sha256=robots.sha256,
-            detalhe=f"{type(exc).__name__}: {exc}",
+            detalhe=type(exc).__name__,
         )
-        return {"fonte": fonte.id, "status": "erro", "motivo": str(exc)[:200], "novos": 0}
+        return {"fonte": fonte.id, "status": "erro", "motivo": type(exc).__name__, "novos": 0}
 
     for achado in achados:
         encontrados += 1
@@ -689,7 +739,6 @@ def _registrar_duplicata_pos_download(
             "INSERT OR IGNORE INTO duplicatas (documento, versao, duplicata_de, regra, ts) VALUES (?, ?, ?, ?, ?)",
             (doc_id, versao_n, orig, regra, banco.agora()),
         )
-        c.commit()
     return orig, regra
 
 
@@ -721,8 +770,6 @@ def _gravar_empresas(
                 m.trecho,
             ),
         )
-    if mencoes:
-        c.commit()
     return len(mencoes)
 
 
@@ -740,18 +787,13 @@ def baixar_pendentes(
     inline_cache: dict[str, bytes] | None = None,
     cadastro: empresas.Cadastro | None = None,
     agora_dt: datetime | None = None,
+    prazo: float | None = None,
+    revalidar_antes: str | None = None,
 ) -> dict[str, Any]:
     """Baixa e extrai documentos pendentes de uma fonte, do mais novo para o mais velho, até `lote` (ADR 004 §3.8)."""
     if fonte.estado != "ativa" or fonte.permissao.estado != "verificada":
         return {"fonte": fonte.id, "baixados": 0, "bloqueado": True}
 
-    rcache = robots_cache if robots_cache is not None else {}
-    lim = limitador or LimitadorHost(sleep=sleep)
-    robots, pode, motivo = _checar_robots_fonte(c, fonte, cli, rcache)
-    if not pode:
-        return {"fonte": fonte.id, "baixados": 0, "status": "bloqueado_robots", "motivo": motivo}
-
-    cad = cadastro if cadastro is not None else empresas.carregar_cadastro()
     desde_iso = f"{desde}-01" if desde and len(desde) == 7 else (f"{fonte.backfill_desde}-01" if fonte.backfill_desde else None)
 
     if atualizar:
@@ -774,16 +816,36 @@ def baixar_pendentes(
               AND NOT EXISTS (SELECT 1 FROM versoes v WHERE v.documento = d.id)
               AND NOT EXISTS (
                   SELECT 1 FROM tentativas t
-                  WHERE t.documento = d.id AND t.etapa = 'download' AND t.status IN ('ok', 'bloqueado_robots', 'bloqueado_acesso')
+                  WHERE t.documento = d.id AND t.etapa = 'download' AND t.status IN ('bloqueado_robots', 'bloqueado_acesso')
               )
         """
     args: list[Any] = [fonte.id]
+    if revalidar_antes is not None:
+        sql += """ AND EXISTS (SELECT 1 FROM versoes v WHERE v.documento = d.id)
+                   AND NOT EXISTS (SELECT 1 FROM tentativas t WHERE t.documento=d.id
+                                   AND t.etapa='download' AND t.ts >= ?)"""
+        args.append(revalidar_antes)
+        if fonte.adaptador == "url_fixa":
+            sql += " AND d.periodo = ?"
+            args.append((agora_dt or datetime.now(UTC)).strftime("%Y-%m"))
     if desde_iso:
         sql += " AND (d.data_referencia IS NULL OR d.data_referencia >= ?)"
         args.append(desde_iso)
-    sql += " ORDER BY (d.data_referencia IS NULL) ASC, d.data_referencia DESC, d.indexado_em DESC LIMIT ?"
+    sql += """ ORDER BY EXISTS (
+                   SELECT 1 FROM tentativas t WHERE t.documento = d.id
+                   AND t.status = 'erro'
+               ), d.data_referencia DESC, d.indexado_em DESC, d.id LIMIT ?"""
     args.append(lote)
     pendentes = c.execute(sql, args).fetchall()
+    if not pendentes:
+        return {"fonte": fonte.id, "pendentes_avaliados": 0, "tentados": 0, "baixados": 0, "status": "vazio"}
+
+    rcache = robots_cache if robots_cache is not None else {}
+    lim = limitador or LimitadorHost(sleep=sleep)
+    robots, pode, motivo = _checar_robots_fonte(c, fonte, cli, rcache)
+    if not pode:
+        return {"fonte": fonte.id, "baixados": 0, "status": "bloqueado_robots", "motivo": motivo}
+    cad = cadastro if cadastro is not None else empresas.carregar_cadastro()
 
     baixados = 0
     com_texto = 0
@@ -793,7 +855,11 @@ def baixar_pendentes(
     erros = 0
     bloqueados = 0
 
+    avaliados = 0
     for doc in pendentes:
+        if prazo is not None and time.monotonic() >= prazo:
+            break
+        avaliados += 1
         doc_id = doc["id"]
         url_doc = doc["url"]
 
@@ -859,6 +925,7 @@ def baixar_pendentes(
                     headers_extra=hdrs_cond,
                     esperando_pdf=espera_pdf,
                     sleep=sleep,
+                    robots_cache=rcache,
                 )
             except _ErroHTTP as exc:
                 _registrar_tentativa(
@@ -915,7 +982,7 @@ def baixar_pendentes(
                 etapa="extracao",
                 status="erro",
                 erro_classe="pdf" if "pdf" in mime.lower() or url_doc.lower().endswith(".pdf") else "parse",
-                detalhe=f"{type(exc).__name__}: {exc}",
+                detalhe=type(exc).__name__,
             )
             erros += 1
             continue
@@ -961,17 +1028,6 @@ def baixar_pendentes(
                 data_orig_v,
             ),
         )
-        c.commit()
-
-        _registrar_tentativa(
-            c,
-            fonte=fonte.id,
-            documento=doc_id,
-            etapa="extracao",
-            status="ok" if ext["extracao"] in ("pypdf", "html", "texto") else "vazio",
-            detalhe=f"extracao={ext['extracao']} paginas={ext['paginas']} chars={ext['caracteres']}",
-        )
-
         # Deduplicação pós-download (sha256, texto_sha256, titulo_data)
         dup_orig, _ = _registrar_duplicata_pos_download(c, doc, prox_n, ext["sha256"], ext["texto_sha256"], data_ref_v)
         if dup_orig:
@@ -983,11 +1039,20 @@ def baixar_pendentes(
             com_texto += 1
         else:
             sem_texto += 1
+        _registrar_tentativa(
+            c,
+            fonte=fonte.id,
+            documento=doc_id,
+            etapa="extracao",
+            status="ok" if ext["extracao"] in ("pypdf", "html", "texto") else "vazio",
+            detalhe=f"extracao={ext['extracao']} paginas={ext['paginas']} chars={ext['caracteres']}",
+        )
         baixados += 1
 
     return {
         "fonte": fonte.id,
         "pendentes_avaliados": len(pendentes),
+        "tentados": avaliados,
         "baixados": baixados,
         "com_texto": com_texto,
         "sem_texto": sem_texto,
@@ -1013,6 +1078,10 @@ def rodar(
     """Executa uma rodada completa (`recorrente` ou `backfill`) respeitando orçamento, backoff e permissões."""
     if modo not in ("recorrente", "backfill"):
         raise ValueError(f"modo inválido: {modo}")
+    if (lote is not None and lote <= 0) or max_minutos <= 0:
+        raise ValueError("lote e tempo de execução devem ser positivos")
+    if desde:
+        date.fromisoformat(f"{desde}-01")
 
     erros_ov = registro.erros_do_overlay(overlay) if reg is None else []
     reg_ativo = reg if reg is not None else registro.carregar(overlay)
@@ -1031,6 +1100,25 @@ def rodar(
 
     alvo_slugs = set(gestoras) if gestoras else None
     fontes = [f for f in registro.fontes_ativas(reg_ativo) if (not alvo_slugs or f.gestora in alvo_slugs)]
+    ultima = dict(c.execute(
+        "SELECT fonte, MAX(id) FROM tentativas WHERE etapa IN ('indice','download') GROUP BY fonte",
+    ).fetchall())
+    fontes.sort(key=lambda f: (
+        f.classe == "noticia", ultima.get(f.id, 0), QUALIDADE_LEITURA.get(f.tipo_documento, 4), f.id,
+    ))
+    cota = lote if lote is not None else (20 if modo == "backfill" else 5)
+    por_casa: dict[str, int] = defaultdict(int)
+    indices_recentes = set()
+    if modo == "backfill":
+        ontem = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+        for r in c.execute(
+            "SELECT resumo FROM rodadas WHERE modo='backfill' AND registro_sha=? AND fim>=?",
+            (reg_sha, ontem),
+        ):
+            for fonte_id, resultado in json.loads(r["resumo"]).get("fontes", {}).items():
+                indice = resultado.get("indice") or {}
+                if indice.get("status") in ("ok", "vazio") and not indice.get("cache"):
+                    indices_recentes.add(fonte_id)
     t_ini = time.monotonic()
     prazo_s = max(1.0, float(max_minutos) * 60.0)
     robots_cache: dict[str, permissao.Robots] = {}
@@ -1059,7 +1147,7 @@ def rodar(
                 continue
 
             inline_cache: dict[str, bytes] = {}
-            idx = indexar(
+            idx = {"fonte": f.id, "status": "ok", "cache": True} if f.id in indices_recentes else indexar(
                 c,
                 f,
                 cli,
@@ -1069,8 +1157,9 @@ def rodar(
                 sleep=sleep,
                 inline_cache=inline_cache,
             )
-            lote_efetivo = lote if lote is not None else (20 if modo == "backfill" else f.limites.max_docs_rodada)
-            if idx.get("status") in ("ok", "vazio"):
+            lote_fonte = lote if lote is not None else (20 if modo == "backfill" else f.limites.max_docs_rodada)
+            lote_efetivo = min(lote_fonte, cota - por_casa[f.gestora])
+            if idx.get("status") in ("ok", "vazio") and lote_efetivo > 0:
                 bx = baixar_pendentes(
                     c,
                     f,
@@ -1082,7 +1171,20 @@ def rodar(
                     sleep=sleep,
                     inline_cache=inline_cache,
                     cadastro=cad,
+                    prazo=t_ini + prazo_s,
                 )
+                por_casa[f.gestora] += bx.get("tentados", 0)
+                if modo == "recorrente" and f.retencao == "integral" and bx.get("tentados", 0) < lote_efetivo:
+                    revalidacao = baixar_pendentes(
+                        c, f, cli, lote=1, atualizar=True, robots_cache=robots_cache,
+                        limitador=limitador, sleep=sleep, inline_cache=inline_cache, cadastro=cad,
+                        prazo=t_ini + prazo_s,
+                        revalidar_antes=(datetime.now(UTC) - timedelta(days=f.frequencia_dias or 7)).isoformat(),
+                    )
+                    por_casa[f.gestora] += revalidacao.get("tentados", 0)
+                    for k in ("tentados", "baixados", "com_texto", "sem_texto", "nao_modificados", "duplicatas",
+                              "erros", "bloqueados"):
+                        bx[k] = bx.get(k, 0) + revalidacao.get(k, 0)
             else:
                 bx = {"baixados": 0, "pulado": True}
             resultados[f.id] = {"indice": idx, "download": bx}
@@ -1099,6 +1201,19 @@ def rodar(
             "expurgo": exp,
             "fontes": resultados,
         }
+        parcial = any(
+            r.get("status") in ("backoff", "tempo_esgotado")
+            or (r.get("indice") or {}).get("status") in ("erro", "bloqueado_robots", "bloqueado_acesso")
+            or (r.get("download") or {}).get("status") in ("bloqueado_robots", "bloqueado_acesso")
+            or (r.get("download") or {}).get("erros", 0)
+            or (r.get("download") or {}).get("bloqueados", 0)
+            for r in resultados.values()
+        )
+        ocupado = any(
+            (r.get("indice") or {}).get("novos", 0) or (r.get("download") or {}).get("tentados", 0)
+            for r in resultados.values()
+        )
+        resumo["status"] = "parcial" if parcial else ("ok" if ocupado else "vazio")
         c.execute(
             "UPDATE rodadas SET fim = ?, resumo = ? WHERE id = ?",
             (banco.agora(), json.dumps(resumo, ensure_ascii=False), rodada_id),
@@ -1207,14 +1322,18 @@ def pendentes_de_leitura(
     limite: int,
     por_gestora: int,
     ja_lidos: set[str] | None = None,
+    versoes_lidas: set[tuple[str, str]] | None = None,
+    leituras_por_casa: dict[str, int] | None = None,
     reg: Registro | None = None,
 ) -> list[dict[str, Any]]:
     """Fila de leitura em rodízio por gestora (ADR 004 §3.7 e §3.8): só primária/entrevista, llm=true, com texto e data."""
     if limite <= 0 or por_gestora <= 0:
         return []
     reg_ativo = reg if reg is not None else registro.carregar()
-    fontes_llm = {f.id for f in reg_ativo.todas_fontes() if f.llm}
+    fontes_llm = {f.id: f for f in registro.fontes_ativas(reg_ativo) if f.llm}
     lidos = ja_lidos or set()
+    versoes_lidas = versoes_lidas or set()
+    leituras_por_casa = leituras_por_casa or {}
 
     linhas = c.execute(
         """SELECT d.id, d.gestora, d.fonte, d.url, d.classe, d.tipo, d.titulo, d.autoria,
@@ -1227,7 +1346,8 @@ def pendentes_de_leitura(
              AND v.n = (SELECT MAX(v2.n) FROM versoes v2 WHERE v2.documento = d.id)
            WHERE d.classe IN ('primaria', 'entrevista')
              AND d.duplicata_de IS NULL
-             AND NOT EXISTS (SELECT 1 FROM duplicatas dup WHERE dup.documento = d.id)
+             AND NOT EXISTS (SELECT 1 FROM duplicatas dup WHERE dup.documento = d.id AND dup.versao = v.n)
+             AND NOT EXISTS (SELECT 1 FROM expurgos ex WHERE ex.sha256 = v.sha256 AND v.retencao = 'efemera')
              AND v.extracao IN ('pypdf', 'html', 'texto')
              AND v.sha256 IS NOT NULL
              AND COALESCE(v.data_origem, d.data_origem) <> 'desconhecida'
@@ -1237,9 +1357,12 @@ def pendentes_de_leitura(
 
     por_casa: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in linhas:
-        if r["id"] in lidos:
+        if r["id"] in lidos or (r["id"], r["sha256"]) in versoes_lidas:
             continue
-        if r["fonte"] not in fontes_llm and not str(r["fonte"]).endswith("/manual"):
+        fonte = fontes_llm.get(r["fonte"])
+        if fonte is None and not str(r["fonte"]).endswith("/manual"):
+            continue
+        if fonte is not None and registro.exclui_url(fonte, r["url"]):
             continue
         por_casa[r["gestora"]].append(dict(r))
 
@@ -1248,7 +1371,12 @@ def pendentes_de_leitura(
 
     # Rodízio por gestora; com >=4 gestoras na fila e limite >=4, nenhuma gestora passa de 25% do lote
     teto_casa = min(por_gestora, max(1, limite // 4)) if (len(por_casa) >= 4 and limite >= 4) else por_gestora
-    ordem_casas = sorted(por_casa, key=lambda g: por_casa[g][0]["data_referencia"], reverse=True)
+    for docs in por_casa.values():
+        docs.sort(key=lambda d: (d["classe"] != "primaria", QUALIDADE_LEITURA.get(d["tipo"], 4)))
+    ordem_casas = sorted(por_casa, key=lambda g: (
+        leituras_por_casa.get(g, 0), por_casa[g][0]["classe"] != "primaria",
+        QUALIDADE_LEITURA.get(por_casa[g][0]["tipo"], 4), g,
+    ))
     escolhidos: list[dict[str, Any]] = []
     contagem: dict[str, int] = defaultdict(int)
     idx_casa: dict[str, int] = defaultdict(int)
@@ -1327,9 +1455,9 @@ def anexar(
             data_ref.isoformat(),
         ),
     )
-    c.commit()
     cad = cadastro if cadastro is not None else empresas.carregar_cadastro()
     n_emp = _gravar_empresas(c, doc_id, prox_n, ext["texto"], tit, cad) if ext["texto"] else 0
+    c.commit()
     return {
         "documento": doc_id,
         "versao": prox_n,

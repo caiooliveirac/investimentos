@@ -158,6 +158,9 @@ CREATE INDEX IF NOT EXISTS documento_empresas_ticker ON documento_empresas(ticke
 MIGRACOES: tuple[tuple[int, str, str], ...] = (
     (1, "esquema inicial fontes (ADR 004)", SCHEMA_V1),
     (2, "tabelas aditivas duplicatas e documento_empresas", SCHEMA_V2),
+    (3, "índice de tentativas por documento", """
+        CREATE INDEX IF NOT EXISTS tentativas_documento ON tentativas(documento, etapa, ts);
+    """),
 )
 
 

@@ -281,6 +281,13 @@ def feed(radar: sqlite3.Connection, mem: sqlite3.Connection | None, m: sqlite3.C
     conv = convergencia(todos, hoje=hoje)
     sel = [i for i in todos if (estado is None or i["estado"] == estado) and (tipo is None or i["tipo"] == tipo)]
     rep = historico.reputacao(radar)
+    if any(chave.startswith("ranking/") for chave in rep):
+        from .coletor import carregar_config
+
+        if carregar_config().get("reputacao_fonte") == "ranking":
+            ranking = {chave.removeprefix("ranking/"): item for chave, item in rep.items()
+                       if chave.startswith("ranking/")}
+            rep.update(ranking)
     for i in sel:
         i["reputacao"] = historico.fator_da_fonte(i["fonte"], rep)
         i["sinal"] = sinal(i, conv, por_tk, hoje, i["reputacao"])

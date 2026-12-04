@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import closing
 from datetime import date
 import json
 import logging
@@ -321,6 +322,31 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
     for chave, r in (cfg.get("reputacao_inicial") or {}).items():
         historico.gravar_reputacao(c, chave, float(r["fator"]), "publicado", r.get("motivo", ""))
     c.commit()
+    if cfg.get("reputacao_fonte") == "ranking":
+        from ..gestoras.fontes import backup, registro
+        from ..gestoras.ranking import banco as ranking, score
+
+        cr = ranking.abrir_leitura()
+        if cr is None:
+            return {"status": "vazio", "motivo": "ranking indisponível"}
+        with closing(cr):
+            ultima = score.ultima_execucao(cr)
+            if ultima is None:
+                return {"status": "vazio", "motivo": "ranking sem execução"}
+            fatores = score.fatores_reputacao(cr, ultima["id"])
+        por_nome = {
+            nome: fatores.get(g.slug, {"fator": 1.0, "origem": f"ranking:{ultima['id']}", "estrategia": ""})
+            for g in registro.carregar().gestoras for nome in {g.nome, *g.nomes_radar}
+        }
+        rep = historico.reputacao(c)
+        if any(rep.get(f"ranking/{nome}", {}).get("origem") != r["origem"] for nome, r in por_nome.items()):
+            if backup.recente() is None:
+                return {"status": "bloqueado", "motivo": "backup verificado recente necessário"}
+            with c:
+                c.execute("DELETE FROM reputacao WHERE chave LIKE 'ranking/%' AND origem LIKE 'ranking:%'")
+                for nome, r in por_nome.items():
+                    historico.gravar_reputacao(c, f"ranking/{nome}", r["fator"], r["origem"], r["estrategia"])
+        return {"status": "ok", "execucao": ultima["id"], "fatores": len(por_nome)}
     feito = c.execute("SELECT valor FROM ajustes WHERE chave='historico_mes'").fetchone() if c.execute(
         "SELECT 1 FROM sqlite_master WHERE name='ajustes'").fetchone() else None
     if feito and feito[0] == fim_ym:

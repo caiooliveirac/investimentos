@@ -71,6 +71,9 @@ variables = (
     "INVESTIR_LLM_TETO_CHAMADAS_DIA", "INVESTIR_SEC_UA", "INVESTIR_BSKY_HANDLE",
     "INVESTIR_BSKY_APP_PASSWORD", "INVESTIR_X_BEARER", "INVESTIR_X_TETO_USD", "INVESTIR_ACCESS_TEAM",
     "INVESTIR_ACCESS_AUD", "INVESTIR_ACCESS_EMAILS",
+    "INVESTIR_LLM_GESTORAS_LEITOR", "INVESTIR_LLM_GESTORAS_ANALISTA",
+    "INVESTIR_LLM_GESTORAS_CONTRADITORIO", "INVESTIR_LLM_GESTORAS_VERIFICADOR",
+    "INVESTIR_LLM_GESTORAS_CHAMADAS_RODADA", "INVESTIR_VELT_DATOCMS_TOKEN",
 )
 print("== Checkout (commit, data, pais) ==")
 emit(["git", "--no-optional-locks", "-C", str(args.checkout), "rev-parse", "HEAD"])
@@ -80,7 +83,10 @@ emit(["systemctl", "--no-pager", "list-timers", "--all", "investir*"])
 
 print("== Estado e ambiente ==")
 print("shell da auditoria", declared(os.environ))
-for unit in ("radar", "teses", "terminal", "pesquisa", "mercado", "atualizar", "web", "ritual"):
+print("gestoras.ativo", "presente" if Path("/etc/investir/gestoras.ativo").is_file() else "ausente")
+for unit in ("radar", "teses", "terminal", "pesquisa", "mercado", "atualizar", "web", "ritual",
+             "gestoras-ingestao", "gestoras-backfill", "gestoras-ranking", "gestoras-teses",
+             "gestoras-catalisadores", "gestoras-cobertura"):
     service = f"investir-{unit}.service"
     print(service)
     properties = ("LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,"
@@ -158,6 +164,8 @@ if padrao.is_file():
                 status = "padrão" if key not in local else "igual" if local[key] == base[key] else "sobrescrito"
                 print(key, status)
         print("chaves adicionais", len(local.keys() - base.keys()))
+        for chave in ("gestoras_fontes", "reputacao_fonte"):
+            print(chave, "declarada no override" if chave in local else "padrão")
     except (OSError, ValueError):
         print("configuração ilegível ou inválida")
 
@@ -167,6 +175,8 @@ paths = {
     "terminal": "terminal/terminal.sqlite",
     "fila": "terminal-fila/fila.sqlite",
     "memoria": "investir.sqlite",
+    "fontes": "gestoras/fontes.sqlite",
+    "ranking": "gestoras/ranking.sqlite",
 }
 
 
@@ -213,6 +223,70 @@ def table(db, detail, query):
     sql(db, query)
 
 
+print("== Esquemas aditivos de gestoras ==")
+for db, consultas in {
+    "fontes": [
+        ("esquema", "versões do esquema", "SELECT versao, aplicado_em FROM esquema ORDER BY versao"),
+        ("documentos", "documentos por gestora, fonte e classe", """
+            SELECT gestora, fonte, classe, COUNT(*) n, MIN(data_referencia) primeira,
+                   MAX(data_referencia) ultima, SUM(duplicata_de IS NOT NULL) duplicatas,
+                   SUM(url = '') urls_ausentes FROM documentos GROUP BY gestora,fonte,classe"""),
+        ("versoes", "última versão por documento", """
+            SELECT d.gestora, d.fonte, v.extracao, COUNT(*) n, MAX(v.coletado_em) ultima
+            FROM versoes v JOIN documentos d ON d.id=v.documento
+            WHERE v.n=(SELECT MAX(n) FROM versoes WHERE documento=v.documento)
+            GROUP BY d.gestora,d.fonte,v.extracao"""),
+        ("duplicatas", "duplicatas identificadas após download",
+         "SELECT regra, COUNT(*) n FROM duplicatas GROUP BY regra"),
+        ("tentativas", "tentativas por fonte, etapa e status, últimos sete dias", """
+            SELECT fonte, etapa, status, COUNT(*) n, MAX(ts) ultima FROM tentativas
+            WHERE ts >= strftime('%Y-%m-%dT%H:%M:%S','now','-7 days') GROUP BY fonte,etapa,status"""),
+        ("rodadas", "últimas rodadas",
+         "SELECT id, inicio, fim, modo, registro_sha FROM rodadas ORDER BY id DESC LIMIT 12"),
+    ],
+    "ranking": [
+        ("esquema", "versões do esquema", "SELECT versao, aplicado_em FROM esquema ORDER BY versao"),
+        ("arquivos", "janela de arquivos INF_DIARIO",
+         "SELECT COUNT(*) n, MIN(competencia) primeira, MAX(competencia) ultima FROM arquivos WHERE competencia LIKE 'inf:%'"),
+        ("execucoes", "última execução",
+         "SELECT id, ts, corte, entradas_sha FROM execucoes ORDER BY id DESC LIMIT 1"),
+        ("scores", "scores da última execução por gestora e mandato", """
+            SELECT v.gestora, s.mandato, COUNT(*) n, COUNT(s.score) com_score FROM scores s
+            JOIN veiculos v ON v.id=s.veiculo WHERE s.execucao=(SELECT MAX(id) FROM execucoes)
+            GROUP BY v.gestora,s.mandato"""),
+    ],
+    "terminal": [
+        ("gt_leituras", "leituras por gestora, modo e resultado", """
+            SELECT gestora, modo, resultado, COUNT(*) n, COUNT(DISTINCT documento) documentos,
+                   MAX(ts) ultima FROM gt_leituras GROUP BY gestora,modo,resultado"""),
+        ("gt_rejeicoes", "rejeições por gestora e motivo",
+         "SELECT gestora, motivo, COUNT(*) n FROM gt_rejeicoes GROUP BY gestora,motivo"),
+        ("gt_teses", "teses vigentes por gestora e estado", """
+            SELECT t.gestora, v.estado, COUNT(*) n FROM gt_teses t JOIN gt_teses_versoes v
+            ON v.tese=t.id AND v.n=(SELECT n FROM gt_teses_versoes WHERE tese=t.id
+            ORDER BY data_documento DESC,n DESC LIMIT 1) GROUP BY t.gestora,v.estado"""),
+        ("gc_estados", "catalisadores por origem e estado vigente", """
+            SELECT a.origem, s.estado, COUNT(*) n, MIN(a.data_inicio) primeiro, MAX(a.data_fim) ultimo
+            FROM gc_catalisadores a JOIN gc_estados s ON s.id=
+            (SELECT MAX(id) FROM gc_estados WHERE catalisador=a.id) GROUP BY a.origem,s.estado"""),
+        ("gc_vinculos", "catalisadores vinculados por gestora", """
+            SELECT t.gestora, COUNT(DISTINCT v.catalisador) n FROM gc_vinculos v
+            JOIN gt_teses t ON v.alvo='gt:' || t.id GROUP BY t.gestora"""),
+        ("chamadas_modelo_documentos", "custo de lista atribuído por fonte", """
+            SELECT d.gestora, d.fonte, COUNT(*) registros, SUM(c.valida) validas,
+                   ROUND(SUM(COALESCE(c.custo_lista_usd, 0)), 6) custo_lista_usd
+            FROM chamadas_modelo_documentos d JOIN chamadas_modelo c ON c.id=d.chamada
+            GROUP BY d.gestora,d.fonte"""),
+    ],
+}.items():
+    existentes = sql(db, "SELECT name FROM sqlite_schema WHERE type='table'", raw=True)
+    if existentes is not None:
+        nomes = {r["name"] for r in existentes}
+        for nome, rotulo, consulta in consultas:
+            if nome in nomes and (nome != "gc_vinculos" or "gt_teses" in nomes):
+                table(db, rotulo, consulta)
+
+
 print("== SQLite ==")
 table("radar", "itens por fonte (CDA: fonte é a gestora), tipo e estado", """
 SELECT fonte,tipo,estado,count(*) n,min(data_evento) inicio,max(data_evento) fim,
@@ -252,7 +326,7 @@ table("memoria", "eventos de tese por gestora explícita", """
 SELECT json_extract(CASE WHEN json_valid(payload) THEN payload END,'$.gestora') gestora,
        count(*) n,min(ts) inicio,max(ts) fim FROM events WHERE type='tese' GROUP BY 1;
 """)
-print("catalisadores por gestora: sem tabela dedicada no esquema de referência; tabelas correspondentes abaixo")
+print("Tabelas relacionadas a catalisadores nas bases existentes")
 for db in ("radar", "teses", "terminal"):
     table(db, "tabelas de catalisadores",
           "SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE '%catalisador%';")

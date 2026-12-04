@@ -1,0 +1,33 @@
+[Unit]
+Description=Investir: triagem determinística das cartas
+ConditionPathExists=/etc/investir/gestoras.ativo
+
+[Service]
+Type=oneshot
+User=investir
+Group=investir
+UMask=0027
+Environment=INVESTIR_HOME=/var/lib/investir
+EnvironmentFile=-/etc/investir/gestoras.env
+WorkingDirectory=/opt/investir
+# Leitura com modelo é manual com o usuário autorizado.
+UnsetEnvironment=INVESTIR_LLM
+ExecStart=/usr/bin/flock --verbose --timeout 300 --conflict-exit-code 75 /var/lib/investir/gestoras/fontes.lock /opt/investir/.venv/bin/investir-gestoras teses trabalhar --limite 3 --resumo
+SuccessExitStatus=75
+TimeoutStartSec=30min
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+ReadOnlyPaths=/var/lib/investir
+ReadWritePaths=/var/lib/investir/gestoras /var/lib/investir/terminal /var/lib/investir/teses/artefatos

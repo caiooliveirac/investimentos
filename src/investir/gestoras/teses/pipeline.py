@@ -18,15 +18,15 @@ import json
 import sqlite3
 import time
 from contextlib import closing
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from ...mercado import base as mbase
-from ...pesquisa import banco as pbanco
 from ...radar import base as rbase
 from ...terminal import banco as tbanco, modelos as tmod
 from ...teses import evidencia as tevid
 from ...teses.evidencia import Dados
+from ..catalisadores import banco as gc
 from ..fontes import ingestao as fingestao, registro as freg
 from . import analista, banco, contraditorio, entidades, leitor, modelos as gmod, triagem, verificador
 
@@ -40,7 +40,8 @@ def _fonte_permite_leitura(doc: dict[str, Any], reg: freg.Registro | None) -> bo
         return True
     for f in reg.todas_fontes():
         if f.id == doc.get("fonte"):
-            return bool(f.llm and f.permissao.estado == "verificada")
+            return bool(f.estado == "ativa" and f.llm and f.permissao.estado == "verificada"
+                        and not freg.exclui_url(f, doc["url"]))
     return True
 
 
@@ -60,69 +61,47 @@ def _persistir_leitura_completa(
     cp: sqlite3.Connection | None = None,
 ) -> tuple[int, list[dict[str, Any]], list[dict[str, Any]]]:
     """Grava `gt_leituras` e todas as tabelas filhas sem qualquer UPDATE (100% só acréscimo)."""
-    leitura_id = banco.registrar_leitura(
-        c,
-        documento=doc["id"],
-        artefato_sha256=sha,
-        gestora=doc["gestora"],
-        modo=modo,
-        prompt_versao=leitor.PROMPT_VERSAO,
-        leitor=leitor_rotulo,
-        resultado=resultado,
-        resumo=resumo,
-    )
-    for et in etapas:
-        banco.registrar_etapa(
+    with tbanco.gravar(c):
+        leitura_id = banco.registrar_leitura(
             c,
-            leitura=leitura_id,
-            etapa=et["etapa"],
-            inicio=et["inicio"],
-            fim=et.get("fim"),
-            entradas_sha=et["entradas_sha"],
-            saida_sha=et.get("saida_sha"),
-            erro=et.get("erro"),
-            chamada=et.get("chamada"),
-        )
-    for m in mencoes_triagem:
-        banco.registrar_mencao(
-            c,
-            leitura=leitura_id,
-            gestora=doc["gestora"],
             documento=doc["id"],
             artefato_sha256=sha,
-            empresa=m["empresa"],
-            nome_citado=m["nome_citado"],
-            resolucao=m["resolucao"],
-            pagina=m["pagina"],
-            inicio=m["inicio"],
-            trecho=m["trecho"],
-            evidencia=m["evidencia"],
-        )
-    rejs_gravadas: list[dict[str, Any]] = []
-    for rj in rejeicoes_diretas:
-        rid = banco.registrar_rejeicao(
-            c,
-            leitura=leitura_id,
             gestora=doc["gestora"],
-            documento=doc["id"],
-            empresa=rj.get("empresa"),
-            nome_citado=rj.get("nome_citado"),
-            motivo=rj["motivo"],
-            detalhe=rj.get("detalhe") or "",
+            modo=modo,
+            prompt_versao=leitor.PROMPT_VERSAO,
+            leitor=leitor_rotulo,
+            resultado=resultado,
+            resumo=resumo,
         )
-        rejs_gravadas.append({"id": rid, **rj})
-
-    teses_gravadas: list[dict[str, Any]] = []
-    for item in itens_propostas:
-        pid = banco.registrar_proposta(
-            c,
-            leitura=leitura_id,
-            conteudo=item["conteudo"],
-            hash_conteudo_val=item["hash"],
-            chamada=item.get("chamada"),
-        )
-        if item.get("rejeicao_pre") is not None:
-            rj = item["rejeicao_pre"]
+        for et in etapas:
+            banco.registrar_etapa(
+                c,
+                leitura=leitura_id,
+                etapa=et["etapa"],
+                inicio=et["inicio"],
+                fim=et.get("fim"),
+                entradas_sha=et["entradas_sha"],
+                saida_sha=et.get("saida_sha"),
+                erro=et.get("erro"),
+                chamada=et.get("chamada"),
+            )
+        for m in mencoes_triagem:
+            banco.registrar_mencao(
+                c,
+                leitura=leitura_id,
+                gestora=doc["gestora"],
+                documento=doc["id"],
+                artefato_sha256=sha,
+                empresa=m["empresa"],
+                nome_citado=m["nome_citado"],
+                resolucao=m["resolucao"],
+                pagina=m["pagina"],
+                inicio=m["inicio"],
+                trecho=m["trecho"],
+                evidencia=m["evidencia"],
+            )
+        rejs_gravadas: list[dict[str, Any]] = []
+        for rj in rejeicoes_diretas:
             rid = banco.registrar_rejeicao(
                 c,
                 leitura=leitura_id,
@@ -133,35 +112,58 @@ def _persistir_leitura_completa(
                 motivo=rj["motivo"],
                 detalhe=rj.get("detalhe") or "",
             )
-            rejs_gravadas.append({"id": rid, "proposta": pid, **rj})
-            continue
-        parecer_id: int | None = None
-        if item.get("parecer") is not None:
-            pr = item["parecer"]
-            parecer_id = banco.registrar_parecer(
-                c,
-                proposta=pid,
-                modo=pr["modo"],
-                autor=pr["autor"],
-                independencia=pr["independencia"],
-                conteudo=pr["conteudo"],
-                veredito=pr["veredito"],
-            )
-        if item.get("avaliacao") is not None:
-            res_v = verificador.persistir_avaliacao(
+            rejs_gravadas.append({"id": rid, **rj})
+
+        teses_gravadas: list[dict[str, Any]] = []
+        for item in itens_propostas:
+            pid = banco.registrar_proposta(
                 c,
                 leitura=leitura_id,
-                doc=doc,
-                avaliacao=item["avaliacao"],
-                parecer_id=parecer_id,
-                cp=cp,
+                conteudo=item["conteudo"],
+                hash_conteudo_val=item["hash"],
+                chamada=item.get("chamada"),
             )
-            if res_v["classificacao"] in ("tese_completa", "tese_parcial"):
-                teses_gravadas.append(res_v | {"proposta": pid, "parecer": parecer_id})
-            else:
-                rejs_gravadas.append(res_v | {"proposta": pid})
+            if item.get("rejeicao_pre") is not None:
+                rj = item["rejeicao_pre"]
+                rid = banco.registrar_rejeicao(
+                    c,
+                    leitura=leitura_id,
+                    gestora=doc["gestora"],
+                    documento=doc["id"],
+                    empresa=rj.get("empresa"),
+                    nome_citado=rj.get("nome_citado"),
+                    motivo=rj["motivo"],
+                    detalhe=rj.get("detalhe") or "",
+                )
+                rejs_gravadas.append({"id": rid, "proposta": pid, **rj})
+                continue
+            parecer_id: int | None = None
+            if item.get("parecer") is not None:
+                pr = item["parecer"]
+                parecer_id = banco.registrar_parecer(
+                    c,
+                    proposta=pid,
+                    modo=pr["modo"],
+                    autor=pr["autor"],
+                    independencia=pr["independencia"],
+                    conteudo=pr["conteudo"],
+                    veredito=pr["veredito"],
+                )
+            if item.get("avaliacao") is not None:
+                res_v = verificador.persistir_avaliacao(
+                    c,
+                    leitura=leitura_id,
+                    doc=doc,
+                    avaliacao=item["avaliacao"],
+                    parecer_id=parecer_id,
+                    cp=cp,
+                )
+                if res_v["classificacao"] in ("tese_completa", "tese_parcial"):
+                    teses_gravadas.append(res_v | {"proposta": pid, "parecer": parecer_id})
+                else:
+                    rejs_gravadas.append(res_v | {"proposta": pid})
 
-    return leitura_id, teses_gravadas, rejs_gravadas
+        return leitura_id, teses_gravadas, rejs_gravadas
 
 
 def ler_documento(
@@ -179,6 +181,7 @@ def ler_documento(
 ) -> dict[str, Any]:
     """Executa o pipeline completo de 6 etapas para um documento de `fontes.sqlite` (ADR 004 §5.3 e §5.11)."""
     banco.preparar(c)
+    gc.preparar(c)
     hoje_ef = hoje or date.today()
     papeis = gmod.configurar_papeis(exes)
     modo = "llm" if papeis["leitor"].executor is not None else "deterministico"
@@ -194,8 +197,8 @@ def ler_documento(
         fechar_cf = True
     fechar_cp = False
     if cp is None:
-        cp = pbanco.conectar()
-        fechar_cp = True
+        cp = tbanco.abrir_leitura(tbanco._home_leitura() / "pesquisa" / "pesquisa.sqlite")
+        fechar_cp = cp is not None
     fechar_cm = False
     if cm is None:
         cm = mbase.abrir_leitura()
@@ -207,11 +210,13 @@ def ler_documento(
             cr = tevid._ro(p_radar)
             fechar_cr = cr is not None
 
+    escopo_anterior = conta.documento
     try:
         doc = fingestao.documento(cf, doc_id)
         if doc is None:
             raise KeyError(f"documento não encontrado em fontes.sqlite: {doc_id}")
         versao = doc.get("versao") or {}
+        conta.documento = (doc_id, doc["gestora"], doc["fonte"])
         sha = versao.get("sha256") or ""
         reg_ativo = reg if reg is not None else freg.carregar()
 
@@ -333,8 +338,6 @@ def ler_documento(
                 rejeicoes_diretas=[],
                 cp=cp,
             )
-            if versao.get("retencao") == "efemera":
-                fingestao.expurgar(cf, lidos={doc_id})
             return {
                 "leitura": lid,
                 "documento": doc_id,
@@ -420,8 +423,6 @@ def ler_documento(
                     rejeicoes_diretas=[],
                     cp=cp,
                 )
-                if versao.get("retencao") == "efemera":
-                    fingestao.expurgar(cf, lidos={doc_id})
                 return {
                     "leitura": lid,
                     "documento": doc_id,
@@ -482,11 +483,6 @@ def ler_documento(
                     "rejeicoes": [],
                 }
 
-            leitor_rotulo_ef = (
-                f"{papeis['leitor'].executor_nome}:{res_leitor['modelo']}"
-                if res_leitor.get("modelo") and res_leitor["modelo"] != "desconhecido"
-                else leitor_rotulo
-            )
             etapas.append(
                 {
                     "etapa": "leitor",
@@ -680,7 +676,7 @@ def ler_documento(
                     doc=doc,
                     sha=sha,
                     modo=modo,
-                    leitor_rotulo=leitor_rotulo_ef,
+                    leitor_rotulo=leitor_rotulo,
                     resultado="teto",
                     resumo={"erro": teto_atingido[:300], "teses_parciais": len(itens_propostas)},
                     etapas=etapas,
@@ -735,7 +731,7 @@ def ler_documento(
                 doc=doc,
                 sha=sha,
                 modo=modo,
-                leitor_rotulo=leitor_rotulo_ef,
+                leitor_rotulo=leitor_rotulo,
                 resultado=res_final,
                 resumo=resumo,
                 etapas=etapas,
@@ -764,6 +760,7 @@ def ler_documento(
                 if conn is not None:
                     conn.close()
     finally:
+        conta.documento = escopo_anterior
         if fechar_cf and cf is not None:
             cf.close()
         if fechar_cp and cp is not None:
@@ -801,8 +798,23 @@ def trabalhar(
     t_ini = time.monotonic()
 
     try:
-        lidos = banco.ja_lidos(c, modo=modo, prompt_versao=leitor.PROMPT_VERSAO)
-        pendentes = fingestao.pendentes_de_leitura(cf, limite=limite, por_gestora=por_gestora, ja_lidos=lidos, reg=reg)
+        rotulo = f"{papeis['leitor'].executor_nome}:{papeis['leitor'].modelo}" if modo == "llm" else "nenhum"
+        agora = datetime.now(UTC)
+        concluidas = "('sem_empresa','sem_tese','mencoes','teses')"
+        lidos = set(map(tuple, c.execute(
+            f"""SELECT DISTINCT documento, artefato_sha256 FROM gt_leituras
+                WHERE modo=? AND prompt_versao=? AND leitor=?
+                AND (resultado IN {concluidas} OR (resultado IN ('erro','adiada') AND ts >= ?))""",
+            (modo, leitor.PROMPT_VERSAO, rotulo, (agora - timedelta(hours=1)).isoformat()),
+        )))
+        por_casa = dict(c.execute(
+            """SELECT gestora, COUNT(*) FROM gt_leituras WHERE modo=? AND ts >= ? GROUP BY gestora""",
+            (modo, (agora - timedelta(days=1)).isoformat()),
+        ))
+        pendentes = fingestao.pendentes_de_leitura(
+            cf, limite=limite, por_gestora=por_gestora, versoes_lidas=lidos,
+            leituras_por_casa=por_casa, reg=reg,
+        )
         resultados: list[dict[str, Any]] = []
         teto_atingido = False
 

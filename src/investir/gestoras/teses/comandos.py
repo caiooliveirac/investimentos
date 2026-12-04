@@ -26,6 +26,7 @@ def registrar(sub: argparse._SubParsersAction) -> None:
     c_trab.add_argument("--limite", type=int, default=3)
     c_trab.add_argument("--por-gestora", type=int, default=1)
     c_trab.add_argument("--max-segundos", type=float, default=900.0)
+    c_trab.add_argument("--resumo", action="store_true", help="omite trechos e detalhes de documentos da saída")
     c_trab.set_defaults(func=_cmd_trabalhar)
 
     c_ler = st.add_parser("ler", help="lê um documento específico por id em fontes.sqlite")
@@ -73,6 +74,8 @@ def _cmd_trabalhar(args: argparse.Namespace) -> int:
         por_gestora=args.por_gestora,
         max_segundos=args.max_segundos,
     )
+    if args.resumo:
+        res.pop("documentos")
     print(_json(res))
     return 0
 

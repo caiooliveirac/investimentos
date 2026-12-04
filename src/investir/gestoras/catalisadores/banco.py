@@ -76,6 +76,8 @@ GUARDAS_GC = "".join(
 
 def preparar(c: sqlite3.Connection) -> None:
     """Cria as tabelas `gc_*` e guardas só-acréscimo em `terminal.sqlite` (idempotente)."""
+    if c.in_transaction and tabelas_existem(c):
+        return
     c.executescript("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;" + SCHEMA_GC + GUARDAS_GC)
 
 

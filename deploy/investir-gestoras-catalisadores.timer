@@ -1,0 +1,9 @@
+[Unit]
+Description=Investir: agenda de coleta e reconciliação do calendário
+
+[Timer]
+OnCalendar=*-*-* 07:10:00 America/Bahia
+Persistent=true
+
+[Install]
+WantedBy=timers.target

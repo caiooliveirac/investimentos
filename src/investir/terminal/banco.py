@@ -179,6 +179,10 @@ CREATE TABLE IF NOT EXISTS chamadas_modelo (
     prompt_sha TEXT NOT NULL, resposta_sha TEXT,
     valida INTEGER NOT NULL CHECK (valida IN (0, 1)), erro TEXT
 );
+CREATE TABLE IF NOT EXISTS chamadas_modelo_documentos (
+    chamada INTEGER PRIMARY KEY REFERENCES chamadas_modelo(id),
+    documento TEXT NOT NULL, gestora TEXT NOT NULL, fonte TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS resultados (
     investigacao INTEGER PRIMARY KEY REFERENCES investigacoes(id),
     ts TEXT NOT NULL, conteudo TEXT NOT NULL, hash TEXT NOT NULL

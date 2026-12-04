@@ -18,7 +18,7 @@ import httpx
 from ..pesquisa import artefatos, banco as pesquisa, cvm, sec
 from ..teses import evidencia as oficina
 from ..teses.modelo import hash_conteudo
-from .banco import agora, gravar
+from .banco import _home_leitura, abrir_leitura, agora, gravar
 from .modelo import DocumentoFRE, DocumentoSEC, Evidencia, EvidenciaEntrada
 
 HOSTS = {
@@ -237,11 +237,16 @@ def resolver_fre(c_pesq, doc: DocumentoFRE, client=None, *, offline=False):
     return sha, localizador, date.fromisoformat(escolhido["DT_RECEB"]), date.fromisoformat(ref), trechos
 
 
-def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline=False) -> Evidencia:
-    if c_pesq is None:
+def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline=False, cache_oficina=None) -> Evidencia:
+    if c_pesq is None and entrada.sha256 is None:
         abrir = abrir_pesquisa if offline else pesquisa.conectar
         with closing(abrir()) as cp:
-            return registrar(c, entrada, cp, client, offline=offline)
+            return registrar(c, entrada, cp, client, offline=offline, cache_oficina=cache_oficina)
+    if c_pesq is None:
+        cp = abrir_leitura(_home_leitura() / "pesquisa" / "pesquisa.sqlite")
+        if cp is not None:
+            with closing(cp):
+                return registrar(c, entrada, cp, client, offline=offline, cache_oficina=cache_oficina)
 
     armazem = "pesquisa"
     url = entrada.url
@@ -266,18 +271,23 @@ def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline
     else:
         sha = entrada.sha256 or _obter(c_pesq, entrada.url, entrada.fonte, client, offline=offline)
 
-    row = c_pesq.execute("SELECT * FROM artefatos WHERE sha256=?", (sha,)).fetchone()
+    row = c_pesq.execute("SELECT * FROM artefatos WHERE sha256=?", (sha,)).fetchone() if c_pesq else None
+    texto_oficina = None
     if row is None and entrada.sha256:
-        caminho, bruto = _bruto_oficina(sha)
         armazem = "teses"
-        meta_path = caminho.with_suffix(".json")
-        meta = json.loads(meta_path.read_text()) if meta_path.is_file() else {}
-        url_oficina = meta.get("url")
-        if entrada.fonte in {"sec", "cvm"} and urlsplit(url_oficina or "").hostname not in HOSTS[entrada.fonte]:
+        chave = (sha, entrada.fonte)
+        cache = cache_oficina if cache_oficina is not None else {}
+        if chave not in cache:
+            caminho, bruto = _bruto_oficina(sha)
+            meta_path = caminho.with_suffix(".json")
+            meta = json.loads(meta_path.read_text()) if meta_path.is_file() else {}
+            row = {"provedor": entrada.fonte, "url": meta.get("url"), "tipo": tipo_do(bruto),
+                   "coletado_em": datetime.fromtimestamp(caminho.stat().st_mtime, UTC).isoformat(),
+                   "termos": artefatos.TERMOS.get(entrada.fonte, "")}
+            cache[chave] = (row, extrair_texto(bruto))
+        row, texto_oficina = cache[chave]
+        if entrada.fonte in {"sec", "cvm"} and urlsplit(row["url"] or "").hostname not in HOSTS[entrada.fonte]:
             raise ValueError("a URL da oficina não confirma o provedor declarado")
-        row = {"provedor": entrada.fonte, "url": url_oficina, "tipo": tipo_do(bruto),
-               "coletado_em": datetime.fromtimestamp(caminho.stat().st_mtime, UTC).isoformat(),
-               "termos": artefatos.TERMOS.get(entrada.fonte, "")}
     if row is None:
         raise FileNotFoundError(f"artefato ausente: {sha}")
     if row["provedor"] != entrada.fonte:
@@ -289,7 +299,8 @@ def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline
     if trechos_fre is not None:
         conferido = any(conferir_trecho(trecho, texto, entrada.ancora) for texto in trechos_fre)
     elif trecho:
-        conferido = conferir_trecho(trecho, texto_do(armazem, sha, c_pesq), entrada.ancora)
+        texto = texto_oficina if texto_oficina is not None else texto_do(armazem, sha, c_pesq)
+        conferido = conferir_trecho(trecho, texto, entrada.ancora)
     else:
         conferido = False
     termos = row["termos"]

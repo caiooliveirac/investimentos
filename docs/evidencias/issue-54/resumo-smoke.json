@@ -1,0 +1,317 @@
+{
+  "observado_em": "2026-12-04T21:29:19.104785+00:00",
+  "registro_sha": "65235894d9f52ae651776910c03117b98619462375238418dbd4027937a97053",
+  "gestoras_candidatas": 32,
+  "documentos": {
+    "indexados": 1371,
+    "baixados": 142,
+    "com_texto": 141,
+    "sem_texto": 1,
+    "duplicatas": 5,
+    "sem_data": 49,
+    "data_futura": 1,
+    "fora_escopo": 3,
+    "uteis": 137
+  },
+  "leituras_por_modo": {
+    "deterministico": {
+      "mencoes": 118,
+      "sem_empresa": 6
+    }
+  },
+  "mencoes": 2318,
+  "pendentes_llm": 138,
+  "diversidade": {
+    "gestoras_com_documento": 23,
+    "gestoras_com_tese": 0,
+    "maior_fatia_leitura": 0.056451612903225805,
+    "maior_fatia_teses": null,
+    "hhi_teses": null,
+    "hhi_leitura": 0.04760665972944849,
+    "alerta": [
+      "Menos de oito gestoras com tese aceita na janela."
+    ]
+  },
+  "amostra_manual": {
+    "candidata": 34,
+    "rejeitada": 6,
+    "casas_com_candidata": 9
+  },
+  "rodadas": [
+    {
+      "etapa": "fontes",
+      "rodada_id": 1,
+      "modo": "backfill",
+      "status": null,
+      "registro_sha": "2d5cc88517a9e8660c3e80d1c28d4d779933e18cd406e2af86ecd47bd9eb32f6",
+      "baixados_total": 114,
+      "com_texto_total": 114,
+      "fontes_avaliadas": 26,
+      "indices_reusados": []
+    },
+    {
+      "etapa": "recorrente",
+      "rodada_id": 2,
+      "modo": "recorrente",
+      "status": "parcial",
+      "registro_sha": "2d5cc88517a9e8660c3e80d1c28d4d779933e18cd406e2af86ecd47bd9eb32f6",
+      "baixados_total": 20,
+      "com_texto_total": 19,
+      "fontes_avaliadas": 26,
+      "indices_reusados": []
+    },
+    {
+      "etapa": "bogari",
+      "rodada_id": 3,
+      "modo": "backfill",
+      "status": "ok",
+      "registro_sha": "2d5cc88517a9e8660c3e80d1c28d4d779933e18cd406e2af86ecd47bd9eb32f6",
+      "baixados_total": 6,
+      "com_texto_total": 6,
+      "fontes_avaliadas": 1,
+      "indices_reusados": []
+    },
+    {
+      "etapa": "retomada",
+      "rodada_id": 4,
+      "modo": "backfill",
+      "status": "vazio",
+      "registro_sha": "2d5cc88517a9e8660c3e80d1c28d4d779933e18cd406e2af86ecd47bd9eb32f6",
+      "baixados_total": 0,
+      "com_texto_total": 0,
+      "fontes_avaliadas": 1,
+      "indices_reusados": []
+    },
+    {
+      "etapa": "cache-a",
+      "rodada_id": 5,
+      "modo": "backfill",
+      "status": "ok",
+      "registro_sha": "65235894d9f52ae651776910c03117b98619462375238418dbd4027937a97053",
+      "baixados_total": 1,
+      "com_texto_total": 1,
+      "fontes_avaliadas": 2,
+      "indices_reusados": []
+    },
+    {
+      "etapa": "cache-b",
+      "rodada_id": 6,
+      "modo": "backfill",
+      "status": "ok",
+      "registro_sha": "65235894d9f52ae651776910c03117b98619462375238418dbd4027937a97053",
+      "baixados_total": 1,
+      "com_texto_total": 1,
+      "fontes_avaliadas": 2,
+      "indices_reusados": [
+        "hix/cartas",
+        "squadra/cartas"
+      ]
+    }
+  ],
+  "ranking": {
+    "execucao": 1,
+    "corte": "2026-11",
+    "entradas_sha": "efa7f1d11effaa7cd6dbf88820611532463e98ee89ca983925fae17a069ec278",
+    "resumo": {
+      "corte": "2026-11",
+      "veiculos_universo": 1949,
+      "veiculos_analisados": 510,
+      "estrategias_referencia": 435,
+      "por_mandato": {
+        "long_only": {
+          "total": 218,
+          "com_score": 48,
+          "confianca": {
+            "alta": 7,
+            "media": 83,
+            "baixa": 55,
+            "sem_dados": 73
+          }
+        },
+        "long_bias": {
+          "total": 52,
+          "com_score": 15,
+          "confianca": {
+            "alta": 0,
+            "media": 28,
+            "baixa": 13,
+            "sem_dados": 11
+          }
+        },
+        "long_short": {
+          "total": 42,
+          "com_score": 8,
+          "confianca": {
+            "alta": 0,
+            "media": 20,
+            "baixa": 2,
+            "sem_dados": 20
+          }
+        },
+        "macro": {
+          "total": 123,
+          "com_score": 15,
+          "confianca": {
+            "alta": 1,
+            "media": 51,
+            "baixa": 27,
+            "sem_dados": 44
+          }
+        }
+      },
+      "sobrevivencia": {
+        "long_only": {
+          "36m": {
+            "vivos_inicio": 71,
+            "encerrados_na_janela": 35
+          },
+          "60m": {
+            "vivos_inicio": 114,
+            "encerrados_na_janela": 78
+          },
+          "12m": {
+            "vivos_inicio": 36,
+            "encerrados_na_janela": 0
+          },
+          "120m": {
+            "vivos_inicio": 63,
+            "encerrados_na_janela": 35
+          }
+        },
+        "long_bias": {
+          "12m": {
+            "vivos_inicio": 12,
+            "encerrados_na_janela": 0
+          },
+          "36m": {
+            "vivos_inicio": 31,
+            "encerrados_na_janela": 19
+          },
+          "60m": {
+            "vivos_inicio": 34,
+            "encerrados_na_janela": 22
+          },
+          "120m": {
+            "vivos_inicio": 9,
+            "encerrados_na_janela": 1
+          }
+        },
+        "macro": {
+          "120m": {
+            "vivos_inicio": 34,
+            "encerrados_na_janela": 30
+          },
+          "60m": {
+            "vivos_inicio": 42,
+            "encerrados_na_janela": 35
+          },
+          "12m": {
+            "vivos_inicio": 7,
+            "encerrados_na_janela": 0
+          },
+          "36m": {
+            "vivos_inicio": 34,
+            "encerrados_na_janela": 27
+          }
+        },
+        "long_short": {
+          "120m": {
+            "vivos_inicio": 13,
+            "encerrados_na_janela": 8
+          },
+          "60m": {
+            "vivos_inicio": 17,
+            "encerrados_na_janela": 11
+          },
+          "12m": {
+            "vivos_inicio": 6,
+            "encerrados_na_janela": 0
+          },
+          "36m": {
+            "vivos_inicio": 11,
+            "encerrados_na_janela": 4
+          }
+        }
+      },
+      "regimes_detectados": 12,
+      "diferenca_proxy_2025": {
+        "IBOV": {
+          "etf": "BOVA11",
+          "disponivel": true,
+          "inicio_serie": "2015-01-02",
+          "fim_serie": "2026-12-03",
+          "pregoes": 2959,
+          "ret_proxy_2025": 0.347318,
+          "ret_oficial_2025": 0.3395,
+          "diferenca_pp": 0.78,
+          "data_base_2024": "2024-12-30",
+          "data_fim_2025": "2025-12-30"
+        },
+        "SMLL": {
+          "etf": "SMAL11",
+          "disponivel": true,
+          "inicio_serie": "2015-01-02",
+          "fim_serie": "2026-12-03",
+          "pregoes": 2957,
+          "ret_proxy_2025": 0.308319,
+          "ret_oficial_2025": 0.307,
+          "diferenca_pp": 0.13,
+          "data_base_2024": "2024-12-30",
+          "data_fim_2025": "2025-12-30"
+        },
+        "IDIV": {
+          "etf": "DIVO11",
+          "disponivel": true,
+          "inicio_serie": "2015-01-02",
+          "fim_serie": "2026-12-03",
+          "pregoes": 2959,
+          "ret_proxy_2025": 0.298657,
+          "ret_oficial_2025": 0.2999,
+          "diferenca_pp": -0.12,
+          "data_base_2024": "2024-12-30",
+          "data_fim_2025": "2025-12-30"
+        }
+      }
+    },
+    "cotas_gravadas": 2258955,
+    "arquivos_inf_diario": 76,
+    "competencia_cda": "2026-08",
+    "divergencias_blc2": []
+  },
+  "catalisadores": {
+    "por_estado": {
+      "ocorrido": 159,
+      "invalidado": 10,
+      "inferido": 4
+    },
+    "reconciliacao": {
+      "hoje": "2026-12-04",
+      "abertos_avaliados": 4,
+      "reconciliados": 0,
+      "calendarios_sem_data_invalidados": 10,
+      "vencidos_sem_confirmacao": 0,
+      "detalhes": []
+    },
+    "sha256_arquivos_publicos": {
+      "ipe_2026": "583204947b01b776b503f835c4c0abedf5f39653d034298c4fe71bd8224752a0",
+      "apresentacao_hapvida_3t26": "50349f9daa5a7d18402f9507a185963b5d5cc525efe94ad03ac07480e0ad893b"
+    },
+    "reteste_ipe": {
+      "ano": 2026,
+      "confirmados": 0,
+      "ocorridos": 158,
+      "inferidos": 4,
+      "ignorados_sem_data": 10
+    }
+  },
+  "backup": {
+    "ok": true,
+    "bancos_verificados": [
+      "terminal/terminal.sqlite",
+      "pesquisa/pesquisa.sqlite",
+      "gestoras/fontes.sqlite",
+      "gestoras/ranking.sqlite"
+    ],
+    "restauracao_aplicada": false
+  }
+}

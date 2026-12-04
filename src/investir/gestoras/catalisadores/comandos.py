@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from contextlib import closing
 from datetime import date, timedelta
@@ -12,9 +13,12 @@ from typing import Any
 
 import httpx
 
+import httpx
+
 from ...mercado import base as mbase, noticias as mnot
 from ...pesquisa import banco as pbanco
 from ...terminal import banco as tbanco
+from ..fontes.ingestao import proteger_cliente_publico
 from ...teses import oficina
 from . import banco as calendario, fontes
 
@@ -30,6 +34,8 @@ def registrar(sub: argparse._SubParsersAction) -> None:
     c_col = sc.add_parser("coletar", help="coleta catalisadores de IPE/CVM, SEC e falsificadores no escopo das teses")
     c_col.add_argument("--ano", type=int, default=date.today().year)
     c_col.add_argument("--ipe", action="store_true", help="coleta apenas IPE/CVM")
+    c_col.add_argument("--emissor-ipe", action="append", default=[],
+                       help="inclui emissor explícito no IPE (CNPJ, código CVM ou ticker)")
     c_col.add_argument("--sec", action="store_true", help="coleta apenas SEC EDGAR")
     c_col.add_argument("--falsificadores", action="store_true", help="projeta prazos de falsificadores")
     c_col.set_defaults(func=_cmd_coletar)
@@ -81,22 +87,25 @@ def _cmd_coletar(args: argparse.Namespace) -> int:
     res: dict[str, Any] = {}
     with closing(tbanco.conectar()) as c, closing(pbanco.conectar()) as cp:
         cm = mbase.abrir_leitura()
-        co = oficina.abrir() if (oficina.raiz() / "teses.sqlite").exists() else None
+        co = tbanco.abrir_leitura(tbanco._home_leitura() / "teses" / "teses.sqlite")
         try:
             escopo = fontes.escopo_emissores(c, cp=cp, cm=cm, c_oficina=co)
             res["escopo"] = {k: len(v) for k, v in escopo.items()}
             if tudo or args.ipe:
-                em_br = escopo["cnpjs"] | {f"cvm:{x}" for x in escopo["cvm_ids"]} | escopo["tickers"]
+                em_br = escopo["cnpjs"] | {f"cvm:{x}" for x in escopo["cvm_ids"]} | escopo["tickers"] | set(args.emissor_ipe)
                 if em_br:
                     with mnot.cliente() as cli:
+                        proteger_cliente_publico(cli)
                         res["ipe"] = fontes.coletar_ipe(c, cli, ano=args.ano, emissores=em_br, cp=cp, cm=cm)
                 else:
                     res["ipe"] = {"status": "sem_emissores_br_no_escopo"}
             if tudo or args.sec:
-                if escopo["ciks"]:
-                    res["sec"] = fontes.coletar_sec(c, cp, ciks=escopo["ciks"])
+                if escopo["ciks"] and os.environ.get("INVESTIR_SEC_UA"):
+                    with httpx.Client(timeout=90, follow_redirects=True) as cli:
+                        proteger_cliente_publico(cli)
+                        res["sec"] = fontes.coletar_sec(c, cp, ciks=escopo["ciks"], client=cli)
                 else:
-                    res["sec"] = {"status": "sem_emissores_sec_no_escopo"}
+                    res["sec"] = {"status": "ua_sec_ausente" if escopo["ciks"] else "sem_emissores_sec_no_escopo"}
             if tudo or args.falsificadores:
                 res["falsificadores"] = fontes.dos_falsificadores(c)
         finally:

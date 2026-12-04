@@ -62,6 +62,7 @@ def triar(
     por_empresa: dict[str, dict[str, Any]] = {}
     ambiguas: list[dict[str, Any]] = []
     ev_ids: list[str] = []
+    cache_oficina: dict = {}
 
     for m in achados:
         res: entidades.Resolucao = m["resolucao"]
@@ -91,6 +92,7 @@ def triar(
                     ),
                     c_pesq=cp,
                     offline=False,
+                    cache_oficina=cache_oficina,
                 )
                 if ev.trecho_conferido:
                     ev_id = ev.id
