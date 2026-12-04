@@ -130,6 +130,11 @@ def _blocos(mudou: str, importa: str, investigar: str, lacunas: str) -> str:
         f'<div class="tr-q"><h2>{t}</h2>{c}</div>' for t, c in itens) + "</section>"
 
 
+def _inicial(t: str) -> str:
+    """Maiúscula só na primeira letra (str.capitalize estragaria tickers como MU)."""
+    return t[:1].upper() + t[1:]
+
+
 def _lista(itens: list[str], vazio: str) -> str:
     if not itens:
         return f'<p class="mudo">{e(vazio)}</p>'
@@ -374,7 +379,10 @@ async def tema(request: Request) -> Response:
         for n in r["subgrafo"]["nos"]:
             cache[n["id"]] = n
         b = r["blocos"]
-        mudou = [f'{_frase(a, c, cache)} <span class="mudo">· publicada {_dia(a["publicado_em"])}</span>' for a in b["mudou"]]
+        recentes = sorted(b["mudou"], key=lambda a: (a["publicado_em"], a["id"]), reverse=True)
+        mudou = [f'{_frase(a, c, cache)} <span class="mudo">· publicada {_dia(a["publicado_em"])}</span>' for a in recentes[:5]]
+        if len(recentes) > 5:
+            mudou.append(f'<span class="mudo">e mais {len(recentes) - 5} relação(ões) na janela; veja a tabela abaixo.</span>')
         empresas = r["empresas"]
         importa = [f'<p>{e(ct["mecanismo"])}</p>']
         if empresas:
@@ -384,7 +392,7 @@ async def tema(request: Request) -> Response:
         perto = [f for f in r["falsificadores"] if f.get("checar_ate") and date.fromisoformat(f["checar_ate"]) <= em + timedelta(days=90)]
         investigar = ([f'Conferir a hipótese: {_frase(a, c, cache)}' for a in hip[:3]]
                       + [f'Checar até {_dia(f["checar_ate"])}: {e(f["descricao"])}' for f in perto[:2]]
-                      + [e(x) for x in b["investigar"][:3]])
+                      + [e(x) for x in dict.fromkeys(b["investigar"])][:3])
         sem_exp = sum(1 for a in arestas if a["exposicao_pct"] is None and a["tipo"] != "concorrente")
         lac = r["lacunas"]
         lacunas_txt = (f'<p><strong>{len(lac)}</strong> pergunta(s) aberta(s); {sem_exp} de {len(arestas)} relações sem '
@@ -411,7 +419,11 @@ async def tema(request: Request) -> Response:
                             f'{g["n_dependentes"]} dependente(s) no grafo <span class="mudo">({e(g["metodo"])})</span>')
             else:
                 garg.append(f'{_frase(g, c, cache)} {_selos_aresta(g)} · {_evs(g["evidencias"])}<div class="tr-nota">{e(g.get("nota") or "")}</div>')
-        fatos = [f'<blockquote>{e(f["texto"])}</blockquote><div class="tr-nota">{_evs(f["evidencias"])}</div>' for f in r["fatos"]]
+        por_texto: dict[str, list[str]] = {}
+        for f in r["fatos"]:
+            ids = por_texto.setdefault(f["texto"], [])
+            ids += [i for i in f["evidencias"] if i not in ids]
+        fatos = [f'<blockquote>{e(t)}</blockquote><div class="tr-nota">{_evs(ids)}</div>' for t, ids in por_texto.items()]
         infer = [e(a["texto"]) for a in r["inferencias"]]
         fals = []
         for f in r["falsificadores"]:
@@ -424,9 +436,18 @@ async def tema(request: Request) -> Response:
                 estado = f'checado em {_dia(ult["em"])}: valor {e(ult.get("valor"))}, {res}'
             fals.append(f'{e(f["descricao"])}<div class="tr-nota"><code>{e(m["metrica"])} {e(m["operador"])} {m["limiar"]:g}</code>'
                         f' · {e(f.get("ticker") or "")} · checar até {_dia(f["checar_ate"])} · {estado}</div>')
-        lacs = [f'{e(x["pergunta"])}<div class="tr-nota">{e(x["por_que_importa"])} · fonte candidata: '
-                f'{e(FONTE.get(x.get("fonte_candidata") or "", x.get("fonte_candidata") or "não indicada").replace("sem_fonte_gratuita", "sem fonte gratuita"))}</div>'
-                for x in lac]
+        grupos: dict[tuple, list[dict]] = {}
+        for x in lac:
+            grupos.setdefault((x["pergunta"], x["por_que_importa"], x.get("fonte_candidata")), []).append(x)
+        lacs = []
+        for (perg, porque, fonte), xs in grupos.items():
+            fonte_txt = FONTE.get(fonte or "", fonte or "não indicada").replace("sem_fonte_gratuita", "sem fonte gratuita")
+            onde = ""
+            rels = [x["sujeito"][7:] for x in xs if x["sujeito"].startswith("aresta:")]
+            if rels:
+                onde = " · em " + " ".join(f'<a class="tr-ev" href="/explorador/relacao/{e(i)}">{e(i[:8])}</a>' for i in rels)
+            vezes = f' <span class="mudo">({len(xs)} relações)</span>' if len(xs) > 1 else ""
+            lacs.append(f'{e(perg)}{vezes}<div class="tr-nota">{e(porque)} · fonte candidata: {e(fonte_txt)}{onde}</div>')
     corpo = f"""<p class="tr-voltar"><a href="/explorador">← Explorador</a></p>
 <section class="cabeca"><div><p class="data">Tema econômico</p><h1>{e(ct["titulo"])}</h1>
 <p class="tr-pergunta">{e(ct["pergunta"])}</p>
@@ -538,9 +559,9 @@ async def evidencia(request: Request) -> Response:
         usos = [a for a in cadeias._estados(c) if eid in a["evidencias"]]
         usos_html = [f'{_frase(a, c, cache)} {_selos_aresta(a)}' for a in usos]
     if ctx:
-        from ..teses import oficina
+        from ..teses import evidencia as fonte_oficina
 
-        trecho = oficina.normalizar(ev.trecho)
+        trecho = fonte_oficina.normalizar(ev.trecho)
         i = ctx.find(trecho)
         ctx_html = (e(ctx[:i]) + "<mark>" + e(trecho) + "</mark>" + e(ctx[i + len(trecho):])) if i >= 0 else e(ctx)
         contexto = f'<section class="bloco"><div class="bloco-topo"><h2>Contexto no documento</h2><p>Texto ao redor do trecho, extraído da cópia local.</p></div><p class="tr-contexto">…{ctx_html}…</p></section>'
@@ -597,8 +618,8 @@ async def desk(request: Request) -> Response:
         except sqlite3.OperationalError:
             return _vazio_terminal(request, "Research Desk", "research")
     bl = b["blocos"]
-    quatro = _blocos(f"<p>{e(bl['o_que_mudou'])}.</p>", f"<p>{e(bl['por_que_importa']).capitalize()}.</p>",
-                     f"<p>{e(bl['o_que_investigar']).capitalize()}.</p>", f"<p>{e(bl['lacunas'])}</p>")
+    quatro = _blocos(f"<p>{e(bl['o_que_mudou'])}.</p>", f"<p>{_inicial(e(bl['por_que_importa']))}.</p>",
+                     f"<p>{_inicial(e(bl['o_que_investigar']))}.</p>", f"<p>{e(bl['lacunas'])}</p>")
     linhas = "".join(
         f'<tr><td><a href="/desk/{i["id"]}">#{i["id"]}</a></td><td><a href="/desk/{i["id"]}">{e(i["pergunta"])}</a></td>'
         f'<td>{_estado_pil(i["estado"])}</td><td>{e(i["profundidade"] or "—")}</td>'
@@ -727,8 +748,9 @@ async def investigacao(request: Request) -> Response:
         bl = voz["blocos"]
         cands = res["candidatos"]
         quatro = _blocos(
-            f'<p>{e(bl["o_que_mudou"])}.</p><p class="mudo">{e(CONCLUSAO.get(res["conclusao"], res["conclusao"]))} · dados até {_dia(res["as_of"])}</p>',
-            f'<p>{e(bl["por_que_importa"]).capitalize()}.</p>',
+            f'<p>{e(CONCLUSAO.get(res["conclusao"], res["conclusao"]))}: {len(cands)} empresa(s) passaram no filtro.</p>'
+            f'<p class="mudo">Dados até {_dia(res["as_of"])} · gravado {quando(res["gravado_em"])}</p>',
+            f'<p>{_inicial(e(bl["por_que_importa"]))}.</p>',
             _lista([f'<a href="/empresas/{quote(x["ticker"])}">{e(x["ticker"])}</a> <span class="mudo">{e(x["nome"])}</span>' for x in cands[:4]],
                    "Ampliar o universo ou os dados."),
             _lista([e(x["pergunta"]) for x in res["lacunas"][:4]], "Nenhuma lacuna."))

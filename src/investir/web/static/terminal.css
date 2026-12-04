@@ -96,3 +96,5 @@ a:hover .tr-a { opacity: 1; stroke-width: 4; }
   .tr-dl { grid-template-columns: 1fr; }
   .tr-dl dd { margin-bottom: 8px; }
 }
+.tr-motivos li, .tr-tabela td { overflow-wrap: anywhere; }
+.tr-tabela td:last-child { min-width: 260px; }

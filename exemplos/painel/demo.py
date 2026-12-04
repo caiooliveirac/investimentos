@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from datetime import date
 from pathlib import Path
 
@@ -55,25 +54,52 @@ PERGUNTAS = [
 ]
 
 
-def main() -> int:
+def importar_sementes() -> None:
+    """Mesmo caminho de `investir-terminal cadeia importar <arquivo> --offline`, em processo."""
+    from investir.pesquisa import banco as pesquisa
+    from investir.terminal import cadeias
+    from investir.terminal.cli import _gravar_fixture
+    from investir.terminal.modelo import Semente
+
+    c, cp = banco.conectar(), pesquisa.conectar()
+    try:
+        for nome in ("gargalos-ia", "saude", "saude-br"):
+            arquivo = RAIZ / "exemplos" / "cadeias" / f"{nome}.json"
+            semente = Semente.model_validate_json(arquivo.read_text())
+            if semente.gravacoes:
+                _gravar_fixture(cp, arquivo.parent / semente.gravacoes)
+            r = cadeias.importar_semente(c, semente, c_pesq=cp, offline=True)
+            if r["erros"]:
+                raise RuntimeError(f"{nome}: {r['erros']}")
+    finally:
+        c.close()
+        cp.close()
+
+
+def preparar(investigar: bool = True) -> list[dict]:
     home = config.home()
     home.mkdir(parents=True, exist_ok=True)
     for nome in ("estado", "politica"):
         destino = home / f"{nome}.json"
         if not destino.exists():
             shutil.copy(RAIZ / "exemplos" / f"{nome}.exemplo.json", destino)
-    for semente in ("gargalos-ia", "saude", "saude-br"):
-        subprocess.run(["investir-terminal", "cadeia", "importar",
-                        str(RAIZ / "exemplos" / "cadeias" / f"{semente}.json"), "--offline"],
-                       check=True, stdout=subprocess.DEVNULL)
+    importar_sementes()
     c, cf = banco.conectar(), fila.abrir()
-    for pais, linhas in UNIVERSO.items():
-        universo.carregar(c, pais, linhas, "demonstração: empresas listadas do grafo; setor por SIC/CVM")
     feitas = []
-    for pergunta, uni in PERGUNTAS:
-        r = investigacoes.iniciar(cf, c, None, pergunta, uni, "triagem", "cli", "demo", 10, em=EM)
-        feitas.append({"id": r.get("id") or r.get("investigacao"), "pergunta": pergunta, "estado": r.get("estado")})
-    print(json.dumps({"home": str(home), "investigacoes": feitas}, ensure_ascii=False, indent=2))
+    try:
+        for pais, linhas in UNIVERSO.items():
+            universo.carregar(c, pais, linhas, "demonstração: empresas listadas do grafo; setor por SIC/CVM")
+        for pergunta, uni in PERGUNTAS if investigar else ():
+            r = investigacoes.iniciar(cf, c, None, pergunta, uni, "triagem", "cli", "demo", 10, em=EM)
+            feitas.append({"id": r["id"], "pergunta": pergunta, "estado": r["estado"]})
+    finally:
+        c.close()
+        cf.close()
+    return feitas
+
+
+def main() -> int:
+    print(json.dumps({"home": str(config.home()), "investigacoes": preparar()}, ensure_ascii=False, indent=2))
     return 0
 
 
