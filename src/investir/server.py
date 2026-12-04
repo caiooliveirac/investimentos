@@ -264,6 +264,7 @@ def verificar_integridade() -> dict:
 from .radar import ferramentas as _radar  # noqa: E402,F401
 from .pesquisa import ferramentas as _pesquisa  # noqa: E402,F401
 from .teses import ferramentas as _teses  # noqa: E402,F401
+from .terminal import ferramentas as _terminal  # noqa: E402,F401
 
 
 def main() -> None:

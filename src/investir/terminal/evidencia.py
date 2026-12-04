@@ -2,26 +2,28 @@
 
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 import re
 from contextlib import closing
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
 import httpx
 
-from ..pesquisa import artefatos, banco as pesquisa, sec
+from ..pesquisa import artefatos, cvm, sec
 from ..teses import evidencia as oficina
 from ..teses.modelo import hash_conteudo
 from .banco import agora, gravar
-from .modelo import DocumentoSEC, Evidencia, EvidenciaEntrada
+from .modelo import DocumentoFRE, DocumentoSEC, Evidencia, EvidenciaEntrada
 
 HOSTS = {
     "sec": {"www.sec.gov", "data.sec.gov"},
     "cvm": {"dados.cvm.gov.br", "www.rad.cvm.gov.br", "www.gov.br"},
-    "ri": {"www.weg.net", "api.mziq.com"},
+    "ri": {"www.weg.net", "api.mziq.com", "s201.q4cdn.com", "www.novonordisk.com"},
 }
 
 
@@ -70,12 +72,19 @@ def abrir_pesquisa():
     return c
 
 
-def conferir_trecho(trecho: str, texto: str) -> bool:
+def conferir_trecho(trecho: str, texto: str, ancora: str | None = None) -> bool:
     # localizar aceita fragmentos vazios e excertos com reticências. Exigimos
     # ao menos uma palavra e um trecho contíguo para sustentar uma relação.
     literal = oficina.normalizar(trecho)
-    return bool(re.search(r"\w", literal) and literal in oficina.normalizar(texto)
-                and oficina.localizar(trecho, texto))
+    if not re.search(r"\w", literal):
+        return False
+    normalizado = oficina.normalizar(texto)
+    if ancora:
+        # A janela restringe a busca à vizinhança da seção declarada na regra.
+        chave = oficina.normalizar(ancora)
+        return any(literal in normalizado[m.end():m.end() + 1800]
+                   for m in re.finditer(re.escape(chave), normalizado))
+    return literal in normalizado and oficina.localizar(trecho, texto)
 
 
 def contem_numero(trecho: str, valor: float, percentual=False) -> bool:
@@ -102,10 +111,12 @@ def _obter(c, url, fonte, client=None, *, offline=False):
         return row["sha256"]
     if parsed.hostname not in HOSTS.get(fonte, set()):
         raise ValueError(f"domínio fora das fontes de coleta do terminal: {parsed.hostname}")
+    capturas = c.execute("SELECT 1 FROM artefatos WHERE url=? AND tipo LIKE 'recorte/%' LIMIT 1", (url,)).fetchone()
+    idade = None if capturas else timedelta(days=1)
     if client is not None:
-        return artefatos.obter(c, url, fonte, client=client)
+        return artefatos.obter(c, url, fonte, client=client, max_idade=idade)
     with httpx.Client(timeout=40, follow_redirects=False) as cli:
-        return artefatos.obter(c, url, fonte, client=cli)
+        return artefatos.obter(c, url, fonte, client=cli, max_idade=idade)
 
 
 class _Anexos(HTMLParser):
@@ -191,6 +202,29 @@ def resolver_sec(c_pesq, doc: DocumentoSEC, client=None, *, offline=False):
     return base + arquivo, localizador, entrega, date.fromisoformat(periodo)
 
 
+
+def resolver_fre(c_pesq, doc: DocumentoFRE, client=None, *, offline=False):
+    """Confere objetos de contrato de uma contraparte na versão pública do FRE."""
+    sha = _obter(c_pesq, cvm.url("FRE", doc.ano), "cvm", client, offline=offline)
+    ate = doc.ate or date.today()
+    indice = f"fre_cia_aberta_{doc.ano}.csv"
+    membro = f"fre_cia_aberta_transacao_parte_relacionada_{doc.ano}.csv"
+    with zipfile.ZipFile(io.BytesIO(artefatos.ler(c_pesq, sha))) as arquivo:
+        docs = [row for row in cvm._csv(arquivo, indice)
+                if int(row["CD_CVM"]) == int(doc.cd_cvm) and date.fromisoformat(row["DT_RECEB"]) <= ate]
+        if not docs:
+            raise ValueError(f"FRE de {doc.cd_cvm} ausente até {ate}")
+        escolhido = max(docs, key=lambda r: (r["DT_RECEB"], int(r["VERSAO"]), int(r["ID_DOC"])))
+        trechos = [r["Objeto_Contrato"] for r in cvm._csv(arquivo, membro)
+                   if r["ID_Documento"] == escolhido["ID_DOC"]
+                   and oficina.normalizar(r["Parte_Relacionada"]) == oficina.normalizar(doc.parte_relacionada)]
+    if not trechos:
+        raise ValueError("contraparte ausente na versão selecionada do FRE")
+    ref = escolhido["DT_REFER"]
+    localizador = (f"{membro} · FRE {ref} v{escolhido['VERSAO']} id {escolhido['ID_DOC']} · "
+                   f"Parte_Relacionada={doc.parte_relacionada} · Objeto_Contrato")
+    return sha, localizador, date.fromisoformat(escolhido["DT_RECEB"]), date.fromisoformat(ref), trechos
+
 def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline=False) -> Evidencia:
     if c_pesq is None:
         abrir = abrir_pesquisa if offline else pesquisa.conectar
@@ -210,6 +244,11 @@ def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline
         url, base, publicado, periodo = resolver_sec(c_pesq, entrada.documento_sec, client, offline=offline)
         localizador = f"{base} · {localizador}"
         sha = _obter(c_pesq, url, entrada.fonte, client, offline=offline)
+    elif entrada.documento_fre:
+        sha, base, publicado, periodo, trechos_fre = resolver_fre(
+            c_pesq, entrada.documento_fre, client, offline=offline,
+        )
+        localizador = f"{base} · {localizador}"
     else:
         sha = entrada.sha256 or _obter(c_pesq, entrada.url, entrada.fonte, client, offline=offline)
 
@@ -226,12 +265,22 @@ def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline
     else:
         trecho = entrada.trecho
         conferido = conferir_trecho(trecho, texto_do(armazem, sha, c_pesq))
+    if trechos_fre is not None:
+        conferido = any(conferir_trecho(entrada.trecho, trecho, entrada.ancora) for trecho in trechos_fre)
+    elif entrada.trecho:
+        conferido = conferir_trecho(entrada.trecho, texto_do(armazem, sha, c_pesq), entrada.ancora)
+    else:
+        conferido = False
+    termos = row["termos"]
+    if row["tipo"] and row["tipo"].startswith("recorte/"):
+        termos += f" Gravação offline ({row['tipo'].removeprefix('recorte/')}), hash dos bytes gravados."
+        localizador += " · recorte gravado"
     item = Evidencia(
         id=evidencia_id(sha, localizador, trecho), fonte=entrada.fonte, url=row["url"],
         localizador=localizador, publicado_em=publicado, as_of=periodo,
         coletado_em=datetime.fromisoformat(row["coletado_em"]).astimezone(UTC),
         registrado_em=agora(), conteudo_sha256=sha, armazem=armazem, trecho=trecho,
-        trecho_conferido=conferido, fato_id=entrada.fato_id, termos=row["termos"],
+        trecho_conferido=conferido, fato_id=entrada.fato_id, termos=termos,
     )
     with gravar(c):
         anterior = obter(c, item.id)
@@ -258,9 +307,11 @@ def contexto(c, evidencia_id: str, folga=300) -> str:
     ev = obter(c, evidencia_id)
     if ev is None or not ev.trecho_conferido:
         return ""
+    if ev.fonte == "cvm" and "Objeto_Contrato" in ev.localizador:
+        return ev.trecho
     try:
         texto = oficina.normalizar(texto_do(ev.armazem, ev.conteudo_sha256))
-    except (FileNotFoundError, KeyError):
+    except (FileNotFoundError, KeyError, ValueError):
         return ""
     trecho = oficina.normalizar(ev.trecho)
     i = texto.find(trecho)

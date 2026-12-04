@@ -281,3 +281,11 @@ def importar_semente(c, semente, autor="semente", c_pesq=None, client=None, *, o
         relatorio[chave] += 1
     relatorio["lacunas"] = sorted(set(relatorio["lacunas"]))
     return relatorio
+
+
+def caminho(c, origem, destino, em=None, profundidade=10, incluir_hipoteses=False):
+    """Caminho mínimo em número de saltos, navegando pelos dois sentidos."""
+    if not obter_no(c, origem) or not obter_no(c, destino):
+        return None
+    arestas = _visiveis(_estados(c, em), incluir_hipoteses)
+    return _percorrer(arestas, [origem], profundidade).get(destino)

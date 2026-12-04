@@ -21,24 +21,35 @@ class DocumentoSEC(Registro):
     anexo: str | None = None
 
 
+class DocumentoFRE(Registro):
+    cd_cvm: str = Field(pattern=r"^\d{1,6}$")
+    ano: int = Field(ge=2010, le=2100)
+    ate: date | None = None
+    parte_relacionada: str = Field(min_length=1, max_length=250)
+
+
 class EvidenciaEntrada(Registro):
     fonte: Fonte
     url: str | None = None
     documento_sec: DocumentoSEC | None = None
+    documento_fre: DocumentoFRE | None = None
     sha256: str | None = Field(None, pattern=Sha)
     fato_id: str | None = None
     localizador: str = Field(min_length=1)
     publicado_em: date | None = None
     as_of: date | None = None
     trecho: str = Field("", max_length=1200)
+    ancora: str | None = Field(None, min_length=1, max_length=160)
 
     @model_validator(mode="after")
     def origem_e_datas(self):
-        if sum(map(bool, (self.url, self.documento_sec, self.sha256, self.fato_id))) != 1:
-            raise ValueError("informe uma origem: URL, documento SEC, sha256 ou fato")
+        if sum(map(bool, (self.url, self.documento_sec, self.documento_fre, self.sha256, self.fato_id))) != 1:
+            raise ValueError("informe uma origem: URL, documento SEC/FRE, sha256 ou fato")
         if self.documento_sec and self.fonte != "sec":
             raise ValueError("documento SEC exige fonte sec")
-        if not (self.documento_sec or self.fato_id) and not (self.publicado_em and self.as_of):
+        if self.documento_fre and self.fonte != "cvm":
+            raise ValueError("documento FRE exige fonte cvm")
+        if not (self.documento_sec or self.documento_fre or self.fato_id) and not (self.publicado_em and self.as_of):
             raise ValueError("publicado_em e as_of são obrigatórios para URL ou sha256")
         if not (self.trecho or self.fato_id):
             raise ValueError("informe o trecho literal")
