@@ -16,7 +16,7 @@ from ...mercado import base as mbase, noticias as mnot
 from ...pesquisa import banco as pbanco
 from ...terminal import banco as tbanco
 from ...teses import oficina
-from . import calendario, fontes
+from . import banco as calendario, fontes
 
 
 def _json(obj: Any) -> str:

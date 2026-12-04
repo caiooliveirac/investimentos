@@ -175,6 +175,14 @@ def pre_validar(
             "detalhe": f"documento de classe '{classe}' ou sem permissão de leitura não gera tese",
             "empresa": None,
         }
+    if not (doc.get("url") and str(doc.get("url")).startswith(("http://", "https://"))):
+        return {
+            "ok": False,
+            "classificacao": "rejeitada",
+            "motivo": "esquema_invalido",
+            "detalhe": "documento sem URL de origem válida",
+            "empresa": None,
+        }
     if classe == "entrevista":
         ressalvas.append("entrevista")
 

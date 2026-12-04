@@ -1,6 +1,6 @@
 """Calendário de catalisadores verificáveis (IPE/CVM, SEC, teses, falsificadores, RI e dados setoriais) (ADR 004 §6)."""
 
-from .calendario import calendario, detalhe, mudar_estado, preparar, registrar, remarcar, vincular
+from .banco import calendario, detalhe, mudar_estado, preparar, registrar, remarcar, tabelas_existem, vincular
 from .fontes import (
     PRAZOS_REGULATORIOS,
     anexar_oficial,

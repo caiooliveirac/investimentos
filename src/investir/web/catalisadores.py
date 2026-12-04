@@ -16,7 +16,7 @@ from urllib.parse import quote, urlsplit
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, Response
 
-from ..gestoras.catalisadores import calendario as gcal
+from ..gestoras.catalisadores import banco as gcal
 from ..gestoras.catalisadores.modelo import formatar_intervalo
 from ..gestoras.teses import banco as gtbanco
 from ..terminal import banco as tbanco
@@ -456,11 +456,16 @@ async def detalhe(request: Request) -> Response:
 
     vinc_lista = [_alvo_html(v, teses_nomes) + f' <span class="mudo">· por {e(v["autor"])}</span>' for v in det["vinculos"]]
 
+    def _ev_cel(ev_id: str | None) -> str:
+        if not ev_id:
+            return "—"
+        return f'<a class="tr-ev" href="/evidencia/{e(ev_id)}">{e(ev_id[:8])}</a>'
+
     hist_rows = "".join(
         f'<tr><td>#{h["id"]}</td>'
         f'<td>{_pil(*ESTADOS_ROTULO.get(h["estado"], (h["estado"], "neutra")))}</td>'
         f'<td class="tr-nowrap">{quando(h["ts"])}</td>'
-        f'<td>{f"<a class=\"tr-ev\" href=\"/evidencia/{e(h[\"evidencia\"])}\">{e(h[\"evidencia\"][:8])}</a>" if h.get("evidencia") else "—"}</td>'
+        f'<td>{_ev_cel(h.get("evidencia"))}</td>'
         f'<td>{e(h.get("nota") or "—")}</td>'
         f'<td>{e(h["autor"])}</td></tr>'
         for h in det["historico_estados"]

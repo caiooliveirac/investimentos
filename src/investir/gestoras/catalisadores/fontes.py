@@ -30,7 +30,7 @@ from ...terminal.modelo import EvidenciaEntrada
 from ...teses import evidencia as tevid, oficina
 from ...teses.modelo import Medida
 from ..teses import banco as gtbanco
-from . import calendario
+from . import banco as calendario
 from .modelo import Catalisador, Precisao, parse_intervalo_texto
 
 PRAZOS_REGULATORIOS: dict[str, dict[str, Any]] = {
