@@ -103,7 +103,7 @@ def politica() -> Policy:
 
 
 def estado_arquivo() -> dict[str, Any] | None:
-    f: Path = config.home() / "estado.json"
+    f: Path = config.state_file()
     return json.loads(f.read_text()) if f.exists() else None
 
 
@@ -134,6 +134,16 @@ class Resumo:
         return (self.hoje - date.fromisoformat(self.macro["reference_date"])).days
 
 
+def _estado_mais_novo(ev: dict[str, Any] | None) -> dict[str, Any] | None:
+    """O retrato registrado pelo ritual, a menos que o usuário tenha preenchido algo depois dele."""
+    arq = estado_arquivo()
+    if ev is None:
+        return arq
+    if arq and arq.get("atualizado_em", "") > ev["ts"]:
+        return arq
+    return ev["payload"]
+
+
 def resumo() -> Resumo:
     m = ultimo("macro")
     p = ultimo("proposta")
@@ -144,7 +154,7 @@ def resumo() -> Resumo:
         macro=m["payload"] if m else None,
         macro_ts=m["ts"] if m else None,
         # Preferimos o retrato registrado junto da proposta; se ainda não houver, o arquivo editável.
-        estado=e["payload"] if e else estado_arquivo(),
+        estado=_estado_mais_novo(e),
         proposta=p["payload"] if p else None,
         proposta_id=p["id"] if p else None,
         proposta_ts=p["ts"] if p else None,

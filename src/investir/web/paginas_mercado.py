@@ -356,7 +356,7 @@ def _bloco_tese(a: dict | None) -> str:
   {f'<ul class="alertas">{gat}</ul>' if gat else ''}
   {f'<ul class="teses">{"".join(teses)}</ul>' if teses else '<p class="vazio">Sem tese registrada para este ativo.</p>'}
   {pos_html}
-  {f'<ul class="linha-tempo">{linha}</ul>' if linha else ''}
+  {f'<ul class="linha-ativo">{linha}</ul>' if linha else ''}
 </section>"""
 
 

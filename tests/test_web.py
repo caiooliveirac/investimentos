@@ -1,3 +1,4 @@
+import json
 import time
 from datetime import date
 from decimal import Decimal as D
@@ -249,6 +250,9 @@ NOVAS = ["/explorador", "/desk", "/empresas", "/catalisadores", "/laboratorio"]
 ANTIGAS = ["/", "/memoria", "/politica", "/mercado", "/radar", "/teses", "/api/resumo", "/saude"]
 
 
+PWA_JS = '<script src="/static/pwa.js" defer></script>'  # só registra o service worker
+
+
 def _demo():
     p = Path(__file__).resolve().parents[1] / "exemplos" / "painel" / "demo.py"
     spec = importlib.util.spec_from_file_location("demo_painel", p)
@@ -317,7 +321,7 @@ def test_tema_mostra_cadeia_evidencia_exposicao_confianca_lacunas(painel, termin
     for bloco in ("O que mudou", "Por que importa", "O que investigar", "Lacunas", "Falsificadores", "Fatos publicados",
                   "Inferências", "Empresas expostas", "Gargalos"):
         assert bloco in t, bloco
-    assert "<svg" in t and "<script" not in t and 'class="tr-arvore"' in t
+    assert "<svg" in t and "<script" not in t.replace(PWA_JS, "") and 'class="tr-arvore"' in t
     assert 'href="/evidencia/e' in t and 'href="/explorador/relacao/r' in t
     assert "12%" in t and "da receita de quem fornece" in t  # cliente anônimo da NVIDIA, FY2025
     assert "confiança média" in t and "sustentada" in t
@@ -475,3 +479,66 @@ def test_rotas_novas_exigem_autenticacao(cliente, chave, terminal_demo):
     for rota in NOVAS + ["/explorador/tema/gargalos-ia", "/desk/1", "/desk/descobrir?q=saude", "/empresas/WEGE3"]:
         assert cliente.get(rota).status_code == 403, rota
         assert cliente.get(rota, headers=h(token(chave))).status_code == 200, rota
+
+
+def _mesmo(t):
+    return h(t) | {"sec-fetch-site": "same-origin"}
+
+
+def test_meus_dados_grava_so_a_entrada_e_alimenta_o_ritual(cliente, chave, home):
+    (home / "estado.json").unlink()
+    t = token(chave)
+    r = cliente.get("/", headers=h(t))
+    assert 'href="/dados"' in r.text and "Preencher meus dados" in r.text
+    f = cliente.get("/dados", headers=h(t))
+    assert f.status_code == 200 and 'name="available_cash"' in f.text and 'action="/dados"' in f.text
+
+    form = {"available_cash": "1.500,00", "monthly_essential_expenses": "8000", "reserve_balance": "R$ 20.000",
+            "d0_nome": "cartão", "d0_tipo": "cartao_rotativo", "d0_saldo": "0", "d0_taxa": "12", "d0_quita": "1",
+            "d1_nome": "carro", "d1_tipo": "financiamento", "d1_saldo": "25.000,50", "d1_taxa": "1,8",
+            "d2_nome": "", "n0": "1000"}
+    # Sem vir de uma página do painel, não grava.
+    assert cliente.post("/dados", data=form, headers=h(t) | {"sec-fetch-site": "cross-site"}).status_code == 405
+    s = cliente.post("/dados", data=form, headers=_mesmo(t), follow_redirects=False)
+    assert s.status_code == 303 and s.headers["location"] == "/?salvo=1"
+
+    salvo = json.loads((home / "entrada" / "estado.json").read_text())
+    assert salvo["available_cash"] == "1500.00" and salvo["reserve_balance"] == "20000"
+    assert salvo["debts"][1] == {"name": "carro", "kind": "financiamento", "balance": "25000.50",
+                                 "monthly_rate": "0.018", "prepayable": False}
+    assert len(salvo["debts"]) == 2
+
+    assert "Dados salvos" in cliente.get("/?salvo=1", headers=h(t)).text
+    out = server.ritual_diario()  # o ritual lê o arquivo do painel
+    assert out["evento_id"] and server.config.load_policy().core[0].current_value == 1000
+    hoje = cliente.get("/", headers=h(t)).text
+    assert "Atualizar meus dados" in hoje and "carro" in hoje
+    # O formulário volta preenchido.
+    f = cliente.get("/dados", headers=h(t)).text
+    assert 'value="1.500"' in f and 'value="25.000,50"' in f and 'value="1,8"' in f
+
+
+def test_meus_dados_recusa_valor_invalido(cliente, chave, home):
+    t = token(chave)
+    r = cliente.post("/dados", data={"available_cash": "-5", "monthly_essential_expenses": "1", "reserve_balance": "1"},
+                     headers=_mesmo(t))
+    assert r.status_code == 400 and "negativo" in r.text
+    assert not (home / "entrada" / "estado.json").exists()
+
+
+def test_pwa(cliente, chave):
+    t = h(token(chave))
+    m = cliente.get("/static/manifest.json", headers=t)
+    assert m.status_code == 200
+    j = m.json()
+    assert j["display"] == "standalone" and any(i["purpose"] == "maskable" for i in j["icons"])
+    for i in j["icons"]:
+        assert cliente.get(i["src"], headers=t).status_code == 200
+    sw = cliente.get("/sw.js", headers=t)
+    assert sw.status_code == 200 and "javascript" in sw.headers["content-type"] and sw.headers["service-worker-allowed"] == "/"
+    html = cliente.get("/", headers=t).text
+    # Atrás do Access o manifesto precisa ir com o cookie, senão o navegador recebe a tela de login.
+    assert 'rel="manifest" href="/static/manifest.json" crossorigin="use-credentials"' in html
+    assert 'apple-touch-icon' in html and "/static/pwa.js" in html
+    assert cliente.get("/static/offline.html", headers=t).status_code == 200
+    assert cliente.get("/static/manifest.json").status_code == 403  # continua atrás do Access
