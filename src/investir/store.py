@@ -25,6 +25,7 @@ EVENT_TYPES = {
     "revisao",  # tese reafirmada / enfraquecida / invalidada, com nota (ref = tese)
     "operacao",  # compra/venda EXECUTADA pelo humano, registrada depois (ref = tese, opcional)
     "gatilho",  # gatilho de revisão disparado pela política de renda variável
+    "dossie",  # pacote de pesquisa congelado (hash) e compromissos do debate entre modelos
 }
 
 SCHEMA = """

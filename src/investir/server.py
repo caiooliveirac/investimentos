@@ -16,6 +16,7 @@ from mcp.server.fastmcp import FastMCP
 from . import config
 from .cascade import propose
 from .models import MacroSnapshot
+from .research import EquityThesis, register_equity_thesis
 from .sources import bcb
 from .rv.servico import Mercado, RendaVariavel
 from .store import Store
@@ -120,6 +121,15 @@ def registrar_tese(
     if origem:
         payload["origem"] = origem
     return {"evento_id": _store().append("tese", payload, author=f"{agente}/{modelo}")}
+
+
+@mcp.tool()
+def registrar_tese_empresa(tese: EquityThesis) -> dict:
+    """Registra tese estruturada de stock picking v2. Valida estrutura e, se citados, o dossiê (hash) e os
+    fatos (ids do pesquisa.sqlite); não valida veracidade. Estado inicial: pending_verification, bloqueada
+    na política de renda variável. Não autoriza alocação ou execução financeira."""
+    from .pesquisa import banco
+    return register_equity_thesis(_store(), tese, banco.conectar())
 
 
 @mcp.tool()
@@ -252,6 +262,7 @@ def verificar_integridade() -> dict:
 
 # Ferramentas do radar (feed de ideias) registram-se neste mesmo servidor.
 from .radar import ferramentas as _radar  # noqa: E402,F401
+from .pesquisa import ferramentas as _pesquisa  # noqa: E402,F401
 
 
 def main() -> None:

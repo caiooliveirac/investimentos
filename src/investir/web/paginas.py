@@ -25,6 +25,7 @@ TIPOS = {
     "gatilho": "Gatilho",
     "politica": "Política",
     "resultado": "Resultado",
+    "dossie": "Dossiê",
 }
 REGRAS = {
     "1-divida-cara": ("1", "Dívida cara"),
@@ -369,8 +370,17 @@ def _resumo_evento(tipo: str, p: dict) -> str:
     if tipo == "estado":
         n = len([d for d in p.get("debts", []) if D(d.get("balance")) > 0])
         return f"Dinheiro novo {brl(p.get('available_cash'))} · reserva {brl(p.get('reserve_balance'), False)} · {n} dívida(s) em aberto"
+    if tipo == "tese" and p.get("schema_version") == "2":
+        return (f"<strong>{e(p.get('tema', ''))}</strong> · {e(p.get('papel', ''))} · {e(p.get('veredito', ''))}: "
+                f"{e(p.get('tese', ''))} <span class='mudo'>(pesquisa {e(p.get('research_status', ''))}, não habilita compra)</span>")
+    if tipo == "dossie":
+        return (f"<strong>Dossiê {e(p.get('ticker', ''))}</strong> de {e(p.get('data_base', ''))} "
+                f"<span class='mudo'>pacote {e(str(p.get('hash_pacote', ''))[:12])} · {e(p.get('metodo', ''))}</span>")
+    if tipo == "contestacao" and p.get("veredito_final"):
+        return (f"<strong>{e(p.get('papel', ''))} → {e(p.get('veredito_final', ''))}</strong>: {e(p.get('nota', ''))} "
+                f"<span class='mudo'>{len(p.get('contestacoes') or [])} contestação(ões), {len(p.get('concessoes') or [])} concessão(ões)</span>")
     if tipo == "tese":
-        return f"<strong>{e(p.get('tema', ''))}</strong>: {e(p.get('tese', ''))} <span class='mudo'>({pct(p.get('probabilidade', 0), 0)} em {e(p.get('horizonte_meses'))} meses)</span>"
+        return f"<strong>{e(p.get('tema', ''))}</strong>: {e(p.get('tese', ''))} <span class='mudo'>({pct(p.get('probabilidade') or 0, 0)} em {e(p.get('horizonte_meses'))} meses)</span>"
     if tipo == "contestacao":
         return f"{e(p.get('objecao', ''))} <span class='mudo'>Evidência: {e(p.get('evidencia', ''))}</span>"
     if tipo == "decisao":

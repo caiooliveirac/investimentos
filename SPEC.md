@@ -25,13 +25,16 @@ https://claude.ai/artifact/VDrV3aB673QWXUAxYzLijC
 ## Memória (`store.Store`)
 
 SQLite só de acréscimo (triggers bloqueiam UPDATE/DELETE) com cadeia de hashes.
-Tipos: `estado`, `macro`, `proposta`, `tese`, `contestacao`, `decisao`, `politica`, `resultado`, `revisao`, `operacao`, `gatilho`.
+Tipos: `estado`, `macro`, `proposta`, `tese`, `contestacao`, `decisao`, `politica`, `resultado`, `revisao`, `operacao`, `gatilho`, `dossie`.
 Contestações e decisões referenciam o evento-alvo (`ref`).
 
 ## Ferramentas MCP (fase 1)
 
 `macro_atual`, `ver_politica`, `ritual_diario`, `registrar_tese`, `contestar`, `revisar_tese`, `debate`,
 `registrar_decisao`, `historico`, `verificar_integridade`.
+
+Pesquisa de empresas (ver `docs/STOCK_PICKING.md`): `registrar_tese_empresa`, `pesquisa_fatos`, `pesquisa_dossie`,
+`pesquisa_dcf`, `pesquisa_reverso`, `pesquisa_debate`, `pesquisa_falsificadores`. Tese v2 nunca fica apta sem verificação.
 
 Renda variável (ver `docs/politica-renda-variavel.md`): `registrar_operacao`, `carteira_rv`, `estado_tese`,
 `acompanhamento`, `verificar_politica_rv`. A cascata ganhou a regra `3a-satelite` antes do núcleo.
