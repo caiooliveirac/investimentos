@@ -1,0 +1,32 @@
+[
+  {
+    "id": 3,
+    "pergunta": "fornecedores de memória para data centers de IA nos EUA",
+    "estado": "concluida",
+    "criada_em": "2026-12-04T12:33:49.924536+00:00",
+    "profundidade": "completa",
+    "candidatos": 10,
+    "latencia_ms": 424,
+    "custo_lista_usd": 0
+  },
+  {
+    "id": 2,
+    "pergunta": "empresas de saúde no Brasil com dívida líquida/EBITDA < 2",
+    "estado": "concluida",
+    "criada_em": "2026-12-04T12:33:49.379126+00:00",
+    "profundidade": "triagem",
+    "candidatos": 10,
+    "latencia_ms": 47,
+    "custo_lista_usd": 0
+  },
+  {
+    "id": 1,
+    "pergunta": "empresas de saúde no Brasil com dívida líquida/EBITDA < 2",
+    "estado": "concluida",
+    "criada_em": "2026-12-04T12:28:58.848015+00:00",
+    "profundidade": "triagem",
+    "candidatos": 7,
+    "latencia_ms": 48,
+    "custo_lista_usd": 0
+  }
+]

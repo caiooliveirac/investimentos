@@ -1,0 +1,293 @@
+{
+  "filtro_aplicado": "país ∈ {US} E (setor ∈ {semicondutores} OU exposta a tema:gargalos-ia no grafo (relações sustentadas) OU fornecedor de produto:memoria no grafo OU produto ~ memoria (trecho da evidência ou nome))",
+  "consulta": {
+    "pergunta": "fornecedores de memória para data centers de IA nos EUA",
+    "paises": [
+      "US"
+    ],
+    "setores": [
+      "semicondutores"
+    ],
+    "temas": [
+      "tema:gargalos-ia"
+    ],
+    "produtos": [
+      "memoria"
+    ],
+    "relacoes": [
+      {
+        "tipo": "fornecedor",
+        "alvo": "produto:memoria",
+        "origem_termo": "fornecedores de memoria"
+      }
+    ],
+    "filtros": [],
+    "texto_livre": [],
+    "nao_entendido": [],
+    "notas": [],
+    "interprete": "vocabulario",
+    "vocabulario": "vocab-0.2.0"
+  },
+  "as_of": "2026-12-04",
+  "candidatos": [
+    {
+      "id": "sec:0000723125",
+      "ticker": "MU",
+      "nome": "MICRON TECHNOLOGY INC",
+      "pais": "US",
+      "setor": "semicondutores",
+      "porte": "mega",
+      "pontos": 12,
+      "motivos": [
+        {
+          "criterio": "relacao",
+          "detalhe": "fornecedor de memoria: trecho da evidência cita memoria (empresa:sec:0000723125 → empresa:sec:0001045810)",
+          "pontos": 5,
+          "refs": [
+            "ra27c4f9fba3db24",
+            "ef0ffbe5a5d042bd"
+          ]
+        },
+        {
+          "criterio": "tema",
+          "detalhe": "exposta a tema:gargalos-ia em 2 salto(s), confiança baixa",
+          "pontos": 4,
+          "refs": [
+            "rb0391fddca20a36",
+            "ra27c4f9fba3db24"
+          ]
+        },
+        {
+          "criterio": "setor",
+          "detalhe": "setor semicondutores (Semiconductors & Related Devices)",
+          "pontos": 3,
+          "refs": [
+            "universo:sec:0000723125"
+          ]
+        }
+      ],
+      "metricas": {},
+      "lacunas": []
+    },
+    {
+      "id": "sec:0001045810",
+      "ticker": "NVDA",
+      "nome": "NVIDIA CORP",
+      "pais": "US",
+      "setor": null,
+      "porte": "mega",
+      "pontos": 4,
+      "motivos": [
+        {
+          "criterio": "tema",
+          "detalhe": "exposta a tema:gargalos-ia em 1 salto(s), confiança baixa",
+          "pontos": 4,
+          "refs": [
+            "rb0391fddca20a36"
+          ]
+        }
+      ],
+      "metricas": {},
+      "lacunas": []
+    },
+    {
+      "id": "sec:0001408710",
+      "ticker": "FN",
+      "nome": "Fabrinet",
+      "pais": "US",
+      "setor": "hardware",
+      "porte": "grande",
+      "pontos": 4,
+      "motivos": [
+        {
+          "criterio": "tema",
+          "detalhe": "exposta a tema:gargalos-ia em 2 salto(s), confiança baixa",
+          "pontos": 4,
+          "refs": [
+            "rb0391fddca20a36",
+            "rf0a55e60f27b453"
+          ]
+        }
+      ],
+      "metricas": {},
+      "lacunas": []
+    },
+    {
+      "id": "sec:0001046179",
+      "ticker": "TSM",
+      "nome": "TAIWAN SEMICONDUCTOR MANUFACTURING CO LTD",
+      "pais": "US",
+      "setor": null,
+      "porte": null,
+      "pontos": 4,
+      "motivos": [
+        {
+          "criterio": "tema",
+          "detalhe": "exposta a tema:gargalos-ia em 2 salto(s), confiança baixa",
+          "pontos": 4,
+          "refs": [
+            "rb0391fddca20a36",
+            "r6d4193a53dc8228"
+          ]
+        }
+      ],
+      "metricas": {},
+      "lacunas": [
+        "porte desconhecido: receita anual ausente"
+      ]
+    },
+    {
+      "id": "sec:0000006951",
+      "ticker": "AMAT",
+      "nome": "APPLIED MATERIALS INC /DE",
+      "pais": "US",
+      "setor": "semicondutores",
+      "porte": "mega",
+      "pontos": 3,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor semicondutores (Semiconductors & Related Devices)",
+          "pontos": 3,
+          "refs": [
+            "universo:sec:0000006951"
+          ]
+        }
+      ],
+      "metricas": {},
+      "lacunas": []
+    },
+    {
+      "id": "sec:0000002488",
+      "ticker": "AMD",
+      "nome": "ADVANCED MICRO DEVICES INC",
+      "pais": "US",
+      "setor": "semicondutores",
+      "porte": "mega",
+      "pontos": 3,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor semicondutores (Semiconductors & Related Devices)",
+          "pontos": 3,
+          "refs": [
+            "universo:sec:0000002488"
+          ]
+        }
+      ],
+      "metricas": {},
+      "lacunas": []
+    },
+    {
+      "id": "sec:0001730168",
+      "ticker": "AVGO",
+      "nome": "Broadcom Inc.",
+      "pais": "US",
+      "setor": "semicondutores",
+      "porte": "mega",
+      "pontos": 3,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor semicondutores (Semiconductors & Related Devices)",
+          "pontos": 3,
+          "refs": [
+            "universo:sec:0001730168"
+          ]
+        }
+      ],
+      "metricas": {},
+      "lacunas": []
+    },
+    {
+      "id": "sec:0000866374",
+      "ticker": "FLEX",
+      "nome": "FLEX LTD.",
+      "pais": "US",
+      "setor": "semicondutores",
+      "porte": "mega",
+      "pontos": 3,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor semicondutores (Printed Circuit Boards)",
+          "pontos": 3,
+          "refs": [
+            "universo:sec:0000866374"
+          ]
+        }
+      ],
+      "metricas": {},
+      "lacunas": []
+    },
+    {
+      "id": "sec:0000050863",
+      "ticker": "INTC",
+      "nome": "INTEL CORP",
+      "pais": "US",
+      "setor": "semicondutores",
+      "porte": "mega",
+      "pontos": 3,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor semicondutores (Semiconductors & Related Devices)",
+          "pontos": 3,
+          "refs": [
+            "universo:sec:0000050863"
+          ]
+        }
+      ],
+      "metricas": {},
+      "lacunas": []
+    },
+    {
+      "id": "sec:0000898293",
+      "ticker": "JBL",
+      "nome": "JABIL INC",
+      "pais": "US",
+      "setor": "semicondutores",
+      "porte": "mega",
+      "pontos": 3,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor semicondutores (Printed Circuit Boards)",
+          "pontos": 3,
+          "refs": [
+            "universo:sec:0000898293"
+          ]
+        }
+      ],
+      "metricas": {},
+      "lacunas": []
+    }
+  ],
+  "total_antes_do_limite": 28,
+  "excluidos": [],
+  "fora_do_universo": [
+    {
+      "no": "empresa:ext:hon-hai",
+      "nome": "Hon Hai Precision Industry",
+      "motivo": "não listada na B3/Nasdaq/NYSE ou sem emissor; aparece no grafo"
+    },
+    {
+      "no": "empresa:ext:samsung-electronics",
+      "nome": "Samsung Electronics",
+      "motivo": "não listada na B3/Nasdaq/NYSE ou sem emissor; aparece no grafo"
+    },
+    {
+      "no": "empresa:ext:sk-hynix",
+      "nome": "SK Hynix",
+      "motivo": "não listada na B3/Nasdaq/NYSE ou sem emissor; aparece no grafo"
+    },
+    {
+      "no": "empresa:ext:wistron",
+      "nome": "Wistron",
+      "motivo": "não listada na B3/Nasdaq/NYSE ou sem emissor; aparece no grafo"
+    }
+  ],
+  "lacunas": [],
+  "hash": "e3e704382503d4c43dc0d26c08e6e38a9ddce689b3a89a23df51283029da19ed",
+  "metricas_conhecidas": {}
+}

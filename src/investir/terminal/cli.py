@@ -66,6 +66,8 @@ def _parser():
     checar = falsificadores_.add_parser("checar")
     checar.add_argument("--sujeito")
 
+    _parser_entrega2(grupos)
+
     for cmd in consultas:
         cmd.add_argument("--data", type=date.fromisoformat)
     for cmd in [*consultas, importar, rascunho, checar]:
@@ -73,7 +75,103 @@ def _parser():
     return parser
 
 
+def _parser_entrega2(grupos):
+    universo_ = grupos.add_parser("universo").add_subparsers(dest="comando", required=True)
+    carregar = universo_.add_parser("carregar", help="carrega o universo BR (CVM/FCA) e EUA (SEC)")
+    carregar.add_argument("--br", action="store_true")
+    carregar.add_argument("--eua", action="store_true")
+    carregar.add_argument("--ano-fca", type=int)
+    carregar.add_argument("--ano-receita-eua", type=int)
+    sic = universo_.add_parser("sic", help="preenche SIC/setor dos emissores EUA pela SEC")
+    sic.add_argument("--limite", type=int, default=200)
+    universo_.add_parser("contagem")
+
+    for nome in ("descobrir", "investigar"):
+        p = grupos.add_parser(nome)
+        p.add_argument("pergunta")
+        p.add_argument("--universo", choices=["br", "eua", "br_eua"], default="br_eua")
+        p.add_argument("--limite", type=int, default=10)
+        p.add_argument("--data", type=date.fromisoformat)
+        p.add_argument("--json", action="store_true")
+        if nome == "investigar":
+            p.add_argument("--profundidade", choices=["triagem", "completa"], default="triagem")
+            p.add_argument("--agora", action="store_true", help="processa a fila em seguida (sem esperar o timer)")
+    trabalhar = grupos.add_parser("trabalhar")
+    trabalhar.add_argument("--limite", type=int, default=3)
+    custos = grupos.add_parser("custos")
+    custos.add_argument("--desde")
+    inv = grupos.add_parser("investigacao").add_subparsers(dest="comando", required=True)
+    for nome in ("status", "consultar", "cancelar"):
+        inv.add_parser(nome).add_argument("investigacao_id", type=int)
+    inv.add_parser("listar").add_argument("--limite", type=int, default=10)
+    voz = inv.add_parser("voz")
+    voz.add_argument("--id", type=int, dest="investigacao_id")
+    voz.add_argument("--desde")
+    for g in (carregar, sic, trabalhar, custos):
+        g.add_argument("--json", action="store_true")
+
+
+def _executar_entrega2(args):
+    from . import consulta, fila, investigacoes, modelos, scout, universo
+
+    with ExitStack() as recursos:
+        c = banco.conectar()
+        recursos.callback(c.close)
+        if args.grupo == "universo":
+            if args.comando == "contagem":
+                return universo.contagem(c)
+            cp = pesquisa.conectar()
+            recursos.callback(cp.close)
+            if args.comando == "sic":
+                return {"preenchidos": universo.preencher_sic(c, cp, args.limite), "contagem": universo.contagem(c)}
+            saida = {}
+            if args.br or not args.eua:
+                linhas, fonte = universo.linhas_br(cp, args.ano_fca)
+                saida["BR"] = {"n": universo.carregar(c, "BR", linhas, fonte), "fonte": fonte}
+            if args.eua or not args.br:
+                linhas, fonte = universo.linhas_eua(cp, args.ano_receita_eua)
+                saida["US"] = {"n": universo.carregar(c, "US", linhas, fonte), "fonte": fonte}
+            return saida | {"contagem": universo.contagem(c)}
+        if args.grupo == "custos":
+            return modelos.custos(c, args.desde)
+        cp = investigacoes._abrir_pesquisa()
+        if cp is not None:
+            recursos.callback(cp.close)
+        dados = investigacoes._dados()
+        if args.grupo == "descobrir":
+            q = consulta.restringir(consulta.interpretar(args.pergunta, c), args.universo)
+            r = scout.triar(c, q, args.data, args.limite, cp, dados)
+            return r | {"consulta": q.model_dump(mode="json"),
+                        "candidatos": [x.model_dump(mode="json") for x in r["candidatos"]]}
+        cf = fila.abrir()
+        recursos.callback(cf.close)
+        if args.grupo == "investigar":
+            r = investigacoes.iniciar(cf, c, cp, args.pergunta, args.universo, args.profundidade, "cli", "cli",
+                                      args.limite, dados=dados, em=args.data)
+            if args.agora and r.get("estado") == "pedida":
+                investigacoes.trabalhar(1, cf=cf, c=c, cp=cp, dados=dados, em=args.data)
+                r = investigacoes.consultar(c, r["id"])
+            return r
+        if args.grupo == "trabalhar":
+            feitos = investigacoes.trabalhar(args.limite, cf=cf, c=c, cp=cp, dados=dados)
+            return {"processadas": feitos, "estados": {i: investigacoes.estado_atual(c, i) for i in feitos}}
+        if args.comando == "status":
+            return investigacoes.status(c, args.investigacao_id)
+        if args.comando == "consultar":
+            return investigacoes.consultar(c, args.investigacao_id)
+        if args.comando == "cancelar":
+            return investigacoes.cancelar(cf, c, args.investigacao_id, "cli")
+        if args.comando == "listar":
+            return investigacoes.recentes(c, args.limite)
+        return investigacoes.resumo_para_voz(c, args.investigacao_id, args.desde)
+
+
+GRUPOS_ENTREGA2 = {"universo", "descobrir", "investigar", "trabalhar", "custos", "investigacao"}
+
+
 def _executar(args):
+    if args.grupo in GRUPOS_ENTREGA2:
+        return _executar_entrega2(args)
     with ExitStack() as recursos:
         if args.comando in {"importar", "rascunho", "checar"}:
             c = banco.conectar()
@@ -127,6 +225,31 @@ def _imprimir_tema(resposta):
         print(f"Falsificador: {condicao['descricao']} | checar até {condicao['checar_ate']}")
 
 
+def _imprimir_descoberta(r):
+    res = r.get("resultado") or r
+    if res is None:
+        print(r.get("fala", ""))
+        return
+    print(f"Filtro aplicado: {res['filtro_aplicado']}")
+    for x in res["candidatos"]:
+        motivos = "; ".join(m["detalhe"] for m in x["motivos"])
+        print(f"- {x['ticker']:<7} {x['nome'][:40]:<40} {x['pais']} {x.get('setor') or '-':<15} "
+              f"{x.get('porte') or '?':<8} {x['pontos']:>3} pts | {motivos}")
+        for l in x["lacunas"]:
+            print(f"    lacuna: {l}")
+    for e in res.get("excluidos", []):
+        print(f"  excluída {e['ticker']}: {e['motivo']}")
+    for f in res.get("fora_do_universo", []):
+        print(f"  fora do universo: {f['nome']} ({f['motivo']})")
+    if "fala" in r:
+        print(r["fala"])
+    if "etapas" in r:
+        for e in r["etapas"]:
+            print(f"  etapa {e['agente']:<16} {e['modo']:<14} {e['latencia_ms']:>6} ms  modelo={e['modelo']} "
+                  f"custo=US$ {e['custo_lista_usd']:.2f}")
+    print(res.get("nao_e_recomendacao", "Lista para estudo, não recomendação de compra ou venda."))
+
+
 def main():
     parser = _parser()
     args = parser.parse_args()
@@ -134,9 +257,11 @@ def main():
         resposta = _executar(args)
     except (OSError, ValueError, KeyError) as exc:
         parser.exit(1, f"investir-terminal: {exc}\n")
-    if args.comando == "ver" and not (args.json_global or args.json):
+    if args.grupo in {"descobrir", "investigar"} and not (args.json_global or args.json):
+        _imprimir_descoberta(resposta)
+    elif getattr(args, "comando", None) == "ver" and not (args.json_global or args.json):
         _imprimir_tema(resposta)
     else:
         print(json.dumps(resposta, indent=2, ensure_ascii=False))
-    if args.comando == "importar" and resposta["erros"]:
+    if getattr(args, "comando", None) == "importar" and resposta["erros"]:
         raise SystemExit(1)

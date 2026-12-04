@@ -1,0 +1,732 @@
+{
+  "id": 3,
+  "estado": "concluida",
+  "filtro_aplicado": "país ∈ {US} E (setor ∈ {semicondutores} OU exposta a tema:gargalos-ia no grafo (relações sustentadas) OU fornecedor de produto:memoria no grafo OU produto ~ memoria (trecho da evidência ou nome))",
+  "resultado": {
+    "afirmacoes": [
+      {
+        "entradas_sha": null,
+        "evidencias": [
+          "ec9cee8a25f99311"
+        ],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "MU: receita do exercício até 2026-09-03 = 133,188,000,000 USD",
+        "tipo": "fato_publicado",
+        "unidade": "USD",
+        "valor": 133188000000.0
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [
+          "e511825834123a03"
+        ],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "MU: ebit do exercício até 2026-09-03 = 99,340,000,000 USD",
+        "tipo": "fato_publicado",
+        "unidade": "USD",
+        "valor": 99340000000.0
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [
+          "e7872d98df9583bc"
+        ],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "MU: fluxo de caixa operacional do exercício até 2026-09-03 = 89,675,000,000 USD",
+        "tipo": "fato_publicado",
+        "unidade": "USD",
+        "valor": 89675000000.0
+      },
+      {
+        "entradas_sha": "e3bc45bb057b42b4e760450d53bbca32ae3e1d4fb2b6c20d8e34af41dca011ee",
+        "evidencias": [
+          "ef928f5fa74ff765",
+          "eb952c7f98fcd25c",
+          "e511825834123a03",
+          "e1cafee27a15c23c",
+          "e54aeb6d08b2ba22"
+        ],
+        "metodo": "(dívida bruta − caixa − aplicações CP)/(EBIT 12m + |D&A 12m|); CVM: empréstimos CP+LP; SEC: LongTermDebt+ShortTermBorrowings; sem arrendamentos",
+        "sujeito": "inv:3",
+        "texto": "MU: dívida líquida/EBITDA = -0.37x (balanço 2026-09-03)",
+        "tipo": "calculo",
+        "unidade": "x",
+        "valor": -0.3734
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [
+          "e83e29d5200c83d7"
+        ],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "NVDA: receita do exercício até 2026-01-25 = 215,938,000,000 USD",
+        "tipo": "fato_publicado",
+        "unidade": "USD",
+        "valor": 215938000000.0
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [
+          "e03b041babc5f082"
+        ],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "NVDA: ebit do exercício até 2026-01-25 = 130,387,000,000 USD",
+        "tipo": "fato_publicado",
+        "unidade": "USD",
+        "valor": 130387000000.0
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [
+          "e12a191a43d8b555"
+        ],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "NVDA: fluxo de caixa operacional do exercício até 2026-01-25 = 102,718,000,000 USD",
+        "tipo": "fato_publicado",
+        "unidade": "USD",
+        "valor": 102718000000.0
+      },
+      {
+        "entradas_sha": "c2882cc11732ac9fa86238d9857c9ccd4f7e9a2663fc83d7a59e80fa531c4ed7",
+        "evidencias": [
+          "ed5acd5307871be9",
+          "e0448928dc1f3439",
+          "e03b041babc5f082",
+          "e32462cd37be9771"
+        ],
+        "metodo": "(dívida bruta − caixa − aplicações CP)/(EBIT 12m + |D&A 12m|); CVM: empréstimos CP+LP; SEC: LongTermDebt+ShortTermBorrowings; sem arrendamentos",
+        "sujeito": "inv:3",
+        "texto": "NVDA: dívida líquida/EBITDA = 0.08x (balanço 2026-07-26)",
+        "tipo": "calculo",
+        "unidade": "x",
+        "valor": 0.082
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [
+          "eb72e25263c4abdd"
+        ],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "FN: receita do exercício até 2026-06-26 = 4,641,097,000 USD",
+        "tipo": "fato_publicado",
+        "unidade": "USD",
+        "valor": 4641097000.0
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [
+          "e333e99097dc75c4"
+        ],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "FN: ebit do exercício até 2026-06-26 = 462,887,000 USD",
+        "tipo": "fato_publicado",
+        "unidade": "USD",
+        "valor": 462887000.0
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [
+          "e21d9f013cbd62a4"
+        ],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "FN: fluxo de caixa operacional do exercício até 2026-06-26 = 256,725,000 USD",
+        "tipo": "fato_publicado",
+        "unidade": "USD",
+        "valor": 256725000.0
+      },
+      {
+        "entradas_sha": "efc2989b3c9bd9bec0959e0573bf257b85021ebfd29e7b5931fbc2da2101f441",
+        "evidencias": [
+          "e012ca73be02f11e",
+          "e00ee243f7017e26",
+          "e333e99097dc75c4",
+          "e9b9023d4c618b9d",
+          "e300aaacaa339e15"
+        ],
+        "metodo": "(dívida bruta − caixa − aplicações CP)/(EBIT 12m + |D&A 12m|); CVM: empréstimos CP+LP; SEC: LongTermDebt+ShortTermBorrowings; sem arrendamentos",
+        "sujeito": "inv:3",
+        "texto": "FN: dívida líquida/EBITDA = -1.28x (balanço 2026-09-25)",
+        "tipo": "calculo",
+        "unidade": "x",
+        "valor": -1.284
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "Caso otimista a testar para MU: fornecedor de memoria: trecho da evidência cita memoria (empresa:sec:0000723125 → empresa:sec:0001045810); exposta a tema:gargalos-ia em 2 salto(s), confiança baixa.",
+        "tipo": "inferencia",
+        "unidade": null,
+        "valor": null
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "Caso pessimista a testar para MU: nenhum risco mecânico detectado; procure concentração de clientes e ciclo do setor.",
+        "tipo": "inferencia",
+        "unidade": null,
+        "valor": null
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "Caso otimista a testar para NVDA: exposta a tema:gargalos-ia em 1 salto(s), confiança baixa.",
+        "tipo": "inferencia",
+        "unidade": null,
+        "valor": null
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "Caso pessimista a testar para NVDA: nenhum risco mecânico detectado; procure concentração de clientes e ciclo do setor.",
+        "tipo": "inferencia",
+        "unidade": null,
+        "valor": null
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "Caso otimista a testar para FN: exposta a tema:gargalos-ia em 2 salto(s), confiança baixa.",
+        "tipo": "inferencia",
+        "unidade": null,
+        "valor": null
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "Caso pessimista a testar para FN: nenhum risco mecânico detectado; procure concentração de clientes e ciclo do setor.",
+        "tipo": "inferencia",
+        "unidade": null,
+        "valor": null
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "Caso otimista a testar para TSM: exposta a tema:gargalos-ia em 2 salto(s), confiança baixa.",
+        "tipo": "inferencia",
+        "unidade": null,
+        "valor": null
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "Caso pessimista a testar para TSM: porte desconhecido: receita anual ausente.",
+        "tipo": "inferencia",
+        "unidade": null,
+        "valor": null
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "Caso otimista a testar para AMAT: setor semicondutores (Semiconductors & Related Devices).",
+        "tipo": "inferencia",
+        "unidade": null,
+        "valor": null
+      },
+      {
+        "entradas_sha": null,
+        "evidencias": [],
+        "metodo": null,
+        "sujeito": "inv:3",
+        "texto": "Caso pessimista a testar para AMAT: nenhum risco mecânico detectado; procure concentração de clientes e ciclo do setor.",
+        "tipo": "inferencia",
+        "unidade": null,
+        "valor": null
+      }
+    ],
+    "as_of": "2026-12-04",
+    "auditoria": {
+      "aprovadas": 32,
+      "reprovadas": []
+    },
+    "candidatos": [
+      {
+        "id": "sec:0000723125",
+        "lacunas": [],
+        "metricas": {},
+        "motivos": [
+          {
+            "criterio": "relacao",
+            "detalhe": "fornecedor de memoria: trecho da evidência cita memoria (empresa:sec:0000723125 → empresa:sec:0001045810)",
+            "pontos": 5,
+            "refs": [
+              "ra27c4f9fba3db24",
+              "ef0ffbe5a5d042bd"
+            ]
+          },
+          {
+            "criterio": "tema",
+            "detalhe": "exposta a tema:gargalos-ia em 2 salto(s), confiança baixa",
+            "pontos": 4,
+            "refs": [
+              "rb0391fddca20a36",
+              "ra27c4f9fba3db24"
+            ]
+          },
+          {
+            "criterio": "setor",
+            "detalhe": "setor semicondutores (Semiconductors & Related Devices)",
+            "pontos": 3,
+            "refs": [
+              "universo:sec:0000723125"
+            ]
+          }
+        ],
+        "nome": "MICRON TECHNOLOGY INC",
+        "pais": "US",
+        "pontos": 12,
+        "porte": "mega",
+        "setor": "semicondutores",
+        "ticker": "MU"
+      },
+      {
+        "id": "sec:0001045810",
+        "lacunas": [],
+        "metricas": {},
+        "motivos": [
+          {
+            "criterio": "tema",
+            "detalhe": "exposta a tema:gargalos-ia em 1 salto(s), confiança baixa",
+            "pontos": 4,
+            "refs": [
+              "rb0391fddca20a36"
+            ]
+          }
+        ],
+        "nome": "NVIDIA CORP",
+        "pais": "US",
+        "pontos": 4,
+        "porte": "mega",
+        "setor": null,
+        "ticker": "NVDA"
+      },
+      {
+        "id": "sec:0001408710",
+        "lacunas": [],
+        "metricas": {},
+        "motivos": [
+          {
+            "criterio": "tema",
+            "detalhe": "exposta a tema:gargalos-ia em 2 salto(s), confiança baixa",
+            "pontos": 4,
+            "refs": [
+              "rb0391fddca20a36",
+              "rf0a55e60f27b453"
+            ]
+          }
+        ],
+        "nome": "Fabrinet",
+        "pais": "US",
+        "pontos": 4,
+        "porte": "grande",
+        "setor": "hardware",
+        "ticker": "FN"
+      },
+      {
+        "id": "sec:0001046179",
+        "lacunas": [
+          "porte desconhecido: receita anual ausente"
+        ],
+        "metricas": {},
+        "motivos": [
+          {
+            "criterio": "tema",
+            "detalhe": "exposta a tema:gargalos-ia em 2 salto(s), confiança baixa",
+            "pontos": 4,
+            "refs": [
+              "rb0391fddca20a36",
+              "r6d4193a53dc8228"
+            ]
+          }
+        ],
+        "nome": "TAIWAN SEMICONDUCTOR MANUFACTURING CO LTD",
+        "pais": "US",
+        "pontos": 4,
+        "porte": null,
+        "setor": null,
+        "ticker": "TSM"
+      },
+      {
+        "id": "sec:0000006951",
+        "lacunas": [],
+        "metricas": {},
+        "motivos": [
+          {
+            "criterio": "setor",
+            "detalhe": "setor semicondutores (Semiconductors & Related Devices)",
+            "pontos": 3,
+            "refs": [
+              "universo:sec:0000006951"
+            ]
+          }
+        ],
+        "nome": "APPLIED MATERIALS INC /DE",
+        "pais": "US",
+        "pontos": 3,
+        "porte": "mega",
+        "setor": "semicondutores",
+        "ticker": "AMAT"
+      },
+      {
+        "id": "sec:0000002488",
+        "lacunas": [],
+        "metricas": {},
+        "motivos": [
+          {
+            "criterio": "setor",
+            "detalhe": "setor semicondutores (Semiconductors & Related Devices)",
+            "pontos": 3,
+            "refs": [
+              "universo:sec:0000002488"
+            ]
+          }
+        ],
+        "nome": "ADVANCED MICRO DEVICES INC",
+        "pais": "US",
+        "pontos": 3,
+        "porte": "mega",
+        "setor": "semicondutores",
+        "ticker": "AMD"
+      },
+      {
+        "id": "sec:0001730168",
+        "lacunas": [],
+        "metricas": {},
+        "motivos": [
+          {
+            "criterio": "setor",
+            "detalhe": "setor semicondutores (Semiconductors & Related Devices)",
+            "pontos": 3,
+            "refs": [
+              "universo:sec:0001730168"
+            ]
+          }
+        ],
+        "nome": "Broadcom Inc.",
+        "pais": "US",
+        "pontos": 3,
+        "porte": "mega",
+        "setor": "semicondutores",
+        "ticker": "AVGO"
+      },
+      {
+        "id": "sec:0000866374",
+        "lacunas": [],
+        "metricas": {},
+        "motivos": [
+          {
+            "criterio": "setor",
+            "detalhe": "setor semicondutores (Printed Circuit Boards)",
+            "pontos": 3,
+            "refs": [
+              "universo:sec:0000866374"
+            ]
+          }
+        ],
+        "nome": "FLEX LTD.",
+        "pais": "US",
+        "pontos": 3,
+        "porte": "mega",
+        "setor": "semicondutores",
+        "ticker": "FLEX"
+      },
+      {
+        "id": "sec:0000050863",
+        "lacunas": [],
+        "metricas": {},
+        "motivos": [
+          {
+            "criterio": "setor",
+            "detalhe": "setor semicondutores (Semiconductors & Related Devices)",
+            "pontos": 3,
+            "refs": [
+              "universo:sec:0000050863"
+            ]
+          }
+        ],
+        "nome": "INTEL CORP",
+        "pais": "US",
+        "pontos": 3,
+        "porte": "mega",
+        "setor": "semicondutores",
+        "ticker": "INTC"
+      },
+      {
+        "id": "sec:0000898293",
+        "lacunas": [],
+        "metricas": {},
+        "motivos": [
+          {
+            "criterio": "setor",
+            "detalhe": "setor semicondutores (Printed Circuit Boards)",
+            "pontos": 3,
+            "refs": [
+              "universo:sec:0000898293"
+            ]
+          }
+        ],
+        "nome": "JABIL INC",
+        "pais": "US",
+        "pontos": 3,
+        "porte": "mega",
+        "setor": "semicondutores",
+        "ticker": "JBL"
+      }
+    ],
+    "conclusao": "candidatos_para_estudo",
+    "consulta": {
+      "filtros": [],
+      "interprete": "vocabulario",
+      "nao_entendido": [],
+      "notas": [],
+      "paises": [
+        "US"
+      ],
+      "pergunta": "fornecedores de memória para data centers de IA nos EUA",
+      "produtos": [
+        "memoria"
+      ],
+      "relacoes": [
+        {
+          "alvo": "produto:memoria",
+          "origem_termo": "fornecedores de memoria",
+          "tipo": "fornecedor"
+        }
+      ],
+      "setores": [
+        "semicondutores"
+      ],
+      "temas": [
+        "tema:gargalos-ia"
+      ],
+      "texto_livre": [],
+      "vocabulario": "vocab-0.2.0"
+    },
+    "custo": {
+      "chamadas_llm": 0,
+      "custo_lista_usd": 0.0,
+      "segundos": 0.681,
+      "tokens": 0
+    },
+    "fala": "Triagem de 04/12: 10 empresa(s) para estudo. Investigar primeiro MU, NVDA, FN, por relacao. Lacuna: Hon Hai Precision Industry aparece no grafo mas não é listada na B3, Nasdaq ou… Não é recomendação.",
+    "filtro_aplicado": "país ∈ {US} E (setor ∈ {semicondutores} OU exposta a tema:gargalos-ia no grafo (relações sustentadas) OU fornecedor de produto:memoria no grafo OU produto ~ memoria (trecho da evidência ou nome))",
+    "investigacao": 3,
+    "lacunas": [
+      {
+        "fonte_candidata": "sem_fonte_gratuita",
+        "pergunta": "Hon Hai Precision Industry aparece no grafo mas não é listada na B3, Nasdaq ou NYSE: como acompanhar?",
+        "por_que_importa": "exposição relevante fora do universo",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sem_fonte_gratuita",
+        "pergunta": "Samsung Electronics aparece no grafo mas não é listada na B3, Nasdaq ou NYSE: como acompanhar?",
+        "por_que_importa": "exposição relevante fora do universo",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sem_fonte_gratuita",
+        "pergunta": "SK Hynix aparece no grafo mas não é listada na B3, Nasdaq ou NYSE: como acompanhar?",
+        "por_que_importa": "exposição relevante fora do universo",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sem_fonte_gratuita",
+        "pergunta": "Wistron aparece no grafo mas não é listada na B3, Nasdaq ou NYSE: como acompanhar?",
+        "por_que_importa": "exposição relevante fora do universo",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sec",
+        "pergunta": "Receita de 12 meses de TSM até 2026-12-04?",
+        "por_que_importa": "fundamento básico para comparar candidatos",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sec",
+        "pergunta": "EBIT de 12 meses de TSM até 2026-12-04?",
+        "por_que_importa": "fundamento básico para comparar candidatos",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sec",
+        "pergunta": "Fluxo de caixa operacional de 12 meses de TSM até 2026-12-04?",
+        "por_que_importa": "fundamento básico para comparar candidatos",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sec",
+        "pergunta": "Alavancagem de TSM?",
+        "por_que_importa": "EBIT ou D&A de 12 meses ausente nos fatos",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sec",
+        "pergunta": "Receita de 12 meses de AMAT até 2026-12-04?",
+        "por_que_importa": "fundamento básico para comparar candidatos",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sec",
+        "pergunta": "EBIT de 12 meses de AMAT até 2026-12-04?",
+        "por_que_importa": "fundamento básico para comparar candidatos",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sec",
+        "pergunta": "Fluxo de caixa operacional de 12 meses de AMAT até 2026-12-04?",
+        "por_que_importa": "fundamento básico para comparar candidatos",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sec",
+        "pergunta": "Alavancagem de AMAT?",
+        "por_que_importa": "EBIT ou D&A de 12 meses ausente nos fatos",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sem_fonte_gratuita",
+        "pergunta": "Análise setorial: disponível na entrega 3",
+        "por_que_importa": "KPIs operacionais e método de valuation do setor; sem ela a investigação não cobre esse ângulo.",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sec",
+        "pergunta": "Quanto crescimento o preço de MU já exige (DCF reverso)?",
+        "por_que_importa": "sem valuation não há como dizer se a exposição já está no preço",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sec",
+        "pergunta": "Quanto crescimento o preço de NVDA já exige (DCF reverso)?",
+        "por_que_importa": "sem valuation não há como dizer se a exposição já está no preço",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sec",
+        "pergunta": "Quanto crescimento o preço de FN já exige (DCF reverso)?",
+        "por_que_importa": "sem valuation não há como dizer se a exposição já está no preço",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sec",
+        "pergunta": "Quanto crescimento o preço de TSM já exige (DCF reverso)?",
+        "por_que_importa": "sem valuation não há como dizer se a exposição já está no preço",
+        "sujeito": "inv:3"
+      },
+      {
+        "fonte_candidata": "sec",
+        "pergunta": "Quanto crescimento o preço de AMAT já exige (DCF reverso)?",
+        "por_que_importa": "sem valuation não há como dizer se a exposição já está no preço",
+        "sujeito": "inv:3"
+      }
+    ],
+    "nao_e_recomendacao": "Lista para estudo, não recomendação de compra ou venda.",
+    "pergunta": "fornecedores de memória para data centers de IA nos EUA",
+    "riscos": [],
+    "hash": "03683a0b71864c59bf2a4229205ef6408b8904f4dcd3af3fb56242e97ccec4ad",
+    "gravado_em": "2026-12-04T12:33:50.626360+00:00"
+  },
+  "etapas": [
+    {
+      "agente": "interprete",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "latencia_ms": 20,
+      "custo_lista_usd": 0.0,
+      "erro": null
+    },
+    {
+      "agente": "scout",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "latencia_ms": 249,
+      "custo_lista_usd": 0.0,
+      "erro": null
+    },
+    {
+      "agente": "fundamentalista",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "latencia_ms": 154,
+      "custo_lista_usd": 0.0,
+      "erro": null
+    },
+    {
+      "agente": "setorial",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "latencia_ms": 0,
+      "custo_lista_usd": 0.0,
+      "erro": null
+    },
+    {
+      "agente": "valuation",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "latencia_ms": 0,
+      "custo_lista_usd": 0.0,
+      "erro": null
+    },
+    {
+      "agente": "bull_bear",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "latencia_ms": 0,
+      "custo_lista_usd": 0.0,
+      "erro": null
+    },
+    {
+      "agente": "auditor",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "latencia_ms": 1,
+      "custo_lista_usd": 0.0,
+      "erro": null
+    },
+    {
+      "agente": "risco",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "latencia_ms": 0,
+      "custo_lista_usd": 0.0,
+      "erro": null
+    },
+    {
+      "agente": "sintese",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "latencia_ms": 0,
+      "custo_lista_usd": 0.0,
+      "erro": null
+    }
+  ],
+  "fala": "Triagem de 04/12: 10 empresa(s) para estudo. Investigar primeiro MU, NVDA, FN, por relacao. Lacuna: Hon Hai Precision Industry aparece no grafo mas não é listada na B3, Nasdaq ou… Não é recomendação.",
+  "nao_e_recomendacao": "Lista para estudo, não recomendação de compra ou venda."
+}

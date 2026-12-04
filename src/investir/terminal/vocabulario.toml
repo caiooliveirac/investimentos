@@ -1,0 +1,162 @@
+# Vocabulário do intérprete de perguntas do terminal (entrega 2).
+# Declarativo e revisável: nenhuma expressão aqui é avaliada como código.
+# Termos são comparados em minúsculas e sem acento; a correspondência mais longa vence.
+versao = "vocab-0.2.0"
+
+# Cada setor canônico liga termos da pergunta a três classificações oficiais:
+#   cvm = trechos de SETOR_ATIV do cadastro de companhias abertas da CVM (comparação por "contém")
+#   mercado = setor do Fundamentus em mercado.sqlite (igualdade)
+#   sic = faixas de SIC da SEC (inclusive)
+[setores.saude]
+termos = ["saude", "hospital", "hospitais", "operadora de saude", "plano de saude", "planos de saude",
+          "diagnostico", "diagnosticos", "medicina diagnostica", "farmaceutica", "farmaceuticas",
+          "farmacia", "farmacias", "healthcare", "health care", "pharma", "biotech", "biotecnologia"]
+cvm = ["servicos medicos", "farmaceutico e higiene"]
+mercado = ["Serv.Méd.Hospit. Análises e Diagnósticos", "Medicamentos e Outros Produtos", "Comércio e Distribuição"]
+sic = ["2833-2836", "3841-3845", "5047-5047", "5122-5122", "6324-6324", "8000-8099"]
+
+[setores.semicondutores]
+termos = ["semicondutor", "semicondutores", "chip", "chips", "semiconductor", "semiconductors", "foundry",
+          "memoria", "memorias", "memory", "dram", "hbm", "nand"]
+cvm = []
+mercado = []
+sic = ["3674-3674", "3559-3559", "3672-3672"]
+
+[setores.software]
+termos = ["software", "saas", "nuvem", "cloud"]
+cvm = ["comunicacao e informatica"]
+mercado = ["Programas e Serviços"]
+sic = ["7370-7379"]
+
+[setores.hardware]
+termos = ["servidores", "servidor", "hardware", "equipamentos de rede", "networking", "armazenamento"]
+cvm = []
+mercado = ["Computadores e Equipamentos"]
+sic = ["3570-3579", "3576-3577", "3661-3669"]
+
+[setores.bancos]
+termos = ["banco", "bancos", "bank", "banks"]
+cvm = ["bancos"]
+mercado = ["Intermediários Financeiros"]
+sic = ["6020-6029"]
+
+[setores.seguradoras]
+termos = ["seguradora", "seguradoras", "seguros", "insurance", "insurer"]
+cvm = ["seguradoras e corretoras"]
+mercado = ["Previdência e Seguros"]
+sic = ["6311-6411"]
+
+[setores.energia_eletrica]
+termos = ["energia eletrica", "eletricas", "eletrica", "utilities", "geracao de energia", "transmissao de energia"]
+cvm = ["energia eletrica"]
+mercado = ["Energia Elétrica"]
+sic = ["4911-4939"]
+
+[setores.industria]
+termos = ["industria", "industriais", "maquinas", "equipamentos", "industrial", "industrials"]
+cvm = ["maquinas, equipamentos", "metalurgia"]
+mercado = ["Máquinas e Equipamentos", "Material de Transporte"]
+sic = ["3500-3569", "3580-3599", "3600-3660"]
+
+[setores.varejo]
+termos = ["varejo", "varejistas", "comercio", "retail"]
+cvm = ["comercio (atacado e varejo)"]
+mercado = ["Comércio"]
+sic = ["5200-5999"]
+
+[setores.commodities]
+termos = ["commodities", "mineracao", "mineradoras", "petroleo", "siderurgia", "celulose", "mining", "oil"]
+cvm = ["extracao mineral", "petroleo e gas", "metalurgia e siderurgia", "papel e celulose"]
+mercado = ["Mineração", "Petróleo, Gás e Biocombustíveis", "Siderurgia e Metalurgia", "Madeira e Papel"]
+sic = ["1000-1499", "2900-2999", "3310-3399", "2600-2699"]
+
+[setores.saneamento]
+termos = ["saneamento", "agua e esgoto", "water utilities"]
+cvm = ["saneamento"]
+mercado = ["Água e Saneamento"]
+sic = ["4940-4949"]
+
+# Temas do explorador (entrega 1). A pergunta aponta o tema; o grafo diz quem está exposto.
+[temas]
+"tema:gargalos-ia" = ["gargalo de ia", "gargalos de ia", "gargalos da ia", "infraestrutura de ia",
+                      "data center de ia", "data centers de ia", "data center", "data centers",
+                      "ai bottleneck", "ai data center", "ai data centers"]
+"tema:glp1" = ["glp-1", "glp1", "obesidade", "semaglutida", "tirzepatida"]
+"tema:verticalizacao-saude-suplementar" = ["verticalizacao", "saude suplementar", "operadoras verticalizadas"]
+
+# Termos de produto que viram nós do grafo quando existirem e, em todo caso, texto para o FTS.
+[produtos]
+memoria = ["memoria", "memorias", "memory", "dram", "hbm", "nand"]
+
+[relacoes]
+fornecedor = ["fornecedores de", "fornecedor de", "fornecedoras de", "quem fornece para", "suppliers of", "supplier of",
+              "fornecedores para", "fornecedores da", "fornecedores do"]
+cliente = ["clientes de", "clientes da", "clientes do", "quem compra de", "customers of"]
+concorrente = ["concorrentes de", "concorrentes da", "concorrentes do", "concorre com", "competitors of"]
+exposto_a = ["expostas a", "exposta a", "expostas ao", "beneficiadas por", "exposed to"]
+
+# Atalhos qualitativos que viram filtro explícito com limiar fixo (mostrado na resposta).
+[filtros]
+"qualidade alta" = { metrica = "triagem:nota_qualidade", operador = ">=", limiar = 0.6 }
+"pouca divida" = { metrica = "calculo:divida_liquida_ebitda", operador = "<", limiar = 2.0 }
+"pouco endividadas" = { metrica = "calculo:divida_liquida_ebitda", operador = "<", limiar = 2.0 }
+"crescendo" = { metrica = "fundamentos:cresc_receita_5a", operador = ">=", limiar = 0.10 }
+"liquidas" = { metrica = "universo:liquidez_brl", operador = ">=", limiar = 1000000 }
+"grandes" = { metrica = "universo:receita", operador = ">=", limiar = 5000000000 }
+
+# Métricas que a pergunta pode citar com comparação numérica explícita ("p/l < 10").
+[metricas]
+"calculo:divida_liquida_ebitda" = ["divida liquida/ebitda", "divida liquida / ebitda", "divida liquida sobre ebitda",
+                                   "alavancagem", "net debt/ebitda", "net debt to ebitda", "dl/ebitda"]
+"fundamentos:pl" = ["p/l", "preco/lucro", "p/e"]
+"fundamentos:pvp" = ["p/vp"]
+"fundamentos:ev_ebitda" = ["ev/ebitda"]
+"fundamentos:roe" = ["roe"]
+"fundamentos:roic" = ["roic"]
+"fundamentos:dy" = ["dividend yield", "dy"]
+"calculo:margem_ebit" = ["margem ebit", "margem operacional", "operating margin"]
+"universo:receita" = ["receita", "faturamento", "revenue"]
+"universo:liquidez_brl" = ["liquidez"]
+
+[operadores]
+"<" = ["<", "menor que", "menor do que", "abaixo de", "inferior a", "below", "under", "less than"]
+"<=" = ["<=", "ate", "no maximo"]
+">" = [">", "maior que", "maior do que", "acima de", "superior a", "above", "over", "more than"]
+">=" = [">=", "pelo menos", "no minimo", "at least"]
+
+[paises]
+BR = ["brasil", "brasileiras", "brasileira", "brasileiros", "b3", "bovespa", "no br"]
+US = ["eua", "estados unidos", "americanas", "americana", "nos us", "nyse", "nasdaq", "usa", "us-listed"]
+
+# Julgamentos que não viram filtro: exigem valuation e entram em nao_entendido com nota.
+[julgamentos]
+termos = ["barata", "baratas", "barato", "vale a pena", "subvalorizada", "subvalorizadas", "descontada",
+          "descontadas", "comprar", "melhor investimento", "vai subir", "cheap", "undervalued"]
+nota = "julgamento de preço exige valuation; use profundidade completa e leia a etapa de valuation"
+
+[pontos]
+setor = 3
+tema = 4
+relacao = 5
+produto = 3
+filtro = 2
+texto = 1
+
+# Porte pelo último exercício anual conhecido (moeda do emissor).
+[porte.BRL]
+micro = 100_000_000
+pequena = 1_000_000_000
+media = 5_000_000_000
+grande = 50_000_000_000
+
+[porte.USD]
+micro = 50_000_000
+pequena = 500_000_000
+media = 2_000_000_000
+grande = 20_000_000_000
+
+[parada]
+termos = ["empresas", "empresa", "companhias", "companhia", "acoes", "acao", "listadas", "listada", "com", "que",
+          "para", "nos", "nas", "dos", "das", "de", "da", "do", "em", "no", "na", "e", "ou", "os", "as", "o", "a",
+          "quais", "quero", "liste", "mostre", "encontre", "procure", "sobre", "entre", "the", "and", "for", "with",
+          "companies", "stocks", "ia", "ai", "uma", "um", "mais", "menos"]

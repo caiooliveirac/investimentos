@@ -1,0 +1,171 @@
+{
+  "id": 3,
+  "pergunta": "fornecedores de memória para data centers de IA nos EUA",
+  "parametros": {
+    "limite": 10,
+    "profundidade": "completa",
+    "universo": "br_eua"
+  },
+  "estado": "concluida",
+  "versao_pipeline": "inv-0.1.0",
+  "criada_em": "2026-12-04T12:33:49.924536+00:00",
+  "estados": [
+    {
+      "ts": "2026-12-04T12:33:49.938887+00:00",
+      "estado": "pedida",
+      "detalhe": "origem cli"
+    },
+    {
+      "ts": "2026-12-04T12:33:49.944643+00:00",
+      "estado": "triagem",
+      "detalhe": ""
+    },
+    {
+      "ts": "2026-12-04T12:33:50.234918+00:00",
+      "estado": "triada",
+      "detalhe": "10 candidato(s); hash e3e704382503"
+    },
+    {
+      "ts": "2026-12-04T12:33:50.240259+00:00",
+      "estado": "investigando",
+      "detalhe": ""
+    },
+    {
+      "ts": "2026-12-04T12:33:50.420529+00:00",
+      "estado": "auditoria",
+      "detalhe": ""
+    },
+    {
+      "ts": "2026-12-04T12:33:50.631819+00:00",
+      "estado": "concluida",
+      "detalhe": "10 candidato(s); resultado 03683a0b7186"
+    }
+  ],
+  "etapas": [
+    {
+      "ordem": 1,
+      "agente": "interprete",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "inicio": "2026-12-04T12:33:49.949855+00:00",
+      "fim": "2026-12-04T12:33:49.970582+00:00",
+      "latencia_ms": 20,
+      "custo_lista_usd": 0.0,
+      "entradas_sha": "ce27763c351d0cb7c99ce904e870854f59ff43f63e37c1a1e82a1c64c7861407",
+      "saida_sha": "0c6e87c7629191ad75f174dc6df88f9ebc3fc2241d18eaa23437092e7222bce7",
+      "erro": null
+    },
+    {
+      "ordem": 2,
+      "agente": "scout",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "inicio": "2026-12-04T12:33:49.976096+00:00",
+      "fim": "2026-12-04T12:33:50.225780+00:00",
+      "latencia_ms": 249,
+      "custo_lista_usd": 0.0,
+      "entradas_sha": "f97bdbcbe0a7a8c4b36f285134afa922beaf08b6728d197db932a37e531ce8e2",
+      "saida_sha": "2fc1189a671390ebba840e1f8f62b0e15a05045808f7db7c6cca6052585f17fe",
+      "erro": null
+    },
+    {
+      "ordem": 3,
+      "agente": "fundamentalista",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "inicio": "2026-12-04T12:33:50.245487+00:00",
+      "fim": "2026-12-04T12:33:50.399919+00:00",
+      "latencia_ms": 154,
+      "custo_lista_usd": 0.0,
+      "entradas_sha": "0951ef6213f81ba9eee472b2e5bf7aa3bad5d6cf7322006ea0eae67286c7cac3",
+      "saida_sha": "156e5b9f2aab29d615bf6da5087774a795dd4905963aacd79306801fe9d9c0cc",
+      "erro": null
+    },
+    {
+      "ordem": 4,
+      "agente": "setorial",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "inicio": "2026-12-04T12:33:50.404218+00:00",
+      "fim": "2026-12-04T12:33:50.404286+00:00",
+      "latencia_ms": 0,
+      "custo_lista_usd": 0.0,
+      "entradas_sha": "7fbbdf1167795e033d913cb1a4e197634a7cd42039be3b51d05f2e51a8405e10",
+      "saida_sha": "c3d0120669ab1a62831a9edb2b28fc616cf8a50ed605673c4c14ad04519715f1",
+      "erro": null
+    },
+    {
+      "ordem": 5,
+      "agente": "valuation",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "inicio": "2026-12-04T12:33:50.408598+00:00",
+      "fim": "2026-12-04T12:33:50.408696+00:00",
+      "latencia_ms": 0,
+      "custo_lista_usd": 0.0,
+      "entradas_sha": "0951ef6213f81ba9eee472b2e5bf7aa3bad5d6cf7322006ea0eae67286c7cac3",
+      "saida_sha": "af96d44aff7080fb446de484b5c92c597e715e58a7980b0f6f95eb26c7418b27",
+      "erro": null
+    },
+    {
+      "ordem": 6,
+      "agente": "bull_bear",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "inicio": "2026-12-04T12:33:50.414556+00:00",
+      "fim": "2026-12-04T12:33:50.415011+00:00",
+      "latencia_ms": 0,
+      "custo_lista_usd": 0.0,
+      "entradas_sha": "0951ef6213f81ba9eee472b2e5bf7aa3bad5d6cf7322006ea0eae67286c7cac3",
+      "saida_sha": "2052ebe40291ab0c93a05b9e59f0f394353b4f92c478d84345e2a35285189570",
+      "erro": null
+    },
+    {
+      "ordem": 7,
+      "agente": "auditor",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "inicio": "2026-12-04T12:33:50.424682+00:00",
+      "fim": "2026-12-04T12:33:50.425729+00:00",
+      "latencia_ms": 1,
+      "custo_lista_usd": 0.0,
+      "entradas_sha": "83ece035bb587dfc60a78fc73492a64b4537c3db9781bfc8a31bf4fc476c7379",
+      "saida_sha": "371337337611b48adee4c9a30d21a34bedc007541ea52bf936baa45c94555394",
+      "erro": null
+    },
+    {
+      "ordem": 8,
+      "agente": "risco",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "inicio": "2026-12-04T12:33:50.430161+00:00",
+      "fim": "2026-12-04T12:33:50.430501+00:00",
+      "latencia_ms": 0,
+      "custo_lista_usd": 0.0,
+      "entradas_sha": "8faeac2fdb464c6212029afcc2b522382e3bd171cdd9483848159f403bb24c2d",
+      "saida_sha": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "erro": null
+    },
+    {
+      "ordem": 9,
+      "agente": "sintese",
+      "modo": "deterministico",
+      "modelo": "nenhum",
+      "inicio": "2026-12-04T12:33:50.621679+00:00",
+      "fim": "2026-12-04T12:33:50.621775+00:00",
+      "latencia_ms": 0,
+      "custo_lista_usd": 0.0,
+      "entradas_sha": "bf2973975b0b505b1896e7de2c26ddbdef09141ee5a43ce68c6aae4c39161129",
+      "saida_sha": "835c75b205a343f0af29aa276eeb63f80c370e79f1f24c08774f510dd929ab78",
+      "erro": null
+    }
+  ],
+  "chamadas_modelo": [],
+  "totais": {
+    "latencia_ms": 424,
+    "custo_lista_usd": 0,
+    "chamadas_llm": 0,
+    "duracao_ms": 692
+  },
+  "fala": "Investigação 3: concluida. 9 etapa(s), 0.4 s de processamento, 0 chamada(s) de modelo, custo de lista US$ 0.00."
+}
