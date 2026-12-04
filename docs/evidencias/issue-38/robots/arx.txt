@@ -1,0 +1,528 @@
+<!DOCTYPE HTML>
+<html lang="pt">
+    <head>
+    <meta charset="UTF-8"/>
+    <title>Page not found - ARX Investimentos</title>
+    
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+	<script defer="defer" type="text/javascript" src="/.rum/@adobe/helix-rum-js@%5E2/dist/micro.js" data-status="404"></script>
+<link href="/content/dam/arxinvestment/web/icons/favicon.ico" rel="icon"/>
+
+	<!-- SEO Card -->
+
+
+
+
+
+<!-- Content Language -->
+
+
+<!-- Social Card -->
+
+<meta content="Page not found - ARX Investimentos" property="og:title"/>
+<meta property="og:description"/>
+<meta content="/content/dam/arxinvestment/web/logos/arx-logo.png" property="og:image"/>
+
+<!-- Href Lang -->
+
+    
+
+
+
+<!-- Twitter Card -->
+<meta name="twitter:card" content="summary_large_image"/>
+<meta name="twitter:title" content="Page not found - ARX Investimentos"/>
+<meta name="twitter:description"/>
+<meta name="twitter:image:src" content="/content/dam/arxinvestment/web/logos/arx-logo.png"/>
+<meta name="twitter:site" content="@ARX Investimentos"/>
+<meta name="twitter:creator" content="@ARX Investimentos"/>
+
+    
+	<!-- TIMESTAMP : Fri Dec 04 2026 17:54:02 GMT-0000 (UTC) -->
+	
+	
+	
+		<!-- OneTrust Cookies Consent Notice start for arxinvestimentos.com.br -->
+		<script type="text/javascript" src="https://cdn.cookielaw.org/consent/48d45403-6ed4-47bc-ae3f-e2ca9729b8bd/OtAutoBlock.js"></script>
+		<script src="https://cdn.cookielaw.org/scripttemplates/otSDKStub.js" type="text/javascript" charset="UTF-8" data-domain-script="48d45403-6ed4-47bc-ae3f-e2ca9729b8bd"></script>
+		<script type="text/javascript">
+		function OptanonWrapper() { }
+		</script>
+		<!-- OneTrust Cookies Consent Notice end for arxinvestimentos.com.br -->
+		<!-- Google tag (gtag.js) -->
+			<script async src="https://www.googletagmanager.com/gtag/js?id=G-PKZ3D3FVMW"></script>
+			<script>
+			  window.dataLayer = window.dataLayer || [];
+			  function gtag(){dataLayer.push(arguments);}
+			  gtag('js', new Date());
+
+			  gtag('config', 'G-PKZ3D3FVMW');
+			</script>
+		<!-- Google tag (gtag.js) END-->
+	
+
+
+    
+    <!--
+  Custom head.links.html to avoid SeoTagsImpl NullPointerException
+  Provides basic canonical link without calling SeoTagsImpl
+-->
+<!-- Canonical Link -->
+
+
+
+<link rel="canonical" href="https://www.arxinvestimentos.com.br/content/arxinvestment/us/pt/404.html"/>
+
+    
+
+
+
+    
+    
+    
+
+    
+
+    
+    
+    
+    
+    
+
+    
+    
+</head>
+    <body class="page basicpage" id="page-a38d96c2de" data-cmp-link-accessibility-enabled data-cmp-link-accessibility-text="opens in a new tab" data-cmp-data-layer-enabled data-cmp-data-layer-name="adobeDataLayer">
+        <script>
+          var dataLayerName = 'adobeDataLayer' || 'adobeDataLayer';
+          window[dataLayerName] = window[dataLayerName] || [];
+          window[dataLayerName].push({
+              page: JSON.parse("{\x22page\u002Da38d96c2de\x22:{\x22@type\x22:\x22arxinvestment\/components\/structure\/page\x22,\x22repo:modifyDate\x22:\x222024\u002D01\u002D31T10:08:27Z\x22,\x22dc:title\x22:\x22Page not found\x22,\x22xdm:template\x22:\x22\/conf\/arxinvestment\/settings\/wcm\/templates\/arx\u002Dfree\u002Dform\u002Dtemplate\x22,\x22xdm:language\x22:\x22pt\x22,\x22xdm:tags\x22:[],\x22repo:path\x22:\x22\/content\/arxinvestment\/us\/pt\/404.html\x22}}"),
+              event:'cmp:show',
+              eventInfo: {
+                  path: 'page.page\u002Da38d96c2de'
+              }
+          });
+        </script>
+        
+        
+            
+
+
+
+
+            
+	<div class="xfpage page basicpage">
+
+	
+<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no"/>
+
+    
+<link rel="stylesheet" href="/etc.clientlibs/arxinvestment/clientlibs/clientlib-base.lc-32e3b58dd1566c7a094b2357b82593cb-lc.min.css" type="text/css">
+
+
+
+
+    
+<script src="/etc.clientlibs/arxinvestment/clientlibs/clientlib-jquery.lc-1eaa31c75edef00ccc137a95c603aa5d-lc.min.js"></script>
+
+
+
+
+
+	<div>
+
+
+<div class="">
+    <div class="root responsivegrid">
+
+
+<div class="aem-Grid aem-Grid--12 aem-Grid--default--12 ">
+    
+    <div class="header aem-GridColumn aem-GridColumn--default--12">
+  
+    
+<link rel="stylesheet" href="/etc.clientlibs/arxinvestment/components/navigation/header/clientlibs.lc-abe6161352acc68d5c555d351cc06717-lc.min.css" type="text/css">
+
+
+
+
+<div class="header_section">
+<header class="header fixed_header">
+    <div class="container">
+        <a href="/pt.html" class="logo">
+            <img src="/content/dam/arxinvestment/web/logos/arx-logo.png" alt="ARX Investimentos"/>
+        </a>
+        <div class="header__navigation">
+            <div class="header__navigation__top">
+                <ul class="header__navigation__top__socialMedia">
+                    <img class="searchIcon js-trigger-search" src="/content/dam/arxinvestment/web/icons/search.svg" alt="Busca" style="max-width: 18px !important; max-height: 16px !important;"/>
+                    
+					
+                            
+					
+                            
+					
+                            
+								
+									<li class="item">
+										<a href="https://www.instagram.com/arxinvestimentos" target="_blank">
+											<img src="/content/dam/arxinvestment/web/icons/icon-instagram.png" alt="instagram"/>
+										</a>
+									</li>
+								
+									<li class="item">
+										<a href="https://www.linkedin.com/showcase/arx-investimentos/" target="_blank">
+											<img src="/content/dam/arxinvestment/web/icons/icon-linkedin.png" alt="linkedin"/>
+										</a>
+									</li>
+								
+							
+					
+                </ul>
+            </div>
+            <div class="header__navigation__bottom">
+                <nav class="js-target-menu">
+                    <ul id="menu-menu-1" class="primary-menu">
+                        
+                            
+                                
+                                    <li class="menu-item menu-item-type-custom menu-item-object-custom menu-item-has-children">
+                                        <a href="/pt.html">EMPRESA</a>
+										
+                                        <ul class="sub-menu">
+                                            
+                                                <li class="menu-item menu-item-type-custom menu-item-object-custom "><a href="/pt.html#quem-somos">Quem Somos</a></li>
+                                            
+                                                <li class="menu-item menu-item-type-custom menu-item-object-custom "><a href="/pt.html#filosofia-de-investimentos">Filosofia de Investimentos</a></li>
+                                            
+                                                <li class="menu-item menu-item-type-custom menu-item-object-custom "><a href="/pt.html#team">Equipe</a></li>
+                                            
+                                                <li class="menu-item menu-item-type-custom menu-item-object-custom "><a href="/pt.html#premios">Prêmios</a></li>
+                                            
+                                                <li class="menu-item menu-item-type-custom menu-item-object-custom "><a href="/pt.html#policies-and-manuals">Políticas e Manuais</a></li>
+                                            
+                                        </ul>
+										
+                                    </li>
+                                
+                                    <li class="menu-item menu-item-type-custom menu-item-object-custom menu-item-has-children">
+                                        <a href="/pt/fundos.html">Fundos</a>
+										
+                                        <ul class="sub-menu">
+                                            
+                                                <li class="menu-item menu-item-type-custom menu-item-object-custom "><a href="/pt/fundos/equities/arx-income-fic-fia.html">Renda Variável</a></li>
+                                            
+                                                <li class="menu-item menu-item-type-custom menu-item-object-custom "><a href="/pt/fundos/macro/arx-extra-fic-fim.html">Multimercados</a></li>
+                                            
+                                                <li class="menu-item menu-item-type-custom menu-item-object-custom "><a href="/pt/fundos/corporate-debt/arx-fuji-fic-firf-cp.html">Crédito Privado</a></li>
+                                            
+                                                <li class="menu-item menu-item-type-custom menu-item-object-custom "><a href="/pt/fundos/real-estate/arx-dover-recebiveis-fii.html">Imobiliário</a></li>
+                                            
+                                                <li class="menu-item menu-item-type-custom menu-item-object-custom "><a href="/pt/fundos/cash-funds/arx-soberano-firf-referenciado-di.html">DI</a></li>
+                                            
+                                                <li class="menu-item menu-item-type-custom menu-item-object-custom "><a href="/pt/fundos/pension-funds/arx-income-previdencia-master-fia.html">Previdência</a></li>
+                                            
+                                        </ul>
+										
+                                    </li>
+                                
+                                    <li class="menu-item menu-item-type-custom menu-item-object-custom ">
+                                        <a href="/pt/communication.html">CONTEÚDO</a>
+										
+                                    </li>
+                                
+                                    <li class="menu-item menu-item-type-custom menu-item-object-custom ">
+                                        <a href="/pt/contact.html">CONTATO</a>
+										
+                                    </li>
+                                
+                            
+                        
+                            
+                        
+                            
+                        
+                    </ul>
+					<div class="navFooterMobile">
+                            <ul class="navFooterMobile__socialMedia">
+                                <img class="searchIcon js-trigger-search" src="/content/dam/arxinvestment/web/icons/search.svg" alt="Busca" style="max-width: 18px !important; max-height: 16px !important;"/>
+									
+									
+											
+									
+											
+									
+											
+												
+													<li class="item">
+														<a href="https://www.instagram.com/arxinvestimentos" target="_blank">
+															<img src="/content/dam/arxinvestment/web/icons/icon-instagram.png" alt="instagram"/>
+														</a>
+													</li>
+												
+													<li class="item">
+														<a href="https://www.linkedin.com/showcase/arx-investimentos/" target="_blank">
+															<img src="/content/dam/arxinvestment/web/icons/icon-linkedin.png" alt="linkedin"/>
+														</a>
+													</li>
+												
+											
+									
+                            </ul>
+                            <p style="margin-bottom: 24px;">Copyright © 2024 – Todos os direitos reservados</p>
+                            <a href="/pt/politica-de-privacidade.html" target="_blank">Política de Privacidade</a>
+                        </div>
+                </nav>
+					<div class="header__navigation__bars js-trigger-menu">
+                        <div></div>
+                        <div></div>
+						<div></div>
+                    </div>
+                
+                    
+                
+                    
+                        <div class="header__navigation__bottom__languageSwitcher language_switch">
+                            
+                                <a class="active" href="/pt.html">PT</a>
+								
+									<span>|</span>
+								
+                            
+                                <a href="/en.html">EN</a>
+								
+                            
+                        </div>
+                    
+                
+                    
+                
+            </div>
+        </div>
+    </div>
+</header>
+</div>
+<!-- search popup -->
+
+    <div class="searchPopup js-target-search">
+        <span class="searchPopup__close js-shutdown-search">X</span>
+        <div class="searchPopup__form">
+            <form method="get" action="/pt/search.html">
+                <input type="text" name="q" id="search" value="" placeholder="Buscar" redirect="/content/arxinvestment/us/pt/search" onkeyup="this.value=this.value.replace(/[<>~;{}(\[\]):=]/g,'')" required/>
+                <button type="submit"><img src="/content/dam/arxinvestment/web/icons/search_popup.svg" alt="Search"/></button>
+            </form>
+        </div>
+    </div>
+
+  
+    
+<script src="/etc.clientlibs/arxinvestment/components/navigation/header/clientlibs.lc-9877252d67294afb83f60f1bf99152ec-lc.min.js"></script>
+
+
+
+
+</div>
+
+    
+</div>
+</div>
+
+</div>
+
+
+
+
+
+
+
+    
+    
+<script src="/etc.clientlibs/arxinvestment/clientlibs/clientlib-base.lc-c9e58b7cc6d33129e1e57d30ff615686-lc.min.js"></script>
+
+
+
+
+
+
+
+
+</div>
+	
+    
+    
+
+
+
+
+
+
+
+
+
+</div>
+
+
+
+<div class="root responsivegrid">
+
+
+<div class="aem-Grid aem-Grid--12 aem-Grid--default--12 ">
+    
+    <div class="heroBannerComponent aem-GridColumn aem-GridColumn--default--12">
+    
+<link rel="stylesheet" href="/etc.clientlibs/arxinvestment/components/general/heroBannerComponent/clientlibs.lc-738f6da491efdeb88a4d4ae387dc5c53-lc.min.css" type="text/css">
+
+
+
+
+	
+	
+	<div class="internal-banner" style="background-image:url(\2f content\2f dam\2f arxinvestment\2fimages\2f banner\2f banner_internal.png)">
+        <div class="container">   
+        	<h1>Página não encontrada!</h1>
+			<p></p>
+        </div>
+    </div>
+	
+
+</div>
+<div class="richTextBoxComponent aem-GridColumn aem-GridColumn--default--12">
+    
+    
+<link rel="stylesheet" href="/etc.clientlibs/bnymellon/components/general/richTextBox/clientlibs.lc-e1b8d2cc969d61ade7d980a25b519c28-lc.min.css" type="text/css">
+<link rel="stylesheet" href="/etc.clientlibs/arxinvestment/components/general/richTextBoxComponent/clientlibs.lc-d41d8cd98f00b204e9800998ecf8427e-lc.min.css" type="text/css">
+
+
+
+    <div style="background-color:">
+        <div data-cmp-data-layer="{&#34;richTextBoxComponent-a2deb0c1e0&#34;:{&#34;@type&#34;:&#34;arxinvestment/components/general/richTextBoxComponent&#34;,&#34;repo:modifyDate&#34;:&#34;2024-01-31T10:08:27Z&#34;,&#34;xdm:text&#34;:&#34;&lt;h3>Não conseguimos localizar a página que você tentou acessar.&lt;/h3>\r\n&lt;p>&lt;a href=\&#34;/content/arxinvestment/us/pt.html\&#34;>&lt;u>Clique aqui&lt;/u>&lt;/a>&amp;nbsp;para voltar para a página principal.&lt;/p>\r\n&#34;}}" class="cmp-text container">
+            
+                <div class="container"><h3>Não conseguimos localizar a página que você tentou acessar.</h3>
+<p><a href="/pt.html"><u>Clique aqui</u></a> para voltar para a página principal.</p>
+</div>
+            
+            
+        </div>
+        
+    
+
+    </div>
+</div>
+<div class="richTextBoxComponent aem-GridColumn aem-GridColumn--default--12">
+    
+    
+
+
+
+    <div style="background-color:">
+        <div data-cmp-data-layer="{&#34;richTextBoxComponent-f6092406e2&#34;:{&#34;@type&#34;:&#34;arxinvestment/components/general/richTextBoxComponent&#34;,&#34;repo:modifyDate&#34;:&#34;2024-01-31T09:16:55Z&#34;,&#34;xdm:text&#34;:&#34;&lt;p>&amp;nbsp;&lt;/p>\r\n&lt;p>&amp;nbsp;&lt;/p>\r\n&#34;}}" class="cmp-text ">
+            
+            
+                <p> </p>
+<p> </p>
+
+            
+        </div>
+        
+    
+
+    </div>
+</div>
+
+    
+</div>
+</div>
+
+
+	<div class="xfpage page basicpage">
+
+	
+<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no"/>
+
+    
+
+
+
+
+    
+
+
+
+
+
+	<div>
+
+
+<div class="">
+    <div class="root responsivegrid">
+
+
+<div class="aem-Grid aem-Grid--12 aem-Grid--default--12 ">
+    
+    <div class="footer aem-GridColumn aem-GridColumn--default--12"><footer class="footer">
+    <div class="container">
+        <p class="copyright">Copyright © 2026 - Todos os direitos reservados</p>
+        <a href="/pt/politica-de-privacidade.html">Política de Privacidade</a>
+
+        <a href="https://www.bnymellonim.com/" target="_blank"><img src="/content/dam/arxinvestment/web/logos/im-logo-footer.png" alt=""/> </a>
+    </div>
+</footer>
+</div>
+
+    
+</div>
+</div>
+
+</div>
+
+
+
+
+
+
+
+    
+    
+
+
+
+
+
+
+
+
+</div>
+	
+    
+    
+
+
+
+
+
+
+
+
+
+</div>
+
+
+
+            
+    
+    
+
+
+
+    
+
+    
+
+    
+    
+
+        
+    </body>
+</html>

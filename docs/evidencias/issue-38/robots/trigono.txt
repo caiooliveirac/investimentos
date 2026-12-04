@@ -1,0 +1,9 @@
+User-agent: *
+Disallow: /wp-admin/
+Disallow: /*?*ftags=
+Allow: /wp-admin/admin-ajax.php
+
+Sitemap: https://trigonocapital.com/sitemap_index.xml
+
+User-agent: bingbot
+Crawl-delay: 1

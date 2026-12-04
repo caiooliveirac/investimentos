@@ -1,0 +1,20 @@
+User-agent: *
+Disallow: /wp-admin/
+Disallow: /author/
+Disallow: /category/
+Disallow: /categorias_documentos_restritos/
+Disallow: /footer/
+Disallow: /pdf/
+Disallow: /fale-conosco-copy/
+Disallow: /fundos/consultas/
+Disallow: /teste-parametros/
+Disallow: /mrasrestritos/
+Disallow: /documentosrestritos/
+Disallow: /documentos-restritos/
+Disallow: /documentos_restritos/
+Disallow: /tipo_de_documento/
+Disallow: /comunicado/
+Disallow: /wp-content/uploads/*sumario*.pdf
+Allow: /wp-admin/admin-ajax.php
+
+Sitemap: https://www.kinea.com.br/sitemap.xml
