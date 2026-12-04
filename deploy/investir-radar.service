@@ -1,0 +1,24 @@
+[Unit]
+Description=Investir: radar de ideias (CVM carteiras de fundos, SEC 13F, cartas, sinais do mercado.sqlite)
+After=network-online.target investir-mercado.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=investir
+Group=investir
+Environment=INVESTIR_HOME=/var/lib/investir
+WorkingDirectory=/opt/investir
+# INVESTIR_SEC_UA="Investir radar pessoal <e-mail>" (exigência da SEC para o 13F); opcional:
+# INVESTIR_BSKY_HANDLE e INVESTIR_BSKY_APP_PASSWORD (conta grátis); INVESTIR_X_BEARER e INVESTIR_X_TETO_USD
+# (API oficial do X, pago por uso, teto mensal em dólares, padrão 5). root:investir 640
+EnvironmentFile=-/etc/investir/radar.env
+ExecStart=/opt/investir/.venv/bin/investir-radar
+TimeoutStartSec=60min
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+# Só escreve no próprio diretório; lê mercado.sqlite e a memória.
+ReadOnlyPaths=/var/lib/investir
+ReadWritePaths=/var/lib/investir/radar
+PrivateTmp=true

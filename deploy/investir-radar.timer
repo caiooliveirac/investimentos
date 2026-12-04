@@ -1,0 +1,11 @@
+[Unit]
+Description=Investir: radar de ideias às 06:40 (depois da coleta da manhã) e 22:15 (depois da coleta da noite)
+
+[Timer]
+OnCalendar=*-*-* 06:40:00 America/Bahia
+OnCalendar=Mon..Fri 22:15:00 America/Bahia
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

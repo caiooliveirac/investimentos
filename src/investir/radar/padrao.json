@@ -1,0 +1,392 @@
+{
+  "_leia": "Mudar esta lista refaz as carteiras na próxima coleta. Padrão do radar. Para mudar, copie para $INVESTIR_HOME/radar.json e edite. Tudo aqui é público e grátis. 'padroes' são expressões regulares sobre o nome do fundo na CVM (sem acento, maiúsculas); fundos de previdência, macro e crédito ficam de fora. CIKs da SEC: confira em https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&type=13F-HR.",
+  "sec_user_agent": "Investir radar pessoal contato@exemplo.com.br",
+  "gestoras": [
+    {
+      "nome": "Dynamo",
+      "padroes": [
+        "^DYNAMO COUGAR"
+      ]
+    },
+    {
+      "nome": "Atmos",
+      "padroes": [
+        "^ATMOS .*(ACOES|FIA)",
+        "^ATMOS MASTER"
+      ]
+    },
+    {
+      "nome": "Squadra",
+      "padroes": [
+        "^SQUADRA (MASTER|LONG|HORIZONTE)"
+      ]
+    },
+    {
+      "nome": "Alaska",
+      "padroes": [
+        "^ALASKA .*(ACOES|FIA|BLACK)"
+      ]
+    },
+    {
+      "nome": "Real Investor",
+      "padroes": [
+        "^REAL INVESTOR .*(ACOES|FIA)"
+      ]
+    },
+    {
+      "nome": "Charles River",
+      "padroes": [
+        "^CHARLES RIVER .*(ACOES|FIA)"
+      ]
+    },
+    {
+      "nome": "Velt",
+      "padroes": [
+        "^VELT .*(ACOES|FIA|MASTER)"
+      ]
+    },
+    {
+      "nome": "Truxt",
+      "padroes": [
+        "^TRUXT .*(ACOES|FIA|LONG|VALOR)"
+      ]
+    },
+    {
+      "nome": "SPX",
+      "padroes": [
+        "^SPX (FALCON|PATRIOT|APACHE)"
+      ]
+    },
+    {
+      "nome": "Verde",
+      "padroes": [
+        "^VERDE AM .*(ACOES|LONG)",
+        "^VERDE (EQUITY|MASTER)"
+      ]
+    },
+    {
+      "nome": "Bogari",
+      "padroes": [
+        "^BOGARI .*(ACOES|FIA|VALUE)"
+      ]
+    },
+    {
+      "nome": "Organon",
+      "padroes": [
+        "^ORGANON .*(ACOES|FIA|MASTER)"
+      ]
+    },
+    {
+      "nome": "IP Capital",
+      "padroes": [
+        "^IP (PARTICIPACOES|VALUE|ATLAS)",
+        "^IP CAPITAL"
+      ]
+    },
+    {
+      "nome": "Encore",
+      "padroes": [
+        "^ENCORE .*(ACOES|FIA|LONG)"
+      ]
+    },
+    {
+      "nome": "Moat",
+      "padroes": [
+        "^MOAT CAPITAL .*(ACOES|FIA|LONG)"
+      ]
+    },
+    {
+      "nome": "Genoa",
+      "padroes": [
+        "^GENOA CAPITAL .*(ACOES|ARPA)"
+      ]
+    },
+    {
+      "nome": "Guepardo",
+      "padroes": [
+        "^GUEPARDO"
+      ]
+    }
+  ],
+  "gurus": [
+    {
+      "nome": "Berkshire Hathaway (Buffett)",
+      "cik": "0001067983"
+    },
+    {
+      "nome": "Pershing Square (Ackman)",
+      "cik": "0001336528"
+    },
+    {
+      "nome": "Scion (Burry)",
+      "cik": "0001649339"
+    },
+    {
+      "nome": "Baupost (Klarman)",
+      "cik": "0001061768"
+    },
+    {
+      "nome": "Himalaya (Li Lu)",
+      "cik": "0001709323"
+    },
+    {
+      "nome": "Duquesne (Druckenmiller)",
+      "cik": "0001536411"
+    },
+    {
+      "nome": "Appaloosa (Tepper)",
+      "cik": "0001656456"
+    }
+  ],
+  "feeds": [
+    {
+      "nome": "Howard Marks (Oaktree)",
+      "tipo": "pagina",
+      "url": "https://www.oaktreecapital.com/insights/memos",
+      "padrao_link": "/insights/memo"
+    },
+    {
+      "nome": "Berkshire (cartas anuais)",
+      "tipo": "pagina",
+      "url": "https://www.berkshirehathaway.com/letters/letters.html",
+      "padrao_link": "\\.pdf$"
+    },
+    {
+      "nome": "Dynamo (cartas)",
+      "tipo": "pagina",
+      "url": "https://www.dynamo.com.br/pt/cartas-dynamo",
+      "padrao_link": "\\.pdf"
+    },
+    {
+      "nome": "Market Makers (podcast)",
+      "url": "https://anchor.fm/s/1079b34c8/podcast/rss",
+      "item": "carta",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Stock Pickers (podcast)",
+      "url": "https://www.spreaker.com/show/3498535/episodes/feed",
+      "item": "carta",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Outliers (podcast)",
+      "url": "https://www.spreaker.com/show/4330197/episodes/feed",
+      "item": "carta",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Brazil Journal",
+      "url": "https://braziljournal.com/feed/",
+      "item": "mercado",
+      "max": 30,
+      "dias": 3,
+      "exigir_ticker": true,
+      "forca": 0.45
+    }
+  ],
+  "bluesky": true,
+  "discussoes_max_papeis": 25,
+  "youtube": [
+    {
+      "nome": "Verde Asset",
+      "channel_id": "UCaZWIpwNU4bvqXUwaDPzXiA",
+      "todos": true,
+      "item": "carta"
+    },
+    {
+      "nome": "Encore",
+      "channel_id": "UCAcNRPxtAGVXTjMZTZaBlUw",
+      "todos": true,
+      "item": "carta"
+    },
+    {
+      "nome": "Kapitalo",
+      "channel_id": "UCz056iP9NmSIEhVmDTyCTiA",
+      "todos": true,
+      "item": "carta"
+    },
+    {
+      "nome": "Ibiuna",
+      "channel_id": "UCmfq7zAaLlXfp27WQJX31iA",
+      "todos": true,
+      "item": "carta"
+    },
+    {
+      "nome": "XP Asset",
+      "channel_id": "UC-jNfX6MhcLLfMATynctQBQ"
+    },
+    {
+      "nome": "Clube do Valor",
+      "channel_id": "UCnBNoed6NaPlpL8blj1yy8Q"
+    },
+    {
+      "nome": "Fundamentei",
+      "channel_id": "UC72WcGU4HpVposjNHlP3FRg"
+    },
+    {
+      "nome": "Tiago Reis",
+      "channel_id": "UCwONybZQdULFV_ts2911Rqg"
+    },
+    {
+      "nome": "Investidor Sardinha",
+      "channel_id": "UCM3vJxmuJJkk1r0yzFI9eZg"
+    }
+  ],
+  "_youtube": "Canais de gestora (todos: true, item carta) entram sempre; canais de opinião só quando o vídeo cita um papel (discussao). Market Makers e Stock Pickers entram pelo RSS do podcast, não pelo YouTube, para não contar a mesma entrevista duas vezes.",
+  "google_news": [
+    {
+      "nome": "Verde (Stuhlberger)",
+      "q": "\"Verde Asset\" OR \"Stuhlberger\"",
+      "max": 5
+    },
+    {
+      "nome": "SPX (Rogério Xavier)",
+      "q": "\"SPX Capital\" OR \"Rogério Xavier\"",
+      "max": 5
+    },
+    {
+      "nome": "Dynamo",
+      "q": "\"Dynamo Cougar\" OR \"gestora Dynamo\"",
+      "max": 5
+    },
+    {
+      "nome": "Squadra",
+      "q": "\"Squadra Investimentos\"",
+      "max": 5
+    },
+    {
+      "nome": "Alaska (Bredda)",
+      "q": "\"Alaska Asset\" OR \"Henrique Bredda\"",
+      "max": 5
+    },
+    {
+      "nome": "Genoa",
+      "q": "\"Genoa Capital\"",
+      "max": 5
+    },
+    {
+      "nome": "Guepardo",
+      "q": "\"Guepardo Investimentos\"",
+      "max": 5
+    },
+    {
+      "nome": "Encore",
+      "q": "\"Encore Investimentos\" OR \"Encore Asset\"",
+      "max": 5
+    },
+    {
+      "nome": "Atmos",
+      "q": "\"Atmos Capital\"",
+      "max": 5
+    },
+    {
+      "nome": "Real Investor",
+      "q": "\"Real Investor\" gestora",
+      "max": 5
+    },
+    {
+      "nome": "IP Capital",
+      "q": "\"IP Capital Partners\"",
+      "max": 5
+    },
+    {
+      "nome": "Bogari",
+      "q": "\"Bogari Capital\"",
+      "max": 5
+    },
+    {
+      "nome": "Truxt",
+      "q": "\"Truxt Investimentos\"",
+      "max": 5
+    },
+    {
+      "nome": "Velt",
+      "q": "\"Velt Partners\"",
+      "max": 5
+    },
+    {
+      "nome": "Moat",
+      "q": "\"Moat Capital\"",
+      "max": 5
+    },
+    {
+      "nome": "Charles River",
+      "q": "\"Charles River Capital\"",
+      "max": 5
+    },
+    {
+      "nome": "Organon",
+      "q": "\"Organon Capital\"",
+      "max": 5
+    },
+    {
+      "nome": "Kapitalo",
+      "q": "\"Kapitalo Investimentos\"",
+      "max": 5
+    },
+    {
+      "nome": "Ibiuna",
+      "q": "\"Ibiuna Investimentos\"",
+      "max": 5
+    },
+    {
+      "nome": "Legacy",
+      "q": "\"Legacy Capital\" gestora",
+      "max": 5
+    },
+    {
+      "nome": "Absolute",
+      "q": "\"Absolute Investimentos\" ações",
+      "max": 5
+    }
+  ],
+  "_google_news": "O que a imprensa publica sobre cada gestora/gestor (entrevistas, cartas citadas, apostas). Entra como 'carta', força 0.4, até 5 por coleta, últimos 7 dias. Por papel, 'google_news_papeis' traz uma ideia por dia com as manchetes dos papéis vigiados.",
+  "google_news_papeis": true,
+  "google_news_max_papeis": 15,
+  "reputacao_inicial": {
+    "Market Makers": {
+      "fator": 1.1,
+      "motivo": "Entrevistas longas com gestores de ações, com contraditório; fonte primária de tese."
+    },
+    "Stock Pickers": {
+      "fator": 1.1,
+      "motivo": "Entrevistas semanais com gestores de renda variável sobre papéis específicos."
+    },
+    "Outliers": {
+      "fator": 1.05,
+      "motivo": "Conversas longas com gestoras (SPX, Guepardo, Moat); menos frequente."
+    },
+    "Brazil Journal": {
+      "fator": 1.05,
+      "motivo": "Jornalismo de negócios com apuração própria; fonte de fatos, não de opinião."
+    },
+    "Clube do Valor": {
+      "fator": 1.05,
+      "motivo": "Análise value de longo prazo há anos; vende assinatura, então pesa a convicção com cuidado."
+    },
+    "Fundamentei": {
+      "fator": 1.0,
+      "motivo": "Foco em dados e fundamentos, sem recomendação de compra."
+    },
+    "XP Asset": {
+      "fator": 0.95,
+      "motivo": "Canal institucional com muito vídeo de produto."
+    },
+    "Tiago Reis": {
+      "fator": 0.9,
+      "motivo": "Casa de research que vende assinatura (Suno): conflito de interesse e viés de marketing."
+    },
+    "Investidor Sardinha": {
+      "fator": 0.85,
+      "motivo": "Maior alcance do varejo nos relatórios FInfluence da ANBIMA, mas alcance mede audiência, não acerto."
+    }
+  },
+  "_reputacao_inicial": "Peso inicial (0,8 a 1,2) que multiplica o sinal das ideias de cada fonte. Gestoras ganham o peso pelo retorno do fundo principal na CVM (investir-radar historico); estes são os canais sem cota para medir. O placar próprio do radar corrige depois."
+}

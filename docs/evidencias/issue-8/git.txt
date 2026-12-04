@@ -1,0 +1,266 @@
+ea559e9410053d1732ce20591c6c099ffe7ebd72	refs/heads/agente/9-estudar-referencias-de-equity-research-e
+06eb38c8b7b2486b57cc6fecfd72cfb592dcbb90	refs/heads/claude/analise-renda-variavel
+f8095c91cc9ab5c13f89d0699d82df03019194e8	refs/heads/claude/project-thread-3l6wso
+6eedb9d83091f31d6218f01b1cc8fa74df4612cb	refs/heads/claude/project-thread-9cuvz9
+9b2ceac0c0645c8bb1723bf8401dc184abdc394a	refs/heads/claude/teses-guiadas
+f95063a6cfc9c0767d4a7d8e4076e8228991c021	refs/heads/main
+8ce94eb17b201dde16ef3ca61243dab51f8ceddf	refs/heads/radar/qualidade-conviccao
+18fdbd0a079ce62471eb2ad6a5f92651239ef5c0	refs/heads/research/evidence-based-stock-picking
+producao exit=2
+
+--- origin/agente/9-estudar-referencias-de-equity-research-e ---
+0	1
+ancestral de teses-guiadas exit=1
+[project.scripts]
+investir-mcp = "investir.server:main"
+investir-ritual = "investir.cli:main"
+
+[tool.pytest.ini_options]
+
+--- origin/claude/analise-renda-variavel ---
+0	5
+ancestral de teses-guiadas exit=0
+A	tests/test_adaptador.py
+A	tests/test_analise.py
+A	tests/test_rv.py
+M	tests/test_store_server.py
+[project.scripts]
+investir-mcp = "investir.server:main"
+investir-ritual = "investir.cli:main"
+investir-pontuar = "investir.cli:pontuar"
+
+[tool.pytest.ini_options]
+
+--- origin/claude/project-thread-3l6wso ---
+0	17
+ancestral de teses-guiadas exit=0
+A	deploy/investir-atualizar.service
+A	deploy/investir-atualizar.sh
+A	deploy/investir-atualizar.timer
+A	deploy/investir-mercado.service
+A	deploy/investir-mercado.timer
+A	deploy/investir-web.service
+A	tests/test_adaptador.py
+A	tests/test_analise.py
+A	tests/test_cvm_fii.py
+A	tests/test_mercado.py
+A	tests/test_rv.py
+M	tests/test_store_server.py
+A	tests/test_web.py
+[project.scripts]
+investir-mcp = "investir.server:main"
+investir-ritual = "investir.cli:main"
+investir-web = "investir.web.app:main"
+investir-mercado = "investir.mercado.coletor:main"
+investir-pontuar = "investir.cli:pontuar"
+
+[tool.pytest.ini_options]
+origin/claude/project-thread-3l6wso:src/investir/web/app.py:164:            Route("/", hoje),
+origin/claude/project-thread-3l6wso:src/investir/web/app.py:165:            Route("/mercado", tela_mercado),
+origin/claude/project-thread-3l6wso:src/investir/web/app.py:166:            Route("/ativo/{ticker}", tela_ativo),
+origin/claude/project-thread-3l6wso:src/investir/web/app.py:167:            Route("/api/serie/{ticker}", api_serie),
+origin/claude/project-thread-3l6wso:src/investir/web/app.py:168:            Route("/memoria", memoria),
+origin/claude/project-thread-3l6wso:src/investir/web/app.py:169:            Route("/politica", politica),
+origin/claude/project-thread-3l6wso:src/investir/web/app.py:170:            Route("/api/resumo", api_resumo),
+origin/claude/project-thread-3l6wso:src/investir/web/app.py:171:            Route("/saude", saude),
+
+--- origin/claude/project-thread-9cuvz9 ---
+0	50
+ancestral de teses-guiadas exit=0
+A	deploy/investir-atualizar.service
+A	deploy/investir-atualizar.sh
+A	deploy/investir-atualizar.timer
+A	deploy/investir-mercado.service
+A	deploy/investir-mercado.timer
+A	deploy/investir-pesquisa.service
+A	deploy/investir-pesquisa.timer
+A	deploy/investir-radar.service
+A	deploy/investir-radar.timer
+A	deploy/investir-web.service
+A	tests/test_adaptador.py
+A	tests/test_analise.py
+A	tests/test_cvm_fii.py
+A	tests/test_mercado.py
+A	tests/test_pesquisa.py
+A	tests/test_radar.py
+A	tests/test_research.py
+A	tests/test_rv.py
+M	tests/test_store_server.py
+A	tests/test_triagem.py
+A	tests/test_web.py
+[project.scripts]
+investir-mcp = "investir.server:main"
+investir-ritual = "investir.cli:main"
+investir-web = "investir.web.app:main"
+investir-mercado = "investir.mercado.coletor:main"
+investir-pontuar = "investir.cli:pontuar"
+investir-radar = "investir.radar.coletor:main"
+investir-pesquisa = "investir.pesquisa.cli:main"
+
+[tool.pytest.ini_options]
+origin/claude/project-thread-9cuvz9:src/investir/web/app.py:166:            Route("/", hoje),
+origin/claude/project-thread-9cuvz9:src/investir/web/app.py:167:            Route("/mercado", tela_mercado),
+origin/claude/project-thread-9cuvz9:src/investir/web/app.py:168:            Route("/ativo/{ticker}", tela_ativo),
+origin/claude/project-thread-9cuvz9:src/investir/web/app.py:169:            Route("/api/serie/{ticker}", api_serie),
+origin/claude/project-thread-9cuvz9:src/investir/web/app.py:170:            Route("/radar", radar.tela),
+origin/claude/project-thread-9cuvz9:src/investir/web/app.py:171:            Route("/radar/ideia/{id}", radar.ideia),
+origin/claude/project-thread-9cuvz9:src/investir/web/app.py:172:            Route("/radar/{id}/triagem", radar.triagem, methods=["POST"]),
+origin/claude/project-thread-9cuvz9:src/investir/web/app.py:173:            Route("/memoria", memoria),
+origin/claude/project-thread-9cuvz9:src/investir/web/app.py:174:            Route("/politica", politica),
+origin/claude/project-thread-9cuvz9:src/investir/web/app.py:175:            Route("/api/resumo", api_resumo),
+origin/claude/project-thread-9cuvz9:src/investir/web/app.py:176:            Route("/saude", saude),
+
+--- origin/claude/teses-guiadas ---
+0	55
+ancestral de teses-guiadas exit=0
+A	deploy/investir-atualizar.service
+A	deploy/investir-atualizar.sh
+A	deploy/investir-atualizar.timer
+A	deploy/investir-mercado.service
+A	deploy/investir-mercado.timer
+A	deploy/investir-pesquisa.service
+A	deploy/investir-pesquisa.timer
+A	deploy/investir-radar.service
+A	deploy/investir-radar.timer
+A	deploy/investir-teses.service
+A	deploy/investir-teses.timer
+A	deploy/investir-web.service
+A	tests/test_adaptador.py
+A	tests/test_analise.py
+A	tests/test_cvm_fii.py
+A	tests/test_mercado.py
+A	tests/test_pesquisa.py
+A	tests/test_radar.py
+A	tests/test_research.py
+A	tests/test_rv.py
+M	tests/test_store_server.py
+A	tests/test_teses.py
+A	tests/test_triagem.py
+A	tests/test_web.py
+[project.scripts]
+investir-mcp = "investir.server:main"
+investir-ritual = "investir.cli:main"
+investir-web = "investir.web.app:main"
+investir-mercado = "investir.mercado.coletor:main"
+investir-pontuar = "investir.cli:pontuar"
+investir-radar = "investir.radar.coletor:main"
+investir-pesquisa = "investir.pesquisa.cli:main"
+investir-teses = "investir.teses.cli:main"
+
+[tool.pytest.ini_options]
+origin/claude/teses-guiadas:src/investir/web/app.py:168:            Route("/", hoje),
+origin/claude/teses-guiadas:src/investir/web/app.py:169:            Route("/mercado", tela_mercado),
+origin/claude/teses-guiadas:src/investir/web/app.py:170:            Route("/ativo/{ticker}", tela_ativo),
+origin/claude/teses-guiadas:src/investir/web/app.py:171:            Route("/api/serie/{ticker}", api_serie),
+origin/claude/teses-guiadas:src/investir/web/app.py:172:            Route("/radar", radar.tela),
+origin/claude/teses-guiadas:src/investir/web/app.py:173:            Route("/radar/ideia/{id}", radar.ideia),
+origin/claude/teses-guiadas:src/investir/web/app.py:174:            Route("/radar/{id}/triagem", radar.triagem, methods=["POST"]),
+origin/claude/teses-guiadas:src/investir/web/app.py:175:            Route("/teses", teses.lista),
+origin/claude/teses-guiadas:src/investir/web/app.py:176:            Route("/teses/nova", teses.nova, methods=["POST"]),
+origin/claude/teses-guiadas:src/investir/web/app.py:177:            Route("/teses/{id:int}", teses.ver),
+origin/claude/teses-guiadas:src/investir/web/app.py:178:            Route("/teses/{id:int}/editar", teses.editar),
+origin/claude/teses-guiadas:src/investir/web/app.py:179:            Route("/teses/{id:int}/salvar", teses.salvar, methods=["POST"]),
+origin/claude/teses-guiadas:src/investir/web/app.py:180:            Route("/teses/{id:int}/comentar", teses.comentar, methods=["POST"]),
+origin/claude/teses-guiadas:src/investir/web/app.py:181:            Route("/teses/{id:int}/registrar", teses.registrar, methods=["POST"]),
+origin/claude/teses-guiadas:src/investir/web/app.py:182:            Route("/memoria", memoria),
+origin/claude/teses-guiadas:src/investir/web/app.py:183:            Route("/politica", politica),
+origin/claude/teses-guiadas:src/investir/web/app.py:184:            Route("/api/resumo", api_resumo),
+origin/claude/teses-guiadas:src/investir/web/app.py:185:            Route("/saude", saude),
+
+--- origin/main ---
+0	0
+ancestral de teses-guiadas exit=0
+[project.scripts]
+investir-mcp = "investir.server:main"
+investir-ritual = "investir.cli:main"
+
+[tool.pytest.ini_options]
+
+--- origin/radar/qualidade-conviccao ---
+0	44
+ancestral de teses-guiadas exit=0
+A	deploy/investir-atualizar.service
+A	deploy/investir-atualizar.sh
+A	deploy/investir-atualizar.timer
+A	deploy/investir-mercado.service
+A	deploy/investir-mercado.timer
+A	deploy/investir-pesquisa.service
+A	deploy/investir-pesquisa.timer
+A	deploy/investir-radar.service
+A	deploy/investir-radar.timer
+A	deploy/investir-web.service
+A	tests/test_adaptador.py
+A	tests/test_analise.py
+A	tests/test_cvm_fii.py
+A	tests/test_mercado.py
+A	tests/test_pesquisa.py
+A	tests/test_radar.py
+A	tests/test_research.py
+A	tests/test_rv.py
+M	tests/test_store_server.py
+A	tests/test_triagem.py
+A	tests/test_web.py
+[project.scripts]
+investir-mcp = "investir.server:main"
+investir-ritual = "investir.cli:main"
+investir-web = "investir.web.app:main"
+investir-mercado = "investir.mercado.coletor:main"
+investir-pontuar = "investir.cli:pontuar"
+investir-radar = "investir.radar.coletor:main"
+investir-pesquisa = "investir.pesquisa.cli:main"
+
+[tool.pytest.ini_options]
+origin/radar/qualidade-conviccao:src/investir/web/app.py:166:            Route("/", hoje),
+origin/radar/qualidade-conviccao:src/investir/web/app.py:167:            Route("/mercado", tela_mercado),
+origin/radar/qualidade-conviccao:src/investir/web/app.py:168:            Route("/ativo/{ticker}", tela_ativo),
+origin/radar/qualidade-conviccao:src/investir/web/app.py:169:            Route("/api/serie/{ticker}", api_serie),
+origin/radar/qualidade-conviccao:src/investir/web/app.py:170:            Route("/radar", radar.tela),
+origin/radar/qualidade-conviccao:src/investir/web/app.py:171:            Route("/radar/ideia/{id}", radar.ideia),
+origin/radar/qualidade-conviccao:src/investir/web/app.py:172:            Route("/radar/{id}/triagem", radar.triagem, methods=["POST"]),
+origin/radar/qualidade-conviccao:src/investir/web/app.py:173:            Route("/memoria", memoria),
+origin/radar/qualidade-conviccao:src/investir/web/app.py:174:            Route("/politica", politica),
+origin/radar/qualidade-conviccao:src/investir/web/app.py:175:            Route("/api/resumo", api_resumo),
+origin/radar/qualidade-conviccao:src/investir/web/app.py:176:            Route("/saude", saude),
+
+--- origin/research/evidence-based-stock-picking ---
+0	39
+ancestral de teses-guiadas exit=0
+A	deploy/investir-atualizar.service
+A	deploy/investir-atualizar.sh
+A	deploy/investir-atualizar.timer
+A	deploy/investir-mercado.service
+A	deploy/investir-mercado.timer
+A	deploy/investir-radar.service
+A	deploy/investir-radar.timer
+A	deploy/investir-web.service
+A	tests/test_adaptador.py
+A	tests/test_analise.py
+A	tests/test_cvm_fii.py
+A	tests/test_mercado.py
+A	tests/test_pesquisa.py
+A	tests/test_radar.py
+A	tests/test_research.py
+A	tests/test_rv.py
+M	tests/test_store_server.py
+A	tests/test_web.py
+[project.scripts]
+investir-mcp = "investir.server:main"
+investir-ritual = "investir.cli:main"
+investir-web = "investir.web.app:main"
+investir-mercado = "investir.mercado.coletor:main"
+investir-pontuar = "investir.cli:pontuar"
+investir-radar = "investir.radar.coletor:main"
+investir-pesquisa = "investir.pesquisa.cli:main"
+
+[tool.pytest.ini_options]
+origin/research/evidence-based-stock-picking:src/investir/web/app.py:166:            Route("/", hoje),
+origin/research/evidence-based-stock-picking:src/investir/web/app.py:167:            Route("/mercado", tela_mercado),
+origin/research/evidence-based-stock-picking:src/investir/web/app.py:168:            Route("/ativo/{ticker}", tela_ativo),
+origin/research/evidence-based-stock-picking:src/investir/web/app.py:169:            Route("/api/serie/{ticker}", api_serie),
+origin/research/evidence-based-stock-picking:src/investir/web/app.py:170:            Route("/radar", radar.tela),
+origin/research/evidence-based-stock-picking:src/investir/web/app.py:171:            Route("/radar/ideia/{id}", radar.ideia),
+origin/research/evidence-based-stock-picking:src/investir/web/app.py:172:            Route("/radar/{id}/triagem", radar.triagem, methods=["POST"]),
+origin/research/evidence-based-stock-picking:src/investir/web/app.py:173:            Route("/memoria", memoria),
+origin/research/evidence-based-stock-picking:src/investir/web/app.py:174:            Route("/politica", politica),
+origin/research/evidence-based-stock-picking:src/investir/web/app.py:175:            Route("/api/resumo", api_resumo),
+origin/research/evidence-based-stock-picking:src/investir/web/app.py:176:            Route("/saude", saude),

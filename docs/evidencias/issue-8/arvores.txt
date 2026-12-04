@@ -1,0 +1,353 @@
+refs/remotes/origin/main
+deploy/investir-ritual.service
+deploy/investir-ritual.timer
+src/investir/__init__.py
+src/investir/cascade.py
+src/investir/cli.py
+src/investir/config.py
+src/investir/models.py
+src/investir/py.typed
+src/investir/server.py
+src/investir/sources/__init__.py
+src/investir/sources/bcb.py
+src/investir/store.py
+tests/test_cascade.py
+tests/test_store_server.py
+9b2ceac Teses: User-Agent só em ASCII e leitura de banco em WAL por quem não pode criar o -shm
+0de1cdc Teste do painel: reenvio do formulário com os ids existentes
+65ef7e0 Teses: peso de gestora ausente na CDA fica sem dado (pode ser sigilo, não venda); probabilidade do formulário sempre em %
+8259957 Painel de teses: conflito de versão devolve o formulário preso à versão-base (409), sem permitir sobrescrever a edição alheia
+3a0ca86 Teses guiadas: da tese da gestora (trecho conferido no documento) a premissas medidas nos dados, debate otimista × cético com juiz por evidência, invalidação e registro na memória; oficina editável no painel
+6506988 55c5c42 18fdbd0 Merge PR #4: pesquisa baseada em evidência
+f8783c0 9dd1b26 8ce94eb Merge pull request #5 from caiooliveirac/radar/qualidade-conviccao
+55c5c42 e471517 f8095c9 Merge do painel de renda variável (inclui PR #2 até 06eb38c)
+55	1
+A	docs/missoes/issue-7/t2.md
+A	docs/referencias-e-gaps.md
+
+refs/remotes/origin/HEAD
+
+refs/remotes/origin/agente/9-estudar-referencias-de-equity-research-e
+
+refs/remotes/origin/claude/analise-renda-variavel
+A	src/investir/analise/__init__.py
+A	src/investir/analise/adaptador.py
+A	src/investir/analise/fundamentos.py
+A	src/investir/analise/ranking.py
+A	src/investir/analise/tecnico.py
+M	src/investir/cascade.py
+M	src/investir/cli.py
+M	src/investir/models.py
+A	src/investir/rv/__init__.py
+A	src/investir/rv/politica.py
+A	src/investir/rv/servico.py
+M	src/investir/server.py
+M	src/investir/store.py
+
+refs/remotes/origin/claude/project-thread-3l6wso
+A	src/investir/analise/__init__.py
+A	src/investir/analise/adaptador.py
+A	src/investir/analise/fundamentos.py
+A	src/investir/analise/ranking.py
+A	src/investir/analise/tecnico.py
+M	src/investir/cascade.py
+M	src/investir/cli.py
+A	src/investir/mercado/__init__.py
+A	src/investir/mercado/base.py
+A	src/investir/mercado/coletor.py
+A	src/investir/mercado/cotahist.py
+A	src/investir/mercado/cvm_fii.py
+A	src/investir/mercado/fundamentus.py
+A	src/investir/mercado/indicadores.py
+A	src/investir/mercado/noticias.py
+M	src/investir/models.py
+A	src/investir/rv/__init__.py
+A	src/investir/rv/politica.py
+A	src/investir/rv/servico.py
+M	src/investir/server.py
+M	src/investir/store.py
+A	src/investir/web/__init__.py
+A	src/investir/web/app.py
+A	src/investir/web/auth.py
+A	src/investir/web/dados.py
+A	src/investir/web/mercado.py
+A	src/investir/web/paginas.py
+A	src/investir/web/paginas_mercado.py
+A	src/investir/web/static/grafico.js
+A	src/investir/web/static/icone.svg
+A	src/investir/web/static/painel.css
+A	src/investir/web/static/vendor/lightweight-charts.LICENSE
+A	src/investir/web/static/vendor/lightweight-charts.standalone.production.js
+
+refs/remotes/origin/claude/project-thread-9cuvz9
+A	src/investir/analise/__init__.py
+A	src/investir/analise/adaptador.py
+A	src/investir/analise/fundamentos.py
+A	src/investir/analise/ranking.py
+A	src/investir/analise/tecnico.py
+M	src/investir/cascade.py
+M	src/investir/cli.py
+A	src/investir/mercado/__init__.py
+A	src/investir/mercado/base.py
+A	src/investir/mercado/coletor.py
+A	src/investir/mercado/cotahist.py
+A	src/investir/mercado/cvm_fii.py
+A	src/investir/mercado/fundamentus.py
+A	src/investir/mercado/indicadores.py
+A	src/investir/mercado/noticias.py
+M	src/investir/models.py
+A	src/investir/pesquisa/__init__.py
+A	src/investir/pesquisa/artefatos.py
+A	src/investir/pesquisa/banco.py
+A	src/investir/pesquisa/cli.py
+A	src/investir/pesquisa/conviccao.py
+A	src/investir/pesquisa/cvm.py
+A	src/investir/pesquisa/debate.py
+A	src/investir/pesquisa/dossie.py
+A	src/investir/pesquisa/exportar.py
+A	src/investir/pesquisa/fatos.py
+A	src/investir/pesquisa/ferramentas.py
+A	src/investir/pesquisa/mercado.py
+A	src/investir/pesquisa/sec.py
+A	src/investir/pesquisa/taxa_base.py
+A	src/investir/pesquisa/triagem.py
+A	src/investir/pesquisa/valuation.py
+A	src/investir/radar/__init__.py
+A	src/investir/radar/base.py
+A	src/investir/radar/cda.py
+A	src/investir/radar/coletor.py
+A	src/investir/radar/discussoes.py
+A	src/investir/radar/dossie.py
+A	src/investir/radar/feeds.py
+A	src/investir/radar/ferramentas.py
+A	src/investir/radar/historico.py
+A	src/investir/radar/jogo.py
+A	src/investir/radar/mercado.py
+A	src/investir/radar/padrao.json
+A	src/investir/radar/sec13f.py
+A	src/investir/research.py
+A	src/investir/rv/__init__.py
+A	src/investir/rv/politica.py
+A	src/investir/rv/servico.py
+M	src/investir/server.py
+M	src/investir/store.py
+A	src/investir/web/__init__.py
+A	src/investir/web/app.py
+A	src/investir/web/auth.py
+A	src/investir/web/dados.py
+A	src/investir/web/mercado.py
+A	src/investir/web/paginas.py
+A	src/investir/web/paginas_mercado.py
+A	src/investir/web/radar.py
+A	src/investir/web/static/grafico.js
+A	src/investir/web/static/icone.svg
+A	src/investir/web/static/painel.css
+A	src/investir/web/static/radar.css
+A	src/investir/web/static/vendor/lightweight-charts.LICENSE
+A	src/investir/web/static/vendor/lightweight-charts.standalone.production.js
+
+refs/remotes/origin/claude/teses-guiadas
+A	src/investir/analise/__init__.py
+A	src/investir/analise/adaptador.py
+A	src/investir/analise/fundamentos.py
+A	src/investir/analise/ranking.py
+A	src/investir/analise/tecnico.py
+M	src/investir/cascade.py
+M	src/investir/cli.py
+A	src/investir/mercado/__init__.py
+A	src/investir/mercado/base.py
+A	src/investir/mercado/coletor.py
+A	src/investir/mercado/cotahist.py
+A	src/investir/mercado/cvm_fii.py
+A	src/investir/mercado/fundamentus.py
+A	src/investir/mercado/indicadores.py
+A	src/investir/mercado/noticias.py
+M	src/investir/models.py
+A	src/investir/pesquisa/__init__.py
+A	src/investir/pesquisa/artefatos.py
+A	src/investir/pesquisa/banco.py
+A	src/investir/pesquisa/cli.py
+A	src/investir/pesquisa/conviccao.py
+A	src/investir/pesquisa/cvm.py
+A	src/investir/pesquisa/debate.py
+A	src/investir/pesquisa/dossie.py
+A	src/investir/pesquisa/exportar.py
+A	src/investir/pesquisa/fatos.py
+A	src/investir/pesquisa/ferramentas.py
+A	src/investir/pesquisa/mercado.py
+A	src/investir/pesquisa/sec.py
+A	src/investir/pesquisa/taxa_base.py
+A	src/investir/pesquisa/triagem.py
+A	src/investir/pesquisa/valuation.py
+A	src/investir/radar/__init__.py
+A	src/investir/radar/base.py
+A	src/investir/radar/cda.py
+A	src/investir/radar/coletor.py
+A	src/investir/radar/discussoes.py
+A	src/investir/radar/dossie.py
+A	src/investir/radar/feeds.py
+A	src/investir/radar/ferramentas.py
+A	src/investir/radar/historico.py
+A	src/investir/radar/jogo.py
+A	src/investir/radar/mercado.py
+A	src/investir/radar/padrao.json
+A	src/investir/radar/sec13f.py
+A	src/investir/research.py
+A	src/investir/rv/__init__.py
+A	src/investir/rv/politica.py
+A	src/investir/rv/servico.py
+M	src/investir/server.py
+M	src/investir/store.py
+A	src/investir/teses/__init__.py
+A	src/investir/teses/cli.py
+A	src/investir/teses/debate.py
+A	src/investir/teses/evidencia.py
+A	src/investir/teses/ferramentas.py
+A	src/investir/teses/modelo.py
+A	src/investir/teses/oficina.py
+A	src/investir/teses/servico.py
+A	src/investir/web/__init__.py
+A	src/investir/web/app.py
+A	src/investir/web/auth.py
+A	src/investir/web/dados.py
+A	src/investir/web/mercado.py
+A	src/investir/web/paginas.py
+A	src/investir/web/paginas_mercado.py
+A	src/investir/web/radar.py
+A	src/investir/web/static/grafico.js
+A	src/investir/web/static/icone.svg
+A	src/investir/web/static/painel.css
+A	src/investir/web/static/radar.css
+A	src/investir/web/static/vendor/lightweight-charts.LICENSE
+A	src/investir/web/static/vendor/lightweight-charts.standalone.production.js
+A	src/investir/web/teses.py
+
+refs/remotes/origin/main
+
+refs/remotes/origin/radar/qualidade-conviccao
+A	src/investir/analise/__init__.py
+A	src/investir/analise/adaptador.py
+A	src/investir/analise/fundamentos.py
+A	src/investir/analise/ranking.py
+A	src/investir/analise/tecnico.py
+M	src/investir/cascade.py
+M	src/investir/cli.py
+A	src/investir/mercado/__init__.py
+A	src/investir/mercado/base.py
+A	src/investir/mercado/coletor.py
+A	src/investir/mercado/cotahist.py
+A	src/investir/mercado/cvm_fii.py
+A	src/investir/mercado/fundamentus.py
+A	src/investir/mercado/indicadores.py
+A	src/investir/mercado/noticias.py
+M	src/investir/models.py
+A	src/investir/pesquisa/__init__.py
+A	src/investir/pesquisa/artefatos.py
+A	src/investir/pesquisa/banco.py
+A	src/investir/pesquisa/cli.py
+A	src/investir/pesquisa/conviccao.py
+A	src/investir/pesquisa/cvm.py
+A	src/investir/pesquisa/debate.py
+A	src/investir/pesquisa/dossie.py
+A	src/investir/pesquisa/exportar.py
+A	src/investir/pesquisa/fatos.py
+A	src/investir/pesquisa/ferramentas.py
+A	src/investir/pesquisa/mercado.py
+A	src/investir/pesquisa/sec.py
+A	src/investir/pesquisa/taxa_base.py
+A	src/investir/pesquisa/triagem.py
+A	src/investir/pesquisa/valuation.py
+A	src/investir/radar/__init__.py
+A	src/investir/radar/base.py
+A	src/investir/radar/cda.py
+A	src/investir/radar/coletor.py
+A	src/investir/radar/discussoes.py
+A	src/investir/radar/feeds.py
+A	src/investir/radar/ferramentas.py
+A	src/investir/radar/jogo.py
+A	src/investir/radar/mercado.py
+A	src/investir/radar/padrao.json
+A	src/investir/radar/sec13f.py
+A	src/investir/research.py
+A	src/investir/rv/__init__.py
+A	src/investir/rv/politica.py
+A	src/investir/rv/servico.py
+M	src/investir/server.py
+M	src/investir/store.py
+A	src/investir/web/__init__.py
+A	src/investir/web/app.py
+A	src/investir/web/auth.py
+A	src/investir/web/dados.py
+A	src/investir/web/mercado.py
+A	src/investir/web/paginas.py
+A	src/investir/web/paginas_mercado.py
+A	src/investir/web/radar.py
+A	src/investir/web/static/grafico.js
+A	src/investir/web/static/icone.svg
+A	src/investir/web/static/painel.css
+A	src/investir/web/static/radar.css
+A	src/investir/web/static/vendor/lightweight-charts.LICENSE
+A	src/investir/web/static/vendor/lightweight-charts.standalone.production.js
+
+refs/remotes/origin/research/evidence-based-stock-picking
+A	src/investir/analise/__init__.py
+A	src/investir/analise/adaptador.py
+A	src/investir/analise/fundamentos.py
+A	src/investir/analise/ranking.py
+A	src/investir/analise/tecnico.py
+M	src/investir/cascade.py
+M	src/investir/cli.py
+A	src/investir/mercado/__init__.py
+A	src/investir/mercado/base.py
+A	src/investir/mercado/coletor.py
+A	src/investir/mercado/cotahist.py
+A	src/investir/mercado/cvm_fii.py
+A	src/investir/mercado/fundamentus.py
+A	src/investir/mercado/indicadores.py
+A	src/investir/mercado/noticias.py
+M	src/investir/models.py
+A	src/investir/pesquisa/__init__.py
+A	src/investir/pesquisa/artefatos.py
+A	src/investir/pesquisa/banco.py
+A	src/investir/pesquisa/cli.py
+A	src/investir/pesquisa/cvm.py
+A	src/investir/pesquisa/debate.py
+A	src/investir/pesquisa/dossie.py
+A	src/investir/pesquisa/exportar.py
+A	src/investir/pesquisa/fatos.py
+A	src/investir/pesquisa/ferramentas.py
+A	src/investir/pesquisa/mercado.py
+A	src/investir/pesquisa/sec.py
+A	src/investir/pesquisa/taxa_base.py
+A	src/investir/pesquisa/valuation.py
+A	src/investir/radar/__init__.py
+A	src/investir/radar/base.py
+A	src/investir/radar/cda.py
+A	src/investir/radar/coletor.py
+A	src/investir/radar/discussoes.py
+A	src/investir/radar/feeds.py
+A	src/investir/radar/ferramentas.py
+A	src/investir/radar/jogo.py
+A	src/investir/radar/mercado.py
+A	src/investir/radar/padrao.json
+A	src/investir/radar/sec13f.py
+A	src/investir/research.py
+A	src/investir/rv/__init__.py
+A	src/investir/rv/politica.py
+A	src/investir/rv/servico.py
+M	src/investir/server.py
+M	src/investir/store.py
+A	src/investir/web/__init__.py
+A	src/investir/web/app.py
+A	src/investir/web/auth.py
+A	src/investir/web/dados.py
+A	src/investir/web/mercado.py
+A	src/investir/web/paginas.py
+A	src/investir/web/paginas_mercado.py
+A	src/investir/web/radar.py
+A	src/investir/web/static/grafico.js
+A	src/investir/web/static/icone.svg
+A	src/investir/web/static/painel.css
+A	src/investir/web/static/radar.css
+A	src/investir/web/static/vendor/lightweight-charts.LICENSE
+A	src/investir/web/static/vendor/lightweight-charts.standalone.production.js

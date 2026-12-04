@@ -1,0 +1,1 @@
+"""Painel web somente leitura."""

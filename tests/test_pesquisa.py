@@ -1,0 +1,345 @@
+"""Pesquisa baseada em evidência. Todos os dados aqui são SINTÉTICOS (empresa 'TESTE', CIK 1)."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import zipfile
+from dataclasses import replace
+from datetime import UTC, date, datetime
+
+import pytest
+
+from investir.pesquisa import artefatos, banco, cvm, debate, dossie, exportar, sec, taxa_base
+from investir.pesquisa import fatos as F
+from investir.pesquisa.valuation import Entradas, cagr, dcf, reverso, sensibilidade, wacc
+from investir.rv.politica import PoliticaRV, estado_tese
+from investir.store import Store
+
+
+@pytest.fixture
+def c(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    return banco.conectar()
+
+
+def entradas(**kw) -> Entradas:
+    base = dict(receita_base=100.0, margem_base=0.10, crescimento_5a=0.05, g_terminal=0.03, margem_alvo=0.12,
+                anos_convergencia=5, imposto_inicial=0.25, imposto_terminal=0.25, vendas_sobre_capital=2.0,
+                wacc_inicial=0.09, wacc_terminal=0.08, roic_terminal=0.12, divida=20.0, caixa=10.0,
+                minoritarios=0.0, acoes=10.0, capital_investido_base=50.0)
+    return Entradas(**(base | kw))
+
+
+# ------------------------------------------------------------------ valuation
+def test_dcf_primeiro_ano_a_mao():
+    r = dcf(entradas())
+    a1 = r.anos[0]
+    assert a1.receita == pytest.approx(105.0)
+    assert a1.margem == pytest.approx(0.104)              # 0,10 → 0,12 em 5 anos
+    assert a1.nopat == pytest.approx(105 * 0.104 * 0.75)
+    assert a1.reinvestimento == pytest.approx(5 / 2.0)
+    assert a1.vp_fcff == pytest.approx((a1.nopat - 2.5) / 1.09)
+    assert r.anos[-1].g == pytest.approx(0.03) and r.anos[-1].wacc == pytest.approx(0.08)
+    nopat11 = r.anos[-1].receita * 1.03 * 0.12 * 0.75
+    assert r.valor_terminal == pytest.approx(nopat11 * (1 - 0.03 / 0.12) / (0.08 - 0.03))
+    assert r.por_acao == pytest.approx((r.ev - 20 + 10) / 10)
+
+
+def test_dcf_deterministico_e_violacoes():
+    assert dcf(entradas()).por_acao == dcf(entradas()).por_acao
+    with pytest.raises(ValueError, match="infinito"):
+        dcf(entradas(g_terminal=0.08))
+    with pytest.raises(ValueError, match="ROIC"):
+        dcf(entradas(roic_terminal=0.02))
+
+
+@pytest.mark.parametrize("var", ["crescimento_5a", "margem_alvo", "vendas_sobre_capital"])
+def test_reverso_recupera_a_premissa(var):
+    e = entradas()
+    preco = dcf(e).por_acao
+    r = reverso(e, var, preco)
+    assert r.diagnostico == "solução única"
+    assert r.raizes[0] == pytest.approx(getattr(e, var), abs=1e-5)
+
+
+def test_reverso_wacc_move_inicial_e_terminal():
+    e = entradas(wacc_inicial=0.09, wacc_terminal=0.09)
+    r = reverso(e, "wacc", dcf(e).por_acao)
+    assert r.raizes[0] == pytest.approx(0.09, abs=1e-5)
+
+
+def test_reverso_sem_solucao_e_dito():
+    r = reverso(entradas(), "crescimento_5a", 1e9)
+    assert r.raizes == [] and "sem solução" in r.diagnostico
+
+
+def test_crescimento_que_destroi_valor():
+    # ROIC marginal = 0,12·0,75·0,5 = 4,5% < WACC: mais crescimento, menor valor
+    e = entradas(vendas_sobre_capital=0.5, roic_terminal=0.09)
+    vals = sensibilidade(e, "crescimento_5a", [0.0, 0.1, 0.2], "wacc_inicial", [0.09])
+    assert vals[0][0] > vals[1][0] > vals[2][0]
+
+
+def test_wacc_e_cagr():
+    w = wacc(0.05, 1.0, 0.05, 0.06, 0.25, 25, 75)
+    assert w["custo_equity"] == pytest.approx(0.10)
+    assert w["wacc"] == pytest.approx(0.10 * 0.75 + 0.045 * 0.25)
+    assert cagr(100, 200, 5) == pytest.approx(2 ** 0.2 - 1)
+    assert cagr(-1, 2, 5) is None
+
+
+# ------------------------------------------------------------------ fatos point-in-time e TTM
+def _f(conceito, valor, inicio, fim, pub, doc="DOC"):
+    return {"emissor": "cvm:1", "conceito": conceito, "valor": valor, "unidade": "BRL", "inicio": inicio, "fim": fim,
+            "publicado_em": pub, "documento": doc, "artefato": "a" * 64, "localizador": "sintético", "origem": "3.01"}
+
+
+def test_ttm_anual_mais_acumulado_menos_comparativo(c):
+    F.gravar(c, [
+        _f("receita", 100, "2024-01-01", "2024-12-31", "2025-02-20", "DFP 2024"),
+        _f("receita", 80, "2025-01-01", "2025-09-30", "2025-10-30", "ITR 3T25"),
+        _f("receita", 70, "2024-01-01", "2024-09-30", "2025-10-30", "ITR 3T25"),
+        _f("receita", 30, "2025-07-01", "2025-09-30", "2025-10-30", "ITR 3T25"),  # trimestre isolado: ignorado
+    ])
+    t = F.ttm(c, "cvm:1", "receita", date(2025, 11, 1))
+    assert t.valor == 110 and t.fim == "2025-09-30" and len(t.fatos) == 3
+    # antes do ITR, o TTM é o anual
+    assert F.ttm(c, "cvm:1", "receita", date(2025, 10, 1)).valor == 100
+
+
+def test_reapresentacao_so_aparece_depois_de_publicada(c):
+    F.gravar(c, [_f("receita", 100, "2024-01-01", "2024-12-31", "2025-02-20", "DFP 2024 v1"),
+                 _f("receita", 90, "2024-01-01", "2024-12-31", "2025-06-01", "DFP 2024 v2")])
+    assert F.ttm(c, "cvm:1", "receita", date(2025, 3, 1)).valor == 100
+    assert F.ttm(c, "cvm:1", "receita", date(2025, 7, 1)).valor == 90
+    assert F.ttm(c, "cvm:1", "receita", date(2025, 1, 1)) is None
+
+
+def test_ttm_sem_comparativo_declara(c):
+    F.gravar(c, [_f("receita", 100, "2024-01-01", "2024-12-31", "2025-02-20"),
+                 _f("receita", 80, "2025-01-01", "2025-09-30", "2025-10-30")])
+    t = F.ttm(c, "cvm:1", "receita", date(2025, 11, 1))
+    assert t.valor == 100 and "ausente" in t.formula
+
+
+# ------------------------------------------------------------------ artefatos
+def test_artefato_detecta_adulteracao(c):
+    sha = artefatos.registrar(c, "https://exemplo.invalid/x", "cvm", b"conteudo")
+    assert artefatos.ler(c, sha) == b"conteudo"
+    caminho = banco.raiz() / "brutos" / sha[:2] / sha
+    caminho.write_bytes(b"outro")
+    with pytest.raises(ValueError, match="adulterado"):
+        artefatos.ler(c, sha)
+
+
+# ------------------------------------------------------------------ CVM (zip sintético no formato dos dados abertos)
+def _csv(linhas: list[dict]) -> bytes:
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=list(linhas[0]), delimiter=";")
+    w.writeheader()
+    w.writerows(linhas)
+    return buf.getvalue().encode("latin-1")
+
+
+def _zip_dfp(ano=2025) -> bytes:
+    comum = {"CNPJ_CIA": "00.000.000/0001-00", "DT_REFER": f"{ano}-12-31", "VERSAO": "2", "DENOM_CIA": "TESTE S.A.",
+             "CD_CVM": "000001"}
+    dre = lambda conta, ds, v, fixa="S": comum | {"GRUPO_DFP": "DF Consolidado", "MOEDA": "REAL", "ESCALA_MOEDA": "MIL",
+                                                   "ORDEM_EXERC": "ÚLTIMO", "DT_INI_EXERC": f"{ano}-01-01",
+                                                   "DT_FIM_EXERC": f"{ano}-12-31", "CD_CONTA": conta, "DS_CONTA": ds,
+                                                   "VL_CONTA": v, "ST_CONTA_FIXA": fixa}
+    bp = lambda conta, ds, v: {k: v_ for k, v_ in dre(conta, ds, v).items() if k != "DT_INI_EXERC"}
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr(f"dfp_cia_aberta_{ano}.csv", _csv([comum | {"CATEG_DOC": "DFP", "ID_DOC": "9", "DT_RECEB": f"{ano + 1}-02-20",
+                                                                "LINK_DOC": "x"}]))
+        zf.writestr(f"dfp_cia_aberta_DRE_con_{ano}.csv", _csv([dre("3.01", "Receita", "1000.0"), dre("3.05", "EBIT", "150.0"),
+                                                                dre("3.99", "Outra", "1.0")]))
+        zf.writestr(f"dfp_cia_aberta_BPP_con_{ano}.csv", _csv([bp("2.03", "Patrimônio Líquido Consolidado", "500.0"),
+                                                                bp("2.03.09", "Participação dos Acionistas Não Controladores", "20.0")]))
+        zf.writestr(f"dfp_cia_aberta_DFC_MI_con_{ano}.csv", _csv([
+            dre("6.01", "Caixa Líquido Atividades Operacionais", "200.0"),
+            dre("6.02.01", "Aquisição de imobilizado", "-50.0", "N"),
+            dre("6.02.02", "Intangível", "-5.0", "N"),
+            dre("6.02.03", "Recebimento na venda de Ativo Imobilizado", "3.0", "N"),
+            dre("6.03.01", "Pagamento de dividendos", "-40.0", "N"),
+        ]))
+        zf.writestr(f"dfp_cia_aberta_composicao_capital_{ano}.csv", _csv([{
+            "CNPJ_CIA": comum["CNPJ_CIA"], "DT_REFER": f"{ano}-12-31", "VERSAO": "2", "DENOM_CIA": "TESTE S.A.",
+            "QT_ACAO_ORDIN_CAP_INTEGR": "100", "QT_ACAO_PREF_CAP_INTEGR": "0", "QT_ACAO_TOTAL_CAP_INTEGR": "100",
+            "QT_ACAO_ORDIN_TESOURO": "4", "QT_ACAO_PREF_TESOURO": "0", "QT_ACAO_TOTAL_TESOURO": "4"}]))
+    return z.getvalue()
+
+
+def test_cvm_extrai_contas_fixas_capex_e_acoes(c):
+    sha = artefatos.registrar(c, "https://exemplo.invalid/dfp.zip", "cvm", _zip_dfp())
+    linhas = cvm.extrair(c, sha, "DFP", 2025, {"1"})
+    por = {(l["conceito"]): l for l in linhas}
+    assert por["receita"]["valor"] == 1_000_000 and por["receita"]["publicado_em"] == "2026-02-20"
+    assert "v2" in por["receita"]["documento"] and "CD_CONTA=3.01" in por["receita"]["localizador"]
+    assert por["capex"]["valor"] == 55_000          # imobilizado + intangível, sem a venda
+    assert por["dividendos_pagos"]["valor"] == 40_000
+    assert por["nao_controladores"]["valor"] == 20_000
+    assert por["acoes_em_circulacao"]["valor"] == 96
+    assert "3.99" not in {l["origem"].split(":")[-1] for l in linhas}
+    assert F.gravar(c, linhas) == len(linhas) and F.gravar(c, linhas) == 0  # idempotente
+
+
+# ------------------------------------------------------------------ SEC (companyfacts sintético)
+def test_sec_usa_tag_em_ordem_sem_duplicar():
+    x = lambda v, accn, start="2025-01-01": {"start": start, "end": "2025-12-31", "val": v, "accn": accn, "fy": 2025,
+                                             "fp": "FY", "form": "10-K", "filed": "2026-02-01"}
+    dado = {"facts": {"us-gaap": {
+        "RevenueFromContractWithCustomerExcludingAssessedTax": {"units": {"USD": [x(100, "A")]}},
+        "Revenues": {"units": {"USD": [x(999, "A"), x(110, "B")]}},
+        "FinanceLeaseLiability": {"units": {"USD": [{"end": "2025-12-31", "val": 7, "accn": "A", "form": "10-K",
+                                                      "filed": "2026-02-01"}]}},
+    }, "dei": {"EntityCommonStockSharesOutstanding": {"units": {"shares": [
+        {"end": "2026-01-20", "val": 50, "accn": "A", "form": "10-K", "filed": "2026-02-01"}]}}}}}
+    linhas = sec.extrair("b" * 64, dado, "1")
+    rec = [l for l in linhas if l["conceito"] == "receita"]
+    assert sorted(l["valor"] for l in rec) == [100, 110]  # 999 descartado: mesmo período e accn já cobertos
+    assert any(l["conceito"] == "arrendamento_financeiro" and l["inicio"] is None for l in linhas)
+    assert any(l["conceito"] == "acoes_em_circulacao" and l["valor"] == 50 for l in linhas)
+
+
+# ------------------------------------------------------------------ taxa-base
+def test_taxa_base_cagr_e_percentil():
+    s = {"cvm:1": {2015: 100, 2020: 200}, "cvm:2": {2015: 100, 2020: 100}, "cvm:3": {2015: 5, 2020: 50}}
+    a = taxa_base.cagrs(s, 5, 50)
+    assert {x["emissor"] for x in a} == {"cvm:1", "cvm:2"}
+    r = taxa_base.resumo(a, "g", 0.10, "teste")
+    assert r["fracao_que_atingiu_alvo"] == 0.5 and r["emissores"] == 2
+
+
+# ------------------------------------------------------------------ árbitro e debate (executores falsos)
+@pytest.fixture
+def pacote():
+    e = entradas()
+    r = dcf(e)
+    p = {
+        "metodo": "teste", "empresa": {"ticker": "TESTE", "nome": "Teste", "moeda": "BRL", "industria_damodaran": "x",
+                                       "pais_damodaran": "y"},
+        "data_base": "2026-01-10", "aviso": "sintético", "preco": {"valor": 10.0, "data": "2026-01-09", "moeda": "BRL", "ref": "s1"},
+        "mercado": {}, "balanco": {}, "custo_capital": {}, "setor_damodaran": {},
+        "premissas": {k: {"valor": v, "origem": "teste", "refs": []} for k, v in e.__dict__.items()},
+        "dcf_base": r.resumo(), "reverso": {}, "implicito": {}, "cenarios": {}, "sensibilidade": {}, "historico": [],
+        "falsificadores_candidatos": [], "lacunas": ["sintético"],
+        "referencias": {"fatos": {"f1": {"conceito": "receita", "valor": 100.0, "inicio": "2025-01-01", "fim": "2025-12-31",
+                                         "documento": "DFP", "artefato": "a", "localizador": "x"}},
+                        "series": {"s1": {"serie": "preco:TESTE", "valor": 10.0, "data": "2026-01-09", "fonte": "x", "artefato": "a"}},
+                        "calculos": {"c:margem": {"valor": 0.1, "formula": "x", "insumos": ["f1"]}}},
+    }
+    p["hash"] = dossie.hash_pacote(p)
+    return p
+
+
+def _resposta(julg=None, afirm=None):
+    return {"veredito": "cara", "resumo": "r", "o_que_o_preco_exige": "x", "visao_divergente": "x",
+            "mecanismo_causal": "x", "explicacao_alternativa": "x",
+            "afirmacoes": afirm or [], "julgamentos": julg or [], "probabilidades": [
+                {"evento": "e", "prazo": "2027-01-01", "p": 0.4, "falsificador": "F1"}],
+            "falsificadores": [{"id": "F1", "descricao": "d", "metrica": "receita_ttm", "operador": "<", "limiar": 90,
+                                "periodo_fim_minimo": "2026-12-31", "checar_ate": "2027-03-31"}],
+            "riscos": ["x"], "lacunas_decisivas": []}
+
+
+def test_arbitro_confere_referencias_e_numeros(pacote):
+    pm = debate.para_modelo(pacote)
+    afirm = [
+        {"id": "A1", "tipo": "fato_publicado", "texto": "receita 100", "refs": ["f1"], "valor_citado": 100.0, "ref_do_valor": "f1"},
+        {"id": "A2", "tipo": "calculo", "texto": "margem 10%", "refs": ["c:margem"], "valor_citado": 10.0, "ref_do_valor": "c:margem"},
+        {"id": "A3", "tipo": "fato_publicado", "texto": "receita 120", "refs": ["f1"], "valor_citado": 120.0, "ref_do_valor": "f1"},
+        {"id": "A4", "tipo": "inferencia", "texto": "algo", "refs": ["f999"], "valor_citado": None, "ref_do_valor": None},
+        {"id": "A5", "tipo": "inferencia", "texto": "sem ref", "refs": [], "valor_citado": None, "ref_do_valor": None},
+    ]
+    julg = [{"premissa": "crescimento_5a", "valor": 0.10, "motivo": "m", "refs": ["f1"]},
+            {"premissa": "inventada", "valor": 1, "motivo": "m", "refs": []}]
+    arb = debate.arbitrar(pacote, pm, _resposta(julg, afirm))
+    estados = {a["id"]: a["estado"] for a in arb["afirmacoes"]}
+    assert estados == {"A1": "suportada", "A2": "numero_em_outra_escala", "A3": "numero_divergente",
+                       "A4": "ref_inexistente", "A5": "sem_referencia"}
+    assert arb["julgamentos_rejeitados"][0]["premissa"] == "inventada"
+    esperado = dcf(replace(entradas(), crescimento_5a=0.10)).por_acao
+    assert arb["valuation_do_motor"]["por_acao"] == pytest.approx(esperado)
+    assert all(p["valida"] for p in arb["probabilidades"]) and all(f["valido"] for f in arb["falsificadores"])
+
+
+def test_debate_compromete_hash_antes_da_rodada2_e_tese_fica_bloqueada(pacote, tmp_path, monkeypatch):
+    store = Store(tmp_path / "m.sqlite")
+    vistos = []
+
+    def falso(nome):
+        def run(prompt, esquema, modelo=None):
+            if "Rodada 2" in prompt:
+                # compromisso das duas respostas da rodada 1 já está na memória
+                ev = Store(tmp_path / "m.sqlite").todos("dossie")  # outra conexão: o executor roda em thread
+                assert ev and set(ev[-1]["payload"]["compromissos_rodada1"]) == {"proponente", "cetico"}
+                vistos.append(nome)
+                return {"resposta": {"contestacoes": [], "concessoes": [], "julgamentos_revistos": [],
+                                     "veredito_final": "cara", "nota": "n"},
+                        "agente": nome, "modelo": "falso", "segundos": 0, "uso": None, "custo_lista_usd": 0.0, "cobranca": "x"}
+            assert "Rodada 2" not in prompt and pacote["hash"] in prompt
+            return {"resposta": _resposta(), "agente": nome, "modelo": "falso", "segundos": 0, "uso": None,
+                    "custo_lista_usd": 0.01, "cobranca": "x"}
+        return run
+
+    monkeypatch.setitem(debate.EXECUTORES, "a", falso("a"))
+    monkeypatch.setitem(debate.EXECUTORES, "b", falso("b"))
+    out = debate.rodar(pacote, store, {"proponente": "a", "cetico": "b"})
+    assert sorted(vistos) == ["a", "b"] and out["custo"]["custo_lista_total_usd"] == 0.02
+    teses = [e for e in store.todos("tese")]
+    assert len(teses) == 2 and all(t["payload"]["research_status"] == "pending_verification" for t in teses)
+    assert store.verify_chain()
+    # mesmo com contestações e nota alta, a tese v2 não vira 'apta' sem verificação
+    contest = [{"type": "contestacao", "ts": "x", "payload": {}}] * 3
+    est = estado_tese(teses[0], contest, datetime.now(UTC), {"TESTE": {"total": 0.99, "alertas": []}}, PoliticaRV())
+    assert est.estado == "bloqueada" and any("verificação" in m for m in est.motivos)
+
+
+def test_falsificador_mecanico(c):
+    F.gravar(c, [_f("receita", 100, "2024-01-01", "2024-12-31", "2025-02-20")])
+    f = {"metrica": "receita_ttm", "operador": "<", "limiar": 105, "periodo_fim_minimo": "2025-12-31", "checar_ate": "2026-03-31"}
+    assert dossie.avaliar_falsificador(c, "cvm:1", f, date(2025, 6, 1))["estado"] == "pendente"
+    assert dossie.avaliar_falsificador(c, "cvm:1", f, date(2026, 4, 1))["estado"] == "atrasado"
+    F.gravar(c, [_f("receita", 104, "2025-01-01", "2025-12-31", "2026-02-20")])
+    r = dossie.avaliar_falsificador(c, "cvm:1", f, date(2026, 3, 1))
+    assert r["estado"] == "disparou" and r["valor"] == 104
+
+
+def test_exportacao_publica_nao_tem_dado_pessoal(pacote):
+    pub = json.dumps(exportar.publico(pacote, None), ensure_ascii=False)
+    for proibido in ("available_cash", "reserve_balance", "debts", "monthly_essential_expenses", "operacao"):
+        assert proibido not in pub
+
+
+def test_pesquisa_nao_importa_estado_pessoal():
+    """A camada de pesquisa não lê estado.json nem a cascata: pesquisa não autoriza alocação."""
+    import pathlib
+    import investir.pesquisa as pkg
+    for arq in pathlib.Path(pkg.__file__).parent.glob("*.py"):
+        txt = arq.read_text()
+        assert "load_state_file" not in txt and "cascade" not in txt and "registrar_operacao" not in txt, arq.name
+
+
+def test_revisao_soma_julgamentos_das_duas_rodadas(pacote):
+    pm = debate.para_modelo(pacote)
+    r1 = {"proponente": _resposta([{"premissa": "crescimento_5a", "valor": 0.10, "motivo": "m", "refs": []},
+                                   {"premissa": "margem_alvo", "valor": 0.15, "motivo": "m", "refs": []}])}
+    r2 = {"proponente": {"julgamentos_revistos": [{"premissa": "margem_alvo", "valor": 0.13, "motivo": "m", "refs": []}]}}
+    arb = {"proponente": debate.arbitrar(pacote, pm, r1["proponente"])}
+    rev = debate.revisar(pacote, pm, r1, r2, arb)["proponente"]
+    assert rev["premissas_alteradas"] == {"crescimento_5a": 0.10, "margem_alvo": 0.13}
+    assert rev["por_acao"] == pytest.approx(dcf(replace(entradas(), crescimento_5a=0.10, margem_alvo=0.13)).por_acao)
+
+
+def test_painel_mostra_tese_v2_dossie_e_contestacao_sem_quebrar():
+    from investir.web.paginas import _resumo_evento
+    t = _resumo_evento("tese", {"schema_version": "2", "tema": "dossiê TESTE", "papel": "cetico", "veredito": "cara",
+                                "tese": "x", "research_status": "pending_verification", "probabilidade": None})
+    assert "não habilita compra" in t
+    assert "Dossiê TESTE" in _resumo_evento("dossie", {"ticker": "TESTE", "data_base": "2026-01-10", "hash_pacote": "a" * 64})
+    assert "cara" in _resumo_evento("contestacao", {"papel": "cetico", "veredito_final": "cara", "nota": "n"})
+    assert "0%" in _resumo_evento("tese", {"tema": "legado", "tese": "x", "probabilidade": None, "horizonte_meses": 3})

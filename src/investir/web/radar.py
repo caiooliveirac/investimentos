@@ -1,0 +1,369 @@
+"""Tela Radar: feed de ideias com sinal, advogado do diabo, ligação com teses e o placar do jogo.
+
+Única escrita do painel: POST /radar/{id}/triagem (descartar, guardar, promover), que mexe só no
+radar.sqlite. A memória e o mercado continuam abertos somente para leitura.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from contextlib import closing
+from datetime import date
+from urllib.parse import urlencode, urlparse
+
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+
+from ..mercado import base as mbase
+from ..radar import base as rbase
+from ..radar import dossie
+from ..radar import jogo
+from ..radar import historico as rhist
+from ..radar import mercado as rk
+from . import dados, paginas
+from .paginas import MESES, e, quando
+
+ICONE = {"gestora": "◆", "guru": "★", "fato": "!", "insider": "◎", "carta": "✉", "mercado": "↯", "manual": "✎", "discussao": "❝", "qualidade": "◇"}
+MOV = {"nova": "Nova posição", "aumento": "Aumentou", "reducao": "Reduziu", "zerou": "Zerou",
+       "volume": "Volume", "maxima": "Máxima 52s", "qualidade_em_queda": "Qualidade em queda"}
+ACOES = {"descartar": "Descartar", "guardar": "Guardar", "promover": "Virar tese"}
+
+
+def _conexoes() -> tuple[sqlite3.Connection, sqlite3.Connection | None, sqlite3.Connection | None]:
+    return rbase.abrir(), dados._conn(), mbase.abrir_leitura()
+
+
+def _dia(d: str) -> str:
+    try:
+        x = date.fromisoformat(d[:10])
+    except ValueError:
+        return d
+    return f"{x.day:02d} {MESES[x.month - 1]}"
+
+
+def _sinal_cls(s: int) -> str:
+    return "quente" if s >= 60 else "morno" if s >= 35 else "frio"
+
+
+# ---------- blocos ----------
+
+def _placar(p: jogo.Placar) -> str:
+    falta = ""
+    pct = 100
+    if p.proximo:
+        base = max(lim for lim, _ in jogo.NIVEIS if lim <= p.xp)
+        pct = int(100 * (p.xp - base) / max(1, p.proximo[0] - base))
+        falta = f"{p.proximo[0] - p.xp} pontos para {e(p.proximo[1])}"
+    fogo = "acesa" if p.hoje_ok else "apagada"
+    missoes = "".join(
+        f'<li class="{"feita" if m["feito"] >= m["meta"] else ""}"><span>{e(m["nome"])}</span>'
+        f'<span class="mx">{min(m["feito"], m["meta"])}/{m["meta"]}</span>'
+        f'<i style="--p:{min(100, int(100 * m["feito"] / m["meta"]))}%"></i></li>'
+        for m in p.missoes
+    )
+    return f"""<section class="rd-placar">
+  <div class="rd-nivel">
+    <span class="rd-rotulo">Nível</span><strong>{e(p.nivel)}</strong>
+    <div class="rd-barra"><i style="--p:{pct}%"></i></div>
+    <span class="rd-sub">{p.xp} pontos{" · " + falta if falta else ""}</span>
+  </div>
+  <div class="rd-seq {fogo}" title="{'Você já fez algo hoje' if p.hoje_ok else 'Faça um gesto hoje para manter a sequência'}">
+    <span class="rd-num">{p.sequencia}</span><span class="rd-sub">dia{'s' if p.sequencia != 1 else ''} seguidos</span>
+  </div>
+  <div class="rd-missoes"><span class="rd-rotulo">Missões da semana</span><ul>{missoes}</ul></div>
+</section>"""
+
+
+def _filtros(tipo: str | None, estado: str | None, contagem: dict[str, int]) -> str:
+    def link(rot: str, t: str | None, est: str | None, n: int | None = None) -> str:
+        q = {k: v for k, v in (("tipo", t), ("estado", est)) if v}
+        atual = (t == tipo) and (est == estado)
+        num = f' <span class="n">{n}</span>' if n else ""
+        return f'<a href="/radar{"?" + urlencode(q) if q else ""}"{" aria-current=page" if atual else ""}>{e(rot)}{num}</a>'
+
+    tipos = link("Tudo", None, estado) + "".join(link(nome, k, estado, contagem.get(k)) for k, nome in rbase.TIPOS.items())
+    estados = "".join(link(n, tipo, k) for k, n in (("novo", "Novas"), ("guardado", "Guardadas"), ("promovido", "Viraram tese"), ("descartado", "Descartadas")))
+    return f'<nav class="rd-filtros"><div>{tipos}</div><div class="rd-estados">{estados}</div></nav>'
+
+
+def _botoes(it: dict, volta: str) -> str:
+    bs = "".join(
+        f'<button name="acao" value="{k}" class="rd-b {k}">{v}</button>'
+        for k, v in ACOES.items() if not (k == "descartar" and it["estado"] == "descartado")
+        and not (k == "guardar" and it["estado"] == "guardado") and not (k == "promover" and it["estado"] == "promovido")
+    )
+    return (f'<form method="post" action="/radar/{it["id"]}/triagem" class="rd-acoes">'
+            f'<input type="hidden" name="volta" value="{e(volta)}">{bs}</form>')
+
+
+def _cartao(it: dict, ctx: dict, m, volta: str, detalhe: bool = False) -> str:
+    s = it["sinal"]
+    mov = MOV.get(it["payload"].get("movimento", ""), "")
+    tks = "".join(f'<a class="rd-tk" href="/ativo/{e(t)}">{e(t)}</a>' for t in it["tickers"][:4])
+    conv = (f'<span class="rd-combo" title="Fontes diferentes falando do mesmo papel em 90 dias">'
+            f'{it["fontes_ticker"]} fontes</span>' if it["fontes_ticker"] >= 2 else "")
+    teses = "".join(
+        f'<a class="rd-tese" href="/memoria?tipo=tese#ev-{t.id}">Tese #{t.id}: {e(t.texto[:90])}</a>' for t in it["teses"][:2]
+    ) or ('<span class="rd-semtese">Sem tese sua sobre isso ainda.</span>' if it["tickers"] else "")
+    contra = jogo.advogado(it, ctx, m)
+    contra_html = "".join(f"<li>{e(x)}</li>" for x in (contra if detalhe else contra[:2]))
+    url = f'<a class="rd-fonte-link" href="{e(it["url"])}" rel="noopener noreferrer" target="_blank">abrir fonte ↗</a>' if it.get("url") else ""
+    resumo = f'<p class="rd-resumo">{e(it["resumo"])}</p>' if it.get("resumo") and (detalhe or it["tipo"] in ("carta", "manual", "mercado", "discussao")) else ""
+    nota = f'<p class="rd-nota">Sua nota: {e(it["nota"])}</p>' if it.get("nota") else ""
+    return f"""<article class="rd-card t-{e(it['tipo'])}">
+  <header>
+    <span class="rd-ico" aria-hidden="true">{ICONE.get(it['tipo'], '•')}</span>
+    <span class="rd-tipo">{e(rbase.TIPOS.get(it['tipo'], it['tipo']))}{' · ' + e(mov) if mov else ''}</span>
+    <span class="rd-quando">{_dia(it['data_evento'])}</span>
+    <span class="rd-sinal {_sinal_cls(s)}" title="Sinal: força × frescor × convergência × ligação com suas teses">{s}</span>
+  </header>
+  <h3><a href="/radar/ideia/{it['id']}">{e(it['titulo'])}</a></h3>
+  <p class="rd-meta"><span class="rd-quem">{e(it['fonte'])}</span>{tks}{conv}</p>
+  {resumo}
+  <div class="rd-teses">{teses}</div>
+  <details class="rd-contra" open><summary>Advogado do diabo</summary><ul>{contra_html}</ul></details>
+  {nota}
+  <footer>{url}{_botoes(it, volta)}</footer>
+</article>"""
+
+
+ACAO_ROTULO = {"revisar": "Revisar tese", "estudar": "Vale estudar", "ler": "Ler e decidir", "ignorar": "Pode ignorar"}
+RELACAO = {"tese": "Sua tese", "universo": "Seu universo", "nova": "Ideia nova"}
+
+
+def _pauta(p: dossie.Pauta, volta: str, aberta: bool = False) -> str:
+    """Um cartão por empresa: por que está aqui, o que aconteceu, o que muda, próximo passo."""
+    ids = [i["id"] for i in p.itens]
+    fatos = "".join(
+        f'<li><span class="rd-quando">{_dia(i["data_evento"])}</span> '
+        f'<span class="rd-ico t-{e(i["tipo"])}" aria-hidden="true">{ICONE.get(i["tipo"], "•")}</span> '
+        f'<a href="/radar/ideia/{i["id"]}">{e(dossie.frase(i))}</a> <span class="rd-quem">· {e(i["fonte"])}</span>'
+        + (f' <a class="rd-fonte-link" href="{e(i["url"])}" rel="noopener noreferrer" target="_blank" aria-label="abrir fonte">↗</a>' if i.get("url") else "")
+        + "</li>"
+        for i in p.itens[:4]
+    )
+    mais = f'<li class="rd-sub">e mais {len(p.itens) - 4} sobre {e(p.ticker)}</li>' if len(p.itens) > 4 else ""
+    muda = "".join(f"<li>{e(x)}</li>" for x in p.muda) or '<li class="rd-sub">Sem nota da metodologia nem preço para este papel ainda.</li>'
+    contra = "".join(f"<li>{e(x)}</li>" for x in p.contra)
+    botoes = "".join(
+        f'<button name="acao" value="{k}" class="rd-b {k}">{v}</button>'
+        for k, v in (("descartar", "Ignorar"), ("guardar", "Guardar"), ("promover", "Virar tese"))
+    )
+    outros = ",".join(str(x) for x in ids[1:])
+    nome = f'<span class="rd-nome">{e(p.nome)}</span>' if p.nome and p.nome != p.ticker else ""
+    return f"""<article class="rd-pauta a-{p.acao_tipo}">
+  <header>
+    <a class="rd-tk grande" href="/ativo/{e(p.ticker)}">{e(p.ticker)}</a>{nome}
+    <span class="rd-rel r-{p.relacao}">{RELACAO[p.relacao]}</span>
+    <span class="rd-sinal {_sinal_cls(p.sinal)}" title="Força do conjunto: melhor ideia, fontes diferentes e peso de cada fonte">{p.sinal}</span>
+  </header>
+  <p class="rd-porque">{e(p.por_que)}</p>
+  <div class="rd-cols">
+    <section><h4>O que aconteceu</h4><ul class="rd-fatos">{fatos}{mais}</ul></section>
+    <section><h4>O que muda para você</h4><ul class="rd-muda">{muda}</ul></section>
+  </div>
+  <p class="rd-proximo"><strong>{ACAO_ROTULO[p.acao_tipo]}.</strong> {e(p.acao)}</p>
+  <details class="rd-contra"{" open" if aberta else ""}><summary>Contra ({len(p.contra)})</summary><ul>{contra}</ul></details>
+  <footer><form method="post" action="/radar/{ids[0]}/triagem" class="rd-acoes">
+    <input type="hidden" name="volta" value="{e(volta)}"><input type="hidden" name="outros" value="{outros}">{botoes}</form></footer>
+</article>"""
+
+
+def _leituras(its: list[dict]) -> str:
+    if not its:
+        return ""
+    li = "".join(
+        f'<li><a href="{e(i["url"] or "/radar/ideia/" + str(i["id"]))}" rel="noopener noreferrer" target="_blank">{e(i["titulo"][:110])}</a>'
+        f'<span class="rd-sub">{e(i["fonte"])} · {_dia(i["data_evento"])}</span></li>' for i in its
+    )
+    return f"""<section><h2>Para ler com calma</h2><ul class="rd-lista">{li}</ul>
+    <p class="rd-dica">Cartas, entrevistas e vídeos de gestores que não citam um papel no título. Contexto, não ideia de compra.</p></section>"""
+
+
+def _lateral(revisar, convergentes, fontes, gestoras: list[dict] | None = None, leituras: str = "") -> str:
+    rv = "".join(
+        f'<li><a href="/memoria?tipo=tese#ev-{t.id}">#{t.id} {e(t.texto[:70])}</a>'
+        f'<span class="rd-sub">{e("; ".join(mot))}</span></li>' for t, mot in revisar[:6]
+    ) or '<li class="rd-sub">Nenhuma tese pedindo revisão. Ou nenhuma tese ainda: promova uma ideia.</li>'
+    cv = "".join(
+        f'<li><a class="rd-tk" href="/ativo/{e(tk)}">{e(tk)}</a><span class="rd-sub">{e(", ".join(sorted({f.split(":", 1)[1] for f in fs})))}</span></li>'
+        for tk, fs in convergentes
+    ) or '<li class="rd-sub">Nenhum papel citado por duas fontes nos últimos 90 dias.</li>'
+    fl = "".join(
+        f'<tr><td>{e(f["fonte"])}</td><td class="n">{f["n"]}</td>'
+        f'<td class="n {"pos" if f["media"] > 0 else "neg"}">{f["media"] * 100:+.1f}%</td><td class="n">{f["acertos"]:.0%}</td></tr>'
+        for f in fontes[:8]
+    )
+    tabela = (f'<table class="rd-tab"><thead><tr><th>Fonte</th><th>Ideias</th><th>vs BOVA11</th><th>Acertos</th></tr></thead><tbody>{fl}</tbody></table>'
+              if fl else '<p class="rd-sub">Aparece quando as ideias tiverem pelo menos 30 dias.</p>')
+    return f"""<aside class="rd-lateral">
+  {leituras}
+  <section><h2>Teses pedindo revisão</h2><ul class="rd-lista">{rv}</ul>
+    <p class="rd-dica">Revise pelo Claude: “revise a tese #N com as ideias novas do radar”. Invalidar uma tese vale mais pontos que reafirmar.</p></section>
+  <section><h2>Convergência</h2><ul class="rd-lista">{cv}</ul></section>
+  <section><h2>Placar das fontes</h2>{tabela}
+    <p class="rd-dica">Retorno de preço desde o evento, menos o BOVA11. Fonte com placar ruim perde a sua atenção, não importa a fama.</p></section>
+  {_historico(gestoras or [])}
+</aside>"""
+
+
+def _pct(x: float | None) -> str:
+    return "" if x is None else f"{x * 100:+.1f}%"
+
+
+def _historico(gestoras: list[dict]) -> str:
+    """Histórico público das gestoras: retorno ao ano do fundo principal contra o Ibovespa, e o peso que isso dá às ideias."""
+    if not gestoras:
+        return ""
+    linhas = []
+    for g in gestoras[:17]:
+        p = g["prazos"]
+        cel = "".join(
+            f'<td class="n {"pos" if p[h]["ibov"] is not None and p[h]["fundo"] > p[h]["ibov"] else "neg"}" '
+            f'title="Ibovespa {_pct(p[h]["ibov"])} · CDI {_pct(p[h]["cdi"])} ao ano">{_pct(p[h]["fundo"])}</td>'
+            if h in p else '<td class="n rd-sub">–</td>' for h in (12, 36, 60))
+        linhas.append(f'<tr><td title="{e(g["fundo"] or "")}">{e(g["gestora"])}</td>{cel}<td class="n">×{g["fator"]:.2f}</td></tr>')
+    return f"""<section><h2>Histórico das gestoras</h2>
+    <table class="rd-tab"><thead><tr><th>Gestora</th><th>1a</th><th>3a</th><th>5a</th><th>Peso</th></tr></thead><tbody>{"".join(linhas)}</tbody></table>
+    <p class="rd-dica">Cota do fundo de ações principal (CVM), ao ano. Em verde, bateu o Ibovespa no prazo; passe o mouse para ver Ibovespa e CDI. O peso multiplica o sinal das ideias da gestora.</p></section>"""
+
+
+# ---------- rotas ----------
+
+async def tela(request: Request) -> Response:
+    tipo = request.query_params.get("tipo") or None
+    tipo = tipo if tipo in rbase.TIPOS else None
+    estado = request.query_params.get("estado") or "novo"
+    estado = estado if estado in rbase.ESTADOS else "novo"
+    lista = request.query_params.get("vista") == "lista" or tipo is not None
+    todas = request.query_params.get("todas") == "1"
+    r, mem, m = _conexoes()
+    with closing(r):
+        f = jogo.feed(r, mem, m, estado=estado, tipo=tipo, limite=60 if lista else 100000)
+        p = jogo.placar(r, mem)
+        revisar = jogo.teses_a_revisar(f["teses"], f["todos"])
+        fontes = jogo.placar_fontes(f["todos"], m)
+        gestoras = rhist.tabela_gestoras(r)
+        tks = sorted({t for i in f["itens"] for t in i["tickers"]})
+        ctx = rk.contexto(m, tks)
+        universo = {x[0] for x in m.execute("SELECT ticker FROM ativos WHERE no_universo=1")} if m is not None else set()
+        contagem: dict[str, int] = {}
+        for i in f["todos"]:
+            if i["estado"] == estado:
+                contagem[i["tipo"]] = contagem.get(i["tipo"], 0) + 1
+        ultima = r.execute("SELECT MAX(ts) FROM coletas").fetchone()[0]
+        volta = str(request.url.path) + (f"?{request.url.query}" if request.url.query else "")
+        vazio = ('<p class="vazio">Nada aqui. O radar coleta às 06:40 e às 22:15; carteiras de fundos e 13F mudam '
+                 'uma vez por mês ou trimestre.</p>')
+        if lista:
+            cartoes = "".join(_cartao(i, ctx, m, volta) for i in f["itens"]) or vazio
+            leituras = ""
+            topo = _filtros(tipo, estado, contagem)
+        else:
+            ps = dossie.pautas(f["itens"], jogo.teses_por_ticker(f["teses"]), ctx, m, universo)
+            mostrar = ps if todas else ps[:10]
+            cartoes = "".join(_pauta(x, volta) for x in mostrar) or vazio
+            if len(ps) > len(mostrar):
+                cartoes += (f'<p class="rd-mais"><a href="/radar?todas=1{"&estado=" + estado if estado != "novo" else ""}">'
+                            f"Ver as outras {len(ps) - len(mostrar)} empresas</a> · as 10 de cima são as que mais pedem decisão.</p>")
+            leituras = _leituras(dossie.leituras(f["itens"]))
+            n_rev = sum(1 for x in ps if x.acao_tipo == "revisar")
+            n_est = sum(1 for x in ps if x.acao_tipo == "estudar")
+            resumo = (f"<strong>{n_rev}</strong> tese{'s' if n_rev != 1 else ''} sua{'s' if n_rev != 1 else ''} com fato novo · "
+                      f"<strong>{n_est}</strong> ideia{'s' if n_est != 1 else ''} que vale{'m' if n_est != 1 else ''} estudar · "
+                      f"{len(ps)} empresas no total")
+            estados = "".join(
+                f'<a href="/radar{"?estado=" + k if k != "novo" else ""}"{" aria-current=page" if k == estado else ""}>{n}</a>'
+                for k, n in (("novo", "Novas"), ("guardado", "Guardadas"), ("promovido", "Viraram tese"), ("descartado", "Ignoradas")))
+            topo = (f'<nav class="rd-filtros"><p class="rd-resumo-topo">{resumo}</p>'
+                    f'<div class="rd-estados">{estados}<a href="/radar?vista=lista">Uma por fonte</a></div></nav>')
+    for c in (mem, m):
+        if c is not None:
+            c.close()
+    corpo = f"""<link rel="stylesheet" href="/static/radar.css">
+<section class="cabeca rd-cabeca"><div><h1>Radar</h1>
+<p>Uma empresa por cartão, com o motivo de estar aqui, o que mudou e o que fazer. Primeiro o que mexe nas suas teses,
+depois as ideias novas com mais de uma fonte a favor. Nada aqui é recomendação. Última coleta {quando(ultima)}.</p></div></section>
+{_placar(p)}
+{topo}
+<div class="rd-grade"><div class="rd-feed{" pautas" if not lista else ""}">{cartoes}</div>{_lateral(revisar, f['convergentes'], fontes, gestoras, leituras)}</div>"""
+    return HTMLResponse(paginas._layout("Radar", "radar", request.state.email, corpo, paginas.selo(dados.integridade())))
+
+
+async def ideia(request: Request) -> Response:
+    try:
+        iid = int(request.path_params["id"])
+    except ValueError:
+        return PlainTextResponse("Ideia inválida.", status_code=400)
+    r, mem, m = _conexoes()
+    with closing(r):
+        f = jogo.feed(r, mem, m, estado=None, limite=100000)
+        it = next((i for i in f["itens"] if i["id"] == iid), None)
+        if it is None:
+            row = r.execute("SELECT * FROM itens WHERE id=?", (iid,)).fetchone()
+            if not row:
+                return PlainTextResponse("Ideia não encontrada.", status_code=404)
+            it = rbase.linha(row) | {"sinal": 0, "fontes_ticker": 0, "teses": []}
+        ctx = rk.contexto(m, it["tickers"])
+        mesmos = [i for i in f["todos"] if i["id"] != iid and set(i["tickers"]) & set(it["tickers"])][:12]
+        cartao = _cartao(it, ctx, m, f"/radar/ideia/{iid}", detalhe=True)
+    if m is not None:
+        m.close()
+    if mem is not None:
+        mem.close()
+    rel = "".join(
+        f'<li><a href="/radar/ideia/{i["id"]}">{e(i["titulo"])}</a><span class="rd-sub">{e(i["fonte"])} · {_dia(i["data_evento"])} · {e(i["estado"])}</span></li>'
+        for i in mesmos
+    ) or '<li class="rd-sub">Nenhuma outra ideia sobre esses papéis.</li>'
+    pedido = (f"Transforme a ideia {iid} do radar em tese: premissas, horizonte, probabilidade e o que a invalida. "
+              f"Depois conteste-a como um cético.")
+    corpo = f"""<link rel="stylesheet" href="/static/radar.css">
+<p class="rd-voltar"><a href="/radar">← Radar</a></p>
+<div class="rd-grade"><div class="rd-feed um">{cartao}
+<section class="bloco rd-prompt"><header class="bloco-topo"><h2>Virar tese</h2>
+<p>Uma ideia só vira tese com premissas e um critério que a derrube. Peça ao Claude:</p></header>
+<pre>{e(pedido)}</pre></section></div>
+<aside class="rd-lateral"><section><h2>Outras ideias sobre {e(", ".join(it["tickers"]) or "o tema")}</h2><ul class="rd-lista">{rel}</ul></section></aside></div>"""
+    return HTMLResponse(paginas._layout(it["titulo"][:60], "radar", request.state.email, corpo, paginas.selo(dados.integridade())))
+
+
+VOLTA_OK = re.compile(r"^/radar(/ideia/\d+)?(\?[A-Za-z0-9=&_%-]*)?$")
+
+
+async def triagem(request: Request) -> Response:
+    try:
+        iid = int(request.path_params["id"])
+    except ValueError:
+        return PlainTextResponse("Ideia inválida.", status_code=400)
+    form = await request.form()
+    acao = str(form.get("acao", ""))
+    if acao not in ACOES:
+        return PlainTextResponse("Ação inválida.", status_code=400)
+    nota = str(form.get("nota", ""))[:500]
+    outros = [int(x) for x in str(form.get("outros", "")).split(",") if x.strip().isdigit()][:50]
+    with closing(rbase.abrir()) as r:
+        try:
+            rbase.triar(r, iid, acao, nota)
+        except ValueError as ex:
+            return PlainTextResponse(str(ex), status_code=404)
+        # o cartão de uma empresa junta várias ideias: guardar ou ignorar vale para todas; virar tese só para a principal
+        for o in outros:
+            try:
+                rbase.triar(r, o, "guardar" if acao == "promover" else acao, nota)
+            except ValueError:
+                continue
+    volta = str(form.get("volta", "/radar"))
+    return RedirectResponse(volta if VOLTA_OK.match(volta) else "/radar", status_code=303)
+
+
+def mesma_origem(request: Request) -> bool:
+    """Defesa contra CSRF além do Access: o POST tem que vir de uma página do próprio painel."""
+    site = request.headers.get("sec-fetch-site")
+    if site is not None:
+        return site == "same-origin"
+    origem = request.headers.get("origin")
+    return origem is not None and urlparse(origem).netloc == request.headers.get("host", "")
+
+
+ROTA_POST = re.compile(r"^/radar/\d+/triagem$")
