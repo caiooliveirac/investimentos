@@ -44,13 +44,18 @@ TITULOS_IBGE = (
     ("pib", re.compile(r"Contas Nacionais Trimestrais", re.I)),
 )
 ROTULO = {"ipca": "IPCA: inflação oficial do mês", "pib": "PIB do trimestre"}
+# produto_id no calendário do IBGE (9258 = INPC, 9260 = IPCA-15, 9262 = IPCA-E e 9052 = PIB anual ficam de fora).
+PRODUTOS = {9256: "ipca", 9300: "pib"}
 
 
 def parse_ibge(dados: dict, hoje: date) -> list[dict]:
     out = {}
     for it in dados.get("items", []):
         titulo = it.get("titulo") or ""
-        tipo = next((t for t, rx in TITULOS_IBGE if rx.search(titulo)), None)
+        if it.get("produto_id") is not None:
+            tipo = PRODUTOS.get(int(it["produto_id"]))
+        else:
+            tipo = next((t for t, rx in TITULOS_IBGE if rx.search(titulo)), None)
         if not tipo:
             continue
         try:
@@ -60,7 +65,7 @@ def parse_ibge(dados: dict, hoje: date) -> list[dict]:
         if d < hoje.replace(day=1):
             continue
         ev = _evento(tipo, d.isoformat(), ROTULO[tipo], "IBGE (calendário de divulgações)",
-                     f"{IBGE}?produto={it.get('produto_id', '')}" if it.get("produto_id") else IBGE)
+                     f"{IBGE}{it['produto_id']}" if it.get("produto_id") else IBGE)
         out[ev["chave"]] = ev
     return list(out.values())
 
@@ -68,7 +73,7 @@ def parse_ibge(dados: dict, hoje: date) -> list[dict]:
 def ibge(hoje: date, cli: httpx.Client | None = None) -> tuple[list[dict], list[str]]:
     cli = cli or httpx.Client(timeout=60, headers=UA, follow_redirects=True)
     try:
-        r = cli.get(IBGE, params={"qtd": 3000})
+        r = cli.get(IBGE, params={"qtd": 5000})
         r.raise_for_status()
         return parse_ibge(r.json(), hoje), []
     except Exception as e:  # fonte fora do ar não derruba o resto

@@ -77,7 +77,8 @@ def test_parse_ibge_ipca_e_pib():
     dados = {"items": [
         {"titulo": "Índice Nacional de Preços ao Consumidor Amplo", "data_divulgacao": "10/12/2026 09:00:00", "produto_id": 9256},
         {"titulo": "Índice Nacional de Preços ao Consumidor Amplo 15", "data_divulgacao": "22/12/2026 09:00:00", "produto_id": 9260},
-        {"titulo": "Contas Nacionais Trimestrais", "data_divulgacao": "03/03/2027 09:00:00", "produto_id": 9300},
+        {"titulo": "Sistema de Contas Nacionais Trimestrais", "data_divulgacao": "03/03/2027 09:00:00", "produto_id": 9300},
+        {"titulo": "Sistema de Contas Nacionais: Brasil", "data_divulgacao": "05/11/2027 09:00:00", "produto_id": 9052},
         {"titulo": "Pesquisa Mensal de Comércio", "data_divulgacao": "12/12/2026 09:00:00"}]}
     ev = macro.parse_ibge(dados, date(2026, 12, 4))
     assert sorted((e["tipo"], e["data"]) for e in ev) == [("ipca", "2026-12-10"), ("pib", "2027-03-03")]
@@ -93,3 +94,10 @@ def test_teses_mostra_as_da_memoria(tmp_path, monkeypatch):
     t = TestClient(create_app(require_auth=False)).get("/teses").text
     assert "Registradas na memória" in t and "ALOS3" in t and "alavancagem" in t and "Transforme numa tese guiada" in t
     assert "Modo estudo" in t
+
+
+def test_calendario_oficial_do_copom_versionado():
+    ev = macro._versionados()
+    datas = [e["data"] for e in ev if e["tipo"] == "copom"]
+    assert "2026-12-09" in datas and len([d for d in datas if d.startswith("2027")]) == 8
+    assert all(e["url"].startswith("https://www.bcb.gov.br/") for e in ev)

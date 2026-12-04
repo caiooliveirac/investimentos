@@ -1,1 +1,69 @@
-{"atualizado_em": "", "eventos": []}
+{
+ "atualizado_em": "2026-12-04",
+ "nota": "Datas das notas à imprensa do BCB 'BC publica calendário de reuniões do Copom em 2026' (Comunicado 43.383) e 'em 2027' (Comunicado 45.452). A data é o 2º dia da reunião, quando sai a decisão. A numeração das reuniões é inferida da sequência (a 282ª foi em 3-4/11/2026). Atualizar quando o BCB publicar o calendário de 2028 (costuma sair em junho).",
+ "eventos": [
+  {
+   "tipo": "copom",
+   "data": "2026-12-09",
+   "titulo": "Copom: decisão da Selic (283ª reunião)",
+   "url": "https://www.bcb.gov.br/api/servico/sitebcb/notasimprensa/20739",
+   "fonte": "Banco Central (calendário oficial do Copom)"
+  },
+  {
+   "tipo": "copom",
+   "data": "2027-01-27",
+   "titulo": "Copom: decisão da Selic (284ª reunião)",
+   "url": "https://www.bcb.gov.br/api/servico/sitebcb/notasimprensa/21173",
+   "fonte": "Banco Central (calendário oficial do Copom)"
+  },
+  {
+   "tipo": "copom",
+   "data": "2027-03-17",
+   "titulo": "Copom: decisão da Selic (285ª reunião)",
+   "url": "https://www.bcb.gov.br/api/servico/sitebcb/notasimprensa/21173",
+   "fonte": "Banco Central (calendário oficial do Copom)"
+  },
+  {
+   "tipo": "copom",
+   "data": "2027-04-28",
+   "titulo": "Copom: decisão da Selic (286ª reunião)",
+   "url": "https://www.bcb.gov.br/api/servico/sitebcb/notasimprensa/21173",
+   "fonte": "Banco Central (calendário oficial do Copom)"
+  },
+  {
+   "tipo": "copom",
+   "data": "2027-06-16",
+   "titulo": "Copom: decisão da Selic (287ª reunião)",
+   "url": "https://www.bcb.gov.br/api/servico/sitebcb/notasimprensa/21173",
+   "fonte": "Banco Central (calendário oficial do Copom)"
+  },
+  {
+   "tipo": "copom",
+   "data": "2027-08-04",
+   "titulo": "Copom: decisão da Selic (288ª reunião)",
+   "url": "https://www.bcb.gov.br/api/servico/sitebcb/notasimprensa/21173",
+   "fonte": "Banco Central (calendário oficial do Copom)"
+  },
+  {
+   "tipo": "copom",
+   "data": "2027-09-22",
+   "titulo": "Copom: decisão da Selic (289ª reunião)",
+   "url": "https://www.bcb.gov.br/api/servico/sitebcb/notasimprensa/21173",
+   "fonte": "Banco Central (calendário oficial do Copom)"
+  },
+  {
+   "tipo": "copom",
+   "data": "2027-10-27",
+   "titulo": "Copom: decisão da Selic (290ª reunião)",
+   "url": "https://www.bcb.gov.br/api/servico/sitebcb/notasimprensa/21173",
+   "fonte": "Banco Central (calendário oficial do Copom)"
+  },
+  {
+   "tipo": "copom",
+   "data": "2027-12-08",
+   "titulo": "Copom: decisão da Selic (291ª reunião)",
+   "url": "https://www.bcb.gov.br/api/servico/sitebcb/notasimprensa/21173",
+   "fonte": "Banco Central (calendário oficial do Copom)"
+  }
+ ]
+}
