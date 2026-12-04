@@ -1,0 +1,702 @@
+{
+  "filtro_aplicado": "país ∈ {BR} E (setor ∈ {saude}) E calculo:divida_liquida_ebitda < 2",
+  "consulta": {
+    "pergunta": "empresas de saúde no Brasil com dívida líquida/EBITDA < 2",
+    "paises": [
+      "BR"
+    ],
+    "setores": [
+      "saude"
+    ],
+    "temas": [],
+    "produtos": [],
+    "relacoes": [],
+    "filtros": [
+      {
+        "metrica": "calculo:divida_liquida_ebitda",
+        "operador": "<",
+        "limiar": 2.0,
+        "origem_termo": "divida liquida/ebitda < 2"
+      }
+    ],
+    "texto_livre": [],
+    "nao_entendido": [],
+    "notas": [],
+    "interprete": "vocabulario",
+    "vocabulario": "vocab-0.2.0"
+  },
+  "as_of": "2026-12-04",
+  "candidatos": [
+    {
+      "id": "cvm:24821",
+      "ticker": "RDOR3",
+      "nome": "REDE D'OR SÃO LUIZ S.A.",
+      "pais": "BR",
+      "setor": "saude",
+      "porte": "mega",
+      "pontos": 5,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor saude (Serviços Médicos)",
+          "pontos": 3,
+          "refs": [
+            "universo:cvm:24821"
+          ]
+        },
+        {
+          "criterio": "filtro",
+          "detalhe": "calculo:divida_liquida_ebitda = 0.5323 < 2",
+          "pontos": 2,
+          "refs": [
+            "fab56e9d0fc9ac91",
+            "fcae867f3ea73b23",
+            "fb7056ecc9813f60",
+            "fd98136057e121be",
+            "f5dffb2040eaaed0",
+            "f9bff0374aec54bd",
+            "f2aa88da45bc5008",
+            "f0522a9c46b68118",
+            "fe421d1f38f483d2",
+            "f14ce8537b5a0830"
+          ]
+        }
+      ],
+      "metricas": {
+        "calculo:divida_liquida_ebitda": {
+          "valor": 0.5323,
+          "as_of": "2026-11-12",
+          "fim": "2026-09-30",
+          "ref": [
+            "fab56e9d0fc9ac91",
+            "fcae867f3ea73b23",
+            "fb7056ecc9813f60",
+            "fd98136057e121be",
+            "f5dffb2040eaaed0",
+            "f9bff0374aec54bd",
+            "f2aa88da45bc5008",
+            "f0522a9c46b68118",
+            "fe421d1f38f483d2",
+            "f14ce8537b5a0830"
+          ],
+          "metodo": "(dívida bruta − caixa − aplicações CP)/(EBIT 12m + |D&A 12m|); CVM: empréstimos CP+LP; SEC: LongTermDebt+ShortTermBorrowings; sem arrendamentos",
+          "componentes": {
+            "divida_liquida": 7003591000.0,
+            "ebitda_ttm": 13157907000.0,
+            "ebit_formula": "2025-01-01..2025-12-31 + 2026-01-01..2026-09-30 − 2025-01-01..2025-09-30"
+          }
+        }
+      },
+      "lacunas": []
+    },
+    {
+      "id": "cvm:21881",
+      "ticker": "FLRY3",
+      "nome": "FLEURY SA",
+      "pais": "BR",
+      "setor": "saude",
+      "porte": "grande",
+      "pontos": 5,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor saude (Serviços Médicos)",
+          "pontos": 3,
+          "refs": [
+            "universo:cvm:21881"
+          ]
+        },
+        {
+          "criterio": "filtro",
+          "detalhe": "calculo:divida_liquida_ebitda = 1.462 < 2",
+          "pontos": 2,
+          "refs": [
+            "f12ed896a0c53a04",
+            "f209f0193702345c",
+            "f7b5f8d1cdce2f79",
+            "f255b2e650ae9dad",
+            "f3619d5347b89a61",
+            "f2801fbc8df427a9",
+            "f9cac422e607ab29",
+            "f81be97905d9930c",
+            "fb9fb6c1683747cf",
+            "f87ab9b9cb61ab78"
+          ]
+        }
+      ],
+      "metricas": {
+        "calculo:divida_liquida_ebitda": {
+          "valor": 1.4617,
+          "as_of": "2026-11-05",
+          "fim": "2026-09-30",
+          "ref": [
+            "f12ed896a0c53a04",
+            "f209f0193702345c",
+            "f7b5f8d1cdce2f79",
+            "f255b2e650ae9dad",
+            "f3619d5347b89a61",
+            "f2801fbc8df427a9",
+            "f9cac422e607ab29",
+            "f81be97905d9930c",
+            "fb9fb6c1683747cf",
+            "f87ab9b9cb61ab78"
+          ],
+          "metodo": "(dívida bruta − caixa − aplicações CP)/(EBIT 12m + |D&A 12m|); CVM: empréstimos CP+LP; SEC: LongTermDebt+ShortTermBorrowings; sem arrendamentos",
+          "componentes": {
+            "divida_liquida": 3401232000.0,
+            "ebitda_ttm": 2326822000.0,
+            "ebit_formula": "2025-01-01..2025-12-31 + 2026-01-01..2026-09-30 − 2025-01-01..2025-09-30"
+          }
+        }
+      },
+      "lacunas": []
+    },
+    {
+      "id": "cvm:21431",
+      "ticker": "HYPE3",
+      "nome": "HYPERA S/A",
+      "pais": "BR",
+      "setor": "saude",
+      "porte": "grande",
+      "pontos": 5,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor saude (Farmacêutico e Higiene)",
+          "pontos": 3,
+          "refs": [
+            "universo:cvm:21431"
+          ]
+        },
+        {
+          "criterio": "filtro",
+          "detalhe": "calculo:divida_liquida_ebitda = 1.947 < 2",
+          "pontos": 2,
+          "refs": [
+            "f83ad6d3986d44bc",
+            "faae1bb9d58420c9",
+            "f38d93656c324f7d",
+            "f3cccde3efa0517e",
+            "fc34fa7b4ea001d8",
+            "f804ab1a8f0354f4",
+            "f18888168fd8ddd1",
+            "ff23541c0ab1c438",
+            "f61fef6ac77588f2",
+            "f95ee1761736a726"
+          ]
+        }
+      ],
+      "metricas": {
+        "calculo:divida_liquida_ebitda": {
+          "valor": 1.9467,
+          "as_of": "2026-10-27",
+          "fim": "2026-09-30",
+          "ref": [
+            "f83ad6d3986d44bc",
+            "faae1bb9d58420c9",
+            "f38d93656c324f7d",
+            "f3cccde3efa0517e",
+            "fc34fa7b4ea001d8",
+            "f804ab1a8f0354f4",
+            "f18888168fd8ddd1",
+            "ff23541c0ab1c438",
+            "f61fef6ac77588f2",
+            "f95ee1761736a726"
+          ],
+          "metodo": "(dívida bruta − caixa − aplicações CP)/(EBIT 12m + |D&A 12m|); CVM: empréstimos CP+LP; SEC: LongTermDebt+ShortTermBorrowings; sem arrendamentos",
+          "componentes": {
+            "divida_liquida": 5591060000.0,
+            "ebitda_ttm": 2872109000.0,
+            "ebit_formula": "2025-01-01..2025-12-31 + 2026-01-01..2026-09-30 − 2025-01-01..2025-09-30"
+          }
+        }
+      },
+      "lacunas": []
+    },
+    {
+      "id": "cvm:19550",
+      "ticker": "NATU3",
+      "nome": "NATURA COSMETICOS SA",
+      "pais": "BR",
+      "setor": "saude",
+      "porte": "grande",
+      "pontos": 5,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor saude (Farmacêutico e Higiene)",
+          "pontos": 3,
+          "refs": [
+            "universo:cvm:19550"
+          ]
+        },
+        {
+          "criterio": "filtro",
+          "detalhe": "calculo:divida_liquida_ebitda = 1.871 < 2",
+          "pontos": 2,
+          "refs": [
+            "f090511211728f62",
+            "fce3ad29f765fa6c",
+            "f48988c533c72e4e",
+            "f218633cf4800d50",
+            "fdebc2210b385c20",
+            "fc9464c9f24b4531",
+            "f17ef1acabc2cfa5",
+            "f32fb4189c3663b5",
+            "fbc3716db76f051a",
+            "fd06e672c8fbe80c"
+          ]
+        }
+      ],
+      "metricas": {
+        "calculo:divida_liquida_ebitda": {
+          "valor": 1.871,
+          "as_of": "2026-11-12",
+          "fim": "2026-09-30",
+          "ref": [
+            "f090511211728f62",
+            "fce3ad29f765fa6c",
+            "f48988c533c72e4e",
+            "f218633cf4800d50",
+            "fdebc2210b385c20",
+            "fc9464c9f24b4531",
+            "f17ef1acabc2cfa5",
+            "f32fb4189c3663b5",
+            "fbc3716db76f051a",
+            "fd06e672c8fbe80c"
+          ],
+          "metodo": "(dívida bruta − caixa − aplicações CP)/(EBIT 12m + |D&A 12m|); CVM: empréstimos CP+LP; SEC: LongTermDebt+ShortTermBorrowings; sem arrendamentos",
+          "componentes": {
+            "divida_liquida": 3498109000.0,
+            "ebitda_ttm": 1869619000.0,
+            "ebit_formula": "2025-01-01..2025-12-31 + 2026-01-01..2026-09-30 − 2025-01-01..2025-09-30"
+          }
+        }
+      },
+      "lacunas": []
+    },
+    {
+      "id": "cvm:24627",
+      "ticker": "BLAU3",
+      "nome": "BLAU FARMACÊUTICA S.A.",
+      "pais": "BR",
+      "setor": "saude",
+      "porte": "media",
+      "pontos": 5,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor saude (Farmacêutico e Higiene)",
+          "pontos": 3,
+          "refs": [
+            "universo:cvm:24627"
+          ]
+        },
+        {
+          "criterio": "filtro",
+          "detalhe": "calculo:divida_liquida_ebitda = -0.1674 < 2",
+          "pontos": 2,
+          "refs": [
+            "ffbabdaa42166973",
+            "fd5a90e5774d1da4",
+            "f8da0a6a9dfdfe6b",
+            "fd1a7d48c4e37ddf",
+            "f7e4325f6d15b4ad",
+            "ffd4a5d94e60c70d",
+            "f4acf3dcb04ca491",
+            "fbb783b8dbcc21e3",
+            "f54d92439a353c77",
+            "f654f6a9a7f6f659"
+          ]
+        }
+      ],
+      "metricas": {
+        "calculo:divida_liquida_ebitda": {
+          "valor": -0.1674,
+          "as_of": "2026-11-10",
+          "fim": "2026-09-30",
+          "ref": [
+            "ffbabdaa42166973",
+            "fd5a90e5774d1da4",
+            "f8da0a6a9dfdfe6b",
+            "fd1a7d48c4e37ddf",
+            "f7e4325f6d15b4ad",
+            "ffd4a5d94e60c70d",
+            "f4acf3dcb04ca491",
+            "fbb783b8dbcc21e3",
+            "f54d92439a353c77",
+            "f654f6a9a7f6f659"
+          ],
+          "metodo": "(dívida bruta − caixa − aplicações CP)/(EBIT 12m + |D&A 12m|); CVM: empréstimos CP+LP; SEC: LongTermDebt+ShortTermBorrowings; sem arrendamentos",
+          "componentes": {
+            "divida_liquida": -67647000.0,
+            "ebitda_ttm": 404170000.0,
+            "ebit_formula": "2025-01-01..2025-12-31 + 2026-01-01..2026-09-30 − 2025-01-01..2025-09-30"
+          }
+        }
+      },
+      "lacunas": []
+    },
+    {
+      "id": "cvm:12190",
+      "ticker": "BOBR3",
+      "nome": "BOMBRIL S.A. - EM RECUPERAÇÃO JUDICIAL",
+      "pais": "BR",
+      "setor": "saude",
+      "porte": "media",
+      "pontos": 5,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor saude (Farmacêutico e Higiene)",
+          "pontos": 3,
+          "refs": [
+            "universo:cvm:12190"
+          ]
+        },
+        {
+          "criterio": "filtro",
+          "detalhe": "calculo:divida_liquida_ebitda = 0.8899 < 2",
+          "pontos": 2,
+          "refs": [
+            "feb04a939263e55e",
+            "fb9fc5a1643f52a2",
+            "ff92b08ba39decd4",
+            "fcf7b0c16e27cbf2",
+            "f8c29e92a70cf478",
+            "f61c74fd956f89ca",
+            "fb45213ee67998b6",
+            "fa56c423bc5290c7",
+            "ff5e15e0e7375ff6",
+            "fba5db6e7ddd3e6e"
+          ]
+        }
+      ],
+      "metricas": {
+        "calculo:divida_liquida_ebitda": {
+          "valor": 0.8899,
+          "as_of": "2026-11-12",
+          "fim": "2026-09-30",
+          "ref": [
+            "feb04a939263e55e",
+            "fb9fc5a1643f52a2",
+            "ff92b08ba39decd4",
+            "fcf7b0c16e27cbf2",
+            "f8c29e92a70cf478",
+            "f61c74fd956f89ca",
+            "fb45213ee67998b6",
+            "fa56c423bc5290c7",
+            "ff5e15e0e7375ff6",
+            "fba5db6e7ddd3e6e"
+          ],
+          "metodo": "(dívida bruta − caixa − aplicações CP)/(EBIT 12m + |D&A 12m|); CVM: empréstimos CP+LP; SEC: LongTermDebt+ShortTermBorrowings; sem arrendamentos",
+          "componentes": {
+            "divida_liquida": 226631000.0,
+            "ebitda_ttm": 254659000.0,
+            "ebit_formula": "2025-01-01..2025-12-31 + 2026-01-01..2026-09-30 − 2025-01-01..2025-09-30"
+          }
+        }
+      },
+      "lacunas": []
+    },
+    {
+      "id": "cvm:25690",
+      "ticker": "MATD3",
+      "nome": "HOSPITAL MATER DEI S.A.",
+      "pais": "BR",
+      "setor": "saude",
+      "porte": "media",
+      "pontos": 5,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor saude (Serviços Médicos)",
+          "pontos": 3,
+          "refs": [
+            "universo:cvm:25690"
+          ]
+        },
+        {
+          "criterio": "filtro",
+          "detalhe": "calculo:divida_liquida_ebitda = 1.323 < 2",
+          "pontos": 2,
+          "refs": [
+            "f486e07d2ffdc7fc",
+            "fc6ea61921ca10c1",
+            "f2e3024a6fd5c8fe",
+            "fc71a0dea390e3b6",
+            "f40974d5f3893435",
+            "f5934cbddd12366e",
+            "fdc9c873b870b11f",
+            "fea326910c0e7a23",
+            "ff3a68ae60c9b2ff",
+            "f5901f04509ff143"
+          ]
+        }
+      ],
+      "metricas": {
+        "calculo:divida_liquida_ebitda": {
+          "valor": 1.323,
+          "as_of": "2026-11-09",
+          "fim": "2026-09-30",
+          "ref": [
+            "f486e07d2ffdc7fc",
+            "fc6ea61921ca10c1",
+            "f2e3024a6fd5c8fe",
+            "fc71a0dea390e3b6",
+            "f40974d5f3893435",
+            "f5934cbddd12366e",
+            "fdc9c873b870b11f",
+            "fea326910c0e7a23",
+            "ff3a68ae60c9b2ff",
+            "f5901f04509ff143"
+          ],
+          "metodo": "(dívida bruta − caixa − aplicações CP)/(EBIT 12m + |D&A 12m|); CVM: empréstimos CP+LP; SEC: LongTermDebt+ShortTermBorrowings; sem arrendamentos",
+          "componentes": {
+            "divida_liquida": 712296000.0,
+            "ebitda_ttm": 538382000.0,
+            "ebit_formula": "2025-01-01..2025-12-31 + 2026-01-01..2026-09-30 − 2025-01-01..2025-09-30"
+          }
+        }
+      },
+      "lacunas": []
+    },
+    {
+      "id": "cvm:20125",
+      "ticker": "SAUD3",
+      "nome": "BRADSAÚDE S.A.",
+      "pais": "BR",
+      "setor": "saude",
+      "porte": "media",
+      "pontos": 5,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor saude (Serviços Médicos)",
+          "pontos": 3,
+          "refs": [
+            "universo:cvm:20125"
+          ]
+        },
+        {
+          "criterio": "filtro",
+          "detalhe": "calculo:divida_liquida_ebitda = -5.689 < 2",
+          "pontos": 2,
+          "refs": [
+            "f39fc39f2036090b",
+            "f21df908ec2aac22",
+            "f83c764e28ce0ad3",
+            "f4e31c893fc41f7a",
+            "f9b95c1fb79ad5f3",
+            "f9a68c35b7a103ba",
+            "f8d630ab846226b2",
+            "f4f67852ad879c4f",
+            "ff7d6a834ee1d689",
+            "f65248d81770ddc0"
+          ]
+        }
+      ],
+      "metricas": {
+        "calculo:divida_liquida_ebitda": {
+          "valor": -5.6885,
+          "as_of": "2026-10-21",
+          "fim": "2026-09-30",
+          "ref": [
+            "f39fc39f2036090b",
+            "f21df908ec2aac22",
+            "f83c764e28ce0ad3",
+            "f4e31c893fc41f7a",
+            "f9b95c1fb79ad5f3",
+            "f9a68c35b7a103ba",
+            "f8d630ab846226b2",
+            "f4f67852ad879c4f",
+            "ff7d6a834ee1d689",
+            "f65248d81770ddc0"
+          ],
+          "metodo": "(dívida bruta − caixa − aplicações CP)/(EBIT 12m + |D&A 12m|); CVM: empréstimos CP+LP; SEC: LongTermDebt+ShortTermBorrowings; sem arrendamentos",
+          "componentes": {
+            "divida_liquida": -14326337000.0,
+            "ebitda_ttm": 2518467000.0,
+            "ebit_formula": "2025-01-01..2025-12-31 + 2026-01-01..2026-09-30 − 2025-01-01..2025-09-30"
+          }
+        }
+      },
+      "lacunas": []
+    },
+    {
+      "id": "cvm:26123",
+      "ticker": "ONCO3",
+      "nome": "ONCOCLÍNICAS DO BRASIL SERVIÇOS MÉDICOS S.A.",
+      "pais": "BR",
+      "setor": "saude",
+      "porte": "grande",
+      "pontos": 3,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor saude (Serviços Médicos)",
+          "pontos": 3,
+          "refs": [
+            "universo:cvm:26123"
+          ]
+        }
+      ],
+      "metricas": {},
+      "lacunas": [
+        "calculo:divida_liquida_ebitda: EBITDA de 12 meses não positivo: razão sem sentido"
+      ]
+    },
+    {
+      "id": "cvm:24058",
+      "ticker": "AALR3",
+      "nome": "ALLIANÇA SAÚDE E PARTICIPAÇÕES S.A.",
+      "pais": "BR",
+      "setor": "saude",
+      "porte": "media",
+      "pontos": 3,
+      "motivos": [
+        {
+          "criterio": "setor",
+          "detalhe": "setor saude (Serviços Médicos)",
+          "pontos": 3,
+          "refs": [
+            "universo:cvm:24058"
+          ]
+        }
+      ],
+      "metricas": {},
+      "lacunas": [
+        "calculo:divida_liquida_ebitda: EBITDA de 12 meses não positivo: razão sem sentido"
+      ]
+    }
+  ],
+  "total_antes_do_limite": 10,
+  "excluidos": [
+    {
+      "id": "cvm:19305",
+      "ticker": "BIOM3",
+      "motivo": "calculo:divida_liquida_ebitda = 2.004 não cumpre < 2",
+      "metricas": {
+        "calculo:divida_liquida_ebitda": {
+          "valor": 2.0039,
+          "as_of": "2026-08-14",
+          "fim": "2026-06-30",
+          "ref": [
+            "f627c90fbb4f0908",
+            "f131b102474e56f0",
+            "ffbb160a8f462d92",
+            "f95a7605c5d424a2",
+            "f6a53ebab9aa811e",
+            "f66dc1421339f668",
+            "f7e7a17df17533c8",
+            "f9f2ef64d1b9ea5d",
+            "f3a092105f40f4f5",
+            "fa2c760e486c82b8"
+          ],
+          "metodo": "(dívida bruta − caixa − aplicações CP)/(EBIT 12m + |D&A 12m|); CVM: empréstimos CP+LP; SEC: LongTermDebt+ShortTermBorrowings; sem arrendamentos",
+          "componentes": {
+            "divida_liquida": 82612000.0,
+            "ebitda_ttm": 41226000.0,
+            "ebit_formula": "2025-01-01..2025-12-31 + 2026-01-01..2026-06-30 − 2025-01-01..2025-06-30"
+          }
+        }
+      }
+    },
+    {
+      "id": "cvm:19623",
+      "ticker": "DASA3",
+      "motivo": "calculo:divida_liquida_ebitda = 3.258 não cumpre < 2",
+      "metricas": {
+        "calculo:divida_liquida_ebitda": {
+          "valor": 3.2584,
+          "as_of": "2026-11-05",
+          "fim": "2026-09-30",
+          "ref": [
+            "fbeeea9ecd2562e6",
+            "f87db681b7f4dca0",
+            "f6e7d858e1b55b35",
+            "fd52c09761ca0e83",
+            "f7e37ffe89bf9d95",
+            "f38e59039dff4735",
+            "f6c2d4058673ff5f",
+            "f088a39fed6a175a",
+            "f19f120253ad971e",
+            "f252e3bacec3ce20"
+          ],
+          "metodo": "(dívida bruta − caixa − aplicações CP)/(EBIT 12m + |D&A 12m|); CVM: empréstimos CP+LP; SEC: LongTermDebt+ShortTermBorrowings; sem arrendamentos",
+          "componentes": {
+            "divida_liquida": 5044145000.0,
+            "ebitda_ttm": 1548057000.0,
+            "ebit_formula": "2025-01-01..2025-12-31 + 2026-01-01..2026-09-30 − 2025-01-01..2025-09-30"
+          }
+        }
+      }
+    },
+    {
+      "id": "cvm:25445",
+      "ticker": "ESPA3",
+      "motivo": "calculo:divida_liquida_ebitda = 2.322 não cumpre < 2",
+      "metricas": {
+        "calculo:divida_liquida_ebitda": {
+          "valor": 2.3223,
+          "as_of": "2026-11-11",
+          "fim": "2026-09-30",
+          "ref": [
+            "f42ab3e1602a9b6a",
+            "f371e501322123da",
+            "f05d42f65059c556",
+            "f53fe7d64b3a5fde",
+            "fd5fc7a7a07f2cae",
+            "f14f50c8f146dac4",
+            "fd88cb16e1277284",
+            "fed029a762ab8277",
+            "ffe82cf644e5ae18",
+            "f5450f160837ca08"
+          ],
+          "metodo": "(dívida bruta − caixa − aplicações CP)/(EBIT 12m + |D&A 12m|); CVM: empréstimos CP+LP; SEC: LongTermDebt+ShortTermBorrowings; sem arrendamentos",
+          "componentes": {
+            "divida_liquida": 615657000.0,
+            "ebitda_ttm": 265112000.0,
+            "ebit_formula": "2025-01-01..2025-12-31 + 2026-01-01..2026-09-30 − 2025-01-01..2025-09-30"
+          }
+        }
+      }
+    },
+    {
+      "id": "cvm:24392",
+      "ticker": "HAPV3",
+      "motivo": "calculo:divida_liquida_ebitda = 2.408 não cumpre < 2",
+      "metricas": {
+        "calculo:divida_liquida_ebitda": {
+          "valor": 2.4082,
+          "as_of": "2026-11-11",
+          "fim": "2026-09-30",
+          "ref": [
+            "ffb174b7b01a7633",
+            "f9a08194c2d6dc4e",
+            "f23527c27e1a68c8",
+            "fe5b8fd576ec58e9",
+            "f1b208887bcb9c98",
+            "ff85a9a822a0defa",
+            "ffdb95a3c4449581",
+            "f9792a59eaf1b4ba",
+            "f557f6112bff9cd1",
+            "fe9245c7f977c38b"
+          ],
+          "metodo": "(dívida bruta − caixa − aplicações CP)/(EBIT 12m + |D&A 12m|); CVM: empréstimos CP+LP; SEC: LongTermDebt+ShortTermBorrowings; sem arrendamentos",
+          "componentes": {
+            "divida_liquida": 5254163000.0,
+            "ebitda_ttm": 2181824000.0,
+            "ebit_formula": "2025-01-01..2025-12-31 + 2026-01-01..2026-09-30 − 2025-01-01..2025-09-30"
+          }
+        }
+      }
+    }
+  ],
+  "fora_do_universo": [],
+  "lacunas": [],
+  "hash": "41ee6f45f969d56b448c5ec824c78a7385e5b79f9ad7906fbd1ca4af00c92cb6",
+  "metricas_conhecidas": {
+    "calculo:divida_liquida_ebitda": "dívida líquida / EBITDA (12 meses; fatos CVM/SEC)"
+  }
+}

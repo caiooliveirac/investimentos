@@ -1,0 +1,10 @@
+{
+  "id": 3,
+  "blocos": {
+    "o_que_mudou": "Investigação 3 candidatos para estudo com 10 empresa(s)",
+    "por_que_importa": "MU lidera por fornecedor de memoria: trecho da evidência cita memoria (empresa:sec:0000723125 → empresa:sec:0001045810)",
+    "o_que_investigar": "MU, NVDA, FN",
+    "lacunas": "Hon Hai Precision Industry aparece no grafo mas não é listada na B3, Nasdaq ou NYSE: como acompanhar?"
+  },
+  "fala": "Investigação 3 candidatos para estudo com 10 empresa(s). Importa: MU lidera por fornecedor de memoria: trecho da evidência cita memoria (empresa:sec:0000723125 → emp…. Investigar: MU, NVDA, FN. Lacuna: Hon Hai Precision Industry aparece no grafo mas não é listada na B3, Nasdaq ou…. Não é recomendação."
+}

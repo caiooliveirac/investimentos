@@ -1,0 +1,23 @@
+Filtro aplicado: país ∈ {US} E (setor ∈ {semicondutores} OU exposta a tema:gargalos-ia no grafo (relações sustentadas) OU fornecedor de produto:memoria no grafo OU produto ~ memoria (trecho da evidência ou nome))
+- MU      MICRON TECHNOLOGY INC                    US semicondutores  mega      12 pts | fornecedor de memoria: trecho da evidência cita memoria (empresa:sec:0000723125 → empresa:sec:0001045810); exposta a tema:gargalos-ia em 2 salto(s), confiança baixa; setor semicondutores (Semiconductors & Related Devices)
+- NVDA    NVIDIA CORP                              US -               mega       4 pts | exposta a tema:gargalos-ia em 1 salto(s), confiança baixa
+- FN      Fabrinet                                 US hardware        grande     4 pts | exposta a tema:gargalos-ia em 2 salto(s), confiança baixa
+- TSM     TAIWAN SEMICONDUCTOR MANUFACTURING CO LT US -               ?          4 pts | exposta a tema:gargalos-ia em 2 salto(s), confiança baixa
+    lacuna: porte desconhecido: receita anual ausente
+- AMAT    APPLIED MATERIALS INC /DE                US semicondutores  mega       3 pts | setor semicondutores (Semiconductors & Related Devices)
+- AMD     ADVANCED MICRO DEVICES INC               US semicondutores  mega       3 pts | setor semicondutores (Semiconductors & Related Devices)
+- AVGO    Broadcom Inc.                            US semicondutores  mega       3 pts | setor semicondutores (Semiconductors & Related Devices)
+- FLEX    FLEX LTD.                                US semicondutores  mega       3 pts | setor semicondutores (Printed Circuit Boards)
+- INTC    INTEL CORP                               US semicondutores  mega       3 pts | setor semicondutores (Semiconductors & Related Devices)
+- JBL     JABIL INC                                US semicondutores  mega       3 pts | setor semicondutores (Printed Circuit Boards)
+Triagem de 04/12: 10 empresa(s) para estudo. Investigar primeiro MU, NVDA, FN, por relacao. Lacuna: Hon Hai Precision Industry aparece no grafo mas não é listada na B3, Nasdaq ou… Não é recomendação.
+  etapa interprete       deterministico     20 ms  modelo=nenhum custo=US$ 0.00
+  etapa scout            deterministico    249 ms  modelo=nenhum custo=US$ 0.00
+  etapa fundamentalista  deterministico    154 ms  modelo=nenhum custo=US$ 0.00
+  etapa setorial         deterministico      0 ms  modelo=nenhum custo=US$ 0.00
+  etapa valuation        deterministico      0 ms  modelo=nenhum custo=US$ 0.00
+  etapa bull_bear        deterministico      0 ms  modelo=nenhum custo=US$ 0.00
+  etapa auditor          deterministico      1 ms  modelo=nenhum custo=US$ 0.00
+  etapa risco            deterministico      0 ms  modelo=nenhum custo=US$ 0.00
+  etapa sintese          deterministico      0 ms  modelo=nenhum custo=US$ 0.00
+Lista para estudo, não recomendação de compra ou venda.

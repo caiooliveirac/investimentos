@@ -259,7 +259,7 @@ def main():
         parser.exit(1, f"investir-terminal: {exc}\n")
     if args.grupo in {"descobrir", "investigar"} and not (args.json_global or args.json):
         _imprimir_descoberta(resposta)
-    elif args.comando == "ver" and not (args.json_global or args.json):
+    elif getattr(args, "comando", None) == "ver" and not (args.json_global or args.json):
         _imprimir_tema(resposta)
     else:
         print(json.dumps(resposta, indent=2, ensure_ascii=False))
