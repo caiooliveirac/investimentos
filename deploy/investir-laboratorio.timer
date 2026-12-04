@@ -1,0 +1,10 @@
+[Unit]
+Description=Investir: laboratório às 23:20 (depois da coleta de preços da noite)
+
+[Timer]
+OnCalendar=*-*-* 23:20:00 America/Bahia
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

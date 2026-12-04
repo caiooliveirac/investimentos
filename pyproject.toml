@@ -38,6 +38,8 @@ investir-radar = "investir.radar.coletor:main"
 investir-pesquisa = "investir.pesquisa.cli:main"
 investir-teses = "investir.teses.cli:main"
 investir-terminal = "investir.terminal.cli:main"
+investir-catalisadores = "investir.catalisadores.coletor:main"
+investir-laboratorio = "investir.laboratorio.cli:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

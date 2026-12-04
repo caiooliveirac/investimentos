@@ -1,0 +1,10 @@
+[Unit]
+Description=Investir: catalisadores às 06:50 (a CVM publica os dados abertos de madrugada)
+
+[Timer]
+OnCalendar=*-*-* 06:50:00 America/Bahia
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

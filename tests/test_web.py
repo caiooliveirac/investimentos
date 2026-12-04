@@ -405,11 +405,11 @@ def closing_(c):
     return closing(c)
 
 
-def test_areas_em_breve_explicam_o_que_vem(painel):
+def test_catalisadores_e_laboratorio_sem_dados_explicam_o_que_falta(painel):
     c = painel.get("/catalisadores").text
-    assert "Em breve" in c and "confirmada" in c and "inferida" in c
+    assert "Modo estudo" in c and "Confirmada" in c and "Estimada" in c and "ainda não rodou" in c
     l = painel.get("/laboratorio").text
-    assert "Em breve" in l and "walk-forward" in l
+    assert "Modo estudo" in l and "ainda não terminou a primeira vez" in l
 
 
 def test_painel_do_terminal_nao_grava(painel, terminal_demo):

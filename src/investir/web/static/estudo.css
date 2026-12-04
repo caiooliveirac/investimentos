@@ -1,0 +1,41 @@
+/* Telas de estudo: Laboratório e Catalisadores. Usa as variáveis do painel.css. */
+.es-modo { margin: 0 0 20px; padding: 12px 16px; border-radius: 10px; background: var(--verde-fundo); color: var(--tinta); font-size: 13.5px; line-height: 1.5; }
+.es-modo a { color: var(--verde); }
+.es-leitura { font: 400 17px/1.5 var(--serif); margin: 0 0 12px; max-width: 70ch; }
+.es-muda { margin: 0 0 16px; padding: 10px 14px; border-left: 3px solid var(--verde); background: var(--papel); font-size: 14px; line-height: 1.5; max-width: 75ch; }
+.es-nota { color: var(--tinta-3); font-size: 12.5px; line-height: 1.5; margin: 10px 0 0; max-width: 80ch; }
+.es-lista { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.6; color: var(--tinta-2); }
+.es-tabela { min-width: 520px; }
+.es-tabela th small, .es-tabela td small { display: block; font-weight: 400; font-size: 12px; color: var(--tinta-3); }
+.es-figura { margin: 8px 0 16px; }
+.es-grafico { width: 100%; height: auto; display: block; }
+.es-grade { stroke: var(--linha); stroke-width: 1; }
+.es-base { stroke: var(--linha-forte); stroke-width: 1; stroke-dasharray: 3 3; }
+.es-eixo { fill: var(--tinta-3); font: 11px var(--sans); }
+.es-legenda { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--tinta-2); margin-top: 6px; }
+.es-legenda i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.es-barras { list-style: none; margin: 6px 0 0; padding: 0; font-size: 13px; }
+.es-barras li { display: grid; grid-template-columns: minmax(110px, 180px) 1fr 70px; align-items: center; gap: 10px; padding: 4px 0; }
+.es-b-trilho { position: relative; height: 10px; background: var(--trilho); border-radius: 5px; }
+.es-b-barra { position: absolute; top: 0; height: 100%; border-radius: 5px; }
+.es-b-barra.pos { left: 50%; background: var(--verde); }
+.es-b-barra.neg { right: 50%; background: var(--tijolo); }
+.es-b-valor { text-align: right; font-variant-numeric: tabular-nums; }
+.es-b-nome { color: var(--tinta-2); }
+/* catalisadores */
+.es-agenda { list-style: none; margin: 0; padding: 0; }
+.es-agenda > li { display: grid; grid-template-columns: 88px 1fr; gap: 14px; padding: 14px 0; border-top: 1px solid var(--linha); }
+.es-agenda > li:first-child { border-top: 0; padding-top: 0; }
+.es-data { font: 500 15px/1.2 var(--serif); }
+.es-data small { display: block; font: 400 12px var(--sans); color: var(--tinta-3); margin-top: 3px; }
+.es-evento h3 { font: 500 15.5px/1.35 var(--serif); margin: 0 0 4px; text-transform: none; letter-spacing: 0; color: var(--tinta); }
+.es-evento p { margin: 4px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--tinta-2); }
+.es-evento .pilula { margin-right: 6px; }
+.es-filtros { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 18px; }
+.es-filtros a { text-decoration: none; font-size: 13px; padding: 6px 12px; border-radius: 999px; color: var(--tinta-2); box-shadow: inset 0 0 0 1px var(--linha); }
+.es-filtros a.ativo { background: var(--tinta); color: var(--papel); box-shadow: none; }
+@media (max-width: 640px) {
+  .es-agenda > li { grid-template-columns: 1fr; gap: 4px; }
+  .es-barras li { grid-template-columns: 1fr 70px; }
+  .es-b-trilho { grid-column: 1 / -1; grid-row: 2; }
+}

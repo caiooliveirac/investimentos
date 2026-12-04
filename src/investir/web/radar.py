@@ -6,6 +6,8 @@ radar.sqlite. A memória e o mercado continuam abertos somente para leitura.
 
 from __future__ import annotations
 
+import logging
+
 import re
 import sqlite3
 from contextlib import closing
@@ -23,6 +25,8 @@ from ..radar import historico as rhist
 from ..radar import mercado as rk
 from . import dados, paginas
 from .paginas import MESES, e, quando
+
+log = logging.getLogger(__name__)
 
 ICONE = {"gestora": "◆", "guru": "★", "fato": "!", "insider": "◎", "carta": "✉", "mercado": "↯", "manual": "✎", "discussao": "❝", "qualidade": "◇"}
 MOV = {"nova": "Nova posição", "aumento": "Aumentou", "reducao": "Reduziu", "zerou": "Zerou",
@@ -231,6 +235,26 @@ def _historico(gestoras: list[dict]) -> str:
 
 # ---------- rotas ----------
 
+def _ponte() -> str:
+    """Liga o radar ao resto do estudo: próximos eventos das teses e onde ver o placar delas."""
+    from .catalisadores import proximos_das_teses
+    try:
+        prox = proximos_das_teses(3)
+    except Exception:  # a ponte nunca derruba o radar
+        log.exception("ponte do radar")
+        prox = []
+    def linha(ev: dict) -> str:
+        tks = ", ".join(ev.get("tickers") or [])
+        if ev["titulo"].startswith(ev["rotulo"]):
+            return e(ev["titulo"][:90])
+        return f'{e(ev["rotulo"])}{(" de " + e(tks)) if tks else ""}: {e(ev["titulo"][:80])}'
+    itens = "".join(f'<li><b>{_dia(ev["data"])}</b> · {linha(ev)}</li>' for ev in prox)
+    agenda = f'<ul>{itens}</ul>' if itens else '<p>Nenhum evento das suas teses nos próximos meses.</p>'
+    return (f'<section class="rd-ponte"><div><h2>Vem aí nas suas teses</h2>{agenda}'
+            f'<p><a href="/catalisadores">Agenda completa</a> · <a href="/teses">Premissas de pé e violadas</a> · '
+            f'<a href="/laboratorio">Suas teses contra o BOVA11</a></p></div></section>')
+
+
 async def tela(request: Request) -> Response:
     tipo = request.query_params.get("tipo") or None
     tipo = tipo if tipo in rbase.TIPOS else None
@@ -286,6 +310,7 @@ async def tela(request: Request) -> Response:
 <p>Uma empresa por cartão, com o motivo de estar aqui, o que mudou e o que fazer. Primeiro o que mexe nas suas teses,
 depois as ideias novas com mais de uma fonte a favor. Nada aqui é recomendação. Última coleta {quando(ultima)}.</p></div></section>
 {_placar(p)}
+{_ponte()}
 {topo}
 <div class="rd-grade"><div class="rd-feed{" pautas" if not lista else ""}">{cartoes}</div>{_lateral(revisar, f['convergentes'], fontes, gestoras, leituras)}</div>"""
     return HTMLResponse(paginas._layout("Radar", "radar", request.state.email, corpo, paginas.selo(dados.integridade())))

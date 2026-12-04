@@ -11,7 +11,7 @@ Terminal de research (web/terminal.py, só leitura):
   /explorador, /explorador/tema/{id}, /explorador/no/{id}, /explorador/relacao/{id}, /evidencia/{id}
   /desk (Research Desk), /desk/descobrir, /desk/{id}     (/research redireciona para /desk)
   /empresas, /empresas/{ticker}
-  /catalisadores, /laboratorio                             áreas anunciadas, ainda sem dados
+  /catalisadores, /laboratorio                             agenda (CVM, Copom, IBGE, prazos das teses) e testes walk-forward
   /patrimonio                                              redireciona para / (Hoje)
 """
 
@@ -32,7 +32,7 @@ from starlette.staticfiles import StaticFiles
 import re
 from contextlib import closing
 
-from . import auth, dados, meus_dados, mercado as mdados, paginas, paginas_mercado, radar, teses, terminal
+from . import auth, catalisadores, dados, laboratorio, meus_dados, mercado as mdados, paginas, paginas_mercado, radar, teses, terminal
 
 log = logging.getLogger("investir.web")
 
@@ -209,8 +209,8 @@ def create_app(verifier: auth.Verifier | None = None, *, require_auth: bool = Tr
             Route("/research/{resto:path}", terminal.research),
             Route("/empresas", terminal.empresas),
             Route("/empresas/{ticker}", terminal.empresa),
-            Route("/catalisadores", terminal.catalisadores),
-            Route("/laboratorio", terminal.laboratorio),
+            Route("/catalisadores", catalisadores.tela),
+            Route("/laboratorio", laboratorio.tela),
             Route("/patrimonio", terminal.patrimonio),
             Route("/dados", meus_dados.tela, methods=["GET"]),
             Route("/dados", meus_dados.salvar, methods=["POST"]),

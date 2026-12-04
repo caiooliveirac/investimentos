@@ -32,9 +32,15 @@ for u in investir-web.service investir-mercado.service investir-mercado.timer in
   [ -f "$REPO/deploy/$u" ] && install -m 644 "$REPO/deploy/$u" /etc/systemd/system/
 done
 install -m 755 "$REPO/deploy/investir-atualizar.sh" /usr/local/sbin/investir-atualizar
+# Estudo: catalisadores e laboratório (cada serviço só grava no próprio diretório, que precisa existir antes)
+for u in investir-catalisadores.service investir-catalisadores.timer investir-laboratorio.service investir-laboratorio.timer; do
+  [ -f "$REPO/deploy/$u" ] && install -m 644 "$REPO/deploy/$u" /etc/systemd/system/
+done
+install -d -o investir -g investir -m 750 /var/lib/investir/catalisadores /var/lib/investir/laboratorio
 systemctl daemon-reload
 systemctl enable -q --now investir-mercado.timer investir-ritual.timer investir-ritual.path investir-radar.timer investir-pesquisa.timer investir-teses.timer investir-atualizar.timer
 # oficina de teses: diretório gravável pelo painel (precisa existir antes do painel subir)
 install -d -o investir -g investir -m 750 /var/lib/investir/teses /var/lib/investir/teses/artefatos /var/lib/investir/entrada
+systemctl enable -q --now investir-catalisadores.timer investir-laboratorio.timer
 systemctl restart investir-web
 echo "Atualizado para ${NOVO:0:7}"
