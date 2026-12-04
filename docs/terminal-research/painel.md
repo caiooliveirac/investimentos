@@ -11,7 +11,7 @@ O painel tem oito áreas no menu: Radar, Explorador, Empresas, Teses, Catalisado
 | Catalisadores | `/catalisadores` | "em breve", com a descrição da entrega 5 |
 | Laboratório | `/laboratorio` | "em breve", com a descrição da segunda fase |
 | Patrimônio | `/` (Hoje), `/memoria`, `/politica`; `/patrimonio` → `/` | sem mudança no conteúdo |
-| Research Desk | `/desk`, `/desk/{id}`, `/desk/descobrir?q=&universo=`; `/research…` → `/desk…` | só leitura |
+| Research Desk | `/desk`, `/desk/{id}`, `/desk/descobrir?q=&universo=`, `POST /desk/pedir`; `/research…` → `/desk…` | grava só em `terminal-fila/fila.sqlite` |
 
 As telas novas abrem com quatro blocos: o que mudou, por que importa, o que investigar e lacunas. Esses blocos são calculados a partir do banco do terminal, sem texto gerado por modelo. Todas as telas trazem o aviso de que o conteúdo não é recomendação.
 
@@ -19,7 +19,18 @@ O grafo é um SVG em camadas gerado no servidor, sem JavaScript e dentro da CSP 
 
 ## Escrita
 
-O painel não grava no terminal. Os bancos do terminal, do radar e da oficina são abertos com `mode=ro`, e um teste confere que os bytes de `terminal.sqlite` não mudam. A rota `POST /desk/pedir`, prevista na arquitetura, ficou de fora: a escrita do painel na fila depende de decisão do dono (seção 11). Para abrir uma investigação, use a voz (`iniciar_investigacao`) ou `investir-terminal investigar`.
+O painel não grava em `terminal/terminal.sqlite`: o banco do terminal e os bancos de referência continuam abertos com `mode=ro`, nenhum caminho do painel chama `banco.conectar()`, e um teste confere que os bytes de `terminal.sqlite` não mudam.
+
+A única escrita do Research Desk é `POST /desk/pedir`, que grava apenas na tabela só de acréscimo de `terminal-fila/fila.sqlite` (exceção `ReadWritePaths=-/var/lib/investir/terminal-fila` em `deploy/investir-web.service`). O pedido sai no mesmo formato da CLI e do MCP (`origem="painel"`, `autor` preenchido com o e-mail do Cloudflare Access, `parametros={"universo", "profundidade", "limite": 10}`) e é executado fora do painel pelo trabalhador a cada 5 minutos.
+
+Controles aplicados em `POST /desk/pedir`:
+- **Autenticação e CSRF:** passa pelo mesmo controle de `Guarda` em `web/app.py` (JWT do Cloudflare Access + `radar.mesma_origem`; requisições de outra origem recebem `405`).
+- **Validação de campos:** `pergunta` entre 3 e 500 caracteres (após normalização de espaços), `universo` em `{br_eua, br, eua}` e `profundidade` em `{triagem, completa}`; valores inválidos devolvem `400` com mensagem amigável.
+- **Deduplicação:** se já existir pedido não cancelado com o mesmo `hash` (pergunta normalizada + parâmetros) ainda pendente ou feito nas últimas 24 horas, não grava de novo e redireciona (`303`) informando qual é o pedido existente.
+- **Limite diário:** até 10 pedidos por dia vindos do painel (`origem="painel"`), configurável por `INVESTIR_DESK_PEDIDOS_DIA`, contados na própria fila pelo dia civil no fuso local `America/Bahia`. Acima do limite, devolve `429` sem gravar.
+- **Fila indisponível:** se `terminal-fila/fila.sqlite` não puder ser criado ou gravado, o painel mostra erro claro (`503`) em vez de `500`. Em `GET /desk`, o painel funciona sem `terminal.sqlite` nem `fila.sqlite` e não cria nenhum dos dois arquivos.
+
+Também continua possível abrir investigações pela voz (`iniciar_investigacao`) ou pela CLI (`investir-terminal investigar`).
 
 ## Demonstração
 

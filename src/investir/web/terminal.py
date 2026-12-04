@@ -1,9 +1,9 @@
 """Áreas do terminal de research no painel: Explorador, Research Desk, Empresas, Catalisadores e Laboratório.
 
-Tudo aqui é leitura. O banco do terminal (`terminal/terminal.sqlite`) e os bancos do radar, da oficina e da
-pesquisa são abertos em modo somente leitura (`?mode=ro`); nenhuma rota desta tela grava em lugar algum.
-Abrir uma investigação continua sendo pela CLI ou pela voz (MCP): a escrita do painel na fila do terminal
-depende de decisão do dono (arquitetura, seção 11).
+O banco do terminal (`terminal/terminal.sqlite`) e os bancos do radar, da oficina e da pesquisa são abertos
+em modo somente leitura (`?mode=ro`). A única escrita deste módulo é `POST /desk/pedir`, que grava apenas na
+fila de pedidos (`terminal-fila/fila.sqlite`); o trabalhador executa as investigações fora do painel a cada
+5 minutos.
 
 Cada tela abre com quatro blocos calculados, sem texto de modelo: o que mudou, por que importa, o que
 investigar e lacunas. Nada aqui é recomendação de compra ou venda.
@@ -12,6 +12,8 @@ investigar e lacunas. Nada aqui é recomendação de compra ou venda.
 from __future__ import annotations
 
 import json
+import logging
+import os
 import re
 import sqlite3
 from collections import defaultdict, deque
@@ -24,9 +26,27 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
 from .. import config
-from ..terminal import banco, cadeias, evidencia as tev, explorador as texp, investigacoes as tinv, lacunas as tlac
+from ..terminal import (
+    banco,
+    cadeias,
+    evidencia as tev,
+    explorador as texp,
+    fila as tfila,
+    investigacoes as tinv,
+    lacunas as tlac,
+)
 from . import dados, paginas
 from .paginas import e, quando
+
+log = logging.getLogger("investir.web.terminal")
+
+ROTA_POST = re.compile(r"^/desk/pedir$")
+UNIVERSOS = ("br_eua", "br", "eua")
+UNIVERSO_ROTULO = {"br_eua": "Brasil e EUA", "br": "Brasil", "eua": "EUA"}
+PROFUNDIDADES = ("triagem", "completa")
+PROFUNDIDADE_ROTULO = {"triagem": "Triagem (sem modelo)", "completa": "Completa"}
+DESK_PEDIDOS_DIA_PADRAO = 10
+LIMITE_CANDIDATOS_PADRAO = 10
 
 AVISO = ('<p class="tr-aviso" role="note"><strong>Material de estudo.</strong> Não é recomendação de compra ou venda. '
          'Relações, números e lacunas vêm de documentos públicos citados; confira a fonte antes de concluir.</p>')
@@ -607,51 +627,287 @@ def _estado_pil(estado: str | None) -> str:
     return _pil(rot, tom)
 
 
+def _limite_pedidos_dia() -> int:
+    bruto = os.environ.get("INVESTIR_DESK_PEDIDOS_DIA", "").strip()
+    if not bruto:
+        return DESK_PEDIDOS_DIA_PADRAO
+    try:
+        return max(0, int(bruto))
+    except ValueError:
+        return DESK_PEDIDOS_DIA_PADRAO
+
+
+def _banner(tom: str, html_texto: str) -> str:
+    papel = "alert" if tom == "erro" else "status"
+    return f'<div class="tr-banner {tom}" role="{papel}">{html_texto}</div>'
+
+
+def _ler_fila() -> tuple[list[dict], int, str | None]:
+    """Lê pedidos recentes e contagem diária da fila sem criar arquivo nem quebrar com 500."""
+    try:
+        cf = tfila.abrir_leitura()
+    except (OSError, sqlite3.Error) as exc:
+        log.warning("fila indisponível para leitura: %s", exc)
+        return [], 0, "A fila de pedidos não pôde ser lida neste servidor."
+    if cf is None:
+        return [], 0, None
+    try:
+        with closing(cf):
+            return tfila.listar_recentes(cf, 50), tfila.contar_no_dia(cf, "painel"), None
+    except (OSError, sqlite3.Error) as exc:
+        log.warning("erro ao consultar fila: %s", exc)
+        return [], 0, "A fila de pedidos não pôde ser lida neste servidor."
+
+
+def _obter_pedido_fila(pid: int) -> tuple[dict | None, bool]:
+    try:
+        cf = tfila.abrir_leitura()
+    except (OSError, sqlite3.Error) as exc:
+        log.warning("fila indisponível ao consultar pedido #%s: %s", pid, exc)
+        return None, False
+    if cf is None:
+        return None, False
+    try:
+        with closing(cf):
+            p = tfila.obter(cf, pid)
+            if p is None:
+                return None, False
+            return p, tfila.cancelado(cf, pid)
+    except (OSError, sqlite3.Error) as exc:
+        log.warning("erro ao consultar pedido #%s na fila: %s", pid, exc)
+        return None, False
+
+
+def _opcoes(lista: tuple[str, ...], rotulos: dict[str, str], selecionado: str) -> str:
+    return "".join(
+        f'<option value="{k}"{" selected" if k == selecionado else ""}>{e(rotulos[k])}</option>'
+        for k in lista
+    )
+
+
+def _form_pedir(valores: dict[str, str] | None, *, feitos_hoje: int, limite_dia: int) -> str:
+    v = valores or {}
+    pergunta = v.get("pergunta", "")
+    universo = v.get("universo", "br_eua")
+    profundidade = v.get("profundidade", "triagem")
+    return f"""<section class="bloco"><div class="bloco-topo"><h2>Pedir investigação</h2>
+<p>Envia o pedido só para a fila (<code>terminal-fila/fila.sqlite</code>). O trabalhador executa fora do painel a cada 5 minutos.</p></div>
+<form class="tr-busca" method="post" action="/desk/pedir">
+<label for="pedir-pergunta">Pergunta</label>
+<div><input id="pedir-pergunta" name="pergunta" minlength="3" maxlength="500" required value="{e(pergunta)}" placeholder="fornecedores de memória para data centers de IA nos EUA">
+<select name="universo" aria-label="Universo">{_opcoes(UNIVERSOS, UNIVERSO_ROTULO, universo)}</select>
+<select name="profundidade" aria-label="Profundidade">{_opcoes(PROFUNDIDADES, PROFUNDIDADE_ROTULO, profundidade)}</select>
+<button type="submit">Pedir investigação</button></div></form>
+<p class="rodape-bloco">Triagem roda sem modelo (custo zero); completa faz as etapas aprofundadas. Limite do painel: {feitos_hoje} de {limite_dia} pedidos hoje (horário de {e(tfila.FUSO_LIMITE)}).</p></section>"""
+
+
+def _render_desk(
+    request: Request,
+    *,
+    desde: date | None = None,
+    banner: str = "",
+    valores: dict[str, str] | None = None,
+    status_code: int = 200,
+) -> HTMLResponse:
+    hoje = date.today()
+    desde = desde or (hoje - timedelta(days=30))
+    tem_terminal = False
+    itens: list[dict] = []
+    b: dict | None = None
+    status_map: dict[int, dict] = {}
+    with _terminal() as c:
+        if c is not None:
+            try:
+                itens = tinv.recentes(c, 50)
+                b = tinv.briefing(c, desde.isoformat())
+                status_map = {i["id"]: tinv.status(c, i["id"]) for i in itens}
+                tem_terminal = True
+            except sqlite3.OperationalError:
+                tem_terminal = False
+    fila_itens, feitos_hoje, erro_fila = _ler_fila()
+    limite_dia = _limite_pedidos_dia()
+    fila_por_id = {p["id"]: p for p in fila_itens}
+
+    if not banner and erro_fila:
+        banner = _banner("erro", e(erro_fila))
+    if not banner:
+        pedido_q = (request.query_params.get("pedido") or "").strip()
+        rep_q = (request.query_params.get("repetido") or "").strip()
+        if pedido_q.isdigit():
+            pid = int(pedido_q)
+            existe = pid in fila_por_id or pid in status_map or _obter_pedido_fila(pid)[0] is not None
+            if existe:
+                banner = _banner(
+                    "ok",
+                    f'<strong>Pedido <a href="/desk/{pid}">#{pid}</a> na fila</strong> — o trabalhador passa a cada 5 minutos.',
+                )
+        elif rep_q.isdigit():
+            pid = int(rep_q)
+            existe = pid in fila_por_id or pid in status_map or _obter_pedido_fila(pid)[0] is not None
+            if existe:
+                banner = _banner(
+                    "aviso",
+                    f'<strong>Pedido repetido:</strong> já existe o pedido <a href="/desk/{pid}">#{pid}</a> com a mesma '
+                    'pergunta e parâmetros (ainda na fila ou feito nas últimas 24 horas) — nada novo foi gravado.',
+                )
+
+    ids_terminal = {i["id"] for i in itens}
+    na_fila = [p for p in fila_itens if p["id"] not in ids_terminal and not p["cancelado"]]
+    linhas_fila = "".join(
+        f'<tr><td class="tr-nowrap"><a href="/desk/{p["id"]}">#{p["id"]}</a></td>'
+        f'<td><a href="/desk/{p["id"]}">{e(p["pergunta"])}</a></td>'
+        f'<td>{_estado_pil("pedida")}</td><td>{e(p["parametros"].get("profundidade") or "—")}</td>'
+        f'<td class="num">—</td><td>aguardando trabalhador</td>'
+        f'<td class="num">—</td><td class="num">—</td>'
+        f'<td class="tr-nowrap">{quando(p["ts"])}</td></tr>'
+        for p in na_fila
+    )
+    linhas_terminal = "".join(
+        f'<tr><td class="tr-nowrap"><a href="/desk/{i["id"]}">#{i["id"]}</a></td><td><a href="/desk/{i["id"]}">{e(i["pergunta"])}</a></td>'
+        f'<td>{_estado_pil(i["estado"])}</td><td>{e(i["profundidade"] or "—")}</td>'
+        f'<td class="num">{"—" if i["candidatos"] is None else i["candidatos"]}</td><td>{e(_modelos(status_map[i["id"]]))}</td>'
+        f'<td class="num">{_usd(i["custo_lista_usd"])}</td><td class="num">{_ms(i["latencia_ms"])}</td>'
+        f'<td class="tr-nowrap">{quando(i["criada_em"])}</td></tr>'
+        for i in itens
+    )
+    linhas = linhas_fila + linhas_terminal
+    tabela = (
+        f'<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr><th>#</th><th>Pergunta</th><th>Estado</th>'
+        f'<th>Profundidade</th><th class="num">Empresas</th><th>Modelo</th><th class="num">Custo de lista</th>'
+        f'<th class="num">Processamento</th><th>Aberta em</th></tr></thead><tbody>{linhas}</tbody></table></div>'
+        if linhas else '<p class="vazio">Nenhuma investigação ainda.</p>'
+    )
+    if tem_terminal and b is not None:
+        bl = b["blocos"]
+        topo_dados = (
+            f'<p class="data">Desde {_dia(desde)}</p>'
+            + _blocos(
+                f"<p>{e(bl['o_que_mudou'])}.</p>",
+                f"<p>{_inicial(e(bl['por_que_importa']))}.</p>",
+                f"<p>{_inicial(e(bl['o_que_investigar']))}.</p>",
+                f"<p>{e(bl['lacunas'])}</p>",
+            )
+        )
+    else:
+        topo_dados = (
+            '<section class="bloco"><p class="sub">O terminal de research ainda não tem dados neste servidor. '
+            'Para começar, importe as cadeias de exemplo: '
+            '<code>investir-terminal cadeia importar exemplos/cadeias/gargalos-ia.json --offline</code>.</p></section>'
+        )
+    form_pedir = _form_pedir(valores, feitos_hoje=feitos_hoje, limite_dia=limite_dia)
+    corpo = f"""<section class="cabeca"><div><h1>Research Desk</h1>
+<p class="sub">Investigações abertas por pergunta em português. Primeiro uma triagem barata (sem modelo, custo zero); só depois,
+se pedido, a investigação completa. Cada etapa registra agente, modelo, latência e custo.</p></div></section>
+{banner}
+{topo_dados}
+{form_pedir}
+<section class="bloco"><div class="bloco-topo"><h2>Descobrir empresas</h2><p>Pergunte em português. O painel mostra o filtro exato
+que aplicou e a triagem; não grava nada.</p></div>
+<form class="tr-busca" method="get" action="/desk/descobrir">
+<label for="descobrir-pergunta">Pergunta</label>
+<div><input id="descobrir-pergunta" name="q" minlength="3" maxlength="500" required placeholder="fornecedores de memória para data centers de IA nos EUA">
+<select name="universo" aria-label="Universo"><option value="br_eua">Brasil e EUA</option><option value="br">Brasil</option><option value="eua">EUA</option></select>
+<button type="submit">Descobrir</button></div></form></section>
+<section class="bloco"><div class="bloco-topo"><h2>Investigações</h2><p>Custo de lista é o preço público equivalente; com assinatura ou sem modelo, nada é cobrado.</p></div>{tabela}
+<p class="rodape-bloco">Pedidos feitos aqui entram na fila (<code>terminal-fila/fila.sqlite</code>) e rodam pelo trabalhador a cada 5 minutos.
+Também é possível pedir pela voz (<code>iniciar_investigacao</code>) ou na CLI com <code>investir-terminal investigar "sua pergunta"</code>.</p></section>
+{AVISO}"""
+    return _pagina(request, "Research Desk", "research", corpo, status=status_code)
+
+
 async def desk(request: Request) -> Response:
     hoje = date.today()
     try:
         desde = _data(request.query_params.get("desde"), hoje - timedelta(days=30))
     except ValueError:
         return PlainTextResponse("Data inválida: use AAAA-MM-DD.", status_code=400)
-    with _terminal() as c:
-        if c is None:
-            return _vazio_terminal(request, "Research Desk", "research")
-        try:
-            itens = tinv.recentes(c, 50)
-            b = tinv.briefing(c, desde.isoformat())
-            status = {i["id"]: tinv.status(c, i["id"]) for i in itens}
-        except sqlite3.OperationalError:
-            return _vazio_terminal(request, "Research Desk", "research")
-    bl = b["blocos"]
-    quatro = _blocos(f"<p>{e(bl['o_que_mudou'])}.</p>", f"<p>{_inicial(e(bl['por_que_importa']))}.</p>",
-                     f"<p>{_inicial(e(bl['o_que_investigar']))}.</p>", f"<p>{e(bl['lacunas'])}</p>")
-    linhas = "".join(
-        f'<tr><td class="tr-nowrap"><a href="/desk/{i["id"]}">#{i["id"]}</a></td><td><a href="/desk/{i["id"]}">{e(i["pergunta"])}</a></td>'
-        f'<td>{_estado_pil(i["estado"])}</td><td>{e(i["profundidade"] or "—")}</td>'
-        f'<td class="num">{"—" if i["candidatos"] is None else i["candidatos"]}</td><td>{e(_modelos(status[i["id"]]))}</td>'
-        f'<td class="num">{_usd(i["custo_lista_usd"])}</td><td class="num">{_ms(i["latencia_ms"])}</td>'
-        f'<td class="tr-nowrap">{quando(i["criada_em"])}</td></tr>' for i in itens)
-    tabela = (f'<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr><th>#</th><th>Pergunta</th><th>Estado</th>'
-              f'<th>Profundidade</th><th class="num">Empresas</th><th>Modelo</th><th class="num">Custo de lista</th>'
-              f'<th class="num">Processamento</th><th>Aberta em</th></tr></thead><tbody>{linhas}</tbody></table></div>'
-              if itens else '<p class="vazio">Nenhuma investigação ainda.</p>')
-    corpo = f"""<section class="cabeca"><div><h1>Research Desk</h1>
-<p class="sub">Investigações abertas por pergunta em português. Primeiro uma triagem barata (sem modelo, custo zero); só depois,
-se pedido, a investigação completa. Cada etapa registra agente, modelo, latência e custo.</p></div></section>
-<p class="data">Desde {_dia(desde)}</p>
-{quatro}
-<section class="bloco"><div class="bloco-topo"><h2>Descobrir empresas</h2><p>Pergunte em português. O painel mostra o filtro exato
-que aplicou e a triagem; não grava nada.</p></div>
-<form class="tr-busca" method="get" action="/desk/descobrir">
-<label for="pergunta">Pergunta</label>
-<div><input id="pergunta" name="q" minlength="3" maxlength="500" required placeholder="fornecedores de memória para data centers de IA nos EUA">
-<select name="universo" aria-label="Universo"><option value="br_eua">Brasil e EUA</option><option value="br">Brasil</option><option value="eua">EUA</option></select>
-<button type="submit">Descobrir</button></div></form></section>
-<section class="bloco"><div class="bloco-topo"><h2>Investigações</h2><p>Custo de lista é o preço público equivalente; com assinatura ou sem modelo, nada é cobrado.</p></div>{tabela}
-<p class="rodape-bloco">Para abrir uma investigação: pela voz (<code>iniciar_investigacao</code>) ou no servidor com
-<code>investir-terminal investigar "sua pergunta"</code>. O painel só lê.</p></section>
-{AVISO}"""
-    return _pagina(request, "Research Desk", "research", corpo)
+    return _render_desk(request, desde=desde)
+
+
+async def pedir(request: Request) -> Response:
+    form = await request.form()
+    pergunta_bruta = str(form.get("pergunta") or "")
+    pergunta = tfila.normalizar_pergunta(pergunta_bruta)
+    universo = str(form.get("universo") or "").strip()
+    profundidade = str(form.get("profundidade") or "").strip()
+    valores = {
+        "pergunta": pergunta_bruta.strip(),
+        "universo": universo if universo in UNIVERSOS else "br_eua",
+        "profundidade": profundidade if profundidade in PROFUNDIDADES else "triagem",
+    }
+    if not 3 <= len(pergunta) <= 500:
+        return _render_desk(
+            request,
+            banner=_banner("erro", "A pergunta deve ter entre 3 e 500 caracteres."),
+            valores=valores,
+            status_code=400,
+        )
+    if universo not in UNIVERSOS:
+        return _render_desk(
+            request,
+            banner=_banner("erro", "Universo inválido: escolha Brasil e EUA, Brasil ou EUA."),
+            valores=valores,
+            status_code=400,
+        )
+    if profundidade not in PROFUNDIDADES:
+        return _render_desk(
+            request,
+            banner=_banner("erro", "Profundidade inválida: escolha Triagem ou Completa."),
+            valores=valores,
+            status_code=400,
+        )
+    parametros = {"universo": universo, "profundidade": profundidade, "limite": LIMITE_CANDIDATOS_PADRAO}
+    try:
+        cf = tfila.abrir()
+    except (OSError, sqlite3.Error) as exc:
+        log.warning("fila indisponível para escrita: %s", exc)
+        return _render_desk(
+            request,
+            banner=_banner(
+                "erro",
+                "A fila de pedidos não está disponível para escrita neste servidor. "
+                "Confira as permissões de <code>terminal-fila</code> ou peça pela CLI/voz.",
+            ),
+            valores=valores,
+            status_code=503,
+        )
+    try:
+        with closing(cf):
+            cf.execute("BEGIN IMMEDIATE")
+            with _terminal() as c:
+                dup = tfila.duplicado_recente(cf, pergunta, parametros, c)
+            if dup is not None:
+                cf.rollback()
+                return RedirectResponse(f"/desk?repetido={dup['id']}", status_code=303)
+            limite_dia = _limite_pedidos_dia()
+            feitos_hoje = tfila.contar_no_dia(cf, "painel")
+            if feitos_hoje >= limite_dia:
+                cf.rollback()
+                return _render_desk(
+                    request,
+                    banner=_banner(
+                        "erro",
+                        f"Limite diário atingido: já foram feitos {feitos_hoje} de {limite_dia} pedidos pelo painel hoje "
+                        f"(horário de {e(tfila.FUSO_LIMITE)}). Tente novamente amanhã ou use a CLI/voz.",
+                    ),
+                    valores=valores,
+                    status_code=429,
+                )
+            autor = getattr(request.state, "email", "") or "painel"
+            pid = tfila.pedir(cf, pergunta, parametros, "painel", autor)
+    except (OSError, sqlite3.Error) as exc:
+        log.warning("falha ao gravar pedido na fila: %s", exc)
+        return _render_desk(
+            request,
+            banner=_banner(
+                "erro",
+                "Não foi possível gravar o pedido na fila neste servidor. "
+                "Confira se <code>terminal-fila/fila.sqlite</code> aceita escrita ou peça pela CLI/voz.",
+            ),
+            valores=valores,
+            status_code=503,
+        )
+    return RedirectResponse(f"/desk?pedido={pid}", status_code=303)
 
 
 def _refs(refs: list[str]) -> str:
@@ -737,19 +993,60 @@ async def descobrir(request: Request) -> Response:
     return _pagina(request, "Descobrir", "research", corpo)
 
 
+def _pagina_pedido_fila(request: Request, pedido: dict, esta_cancelado: bool) -> HTMLResponse:
+    inv = pedido["id"]
+    params = pedido["parametros"]
+    estado = "cancelada" if esta_cancelado else "pedida"
+    aviso = (
+        f"Pedido #{inv} cancelado antes de iniciar."
+        if esta_cancelado
+        else f"Pedido #{inv} na fila — o trabalhador passa a cada 5 minutos."
+    )
+    quatro = _blocos(
+        f"<p>{e(aviso)}</p>",
+        '<p class="mudo">O resultado aparece aqui assim que o trabalhador concluir a execução.</p>',
+        '<p class="mudo">—</p>',
+        '<p class="mudo">—</p>',
+    )
+    meta = paginas_dl([
+        ("Origem", e(pedido.get("origem") or "—")),
+        ("Autor", e(pedido.get("autor") or "—")),
+        ("Universo", e(UNIVERSO_ROTULO.get(params.get("universo", ""), params.get("universo", "—")))),
+        ("Profundidade", e(PROFUNDIDADE_ROTULO.get(params.get("profundidade", ""), params.get("profundidade", "—")))),
+        ("Limite de candidatos", e(params.get("limite", LIMITE_CANDIDATOS_PADRAO))),
+        ("Pedido em", quando(pedido.get("ts"))),
+    ])
+    corpo = f"""<p class="tr-voltar"><a href="/desk">← Research Desk</a></p>
+<section class="cabeca"><div><p class="data">Investigação #{inv} · {e(params.get("profundidade", ""))} · universo {e(params.get("universo", ""))}</p>
+<h1>{e(pedido["pergunta"])}</h1>
+<p>{_estado_pil(estado)} <span class="sub">na fila · aguardando trabalhador</span></p></div></section>
+{quatro}
+<section class="bloco"><div class="bloco-topo"><h2>Pedido na fila</h2></div>{meta}</section>
+{AVISO}"""
+    return _pagina(request, f"Investigação #{inv}", "research", corpo)
+
+
 async def investigacao(request: Request) -> Response:
     inv = int(request.path_params["id"])
+    st = None
+    res = None
+    voz = None
     with _terminal() as c:
-        if c is None:
+        if c is not None:
+            try:
+                st = tinv.status(c, inv)
+                if st["estado"] is not None:
+                    res = tinv.resultado(c, inv)
+                    voz = tinv.resumo_para_voz(c, inv)
+            except sqlite3.OperationalError:
+                st = None
+    if st is None or st["estado"] is None:
+        pedido_fila, esta_cancelado = _obter_pedido_fila(inv)
+        if pedido_fila is not None:
+            return _pagina_pedido_fila(request, pedido_fila, esta_cancelado)
+        if st is None:
             return _vazio_terminal(request, "Research Desk", "research")
-        try:
-            st = tinv.status(c, inv)
-            if st["estado"] is None:
-                return _pagina(request, "Não encontrada", "research", '<p class="vazio">Investigação não encontrada.</p>', 404)
-            res = tinv.resultado(c, inv)
-            voz = tinv.resumo_para_voz(c, inv)
-        except sqlite3.OperationalError:
-            return _vazio_terminal(request, "Research Desk", "research")
+        return _pagina(request, "Não encontrada", "research", '<p class="vazio">Investigação não encontrada.</p>', 404)
     tot = st["totais"]
     if res is not None:
         bl = voz["blocos"]

@@ -20,7 +20,7 @@ pergunta ──► Intérprete (vocabulario.toml) ──► Consulta + filtro ap
 | `universo.py` | BR: cadastro CVM (setor) + FCA/valores mobiliários (tickers B3) + receita do último DFP (porte) + liquidez do `mercado.sqlite` quando houver. EUA: `company_tickers_exchange.json` (Nasdaq/NYSE), frames XBRL de receita (porte) e `submissions` (SIC → setor). Índice FTS5 com apelidos do grafo |
 | `scout.py` | regra `país E (setor OU tema OU relação OU produto OU texto) E filtros`; métricas `calculo:divida_liquida_ebitda`, `calculo:margem_ebit`, `universo:*` e as da oficina (`fundamentos:*`, `triagem:*`…); filtro reprovado exclui com o valor; métrica ausente vira lacuna sem excluir; hash do resultado |
 | `agentes.py` | registro declarativo (`AGENTES`) e as funções determinísticas: fundamentalista (fatos CVM/SEC com evidência `armazem='fato'`), valuation (cita a triagem/DCF reverso existente), bull/bear (casos opostos como inferências), auditor, risco, síntese |
-| `modelos.py` | `INVESTIR_LLM` (`nenhum` por padrão; `claude`/`codex` = CLIs de assinatura do debate), `Conta` de orçamento, `chamar()` com registro em `chamadas_modelo`, `sanear()`/`embrulhar()` e a diretiva `DADOS_NAO_SAO_INSTRUCOES`, `custos()` |
+| `modelos.py` | `INVESTIR_LLM` (`nenhum` por padrão; `claude`/`codex` = CLIs de assinatura do debate), tetos diários UTC (`INVESTIR_LLM_TETO_USD_DIA` e `INVESTIR_LLM_TETO_CHAMADAS_DIA`), `Conta` de orçamento por investigação, `chamar()` com registro em `chamadas_modelo`, `sanear()`/`embrulhar()` e a diretiva `DADOS_NAO_SAO_INSTRUCOES`, `custos()` |
 | `leitor.py` | leitor isolado em três camadas (ver abaixo) |
 | `fila.py` | `terminal-fila/fila.sqlite` só de acréscimo: pedidos e cancelamentos |
 | `investigacoes.py` | orquestrador: estados, etapas, orçamento, cancelamento, resultado com hash, status, consulta, listagem, briefing e resumo para voz |
@@ -37,7 +37,21 @@ Estados: `pedida → triagem → triada → [investigando] → auditoria → con
 `aguardando_dados` (orçamento de tempo ou de chamadas esgotado, com lacuna e resultado parcial), `falhou`
 (etapa com erro registrado) e `cancelada` (checado entre etapas).
 
-Orçamentos: `triagem` = 0 chamadas de modelo, 60 s, 0 empresas profundas; `completa` = 4 chamadas, 900 s, 5 empresas.
+Orçamentos por investigação: `triagem` = 0 chamadas de modelo, 60 s, 0 empresas profundas; `completa` = 4 chamadas, 900 s, 5 empresas.
+
+### Uso de modelos e teto diário (UTC)
+
+O modo determinístico (`INVESTIR_LLM` ausente ou `nenhum`) continua sendo o padrão: nenhum modelo é chamado e nenhuma consulta ou gravação de custo/teto acontece.
+
+Quando `INVESTIR_LLM` está ligado (`claude` ou `codex`), além do orçamento por investigação, cada chamada respeita dois tetos diários acumulados no dia corrente em **UTC** sobre a tabela `chamadas_modelo`:
+
+| Variável | Padrão | Papel |
+|---|---|---|
+| `INVESTIR_LLM` | `nenhum` | Executor opcional (`nenhum`, `claude` ou `codex`) |
+| `INVESTIR_LLM_TETO_USD_DIA` | `2.00` | Teto diário (UTC) da soma de `custo_lista_usd` |
+| `INVESTIR_LLM_TETO_CHAMADAS_DIA` | `200` | Teto diário (UTC) de chamadas efetivas ao modelo (cobre executores sem custo informado, como `codex`) |
+
+Antes de cada chamada, o sistema soma o gasto do dia UTC atual em `chamadas_modelo`. Se qualquer um dos dois tetos já tiver sido atingido, o modelo não é chamado: o motivo é registrado em `chamadas_modelo` com `valida=0` e `erro` iniciado por `"teto diário atingido..."`, e `TetoDiario` (subclasse de `OrcamentoEsgotado`) é levantada. A investigação não quebra nem para: as etapas com modelo (interpretação por modelo, `extrator_cadeias`) são puladas, o resto segue pelo caminho determinístico (os mesmos candidatos do modo `nenhum`) e uma lacuna "Etapas com modelo puladas: teto diário…" fica no resultado. Valor inválido em `INVESTIR_LLM_TETO_USD_DIA`/`INVESTIR_LLM_TETO_CHAMADAS_DIA` falha fechado (bloqueio `"teto diário indisponível (configuração inválida)"`, nenhum modelo é chamado) e `custos` mostra o erro em `tetos.erro`. (Revisão #33: antes, o teto encerrava a investigação em `aguardando_dados` logo na interpretação, sem candidatos.) O comando `investir-terminal custos [--desde AAAA-MM-DD]` mostra o acumulado do período, o gasto de hoje (UTC) e os tetos vigentes.
 
 ## Ferramentas MCP
 
@@ -55,10 +69,7 @@ Todas devolvem `fala`.
 | `cancelar_investigacao(investigacao_id)` | registra cancelamento | fila |
 | `resumo_para_voz(investigacao_id=None, desde=None)` | quatro blocos: o que mudou, por que importa, o que investigar, lacunas | — |
 
-Divergência da arquitetura: a seção 10.7 propunha `investigacao_iniciar`, `investigacao_status`,
-`investigacao_resultado`, `investigacoes_recentes`, `investigacao_cancelar` e `briefing_research`. A issue #18
-pediu os nomes acima, e eles prevaleceram. A função `investigacoes.briefing()` existe e é usada por
-`resumo_para_voz` sem `investigacao_id`.
+Os nomes acima são os definitivos e estão alinhados com a seção 10.7 de [arquitetura.md](arquitetura.md) (que substituiu os nomes iniciais `investigacao_iniciar`, `investigacao_status`, `investigacao_resultado`, `investigacoes_recentes`, `investigacao_cancelar` e `briefing_research`). A função `investigacoes.briefing()` existe e é usada por `resumo_para_voz` sem `investigacao_id`.
 
 ## CLI
 
@@ -76,6 +87,23 @@ investir-terminal custos [--desde AAAA-MM-DD]
 ```
 
 `INVESTIR_SEC_UA` (User-Agent com contato, exigido pela SEC) vem do ambiente e nunca do repositório.
+
+## Trabalhador em produção (systemd)
+
+Em produção (`/opt/investir`), a fila de investigações é processada automaticamente a cada 5 minutos pelas units
+`deploy/investir-terminal.service` (`Type=oneshot`, `investir-terminal trabalhar --limite 3`) e
+`deploy/investir-terminal.timer` (`OnCalendar=*:0/5`, `Persistent=true`). Como o serviço é `oneshot`, o systemd não
+sobrepõe execuções caso uma rodada ultrapasse 5 minutos.
+
+O script `deploy/investir-atualizar.sh` cria `/var/lib/investir/terminal` e `/var/lib/investir/terminal-fila`
+(`investir:investir 750`), instala as units em `/etc/systemd/system/` e habilita `investir-terminal.timer`. A unit roda
+como `User=investir` com `ProtectSystem=strict`, `ProtectHome=true`, `ReadOnlyPaths=/var/lib/investir` e escrita
+restrita a `/var/lib/investir/terminal` e `/var/lib/investir/terminal-fila` (`pesquisa.sqlite`, `mercado.sqlite`,
+`radar.sqlite` e triagens são lidos apenas em `mode=ro`).
+
+Variáveis opcionais podem ser definidas fora do repositório em `/etc/investir/terminal.env` (`EnvironmentFile=-...`).
+O padrão permanece **determinístico** (`INVESTIR_LLM=nenhum`, custo zero); o modo LLM via CLIs de assinatura
+(`claude`/`codex`) não é suportado sob `ProtectHome=true`.
 
 ## Proteção contra instruções em fontes
 
@@ -130,5 +158,6 @@ emissores EUA (SIC) e companyfacts de MU, NVDA e FN. As sementes da entrega 1 fo
   bull/bear é determinístico (casos opostos como inferências a testar).
 - **Extrator de cadeias** só roda com `INVESTIR_LLM` configurado e orçamento; a demonstração rodou sem modelo
   (custo zero). Os testes cobrem o caminho com executores falsos.
-- Units systemd do trabalhador (seção 7.3) não foram criadas: instalação depende de decisão do dono e o deploy está
-  fora do escopo.
+- **Modo LLM na unit de produção:** `deploy/investir-terminal.service` roda com `ProtectHome=true` e em modo
+  determinístico por padrão (`INVESTIR_LLM=nenhum`); CLIs de assinatura (`claude`/`codex`) exigem credenciais no
+  `$HOME` e não são suportadas nessa unit isolada.
