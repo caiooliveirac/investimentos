@@ -85,3 +85,22 @@ def pesquisa_falsificadores(ticker: str) -> list[dict]:
         pass
     c = banco.conectar()
     return [f | {"avaliacao": dossie.avaliar_falsificador(c, emp.emissor, f, date.today())} for f in fs]
+
+
+@mcp.tool()
+def pesquisa_triagem(quadrante: str | None = None, minimo_qualidade: float = 0.0, limite: int = 30) -> dict:
+    """Última triagem do mercado (ações líquidas não financeiras da B3): nota de qualidade (ROIC, estabilidade,
+    spread sobre o WACC, crescimento e constância do FCF, conversão, diluição, alavancagem), retorno implícito
+    no preço (TIR do caso-base) vs WACC, crescimento que o preço exige vs taxa-base, convicção de gestoras
+    (CDA) e ressalva setorial. quadrante: 'qualidade a preço que exige pouco', 'qualidade, preço exigente'...
+    Triagem mecânica, não recomendação: abra o dossiê do papel antes de qualquer tese."""
+    d = banco.raiz() / "triagem"
+    arqs = sorted(d.glob("*.json")) if d.exists() else []
+    if not arqs:
+        return {"erro": "nenhuma triagem; rode `investir-pesquisa triagem`"}
+    r = json.loads(arqs[-1].read_text())
+    ls = [l for l in r["linhas"] if (l.get("nota_qualidade") or 0) >= minimo_qualidade
+          and (quadrante is None or l["quadrante"] == quadrante)]
+    ls.sort(key=lambda l: -(l.get("nota_qualidade") or 0))
+    return {"data_base": r["data_base"], "versao": r["versao"], "conviccao_mes": r.get("conviccao_mes"),
+            "empresas": len(r["linhas"]), "falhas": len(r["falhas"]), "linhas": ls[:limite]}

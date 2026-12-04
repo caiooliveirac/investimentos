@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 import sqlite3
 import zipfile
@@ -38,6 +39,20 @@ CONTAS = {
 }
 # Só para a taxa-base (corte transversal de todas as companhias): poucas contas.
 CONTAS_CORTE = {"DRE": {"3.01": "receita", "3.05": "ebit"}}
+
+
+def escala_acoes(acoes_informadas: float, lucro_controladores: float | None, lpa: float | None) -> tuple[float, str]:
+    """A composição do capital não tem coluna de escala e muitas companhias informam em milhares.
+    Inferimos pelo LPA da mesma DFP: lucro dos controladores / LPA = ações implícitas. Escolhe 1 ou 1000,
+    o que deixar a razão mais perto de 1, e só aceita se ficar dentro de ±35%."""
+    if not lucro_controladores or not lpa or lpa <= 0 or lucro_controladores <= 0 or acoes_informadas <= 0:
+        return 1.0, "escala não verificável (sem LPA ou lucro positivo); assumida em unidades"
+    implicitas = lucro_controladores / lpa
+    melhor = min((1.0, 1000.0), key=lambda k: abs(math.log(implicitas / (acoes_informadas * k))))
+    razao = implicitas / (acoes_informadas * melhor)
+    if not 0.65 <= razao <= 1.35:
+        return melhor, f"escala ×{melhor:g} INCERTA: ações implícitas pelo LPA {implicitas:,.0f} vs informadas×escala (razão {razao:.2f})"
+    return melhor, f"escala ×{melhor:g} conferida pelo LPA (lucro controladores / LPA = {implicitas:,.0f}; razão {razao:.2f})"
 
 CAPEX = re.compile(r"imobilizado|intang[ií]v|aquisi[cç][aã]o de ativo", re.I)
 NAO_CAPEX = re.compile(r"venda|receb|aliena[cç]|baixa|resgate|combina[cç]|controlad|coligad|participa", re.I)
@@ -93,12 +108,14 @@ def extrair(c: sqlite3.Connection, sha: str, tipo: str, ano: int, cd_cvm: set[st
             if conceito is None and linhas_livres and demo == "BPP" and conta.startswith("2.03.") \
                     and conta.count(".") == 2 and NAO_CONTROLADOR.search(r["DS_CONTA"]):
                 conceito = "nao_controladores"
+            if conceito is None and demo == "DRE" and conta.startswith("3.99.01.") and float(r["VL_CONTA"] or 0) > 0:
+                conceito = "lpa_basico"  # R$/ação: a CVM não aplica ESCALA_MOEDA ao LPA
             if conceito is None and livre is None:
                 continue
             doc = idx.get((cd, r["DT_REFER"]))
             if not doc:
                 continue
-            valor = float(r["VL_CONTA"]) * ESCALA.get(r["ESCALA_MOEDA"], 1.0)
+            valor = float(r["VL_CONTA"]) * (1.0 if conceito == "lpa_basico" else ESCALA.get(r["ESCALA_MOEDA"], 1.0))
             loc = (f"{nome}; CD_CONTA={conta}; DS_CONTA={r['DS_CONTA']}; ORDEM_EXERC={r['ORDEM_EXERC']}; "
                    f"VL_CONTA={r['VL_CONTA']} {r['ESCALA_MOEDA']}")
             base = {
@@ -180,6 +197,16 @@ def ingerir(c: sqlite3.Connection, cd_cvm: set[str], anos_dfp: range, anos_itr: 
         for ano in anos:
             sha = artefatos.obter(c, url(tipo, ano), "cvm", max_idade=timedelta(days=7))
             tot[f"{tipo} {ano}"] = fatos.gravar(c, extrair(c, sha, tipo, ano, cd_cvm))
+    return tot
+
+
+def ingerir_todas(c: sqlite3.Connection, anos_dfp: range, anos_itr: range) -> dict:
+    """Todas as contas mapeadas de todas as companhias (para a triagem do mercado inteiro)."""
+    tot = {}
+    for tipo, anos in (("DFP", anos_dfp), ("ITR", anos_itr)):
+        for ano in anos:
+            sha = artefatos.obter(c, url(tipo, ano), "cvm", max_idade=timedelta(days=7))
+            tot[f"{tipo} {ano}"] = fatos.gravar(c, extrair(c, sha, tipo, ano, None))
     return tot
 
 

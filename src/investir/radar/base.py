@@ -29,6 +29,7 @@ TIPOS = {
     "mercado": "Mercado",  # anomalia de preço/volume no mercado.sqlite
     "discussao": "Discussão",  # Bluesky e YouTube citando o papel
     "manual": "Você",  # tweet, artigo ou dica registrada à mão pelo Claude
+    "qualidade": "Qualidade a preço",  # triagem da pesquisa: qualidade, retorno implícito e convicção de gestoras
 }
 ESTADOS = ("novo", "guardado", "descartado", "promovido")
 

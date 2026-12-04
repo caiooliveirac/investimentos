@@ -38,8 +38,19 @@ def percentil(amostra: list[float], x: float) -> float:
     return bisect_right(s, x) / len(s) if s else float("nan")
 
 
+_MEMO: dict = {}
+
+
 def series_br(c: sqlite3.Connection) -> tuple[dict[str, dict[int, float]], dict[str, dict[int, float]], set[str]]:
-    """receita e ebit anuais por emissor cvm (como publicados, última versão)."""
+    """receita e ebit anuais por emissor cvm (como publicados, última versão). Memo pelo estado do banco."""
+    chave = (id(c), c.execute("SELECT count(*) FROM fatos WHERE conceito IN ('receita','ebit')").fetchone()[0])
+    if chave not in _MEMO:
+        _MEMO.clear()
+        _MEMO[chave] = _series_br(c)
+    return _MEMO[chave]
+
+
+def _series_br(c: sqlite3.Connection):
     rec: dict[str, dict[int, float]] = defaultdict(dict)
     ebit: dict[str, dict[int, float]] = defaultdict(dict)
     rows = c.execute(

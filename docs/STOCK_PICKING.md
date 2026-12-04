@@ -115,3 +115,25 @@ Os papéis foram trocados entre os dois dossiês para separar fornecedor de pape
 2. Agendamento: `investir-pesquisa ingerir` semanal e `falsificadores` após cada ITR, com gatilho na memória.
 3. Calibração: Brier score das probabilidades por modelo quando os falsificadores vencerem (dez/2027).
 4. Backtest walk-forward do reverso + taxa-base (point-in-time já suportado).
+
+## Triagem do mercado e convicção de gestoras (v0.4)
+
+`investir-pesquisa conviccao` + `investir-pesquisa triagem` (timer semanal `investir-pesquisa.timer`, sábado 07:30).
+
+- **Universo**: ações com liquidez ≥ R$ 1 mi/dia, uma classe por companhia (a mais líquida), sem financeiras e holdings
+  (FCFF não se aplica). Cada uma recebe o dossiê completo dos pilotos.
+- **Qualidade** (percentis no universo, pesos iguais, mínimo 5 componentes): ROIC médio, estabilidade do ROIC, spread
+  sobre o WACC, CAGR do FCF, anos com FCF positivo, conversão FCF/lucro, diluição, dívida líquida/EBIT, CAGR de receita.
+- **Expectativa**: TIR implícita no preço com a operação do caso-base (DCF reverso no WACC) comparada ao WACC mecânico,
+  e crescimento que o preço exige vs taxa-base. Quadrante "qualidade a preço que exige pouco" = nota ≥ 0,6 e TIR ≥ WACC.
+- **Ressalva setorial** ao lado do número: commodities (receita segue preço) e concessões reguladas.
+- **Ações em milhares**: a composição do capital da CVM não tem escala; conferimos pelo LPA da DFP (lucro dos
+  controladores / LPA) e marcamos como incerta quando nada bate.
+- **Convicção** (CDA, 24 meses, gestoras do radar): peso, meses seguidos, variação da quantidade em 6 meses ajustada por
+  desdobramento, "comprou na fraqueza" (+20% de quantidade com preço −10%). Gestora em sigilo no mês atual usa a última
+  carteira revelada (até 6 meses), marcada. Zip da CDA não é guardado (só hash e extrato).
+- **Radar**: tipo `qualidade`, um item por papel por mês para os destaques (quadrante bom, ou qualidade com ≥ 2 gestoras
+  convictas ou compra na fraqueza).
+
+Primeira rodada (03/12/2026): 151 empresas, 8 falhas declaradas (exercício não calendário, menos de 4 DFPs, holding),
+19 no quadrante "qualidade a preço que exige pouco", 23 destaques.
