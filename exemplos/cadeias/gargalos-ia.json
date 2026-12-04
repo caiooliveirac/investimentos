@@ -1,0 +1,372 @@
+{
+  "gravacoes": "gravacoes/manifesto.json",
+  "tema": {
+    "id": "tema:gargalos-ia",
+    "titulo": "Gargalos de IA",
+    "pergunta": "Onde a expansão de data centers depende de capacidade física?",
+    "mecanismo": "A expansão de data centers pode pressionar a capacidade de fabricação de chips, memória, encapsulamento e alimentação elétrica.",
+    "nos_raiz": [
+      "tema:gargalos-ia"
+    ]
+  },
+  "nos": [
+    {
+      "id": "tema:gargalos-ia",
+      "tipo": "tema",
+      "nome": "Gargalos de IA"
+    },
+    {
+      "id": "empresa:sec:0001045810",
+      "tipo": "empresa",
+      "nome": "NVIDIA",
+      "pais": "US",
+      "tickers": [
+        "NVDA"
+      ],
+      "emissor": "sec:0001045810"
+    },
+    {
+      "id": "empresa:sec:0001046179",
+      "tipo": "empresa",
+      "nome": "Taiwan Semiconductor Manufacturing Company",
+      "pais": "TW",
+      "tickers": [
+        "TSM"
+      ],
+      "apelidos": [
+        "TSMC"
+      ],
+      "emissor": "sec:0001046179"
+    },
+    {
+      "id": "empresa:sec:0000723125",
+      "tipo": "empresa",
+      "nome": "Micron Technology",
+      "pais": "US",
+      "tickers": [
+        "MU"
+      ],
+      "apelidos": [
+        "Micron"
+      ],
+      "emissor": "sec:0000723125"
+    },
+    {
+      "id": "empresa:ext:samsung-electronics",
+      "tipo": "empresa",
+      "nome": "Samsung Electronics",
+      "pais": "KR",
+      "apelidos": [
+        "Samsung"
+      ]
+    },
+    {
+      "id": "empresa:ext:sk-hynix",
+      "tipo": "empresa",
+      "nome": "SK Hynix",
+      "pais": "KR"
+    },
+    {
+      "id": "empresa:ext:hon-hai",
+      "tipo": "empresa",
+      "nome": "Hon Hai Precision Industry",
+      "pais": "TW",
+      "apelidos": [
+        "Hon Hai"
+      ]
+    },
+    {
+      "id": "empresa:ext:wistron",
+      "tipo": "empresa",
+      "nome": "Wistron",
+      "pais": "TW"
+    },
+    {
+      "id": "empresa:sec:0001408710",
+      "tipo": "empresa",
+      "nome": "Fabrinet",
+      "pais": "KY",
+      "tickers": [
+        "FN"
+      ],
+      "emissor": "sec:0001408710"
+    },
+    {
+      "id": "empresa:cvm:5410",
+      "tipo": "empresa",
+      "nome": "WEG",
+      "pais": "BR",
+      "tickers": [
+        "WEGE3"
+      ],
+      "emissor": "cvm:5410"
+    },
+    {
+      "id": "empresa:anon:nvda-cliente-a",
+      "tipo": "empresa",
+      "nome": "Direct Customer A"
+    },
+    {
+      "id": "insumo:infraestrutura-eletrica",
+      "tipo": "insumo",
+      "nome": "Infraestrutura elétrica"
+    },
+    {
+      "id": "insumo:capacidade-de-fabricacao",
+      "tipo": "insumo",
+      "nome": "Capacidade de fabricação de semicondutores"
+    }
+  ],
+  "arestas": [
+    {
+      "origem": "empresa:sec:0001046179",
+      "tipo": "fornecedor",
+      "destino": "empresa:sec:0001045810",
+      "evidencias": [
+        {
+          "fonte": "sec",
+          "documento_sec": {
+            "cik": "0001045810",
+            "forma": "10-K",
+            "ate": "2025-02-26"
+          },
+          "localizador": "Item 1 · Manufacturing",
+          "trecho": "We utilize foundries, such as Taiwan Semiconductor Manufacturing Company Limited, or TSMC, and Samsung Electronics Co., Ltd., or Samsung, to produce our semiconductor wafers."
+        }
+      ],
+      "nota": "Foundry para wafers de semicondutores."
+    },
+    {
+      "origem": "empresa:ext:samsung-electronics",
+      "tipo": "fornecedor",
+      "destino": "empresa:sec:0001045810",
+      "evidencias": [
+        {
+          "fonte": "sec",
+          "documento_sec": {
+            "cik": "0001045810",
+            "forma": "10-K",
+            "ate": "2025-02-26"
+          },
+          "localizador": "Item 1 · Manufacturing",
+          "trecho": "We utilize foundries, such as Taiwan Semiconductor Manufacturing Company Limited, or TSMC, and Samsung Electronics Co., Ltd., or Samsung, to produce our semiconductor wafers."
+        }
+      ],
+      "nota": "Foundry para wafers de semicondutores."
+    },
+    {
+      "origem": "empresa:sec:0000723125",
+      "tipo": "fornecedor",
+      "destino": "empresa:sec:0001045810",
+      "evidencias": [
+        {
+          "fonte": "sec",
+          "documento_sec": {
+            "cik": "0001045810",
+            "forma": "10-K",
+            "ate": "2025-02-26"
+          },
+          "localizador": "Item 1 · Manufacturing",
+          "trecho": "We purchase memory from SK Hynix Inc., Micron Technology, Inc., and Samsung."
+        }
+      ],
+      "nota": "Fornecedor de memória; o trecho cobre memória em geral."
+    },
+    {
+      "origem": "empresa:ext:sk-hynix",
+      "tipo": "fornecedor",
+      "destino": "empresa:sec:0001045810",
+      "evidencias": [
+        {
+          "fonte": "sec",
+          "documento_sec": {
+            "cik": "0001045810",
+            "forma": "10-K",
+            "ate": "2025-02-26"
+          },
+          "localizador": "Item 1 · Manufacturing",
+          "trecho": "We purchase memory from SK Hynix Inc., Micron Technology, Inc., and Samsung."
+        }
+      ],
+      "nota": "Fornecedor de memória; o trecho cobre memória em geral."
+    },
+    {
+      "origem": "empresa:ext:hon-hai",
+      "tipo": "fornecedor",
+      "destino": "empresa:sec:0001045810",
+      "evidencias": [
+        {
+          "fonte": "sec",
+          "documento_sec": {
+            "cik": "0001045810",
+            "forma": "10-K",
+            "ate": "2025-02-26"
+          },
+          "localizador": "Item 1 · Manufacturing",
+          "trecho": "We engage with independent subcontractors and contract manufacturers such as Hon Hai Precision Industry Co., Ltd., Wistron Corporation, and Fabrinet to perform assembly, testing and packaging of our final products."
+        }
+      ],
+      "nota": "Montagem, testes e encapsulamento."
+    },
+    {
+      "origem": "empresa:ext:wistron",
+      "tipo": "fornecedor",
+      "destino": "empresa:sec:0001045810",
+      "evidencias": [
+        {
+          "fonte": "sec",
+          "documento_sec": {
+            "cik": "0001045810",
+            "forma": "10-K",
+            "ate": "2025-02-26"
+          },
+          "localizador": "Item 1 · Manufacturing",
+          "trecho": "We engage with independent subcontractors and contract manufacturers such as Hon Hai Precision Industry Co., Ltd., Wistron Corporation, and Fabrinet to perform assembly, testing and packaging of our final products."
+        }
+      ],
+      "nota": "Montagem, testes e encapsulamento."
+    },
+    {
+      "origem": "empresa:sec:0001408710",
+      "tipo": "fornecedor",
+      "destino": "empresa:sec:0001045810",
+      "evidencias": [
+        {
+          "fonte": "sec",
+          "documento_sec": {
+            "cik": "0001045810",
+            "forma": "10-K",
+            "ate": "2025-02-26"
+          },
+          "localizador": "Item 1 · Manufacturing",
+          "trecho": "We engage with independent subcontractors and contract manufacturers such as Hon Hai Precision Industry Co., Ltd., Wistron Corporation, and Fabrinet to perform assembly, testing and packaging of our final products."
+        }
+      ],
+      "nota": "Montagem, testes e encapsulamento."
+    },
+    {
+      "origem": "empresa:anon:nvda-cliente-a",
+      "tipo": "cliente",
+      "destino": "empresa:sec:0001045810",
+      "evidencias": [
+        {
+          "fonte": "sec",
+          "documento_sec": {
+            "cik": "0001045810",
+            "forma": "10-K",
+            "ate": "2025-02-26"
+          },
+          "localizador": "Item 7 · Concentration of Revenue · tabela de clientes diretos, coluna FY2025",
+          "trecho": "Direct Customer A 12 %",
+          "ancora": "Concentration of Revenue"
+        }
+      ],
+      "nota": "Cliente direto anônimo, participação FY2025.",
+      "exposicao_pct": 12,
+      "exposicao_base": "receita_destino",
+      "exposicao_evidencia": 0
+    },
+    {
+      "origem": "empresa:sec:0001045810",
+      "tipo": "exposto_a",
+      "destino": "tema:gargalos-ia",
+      "evidencias": [
+        {
+          "fonte": "sec",
+          "documento_sec": {
+            "cik": "0001045810",
+            "forma": "10-K",
+            "ate": "2025-02-26"
+          },
+          "localizador": "Item 7 · Revenue · Compute & Networking",
+          "trecho": "The strong year-on-year growth was driven by demand for our Hopper architecture accelerated computing platform used for large language models, recommendation engines, and generative AI applications."
+        }
+      ],
+      "nota": "A NVIDIA atribui o crescimento de Data Center à demanda pela arquitetura Hopper, usada em aplicações de IA."
+    },
+    {
+      "origem": "insumo:capacidade-de-fabricacao",
+      "tipo": "gargalo",
+      "destino": "empresa:sec:0001045810",
+      "evidencias": [
+        {
+          "fonte": "sec",
+          "documento_sec": {
+            "cik": "0001045810",
+            "forma": "10-K",
+            "ate": "2025-02-26"
+          },
+          "localizador": "Item 1A · Risks Related to Demand, Supply, and Manufacturing",
+          "trecho": "We have previously experienced and may continue to experience extended lead times of more than 12 months."
+        }
+      ],
+      "nota": "Risco histórico de prazo de entrega declarado; o trecho não quantifica a capacidade atual."
+    },
+    {
+      "origem": "empresa:cvm:5410",
+      "tipo": "exposto_a",
+      "destino": "insumo:infraestrutura-eletrica",
+      "evidencias": [
+        {
+          "fonte": "ri",
+          "url": "https://api.mziq.com/mzfilemanager/v2/d/50c1bd3e-8ac6-42d9-884f-b9d69f690602/e08ee3a9-e03a-7705-e0ee-27733c9fdaab?origin=1",
+          "localizador": "Comunicado ao Mercado · p. 1",
+          "publicado_em": "2025-09-23",
+          "as_of": "2025-09-23",
+          "trecho": "Currently, WEG’s Transmission and Distribution Unit operates three manufacturing sites in Washington, Missouri: Distribution Transformers, Power Transformers and Specialty Transformers."
+        }
+      ],
+      "nota": "Fabricação de transformadores nos EUA."
+    },
+    {
+      "origem": "insumo:infraestrutura-eletrica",
+      "tipo": "insumo",
+      "destino": "tema:gargalos-ia",
+      "evidencias": [
+        {
+          "fonte": "ri",
+          "url": "https://api.mziq.com/mzfilemanager/v2/d/50c1bd3e-8ac6-42d9-884f-b9d69f690602/e08ee3a9-e03a-7705-e0ee-27733c9fdaab?origin=1",
+          "localizador": "Comunicado ao Mercado · p. 1",
+          "publicado_em": "2025-09-23",
+          "as_of": "2025-09-23",
+          "trecho": "These investments specifically target the production of transformers with power ratings from 1 to 10 MVA and voltage up to 46.5 kV, which play a critical role in supporting U. S. expansion of industrial manufacturing, data centers, and grid stability across the United States."
+        }
+      ],
+      "nota": "Aplicação em data centers entre vários mercados; vínculo temático, sem cliente identificado no trecho."
+    }
+  ],
+  "lacunas": [
+    {
+      "sujeito": "tema:tema:gargalos-ia",
+      "pergunta": "Qual é a utilização e o lead time de HBM, CoWoS e EUV por nó avançado?",
+      "por_que_importa": "As relações comerciais identificam dependências; falta medir a capacidade que limita a oferta.",
+      "fonte_candidata": "sec"
+    },
+    {
+      "sujeito": "tema:tema:gargalos-ia",
+      "pergunta": "Que participação da receita da WEG vem de projetos de data centers?",
+      "por_que_importa": "O comunicado descreve aplicações da fábrica, mas não informa a parcela da receita.",
+      "fonte_candidata": "cvm"
+    },
+    {
+      "sujeito": "tema:tema:gargalos-ia",
+      "pergunta": "Quais relações diretas podem ser documentadas para ASML, Broadcom e Vertiv neste recorte?",
+      "por_que_importa": "Sem vínculo conferido nesta amostra, elas permanecem como alvos de investigação.",
+      "fonte_candidata": "sec"
+    }
+  ],
+  "falsificadores": [
+    {
+      "sujeito": "tema:tema:gargalos-ia",
+      "ticker": "WEGE3",
+      "emissor": "cvm:5410",
+      "descricao": "Reavaliar a hipótese de captura de valor da WEG se a margem EBIT consolidada em 12 meses cair abaixo de 12%; é um sinal agregado, indireto.",
+      "medida": {
+        "metrica": "fato:margem_ebit_ttm",
+        "operador": "<",
+        "limiar": 0.12
+      },
+      "checar_ate": "2026-12-31"
+    }
+  ]
+}

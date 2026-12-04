@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import os
 import sqlite3
+import tempfile
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -53,7 +54,8 @@ def _esperar(host: str) -> None:
 
 
 def registrar(c: sqlite3.Connection, url: str, provedor: str, conteudo: bytes, tipo: str = "",
-              guardar: bool = True) -> str:
+              guardar: bool = True, *, coletado_em: datetime | None = None,
+              termos: str | None = None) -> str:
     """guardar=False: registra hash, URL e data, mas não guarda o bruto (arquivos grandes dos quais só
     extraímos poucas linhas, como a CDA de fundos). O hash ainda permite conferir uma nova cópia."""
     sha = hashlib.sha256(conteudo).hexdigest()
@@ -61,15 +63,29 @@ def registrar(c: sqlite3.Connection, url: str, provedor: str, conteudo: bytes, t
     destino = raiz() / "brutos" / rel
     if guardar and not destino.exists():
         destino.parent.mkdir(parents=True, exist_ok=True)
-        tmp = destino.with_suffix(".tmp")
-        tmp.write_bytes(conteudo)
-        tmp.replace(destino)
-    if not c.execute("SELECT 1 FROM artefatos WHERE sha256=?", (sha,)).fetchone():
-        c.execute(
-            "INSERT INTO artefatos VALUES (?,?,?,?,?,?,?,?)",
-            (sha, url, provedor, datetime.now(UTC).isoformat(timespec="seconds"), len(conteudo), tipo,
-             str(rel) if guardar else "", TERMOS.get(provedor, "") + ("" if guardar else " Bruto não guardado (só o extrato).")),
-        )
+        with tempfile.NamedTemporaryFile(dir=destino.parent, delete=False) as arquivo:
+            tmp = Path(arquivo.name)
+            try:
+                arquivo.write(conteudo)
+                arquivo.close()
+                tmp.replace(destino)
+            finally:
+                tmp.unlink(missing_ok=True)
+    nota = TERMOS.get(provedor, "") if termos is None else termos
+    if not guardar:
+        nota += " Bruto não guardado (só o extrato)."
+    em_transacao = c.in_transaction
+    inserido = c.execute(
+        "INSERT OR IGNORE INTO artefatos VALUES (?,?,?,?,?,?,?,?)",
+        (sha, url, provedor, (coletado_em or datetime.now(UTC)).astimezone(UTC).isoformat(timespec="seconds"),
+         len(conteudo), tipo, str(rel) if guardar else "", nota),
+    ).rowcount
+    promovido = 0
+    if guardar and not inserido:
+        promovido = c.execute(
+            "UPDATE artefatos SET caminho=? WHERE sha256=? AND caminho=''", (str(rel), sha),
+        ).rowcount
+    if inserido or promovido or not em_transacao:
         c.commit()
     return sha
 
