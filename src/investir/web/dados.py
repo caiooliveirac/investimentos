@@ -120,6 +120,7 @@ class Resumo:
     decisao: dict[str, Any] | None
     integridade: Integridade
     contagem: dict[str, int] = field(default_factory=dict)
+    faltando: list[str] = field(default_factory=list)  # campos de "Meus dados" ainda em branco
 
     @property
     def selic_liquida(self) -> Decimal | None:
@@ -161,6 +162,7 @@ def resumo() -> Resumo:
         decisao=decisao_de(p["id"]) if p else None,
         integridade=integridade(),
         contagem=contagem(),
+        faltando=(estado_arquivo() or {}).get("faltando") or [],
     )
 
 

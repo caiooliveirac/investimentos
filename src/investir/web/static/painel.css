@@ -436,6 +436,11 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
 .editar-dados { margin: 14px 0 0; font-size: 14px; }
 .editar-dados a, .cabeca .sub a { color: var(--verde); font-weight: 550; }
 .aviso-salvo { margin: 0 0 18px; padding: 12px 14px; border-radius: 10px; background: var(--verde-fundo); color: var(--verde); font-size: 14px; }
+.aviso-parcial { margin: 0 0 14px; padding: 12px 14px; border-radius: 10px; background: var(--ocre-fundo); color: var(--ocre); font-size: 14px; line-height: 1.45; }
+.aviso-parcial a { color: inherit; }
+.ajuste { margin-top: 14px; font-size: 14px; color: var(--tinta-2); }
+.ajuste summary { cursor: pointer; }
+.ajuste .campos { margin-top: 10px; }
 .erro-form { margin: 0 0 18px; padding: 12px 14px; border-radius: 10px; background: var(--tijolo-fundo); color: var(--tijolo); font-size: 14px; }
 .form-dados .campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px 20px; align-items: start; }
 .campo { display: grid; gap: 6px; font-size: 13px; color: var(--tinta-2); }

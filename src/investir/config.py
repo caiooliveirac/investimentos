@@ -51,7 +51,10 @@ def load_state_file() -> dict:
         raise FileNotFoundError(f"Preencha seus dados no painel (/dados) ou crie {f} a partir de exemplos/estado.exemplo.json")
     raw = json.loads(f.read_text())
     raw.pop("nucleo_atual", None)
-    raw.pop("atualizado_em", None)
+    for k in ("atualizado_em", "renda_mensal", "faturas_cartao", "gastos_fixos", "faltando"):
+        raw.pop(k, None)
+    for d in raw.get("debts", []):
+        d.pop("parcela", None)
     return raw
 
 

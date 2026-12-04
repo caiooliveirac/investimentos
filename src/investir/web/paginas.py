@@ -238,11 +238,13 @@ def _cascata(r: Resumo) -> str:
     allocs = (r.proposta or {}).get("allocations", [])
     por_regra: dict[str, list[dict]] = {}
     for a in allocs:
-        por_regra.setdefault(a["rule"], []).append(a)
+        # A reserva inicial (1 mês, antes de amortizar) aparece no degrau da reserva.
+        por_regra.setdefault("2-reserva" if a["rule"] == "1b-reserva-inicial" else a["rule"], []).append(a)
     total = sum((D(a["amount"]) for a in allocs), Decimal(0))
     descr = {
         "1-divida-cara": "CET acima do Tesouro Selic líquido, ou rotativo e cheque especial.",
-        "2-reserva": f"Até {e(r.politica.reserve_target_months)} meses de despesas essenciais.",
+        "2-reserva": (f"{e(r.politica.starter_reserve_months)} mês de despesas antes de amortizar dívida cara comum; "
+                      f"depois, até {e(r.politica.reserve_target_months)} meses."),
         "3-nucleo": "Classes abaixo do peso-alvo recebem primeiro, sem vender nada.",
         "4-aguardar": f"Sobras abaixo de {brl(r.politica.min_ticket, False)} esperam rendendo.",
     }
@@ -269,8 +271,13 @@ def _cascata(r: Resumo) -> str:
 </li>""")
     notas = (r.proposta or {}).get("notes", [])
     notas_html = "".join(f"<li>{e(n)}</li>" for n in notas)
+    faltando = r.faltando
+    aviso = (f'<p class="aviso-parcial" role="note"><strong>Conta parcial.</strong> Faltam {e(" e ".join(faltando))}, '
+             'então o valor a destinar está alto demais. Pague as faturas antes de qualquer amortização extra e '
+             '<a href="/dados">complete os dados</a> quando puder.</p>') if faltando else ""
     return f"""<section class="bloco cascata">
   <header class="bloco-topo"><h2>Cascata</h2><p>Ordem fixa. O dinheiro só desce um degrau quando o de cima está resolvido.</p></header>
+  {aviso}
   <ol class="degraus">{"".join(linhas)}</ol>
   {f'<ul class="notas">{notas_html}</ul>' if notas_html else ''}
 </section>"""

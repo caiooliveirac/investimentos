@@ -70,13 +70,22 @@ def atual() -> dict[str, Any]:
 
 
 def ler_formulario(form, nomes_nucleo: list[str]) -> dict[str, Any]:
-    out: dict[str, Any] = {
-        "available_cash": str(numero(form.get("available_cash"), "o dinheiro novo do mês")),
-        "monthly_essential_expenses": str(numero(form.get("monthly_essential_expenses"), "os gastos essenciais")),
-        "reserve_balance": str(numero(form.get("reserve_balance"), "a reserva de emergência")),
-        "debts": [],
-        "nucleo_atual": {},
-    }
+    """Aceita dados parciais: com a renda, o resto se deriva; o que faltar fica listado em "faltando".
+
+    gastos do mês = outros gastos + faturas + parcelas das dívidas
+    dinheiro novo = renda - gastos do mês (ou o valor digitado, se o usuário souber)
+    """
+    renda = numero(form.get("renda_mensal"), "a renda do mês", obrigatorio=False)
+    faturas = numero(form.get("faturas_cartao"), "as faturas do cartão", obrigatorio=False)
+    fixos = numero(form.get("gastos_fixos"), "os outros gastos", obrigatorio=False)
+    caixa = numero(form.get("available_cash"), "o dinheiro novo do mês", obrigatorio=False)
+    essenciais = numero(form.get("monthly_essential_expenses"), "os gastos essenciais", obrigatorio=False)
+    reserva = numero(form.get("reserve_balance"), "a reserva de emergência", obrigatorio=False) or Decimal(0)
+    if renda is None and caixa is None:
+        raise Invalido("Preencha a renda do mês (ou quanto sobra para destinar).")
+
+    out: dict[str, Any] = {"debts": [], "nucleo_atual": {}}
+    parcelas = Decimal(0)
     for i in range(MAX_DIVIDAS):
         nome = (form.get(f"d{i}_nome") or "").strip()[:80]
         if not nome:
@@ -84,10 +93,34 @@ def ler_formulario(form, nomes_nucleo: list[str]) -> dict[str, Any]:
         tipo = form.get(f"d{i}_tipo") or "outra"
         if tipo not in TIPOS_DIVIDA:
             raise Invalido(f"{nome}: tipo de dívida desconhecido.")
-        taxa = numero(form.get(f"d{i}_taxa"), f"a taxa de {nome}")
+        taxa = numero(form.get(f"d{i}_taxa"), f"a taxa de {nome}", obrigatorio=False) or Decimal(0)
         d = Debt(name=nome, kind=DebtKind(tipo), balance=numero(form.get(f"d{i}_saldo"), f"o saldo de {nome}"),
                  monthly_rate=taxa / 100, prepayable=form.get(f"d{i}_quita") == "1")
-        out["debts"].append(d.model_dump(mode="json"))
+        dd = d.model_dump(mode="json")
+        parcela = numero(form.get(f"d{i}_parcela"), f"a parcela de {nome}", obrigatorio=False)
+        if parcela is not None:
+            dd["parcela"] = str(parcela)
+            parcelas += parcela
+        out["debts"].append(dd)
+
+    faltando = []
+    if faturas is None:
+        faltando.append("faturas do cartão")
+    if fixos is None:
+        faltando.append("outros gastos do mês")
+    if essenciais is None:
+        essenciais = (fixos or 0) + (faturas or 0) + parcelas
+    if caixa is None:
+        caixa = max(Decimal(0), renda - essenciais)
+    out.update({
+        "available_cash": str(caixa),
+        "monthly_essential_expenses": str(essenciais),
+        "reserve_balance": str(reserva),
+        "renda_mensal": str(renda) if renda is not None else None,
+        "faturas_cartao": str(faturas) if faturas is not None else None,
+        "gastos_fixos": str(fixos) if fixos is not None else None,
+        "faltando": faltando if renda is not None and form.get("available_cash") in (None, "") else [],
+    })
     for i, n in enumerate(nomes_nucleo):
         v = numero(form.get(f"n{i}"), n, obrigatorio=False)
         if v is not None:
@@ -124,9 +157,9 @@ def _pct(x: Any) -> str:
     return f"{v:f}".replace(".", ",")
 
 
-def _campo(nome: str, rotulo: str, valor: str, ajuda: str = "") -> str:
+def _campo(nome: str, rotulo: str, valor: str, ajuda: str = "", obrigatorio: bool = False) -> str:
     return f"""<label class="campo"><span>{rotulo}</span>
-  <span class="entrada-moeda"><span aria-hidden="true">R$</span><input name="{nome}" value="{e(valor)}" inputmode="decimal" autocomplete="off" required></span>
+  <span class="entrada-moeda"><span aria-hidden="true">R$</span><input name="{nome}" value="{e(valor)}" inputmode="decimal" autocomplete="off"{" required" if obrigatorio else ""}></span>
   {f'<small>{ajuda}</small>' if ajuda else ''}</label>"""
 
 
@@ -146,7 +179,8 @@ def pagina(email: str, selo: str, erro: str | None = None) -> str:
   <label class="campo nome"><span>Nome</span><input name="d{i}_nome" value="{e(d.get('name', ''))}" placeholder="ex.: financiamento do carro" maxlength="80"></label>
   <label class="campo"><span>Tipo</span><select name="d{i}_tipo">{opcoes}</select></label>
   <label class="campo"><span>Saldo devedor</span><span class="entrada-moeda"><span aria-hidden="true">R$</span><input name="d{i}_saldo" value="{e(_v(d.get('balance')))}" inputmode="decimal"></span></label>
-  <label class="campo"><span>Juros (% ao mês, CET)</span><input name="d{i}_taxa" value="{e(taxa)}" inputmode="decimal" placeholder="1,8"></label>
+  <label class="campo"><span>Parcela mensal</span><span class="entrada-moeda"><span aria-hidden="true">R$</span><input name="d{i}_parcela" value="{e(_v(d.get('parcela')))}" inputmode="decimal"></span></label>
+  <label class="campo"><span>Juros (% ao mês, CET)</span><input name="d{i}_taxa" value="{e(taxa)}" inputmode="decimal" placeholder="0"></label>
   <label class="marcar"><input type="checkbox" name="d{i}_quita" value="1"{" checked" if quita else ""}> Posso quitar antes</label>
 </fieldset>""")
     atual_nucleo = est.get("nucleo_atual") or {c.name: str(c.current_value) for c in pol.core}
@@ -164,15 +198,19 @@ def pagina(email: str, selo: str, erro: str | None = None) -> str:
 {f'<p class="erro-form" role="alert">{e(erro)}</p>' if erro else ''}
 <form method="post" action="/dados" class="form-dados">
 <section class="bloco">
-  <header class="bloco-topo"><h2>Este mês</h2></header>
+  <header class="bloco-topo"><h2>Este mês</h2><p>Só a renda é obrigatória. O resto pode ficar em branco e ser preenchido depois; a conta avisa o que falta.</p></header>
   <div class="campos">
-    {_campo("available_cash", "Dinheiro novo para destinar", _v(est.get("available_cash")), "O que sobrou no mês e pode ir para dívida, reserva ou investimento.")}
-    {_campo("monthly_essential_expenses", "Gastos essenciais por mês", _v(est.get("monthly_essential_expenses")), "Moradia, comida, saúde, transporte. Define o tamanho da reserva.")}
-    {_campo("reserve_balance", "Reserva de emergência hoje", _v(est.get("reserve_balance")), "Só o que está em liquidez diária e baixo risco.")}
+    {_campo("renda_mensal", "Renda líquida do mês", _v(est.get("renda_mensal")), "O que cai na conta, já sem impostos.")}
+    {_campo("faturas_cartao", "Faturas de cartão deste mês", _v(est.get("faturas_cartao")), "A soma das faturas de todos os cartões que vencem no mês.")}
+    {_campo("gastos_fixos", "Outros gastos do mês", _v(est.get("gastos_fixos")), "O que sai fora do cartão: aluguel, condomínio, escola, contas, Pix. As parcelas das dívidas abaixo já entram sozinhas.")}
+    {_campo("reserve_balance", "Reserva de emergência hoje", _v(est.get("reserve_balance")), "Só o que está em liquidez diária e baixo risco. Sem reserva, deixe em branco.")}
   </div>
+  <details class="ajuste"><summary>Já sei quanto sobra este mês</summary>
+    <div class="campos">{_campo("available_cash", "Dinheiro novo para destinar", "" if est.get("renda_mensal") else _v(est.get("available_cash")), "Se preencher, vale este número em vez de renda menos gastos.")}</div>
+  </details>
 </section>
 <section class="bloco">
-  <header class="bloco-topo"><h2>Dívidas</h2><p>Deixe o nome em branco para apagar uma linha. Saldo zero mantém a dívida sem prioridade.</p></header>
+  <header class="bloco-topo"><h2>Dívidas</h2><p>Inclua financiamentos e dinheiro emprestado de pessoas (juros 0). Deixe o nome em branco para apagar uma linha.</p></header>
   {''.join(linhas)}
 </section>
 {f'''<section class="bloco">

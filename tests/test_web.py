@@ -518,6 +518,31 @@ def test_meus_dados_grava_so_a_entrada_e_alimenta_o_ritual(cliente, chave, home)
     assert 'value="1.500"' in f and 'value="25.000,50"' in f and 'value="1,8"' in f
 
 
+def test_meus_dados_parciais_derivam_o_resto(cliente, chave, home):
+    """Só renda e dívidas: gastos = parcelas, caixa = renda - gastos, reserva 0, e o Hoje avisa o que falta."""
+    (home / "estado.json").unlink()
+    t = token(chave)
+    form = {"renda_mensal": "45.000", "d0_nome": "carro", "d0_tipo": "financiamento", "d0_saldo": "122.436",
+            "d0_taxa": "2,343", "d0_parcela": "4.679", "d0_quita": "1",
+            "d1_nome": "amigo", "d1_tipo": "outra", "d1_saldo": "17.000", "d1_taxa": "", "d1_quita": "1"}
+    assert cliente.post("/dados", data=form, headers=_mesmo(t), follow_redirects=False).status_code == 303
+    salvo = json.loads((home / "entrada" / "estado.json").read_text())
+    assert salvo["monthly_essential_expenses"] == "4679" and salvo["available_cash"] == "40321"
+    assert salvo["reserve_balance"] == "0" and salvo["debts"][0]["parcela"] == "4679"
+    assert salvo["debts"][1]["monthly_rate"] == "0" and salvo["faltando"] == ["faturas do cartão", "outros gastos do mês"]
+    out = server.ritual_diario()
+    regras = [a["rule"] for a in out["allocations"]]
+    hoje = cliente.get("/", headers=h(t)).text
+    assert "Conta parcial" in hoje and "faturas do cartão" in hoje
+    assert regras[:2] == ["1b-reserva-inicial", "1-divida-cara"], regras
+    # Com as faturas e os gastos, o aviso some.
+    form |= {"faturas_cartao": "12.000", "gastos_fixos": "8.000"}
+    cliente.post("/dados", data=form, headers=_mesmo(t))
+    salvo = json.loads((home / "entrada" / "estado.json").read_text())
+    assert salvo["available_cash"] == "20321" and salvo["faltando"] == []
+    assert cliente.post("/dados", data={}, headers=_mesmo(t)).status_code == 400
+
+
 def test_meus_dados_recusa_valor_invalido(cliente, chave, home):
     t = token(chave)
     r = cliente.post("/dados", data={"available_cash": "-5", "monthly_essential_expenses": "1", "reserve_balance": "1"},

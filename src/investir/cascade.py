@@ -2,7 +2,9 @@
 
 Ordem fixa (ver SPEC.md, seção 'Cascata'):
   0. Dados velhos -> alerta, nenhuma alocação.
-  1. Dívida cara (CET anual > Selic líquida + margem, ou rotativo/cheque especial) -> avalanche.
+  1. Rotativo e cheque especial -> quitar primeiro.
+  1b. Reserva inicial (starter_reserve_months) -> um colchão mínimo antes de amortizar o resto.
+  1c. Demais dívidas caras (CET anual > Selic líquida + margem) -> avalanche.
   2. Reserva de emergência abaixo do alvo -> completar.
   3a. Satélite -> parte limitada do aporte para a melhor tese apta (política de renda variável).
   3b. Núcleo -> aporte vai para as classes mais abaixo do peso-alvo (rebalanceamento por aporte).
@@ -50,6 +52,24 @@ def expensive_debts(state: FinancialState, policy: Policy) -> list[Debt]:
     return sorted(eligible, key=lambda d: (-d.annual_rate, d.name))
 
 
+def _amortizar(dividas: list[Debt], cash: Decimal, hurdle: Decimal, proposal: Proposal) -> Decimal:
+    for debt in dividas:
+        if cash <= 0:
+            break
+        amount = min(cash, _cents(debt.balance))
+        why = (
+            "Rotativo e cheque especial sempre têm prioridade."
+            if debt.kind in ALWAYS_FIRST
+            else f"CET de {debt.annual_rate:.1%} a.a. supera o Tesouro Selic líquido de {hurdle:.1%} a.a.; "
+            "amortizar é retorno garantido."
+        )
+        proposal.allocations.append(
+            Allocation(destination=f"amortizar: {debt.name}", amount=amount, rule="1-divida-cara", rationale=why)
+        )
+        cash -= amount
+    return cash
+
+
 def propose(state: FinancialState, policy: Policy) -> Proposal:
     proposal = Proposal(
         status="ok",
@@ -70,21 +90,27 @@ def propose(state: FinancialState, policy: Policy) -> Proposal:
     cash = _cents(state.available_cash)
     hurdle = safe_net_annual(state, policy)
 
-    # 1. Dívidas caras
-    for debt in expensive_debts(state, policy):
-        if cash <= 0:
-            break
-        amount = min(cash, _cents(debt.balance))
-        why = (
-            "Rotativo e cheque especial sempre têm prioridade."
-            if debt.kind in ALWAYS_FIRST
-            else f"CET de {debt.annual_rate:.1%} a.a. supera o Tesouro Selic líquido de {hurdle:.1%} a.a.; "
-            "amortizar é retorno garantido."
-        )
+    # 1. Dívidas caras: rotativo/cheque primeiro, depois reserva inicial, depois o resto (avalanche).
+    caras = expensive_debts(state, policy)
+    urgentes = [d for d in caras if d.kind in ALWAYS_FIRST]
+    cash = _amortizar(urgentes, cash, hurdle, proposal)
+    resto = [d for d in caras if d.kind not in ALWAYS_FIRST]
+    reserva = state.reserve_balance
+    inicial = _cents(policy.starter_reserve_months * state.monthly_essential_expenses)
+    if resto and cash > 0 and reserva < inicial:
+        amount = min(cash, inicial - reserva)
         proposal.allocations.append(
-            Allocation(destination=f"amortizar: {debt.name}", amount=amount, rule="1-divida-cara", rationale=why)
+            Allocation(
+                destination="reserva de emergência (Tesouro Selic ou CDB liquidez diária >= 100% CDI)",
+                amount=amount,
+                rule="1b-reserva-inicial",
+                rationale=f"Antes de amortizar, um colchão de {policy.starter_reserve_months} mês(es) de despesas "
+                f"(R$ {inicial:,.2f}): sem ele, o próximo imprevisto vira rotativo.",
+            )
         )
         cash -= amount
+        reserva += amount
+    cash = _amortizar(resto, cash, hurdle, proposal)
 
     cheap = [d for d in state.debts if d.balance > 0 and d not in expensive_debts(state, policy)]
     for d in cheap:
@@ -95,7 +121,7 @@ def propose(state: FinancialState, policy: Policy) -> Proposal:
 
     # 2. Reserva de emergência
     target = _cents(policy.reserve_target_months * state.monthly_essential_expenses)
-    shortfall = max(Decimal(0), target - state.reserve_balance)
+    shortfall = max(Decimal(0), target - reserva)
     if cash > 0 and shortfall > 0:
         amount = min(cash, _cents(shortfall))
         proposal.allocations.append(
@@ -103,7 +129,7 @@ def propose(state: FinancialState, policy: Policy) -> Proposal:
                 destination="reserva de emergência (Tesouro Selic ou CDB liquidez diária >= 100% CDI)",
                 amount=amount,
                 rule="2-reserva",
-                rationale=f"Reserva em R$ {state.reserve_balance:,.2f}, alvo R$ {target:,.2f} "
+                rationale=f"Reserva em R$ {reserva:,.2f}, alvo R$ {target:,.2f} "
                 f"({policy.reserve_target_months} meses de despesas essenciais).",
             )
         )
