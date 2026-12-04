@@ -1,0 +1,17 @@
+=== Verificação issue #26 (2026-12-04) ===
+
+1. Sintaxe do script de deploy
+- `bash -n deploy/investir-atualizar.sh` -> exit 0 (OK)
+
+2. Verificação systemd-analyze
+- `which systemd-analyze` -> comando não disponível neste container Ubuntu 24.04 (`systemd-analyze: command not found`).
+- A estrutura sintática das seções, diretivas de endurecimento, agenda do timer e caminhos foi verificada offline em `tests/test_deploy.py`.
+
+3. Auditoria de caminhos do trabalhador (`investir-terminal trabalhar --limite 3`)
+- Leitura somente (`mode=ro`): `$INVESTIR_HOME/pesquisa/pesquisa.sqlite` (`evidencia.abrir_pesquisa()` e `teses.evidencia.Dados`), `$INVESTIR_HOME/mercado.sqlite`, `$INVESTIR_HOME/radar/radar.sqlite` e `$INVESTIR_HOME/pesquisa/triagem/*.json`.
+- Escrita: `$INVESTIR_HOME/terminal/terminal.sqlite` (`banco.conectar()`) e `$INVESTIR_HOME/terminal-fila/fila.sqlite` (`fila.abrir()` cria e aplica `SCHEMA`/`GUARDAS` se ainda não existir).
+- Confirmado em execução real com `$INVESTIR_HOME` e `pesquisa/` travados em somente leitura (`0o555`/`0o444`) em `tests/test_deploy.py::test_trabalhador_escreve_apenas_em_terminal_e_terminal_fila`.
+
+4. Suíte de testes
+- `uv run pytest tests/test_deploy.py -v` -> 7 passed in 0.73s
+- `uv run pytest -q` -> 276 passed, 1 warning in 43.52s (baseline anterior: 269 passed; +7 novos testes em `tests/test_deploy.py`; único warning é o pré-existente `StarletteDeprecationWarning` em `tests/test_radar.py`).

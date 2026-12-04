@@ -1,0 +1,36 @@
+[Unit]
+Description=Investir: trabalhador da fila de investigações do terminal de research
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=investir
+Group=investir
+Environment=INVESTIR_HOME=/var/lib/investir
+WorkingDirectory=/opt/investir
+# Variáveis opcionais (root:investir 640), como INVESTIR_LLM_TETO_USD_DIA e INVESTIR_LLM_TETO_CHAMADAS_DIA.
+# Padrão: modo determinístico (INVESTIR_LLM=nenhum, sem chamadas a modelos e custo zero).
+# Nota: o modo LLM via CLIs de assinatura (claude/codex) não é suportado com ProtectHome=true,
+# pois essas CLIs dependem de credenciais no diretório home e de binários fora deste isolamento.
+EnvironmentFile=-/etc/investir/terminal.env
+ExecStart=/opt/investir/.venv/bin/investir-terminal trabalhar --limite 3
+TimeoutStartSec=20min
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+# Lê pesquisa.sqlite, mercado.sqlite, radar.sqlite e triagens em modo somente leitura (mode=ro).
+# Escreve apenas no banco do terminal (terminal.sqlite) e na fila (fila.sqlite, aberta/inicializada por fila.abrir()).
+ReadOnlyPaths=/var/lib/investir
+ReadWritePaths=/var/lib/investir/terminal /var/lib/investir/terminal-fila
