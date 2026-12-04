@@ -373,3 +373,34 @@ def test_mcp_consulta_hash_deterministico(base, grafo):
     assert primeira["hash"] == segunda["hash"]
     assert primeira["fala"]
     assert set(primeira["blocos"]) == {"mudou", "importa", "investigar", "lacunas"}
+
+
+def test_html_separa_celulas_de_tabela_na_conferencia(base):
+    ct, cp = base
+    tabela = b"<html><table><tr><td>Direct Customer A</td><td>12 %</td><td>*</td></tr></table></html>"
+    sha = artefatos.registrar(cp, DOC + ".tbl", "sec", tabela, "text/html")
+    ev = evidencia.registrar(ct, EvidenciaEntrada(
+        fonte="sec", sha256=sha, publicado_em=ATE, as_of=date(2025, 5, 1),
+        localizador="Item 7 · tabela", trecho="Direct Customer A 12 %",
+    ), cp)
+    assert ev.trecho_conferido
+
+
+def test_aresta_sustentada_por_fato_recebe_confianca_alta_e_fecha_lacuna(base, grafo, entrada):
+    ct, cp = base
+    fatos.gravar(cp, [{
+        "emissor": "sec:0000000001", "conceito": "receita", "valor": 1250, "unidade": "USD",
+        "inicio": "2024-01-01", "fim": "2024-12-31", "publicado_em": "2025-02-20",
+        "documento": "10-K", "artefato": entrada.sha256, "localizador": "us-gaap:Revenues", "origem": "Revenues",
+    }])
+    fid = cp.execute("SELECT id FROM fatos").fetchone()["id"]
+    fraca = entrada.model_copy(update={"trecho": "Semicondutor Falaz"})
+    hip = cadeias.registrar_aresta(ct, ArestaEntrada(origem=BETA, tipo="fornecedor", destino=ALFA,
+                                                     evidencias=[fraca]), "teste", cp)
+    assert hip["situacao"] == "hipotese"
+    ev_fato = EvidenciaEntrada(fonte="sec", fato_id=fid, localizador="fato publicado")
+    sust = cadeias.registrar_aresta(ct, ArestaEntrada(origem=BETA, tipo="fornecedor", destino=ALFA,
+                                                      evidencias=[ev_fato]), "teste", cp)
+    assert sust["situacao"] == "sustentada" and sust["confianca"] == "alta"
+    abertas = [l["pergunta"] for l in lacunas.abertas(ct, f"aresta:{sust['aresta']}")]
+    assert cadeias.PERGUNTA_RELACAO not in abertas
