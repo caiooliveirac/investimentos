@@ -6,6 +6,13 @@ Rotas (todas GET):
   /politica     política de alocação vigente
   /api/resumo   o mesmo que /, em JSON
   /saude        verificação de vida (sem dados)
+
+Terminal de research (web/terminal.py, só leitura):
+  /explorador, /explorador/tema/{id}, /explorador/no/{id}, /explorador/relacao/{id}, /evidencia/{id}
+  /desk (Research Desk), /desk/descobrir, /desk/{id}     (/research redireciona para /desk)
+  /empresas, /empresas/{ticker}
+  /catalisadores, /laboratorio                             áreas anunciadas, ainda sem dados
+  /patrimonio                                              redireciona para / (Hoje)
 """
 
 from __future__ import annotations
@@ -25,7 +32,7 @@ from starlette.staticfiles import StaticFiles
 import re
 from contextlib import closing
 
-from . import auth, dados, mercado as mdados, paginas, paginas_mercado, radar, teses
+from . import auth, dados, mercado as mdados, paginas, paginas_mercado, radar, teses, terminal
 
 log = logging.getLogger("investir.web")
 
@@ -179,6 +186,21 @@ def create_app(verifier: auth.Verifier | None = None, *, require_auth: bool = Tr
             Route("/teses/{id:int}/salvar", teses.salvar, methods=["POST"]),
             Route("/teses/{id:int}/comentar", teses.comentar, methods=["POST"]),
             Route("/teses/{id:int}/registrar", teses.registrar, methods=["POST"]),
+            Route("/explorador", terminal.explorador),
+            Route("/explorador/tema/{slug}", terminal.tema),
+            Route("/explorador/no/{no_id:path}", terminal.no),
+            Route("/explorador/relacao/{id}", terminal.relacao),
+            Route("/evidencia/{id}", terminal.evidencia),
+            Route("/desk", terminal.desk),
+            Route("/desk/descobrir", terminal.descobrir),
+            Route("/desk/{id:int}", terminal.investigacao),
+            Route("/research", terminal.research),
+            Route("/research/{resto:path}", terminal.research),
+            Route("/empresas", terminal.empresas),
+            Route("/empresas/{ticker}", terminal.empresa),
+            Route("/catalisadores", terminal.catalisadores),
+            Route("/laboratorio", terminal.laboratorio),
+            Route("/patrimonio", terminal.patrimonio),
             Route("/memoria", memoria),
             Route("/politica", politica),
             Route("/api/resumo", api_resumo),

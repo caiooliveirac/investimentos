@@ -94,11 +94,35 @@ def e(x: Any) -> str:
 
 # ---------- moldura ----------
 
+# As oito áreas do painel. As telas antigas continuam nas mesmas rotas e acendem a área a que pertencem.
+AREAS = (
+    ("radar", "/radar", "Radar"),
+    ("explorador", "/explorador", "Explorador"),
+    ("empresas", "/empresas", "Empresas"),
+    ("teses", "/teses", "Teses"),
+    ("catalisadores", "/catalisadores", "Catalisadores"),
+    ("laboratorio", "/laboratorio", "Laboratório"),
+    ("patrimonio", "/", "Patrimônio"),
+    ("research", "/research", "Research Desk"),
+)
+AREA_DE = {"hoje": "patrimonio", "memoria": "patrimonio", "politica": "patrimonio",
+           "mercado": "empresas", "empresa": "empresas", "lista_empresas": "empresas"}
+SUBNAV = {
+    "patrimonio": (("hoje", "/", "Hoje"), ("memoria", "/memoria", "Memória"), ("politica", "/politica", "Política")),
+    "empresas": (("lista_empresas", "/empresas", "Empresas acompanhadas"), ("mercado", "/mercado", "Tabela de mercado")),
+}
+
 def _layout(titulo: str, ativo: str, email: str, corpo: str, selo: str = "", scripts: str = "") -> str:
+    area = AREA_DE.get(ativo, ativo)
     nav = "".join(
-        f'<a href="{href}"{" aria-current=page" if ativo == key else ""}>{nome}</a>'
-        for key, href, nome in (("hoje", "/", "Hoje"), ("mercado", "/mercado", "Mercado"), ("radar", "/radar", "Radar"), ("teses", "/teses", "Teses"), ("memoria", "/memoria", "Memória"), ("politica", "/politica", "Política"))
+        f'<a href="{href}"{" aria-current=page" if area == key else ""}>{nome}</a>'
+        for key, href, nome in AREAS
     )
+    sub = ""
+    if area in SUBNAV:
+        sub = '<nav class="subnav" aria-label="Seções">' + "".join(
+            f'<a href="{href}"{" aria-current=page" if ativo == key else ""}>{nome}</a>'
+            for key, href, nome in SUBNAV[area]) + "</nav>"
     return f"""<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -120,7 +144,7 @@ def _layout(titulo: str, ativo: str, email: str, corpo: str, selo: str = "", scr
   </div>
 </header>
 <main class="pagina">
-{corpo}
+{sub}{corpo}
 </main>
 <footer class="rodape">
   <p>Somente leitura. O Investir propõe; quem executa é você. Nenhuma ordem sai daqui.</p>
