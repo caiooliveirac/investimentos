@@ -93,3 +93,23 @@ def test_calibracao_espera_janela(tmp_path):
     assert len(r["datas"]) == 1 and r["pendentes"] and r["previsao"]
     assert r["quintis"][-1]["retorno_medio"] > r["quintis"][0]["retorno_medio"]
     assert not r["suficiente"]
+
+
+def test_giro_conta_a_deriva_dos_pesos():
+    p = mensal.Painel(meses=["2020-01", "2020-02", "2020-03"], series={
+        "A": {m: mensal.Mes(f, 5e6, 20) for m, f in (("2020-01", 1), ("2020-02", 2), ("2020-03", 2))},
+        "B": {m: mensal.Mes(1, 5e6, 20) for m in ("2020-01", "2020-02", "2020-03")}})
+    r = backtest.carteira(p, "x", lambda m, u: {"A": 0.5, "B": 0.5}, mes_corrente="2030-01")
+    assert r.giro[0] == 0.5 and abs(r.giro[1] - 1 / 6) < 1e-9  # 2/3 e 1/3 voltam a 1/2
+
+
+def test_mes_aberto_fica_fora():
+    p = mensal.Painel(meses=["2020-01", "2020-02", "2020-03"], series={
+        "A": {m: mensal.Mes(1, 5e6, 20) for m in ("2020-01", "2020-02", "2020-03")}})
+    r = backtest.carteira(p, "x", lambda m, u: {"A": 1.0}, mes_corrente="2020-03")
+    assert r.meses == ["2020-02"]
+
+
+def test_carteira_teses_sem_mercado():
+    r = acompanhamento.carteira_teses([{"ticker": "X", "desde": "2026-01-01"}], None)
+    assert r["n"] == 0 and r["acima"] == 0

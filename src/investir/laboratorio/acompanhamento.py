@@ -43,7 +43,7 @@ def carteira_teses(teses: list[dict], m: sqlite3.Connection | None) -> dict:
     """teses: [{id, origem, ticker, desde (AAAA-MM-DD), titulo, invalidacao}]."""
     linhas = []
     if m is None:
-        return {"linhas": [], "media": None, "media_ref": None}
+        return {"linhas": [], "media": None, "media_ref": None, "acima": 0, "n": 0}
     for t in teses:
         try:
             r = mk.retorno_desde(m, t["ticker"], t["desde"])

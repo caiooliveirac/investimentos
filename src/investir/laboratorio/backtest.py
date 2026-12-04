@@ -7,7 +7,9 @@ Regras fixadas antes de olhar o resultado (para não ajustar a régua ao gosto):
   carregada até o fechamento de t+1. Peso igual.
 - Se o papel não tem preço em t+1 (suspenso ou deslistado), o retorno usa o primeiro preço seguinte em
   até 3 meses; sem nenhum, conta 0% (otimista para quem quebrou: está dito na tela).
-- Custo: 0,25% por lado sobre o giro da carteira (corretagem zero, emolumentos e spread).
+- Custo: 0,25% por lado sobre o giro da carteira (corretagem zero, emolumentos e spread), medido contra
+  os pesos que derivaram com os retornos do mês.
+- O mês corrente, ainda aberto, não entra nas métricas.
 - Retornos de preço, sem proventos. Por isso a régua justa é o universo líquido com peso igual, que
   sofre do mesmo viés; o BOVA11 aparece só como referência (o Ibovespa reinveste proventos).
 """
@@ -17,6 +19,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date
 
 from .mensal import REFERENCIA, Painel
 
@@ -158,23 +161,29 @@ def _giro(antes: dict[str, float], depois: dict[str, float]) -> float:
 
 
 def carteira(p: Painel, nome: str, escolher: Callable[[str, list[str]], dict[str, float]],
-             inicio: str | None = None, custo: float = CUSTO_POR_LADO) -> Resultado:
+             inicio: str | None = None, custo: float = CUSTO_POR_LADO, mes_corrente: str | None = None) -> Resultado:
     """Roda uma regra mês a mês. `escolher(m, universo)` devolve pesos usando só dados até m."""
     res = Resultado(nome)
     pesos_ant: dict[str, float] = {}
+    corrente = mes_corrente or date.today().isoformat()[:7]
     for m in p.meses[:-1]:
         if inicio and m < inicio:
             continue
+        if mes_mais(m, 1) >= corrente:
+            break  # mês ainda aberto: não conta como mês completo
         pesos = escolher(m, universo(p, m))
         if not pesos:
+            pesos_ant = {}
             continue
         giro = _giro(pesos_ant, pesos)
-        r = sum(w * retorno_seguinte(p, t, m) for t, w in pesos.items()) - 2 * custo * giro
+        rets = {t: retorno_seguinte(p, t, m) for t in pesos}
+        bruto = sum(w * rets[t] for t, w in pesos.items())
         res.meses.append(mes_mais(m, 1))
-        res.retornos.append(r)
+        res.retornos.append(bruto - 2 * custo * giro)
         res.n_papeis.append(len(pesos))
         res.giro.append(giro)
-        pesos_ant = pesos
+        # Os pesos derivam com os retornos até o próximo rebalanceamento: o giro sai da carteira que derivou.
+        pesos_ant = {t: w * (1 + rets[t]) / (1 + bruto) for t, w in pesos.items()} if bruto > -1 else {}
     return res
 
 
