@@ -1,0 +1,146 @@
+{
+  "gravacoes": "gravacoes/manifesto.json",
+  "tema": {
+    "id": "tema:glp1",
+    "titulo": "Cadeia de GLP-1",
+    "pergunta": "Como concorrência e capacidade fabril afetam a oferta de GLP-1?",
+    "mecanismo": "A ampliação de capacidade industrial pode aliviar restrições de oferta, enquanto a concorrência pode pressionar o preço líquido.",
+    "nos_raiz": [
+      "tema:glp1"
+    ]
+  },
+  "nos": [
+    {
+      "id": "tema:glp1",
+      "tipo": "tema",
+      "nome": "GLP-1"
+    },
+    {
+      "id": "empresa:sec:0000353278",
+      "tipo": "empresa",
+      "nome": "Novo Nordisk",
+      "pais": "DK",
+      "tickers": [
+        "NVO"
+      ],
+      "emissor": "sec:0000353278"
+    },
+    {
+      "id": "empresa:sec:0000059478",
+      "tipo": "empresa",
+      "nome": "Eli Lilly",
+      "pais": "US",
+      "tickers": [
+        "LLY"
+      ],
+      "emissor": "sec:0000059478"
+    },
+    {
+      "id": "insumo:capacidade-fabril-glp1",
+      "tipo": "insumo",
+      "nome": "Capacidade fabril de GLP-1"
+    }
+  ],
+  "arestas": [
+    {
+      "origem": "empresa:sec:0000353278",
+      "tipo": "concorrente",
+      "destino": "empresa:sec:0000059478",
+      "evidencias": [
+        {
+          "fonte": "sec",
+          "documento_sec": {
+            "cik": "0000353278",
+            "forma": "20-F",
+            "ate": "2025-02-05"
+          },
+          "localizador": "Item 4.B · Competition",
+          "trecho": "Novo Nordisk and Eli Lilly are the most significant companies in the global GLP-1 market measured by market share."
+        }
+      ],
+      "nota": "Concorrência segundo a declaração da Novo Nordisk."
+    },
+    {
+      "origem": "empresa:sec:0000353278",
+      "tipo": "exposto_a",
+      "destino": "tema:glp1",
+      "evidencias": [
+        {
+          "fonte": "sec",
+          "documento_sec": {
+            "cik": "0000353278",
+            "forma": "20-F",
+            "ate": "2025-02-05"
+          },
+          "localizador": "Item 4.B · Competition",
+          "trecho": "Novo Nordisk and Eli Lilly are the most significant companies in the global GLP-1 market measured by market share."
+        }
+      ],
+      "nota": "Exposição comercial qualitativa ao mercado de GLP-1."
+    },
+    {
+      "origem": "empresa:sec:0000059478",
+      "tipo": "exposto_a",
+      "destino": "tema:glp1",
+      "evidencias": [
+        {
+          "fonte": "sec",
+          "documento_sec": {
+            "cik": "0000353278",
+            "forma": "20-F",
+            "ate": "2025-02-05"
+          },
+          "localizador": "Item 4.B · Competition",
+          "trecho": "Novo Nordisk and Eli Lilly are the most significant companies in the global GLP-1 market measured by market share."
+        }
+      ],
+      "nota": "Exposição qualitativa declarada pela concorrente Novo Nordisk."
+    },
+    {
+      "origem": "insumo:capacidade-fabril-glp1",
+      "tipo": "gargalo",
+      "destino": "empresa:sec:0000353278",
+      "evidencias": [
+        {
+          "fonte": "sec",
+          "documento_sec": {
+            "cik": "0000353278",
+            "forma": "20-F",
+            "ate": "2025-02-05"
+          },
+          "localizador": "Item 4.D · Property, Plants and Equipment",
+          "trecho": "combined with the expectation of continued volume growth and capacity limitations at some manufacturing sites, the 2025 outlook also reflects expected continued periodic supply constraints and related drug shortage notifications across a number of products and geographies."
+        }
+      ],
+      "nota": "Restrição periódica projetada no filing de 2025; não implica escassez atual."
+    }
+  ],
+  "lacunas": [
+    {
+      "sujeito": "tema:tema:glp1",
+      "pergunta": "Qual é a capacidade efetiva de insumo e envase por apresentação e geografia?",
+      "por_que_importa": "A declaração cobre restrições em diversos produtos e locais, sem medir capacidade comparável.",
+      "fonte_candidata": "sec"
+    },
+    {
+      "sujeito": "tema:tema:glp1",
+      "pergunta": "Qual é a exposição percentual de receita das duas empresas a GLP-1 por indicação?",
+      "por_que_importa": "Participação de mercado e participação na receita da empresa são grandezas diferentes.",
+      "fonte_candidata": "sec"
+    }
+  ],
+  "falsificadores": [
+    {
+      "sujeito": "tema:tema:glp1",
+      "ticker": "LLY",
+      "emissor": "sec:0000059478",
+      "descricao": "Reavaliar a resiliência de receita da Lilly se a receita consolidada em 12 meses cair abaixo de US$ 40 bilhões; é uma medida agregada, indireta.",
+      "medida": {
+        "metrica": "fato:receita_ttm",
+        "operador": "<",
+        "limiar": 40000000000
+      },
+      "checar_ate": "2026-12-31"
+    }
+  ]
+}

@@ -1,0 +1,185 @@
+{
+  "gravacoes": "gravacoes/manifesto.json",
+  "tema": {
+    "id": "tema:verticalizacao-saude-suplementar",
+    "titulo": "Saúde suplementar no Brasil",
+    "pergunta": "Que relações contratuais são observáveis nos FRE de prestadores e operadoras?",
+    "mecanismo": "Operadoras e prestadores podem combinar redes próprias, terceirização e contratos empresariais. A amostra de partes relacionadas esclarece vínculos, mas não mede o grau de verticalização.",
+    "nos_raiz": [
+      "tema:verticalizacao-saude-suplementar"
+    ]
+  },
+  "nos": [
+    {
+      "id": "tema:verticalizacao-saude-suplementar",
+      "tipo": "tema",
+      "nome": "Verticalização na saúde suplementar"
+    },
+    {
+      "id": "empresa:cvm:24392",
+      "tipo": "empresa",
+      "nome": "Hapvida",
+      "pais": "BR",
+      "tickers": [
+        "HAPV3"
+      ],
+      "apelidos": [
+        "Hapvida Assistência Médica"
+      ],
+      "emissor": "cvm:24392"
+    },
+    {
+      "id": "empresa:cvm:21881",
+      "tipo": "empresa",
+      "nome": "Fleury",
+      "pais": "BR",
+      "tickers": [
+        "FLRY3"
+      ],
+      "emissor": "cvm:21881"
+    },
+    {
+      "id": "empresa:ext:radio-e-televisao-o-norte",
+      "tipo": "empresa",
+      "nome": "Rádio e Televisão O Norte",
+      "pais": "BR"
+    },
+    {
+      "id": "empresa:ext:tv-guararapes",
+      "tipo": "empresa",
+      "nome": "TV Guararapes",
+      "pais": "BR"
+    },
+    {
+      "id": "empresa:ext:bradesco-saude",
+      "tipo": "empresa",
+      "nome": "Bradesco Saúde",
+      "pais": "BR"
+    }
+  ],
+  "arestas": [
+    {
+      "origem": "empresa:cvm:24392",
+      "tipo": "fornecedor",
+      "destino": "empresa:ext:radio-e-televisao-o-norte",
+      "evidencias": [
+        {
+          "fonte": "cvm",
+          "documento_fre": {
+            "cd_cvm": "24392",
+            "ano": 2025,
+            "ate": "2026-05-12",
+            "parte_relacionada": "Rádio e Televisão O Norte S.A."
+          },
+          "localizador": "Transações com partes relacionadas · Objeto do contrato",
+          "trecho": "Prestação de serviços de planos de assistência à saúde pela Hapvida Assistência Médica S.A. aos funcionários da Rádio e Televisão O Norte S.A"
+        }
+      ],
+      "nota": "Contrato prestado pela controlada Hapvida Assistência Médica."
+    },
+    {
+      "origem": "empresa:cvm:24392",
+      "tipo": "fornecedor",
+      "destino": "empresa:ext:tv-guararapes",
+      "evidencias": [
+        {
+          "fonte": "cvm",
+          "documento_fre": {
+            "cd_cvm": "24392",
+            "ano": 2025,
+            "ate": "2026-05-12",
+            "parte_relacionada": "TV Guararapes S.A."
+          },
+          "localizador": "Transações com partes relacionadas · Objeto do contrato",
+          "trecho": "Prestação de serviços de planos de assistência à saúde pela Hapvida Assistência Médica S.A. aos funcionários da TV Guararapes S.A."
+        }
+      ],
+      "nota": "Contrato prestado pela controlada Hapvida Assistência Médica."
+    },
+    {
+      "origem": "empresa:cvm:24392",
+      "tipo": "exposto_a",
+      "destino": "tema:verticalizacao-saude-suplementar",
+      "evidencias": [
+        {
+          "fonte": "cvm",
+          "documento_fre": {
+            "cd_cvm": "24392",
+            "ano": 2025,
+            "ate": "2026-05-12",
+            "parte_relacionada": "Rádio e Televisão O Norte S.A."
+          },
+          "localizador": "Transações com partes relacionadas · Objeto do contrato",
+          "trecho": "Prestação de serviços de planos de assistência à saúde pela Hapvida Assistência Médica S.A. aos funcionários da Rádio e Televisão O Norte S.A"
+        }
+      ],
+      "nota": "Exemplo de receita de planos corporativos da controlada."
+    },
+    {
+      "origem": "empresa:ext:bradesco-saude",
+      "tipo": "fornecedor",
+      "destino": "empresa:cvm:21881",
+      "evidencias": [
+        {
+          "fonte": "cvm",
+          "documento_fre": {
+            "cd_cvm": "21881",
+            "ano": 2025,
+            "ate": "2026-04-23",
+            "parte_relacionada": "Bradesco Saúde S.A."
+          },
+          "localizador": "Transações com partes relacionadas · Objeto do contrato",
+          "trecho": "Os valores relacionados referem se a contratos de fornecimento de serviços de plano de saúde aos colaboradores do Grupo."
+        }
+      ],
+      "nota": "Plano para colaboradores do Fleury; não caracteriza venda de exames à operadora."
+    },
+    {
+      "origem": "empresa:ext:bradesco-saude",
+      "tipo": "exposto_a",
+      "destino": "tema:verticalizacao-saude-suplementar",
+      "evidencias": [
+        {
+          "fonte": "cvm",
+          "documento_fre": {
+            "cd_cvm": "21881",
+            "ano": 2025,
+            "ate": "2026-04-23",
+            "parte_relacionada": "Bradesco Saúde S.A."
+          },
+          "localizador": "Transações com partes relacionadas · Objeto do contrato",
+          "trecho": "Os valores relacionados referem se a contratos de fornecimento de serviços de plano de saúde aos colaboradores do Grupo."
+        }
+      ],
+      "nota": "Exemplo de fornecimento de plano de saúde corporativo."
+    }
+  ],
+  "lacunas": [
+    {
+      "sujeito": "tema:tema:verticalizacao-saude-suplementar",
+      "pergunta": "Qual é a participação da rede própria nos atendimentos comparáveis?",
+      "por_que_importa": "Os FRE de partes relacionadas não medem a utilização consolidada da rede.",
+      "fonte_candidata": "cvm"
+    },
+    {
+      "sujeito": "tema:tema:verticalizacao-saude-suplementar",
+      "pergunta": "Quais vínculos da Rede D’Or seriam comparáveis a esses contratos?",
+      "por_que_importa": "A amostra não inclui relações diretamente comparáveis com a Rede D’Or.",
+      "fonte_candidata": "cvm"
+    }
+  ],
+  "falsificadores": [
+    {
+      "sujeito": "tema:tema:verticalizacao-saude-suplementar",
+      "ticker": "HAPV3",
+      "emissor": "cvm:24392",
+      "descricao": "Reavaliar a hipótese de eficiência operacional se a margem EBIT consolidada em 12 meses cair abaixo de 5%; é uma medida agregada, indireta.",
+      "medida": {
+        "metrica": "fato:margem_ebit_ttm",
+        "operador": "<",
+        "limiar": 0.05
+      },
+      "checar_ate": "2026-12-31"
+    }
+  ]
+}

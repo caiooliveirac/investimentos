@@ -1,0 +1,34 @@
+Pacific region. We utilize foundries, such as Taiwan Semiconductor Manufacturing Company Limited, or TSMC, and
+Samsung Electronics Co., Ltd., or Samsung, to produce our semiconductor wafers. We purchase memory from SK Hynix
+Inc., Micron Technology, Inc., and Samsung. We utilize CoWoS technology for semiconductor packaging. We engage with
+independent subcontractors and contract manufacturers such as Hon Hai Precision Industry Co., Ltd., Wistron
+Corporation, and Fabrinet to perform assembly, testing and packaging of our final products.
+Competition
+
+Risks Related to Demand, Supply, and Manufacturing
+Long manufacturing lead times and uncertain supply and component availability, combined with a failure to estimate
+customer demand accurately, has led and could lead to mismatches between supply and demand.
+We have long manufacturing lead times and build finished products and maintain inventory in advance of anticipated
+demand. In periods of shortages impacting the semiconductor industry and/or limited supply or capacity in our supply
+chain, the lead times for certain supply may be extended. We have previously experienced and may continue to
+experience extended lead times of more than 12 months. To secure future supply and capacity, we have paid premiums,
+provided deposits, and entered into long-term supply agreements and capacity commitments, which have increased our
+
+Data Center revenue for fiscal year 2025 was up 142% from a year ago. The strong year-on-year growth was driven by
+demand for our Hopper architecture accelerated computing platform used for large language models, recommendation
+engines, and generative AI applications. We began shipping production systems of the Blackwell architecture in the
+fourth quarter of fiscal year 2025.
+
+Concentration of Revenue
+We refer to customers who purchase products directly from NVIDIA as direct customers, such as AIBs, distributors,
+ODMs, OEMs, and system integrators. We have certain customers that may purchase products directly from NVIDIA and
+may use either internal resources or third-party system integrators to complete their build. We also have indirect
+customers, who purchase products through our direct customers; indirect customers include CSPs, consumer internet
+companies, enterprises, and public sector entities.
+Direct Customers – Sales to direct customers which represented 10% or more of total revenue, all of which were primarily
+attributable to the Compute & Networking segment, are presented in the following table:
+Year Ended
+Jan 26, 2025 Jan 28, 2024
+Direct Customer A  12 % *
+Direct Customer B  11 %  13 %
+Direct Customer C  11 % *

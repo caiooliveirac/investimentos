@@ -1,0 +1,1 @@
+As tabelas e os hashes dos três temas coincidiram em dois diretórios de dados independentes.

@@ -1,0 +1,56 @@
+[
+  {
+    "arquivo": "edgar-0001045810.json",
+    "fonte": "sec",
+    "url": "https://data.sec.gov/submissions/CIK0001045810.json",
+    "tipo": "recorte/edgar-indice",
+    "sha256": "5f45edf4dfec11f488a545e282a40ed420c53392b4b7cfeb793f81a9423b3dd8",
+    "coletado_em": "2026-12-04T11:50:00+00:00",
+    "nota": "Registro do índice público, serializado no formato submissions para replay offline. Origem https://www.sec.gov/Archives/edgar/data/1045810/000104581025000023/0001045810-25-000023-index.htm."
+  },
+  {
+    "arquivo": "nvidia-fy2025.txt",
+    "fonte": "sec",
+    "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000023/nvda-20250126.htm",
+    "tipo": "recorte/texto-pdf",
+    "sha256": "b02eed5c45c348419621d39b5ce723529f8326eb65850daee5c25203183d3107",
+    "coletado_em": "2026-12-04T11:50:00+00:00",
+    "nota": "Recorte literal do PDF oficial de RI https://s201.q4cdn.com/141608511/files/doc_financials/2025/annual/NVIDIA-2025-Annual-Report.pdf. SHA-256 do PDF integral 757b344ab62ba282f6e44e0702e8ce5f190d88fb23b5e0a2beaf4cb277a395cc."
+  },
+  {
+    "arquivo": "edgar-0000353278.json",
+    "fonte": "sec",
+    "url": "https://data.sec.gov/submissions/CIK0000353278.json",
+    "tipo": "recorte/edgar-indice",
+    "sha256": "0da58ffbf10d90981ffa33707fa1ba166da484d5cb2ab876bc80635860bddeae",
+    "coletado_em": "2026-12-04T11:50:00+00:00",
+    "nota": "Registro do índice público, serializado no formato submissions para replay offline. Origem https://www.sec.gov/Archives/edgar/data/353278/000162828025003920/0001628280-25-003920-index.html."
+  },
+  {
+    "arquivo": "novo-nordisk-2024.txt",
+    "fonte": "sec",
+    "url": "https://www.sec.gov/Archives/edgar/data/353278/000162828025003920/nvo-20241231.htm",
+    "tipo": "recorte/texto-pdf",
+    "sha256": "6231b6e13d3e24b42ae2435613ac6efdd7463cf38e9e25517aa784504233b341",
+    "coletado_em": "2026-12-04T11:50:00+00:00",
+    "nota": "Recorte literal do PDF oficial de RI https://www.novonordisk.com/content/dam/nncorp/global/en/investors/irmaterial/annual_report/2025/novo-nordisk-form-20-f-2024.pdf. SHA-256 do PDF integral bd93b3085824d1dd19b74029d8cfa4a8f371970788ab62f05e4e48204b50a0ba."
+  },
+  {
+    "arquivo": "weg-comunicado-2025-09-23.pdf",
+    "fonte": "ri",
+    "url": "https://api.mziq.com/mzfilemanager/v2/d/50c1bd3e-8ac6-42d9-884f-b9d69f690602/e08ee3a9-e03a-7705-e0ee-27733c9fdaab?origin=1",
+    "tipo": "application/pdf",
+    "sha256": "ea58475c708b24bfb666d896b30c3010936440258b9ccde5ee2593692e87b906",
+    "coletado_em": "2026-12-04T11:50:00+00:00",
+    "nota": "Comunicado ao Mercado da WEG sobre transformadores de especialidade."
+  },
+  {
+    "arquivo": "fre-2025-saude.zip",
+    "fonte": "cvm",
+    "url": "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/FRE/DADOS/fre_cia_aberta_2025.zip",
+    "tipo": "recorte/zip-fre",
+    "sha256": "573d1812e9f00734289fdfdc0461213c42d945727c0a51f7932b6bd0cb4cb375",
+    "coletado_em": "2026-12-04T11:50:00+00:00",
+    "nota": "Projeção do índice e da tabela de partes relacionadas para Hapvida v16 e Fleury v11. SHA-256 do ZIP integral 335cfec9b980dfc604b3158aad29548f52bdebbd7752554cbfb0b3c864e50385."
+  }
+]
