@@ -6,6 +6,7 @@ import hashlib
 import json
 import sqlite3
 import subprocess
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -180,26 +181,36 @@ def verificar(pasta: Path) -> dict[str, Any]:
     }
 
 
-def recente(horas: int = 24) -> Path | None:
-    """Devolve o backup válido mais recente dentro de `horas`, ou None."""
+def recente(horas: int = 24, *, bancos_obrigatorios: Sequence[str] = ()) -> Path | None:
+    """Devolve o backup válido mais recente (por `criado_em`) dentro de `horas`, exigindo bancos não vazios."""
     raiz_bk = config.home() / "backups"
     if not raiz_bk.exists():
         return None
     limite = datetime.now(UTC) - timedelta(hours=horas)
-    candidatos = sorted((p for p in raiz_bk.iterdir() if p.is_dir()), reverse=True)
-    for pasta in candidatos:
+    obrig = set(bancos_obrigatorios)
+    validos: list[tuple[datetime, Path]] = []
+    for pasta in raiz_bk.iterdir():
+        if not pasta.is_dir():
+            continue
         res = verificar(pasta)
-        if not res["ok"] or not res.get("criado_em"):
+        if not res["ok"] or not res.get("criado_em") or not res.get("bancos"):
+            continue
+        if obrig and not obrig.issubset(res["bancos"]):
             continue
         try:
             dt = datetime.fromisoformat(res["criado_em"].replace("Z", "+00:00"))
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=UTC)
+            else:
+                dt = dt.astimezone(UTC)
         except ValueError:
             continue
         if dt >= limite:
-            return pasta
-    return None
+            validos.append((dt, pasta))
+    if not validos:
+        return None
+    validos.sort(key=lambda item: (item[0], item[1].name), reverse=True)
+    return validos[0][1]
 
 
 def restaurar(pasta: Path, *, confirmar: bool = False) -> dict[str, Any]:
@@ -246,19 +257,22 @@ def restaurar(pasta: Path, *, confirmar: bool = False) -> dict[str, Any]:
     ts = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     previo = criar(home / "backups" / f"pre-restauracao-{ts}")
 
-    # 3. Copia via API do SQLite para cada banco de destino
+    # 3. Copia via API do SQLite para cada banco de destino (com timeout curto contra escritor concorrente) e confere integridade
     restaurados: list[str] = []
     for rel in alvos:
         origem = pasta / rel
         dest = home / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         src = sqlite3.connect(str(origem), timeout=30)
-        dst = sqlite3.connect(str(dest), timeout=30)
+        dst = sqlite3.connect(str(dest), timeout=1)
         try:
             src.backup(dst)
+        except sqlite3.OperationalError as exc:
+            raise RuntimeError(f"banco de destino em uso durante restauração de {rel}: {exc}") from exc
         finally:
             dst.close()
             src.close()
+        _inspecionar_sqlite(dest)
         restaurados.append(rel)
 
     return {

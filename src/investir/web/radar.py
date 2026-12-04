@@ -24,7 +24,7 @@ from ..radar import mercado as rk
 from . import dados, paginas
 from .paginas import MESES, e, quando
 
-ICONE = {"gestora": "◆", "guru": "★", "fato": "!", "insider": "◎", "carta": "✉", "mercado": "↯", "manual": "✎", "discussao": "❝", "qualidade": "◇"}
+ICONE = {"gestora": "◆", "guru": "★", "fato": "!", "insider": "◎", "carta": "✉", "lead": "○", "mercado": "↯", "manual": "✎", "discussao": "❝", "qualidade": "◇"}
 MOV = {"nova": "Nova posição", "aumento": "Aumentou", "reducao": "Reduziu", "zerou": "Zerou",
        "volume": "Volume", "maxima": "Máxima 52s", "qualidade_em_queda": "Qualidade em queda"}
 ACOES = {"descartar": "Descartar", "guardar": "Guardar", "promover": "Virar tese"}
@@ -226,7 +226,7 @@ def _historico(gestoras: list[dict]) -> str:
         linhas.append(f'<tr><td title="{e(g["fundo"] or "")}">{e(g["gestora"])}</td>{cel}<td class="n">×{g["fator"]:.2f}</td></tr>')
     return f"""<section><h2>Histórico das gestoras</h2>
     <table class="rd-tab"><thead><tr><th>Gestora</th><th>1a</th><th>3a</th><th>5a</th><th>Peso</th></tr></thead><tbody>{"".join(linhas)}</tbody></table>
-    <p class="rd-dica">Cota do fundo de ações principal (CVM), ao ano. Em verde, bateu o Ibovespa no prazo; passe o mouse para ver Ibovespa e CDI. O peso multiplica o sinal das ideias da gestora.</p></section>"""
+    <p class="rd-dica">Cota do fundo de ações principal (CVM), ao ano. Em verde, bateu o Ibovespa no prazo; passe o mouse para ver Ibovespa e CDI. O peso multiplica o sinal das ideias da gestora. <a href="/gestoras/ranking">Ranking completo por mandato e drawdown →</a></p></section>"""
 
 
 # ---------- rotas ----------

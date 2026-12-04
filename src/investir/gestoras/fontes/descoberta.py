@@ -25,8 +25,9 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from ...radar.base import sem_acento
 from . import banco, permissao
-from .modelo import Registro
+from .modelo import Fonte, Registro
 
 PALAVRAS_CANDIDATA = re.compile(r"(carta|relat|insight|biblioteca|conteudo|publicac|resenha|memo)", re.I)
 MAX_PAGINAS_GESTORA = 10
@@ -209,16 +210,23 @@ def entrada_para_registro(c: sqlite3.Connection, descoberta: str) -> dict[str, A
     url_cand = d["url_candidata"]
     if not url_cand.startswith("https://"):
         raise ValueError(f"url_candidata deve ser HTTPS para entrar no registro: {url_cand}")
+    if d["robots_permite"] is None:
+        raise ValueError(f"descoberta {descoberta} ainda não teve robots.txt verificado")
+    if not bool(d["robots_permite"]):
+        raise ValueError(f"robots.txt bloqueia o caminho da descoberta {descoberta}")
 
-    slug = d["gestora"] or re.sub(r"[^a-z0-9]+", "-", d["nome_gestora"].lower()).strip("-")
+    restr = dec["termos_restricao"] or "nenhuma"
+    if restr == "uso_vedado":
+        raise ValueError(f"descoberta {descoberta} tem termos_restricao='uso_vedado' sem autorização")
+
+    slug = d["gestora"] or re.sub(r"[^a-z0-9]+", "-", sem_acento(d["nome_gestora"]).lower()).strip("-")
     p = urlsplit(url_cand)
     robots_url = f"{p.scheme}://{p.netloc}/robots.txt"
     veta_ia = bool(d["robots_veta_ia"])
-    restr = dec["termos_restricao"] or "nenhuma"
     retencao = "metadados" if veta_ia else ("efemera" if restr == "sem_redistribuicao" else "integral")
     adapt = "wp_media" if "/wp-json/wp/v2/media" in url_cand else "wp_posts" if "/wp-json/wp/v2/posts" in url_cand else "lista_html"
 
-    return {
+    entrada = {
         "id": f"{slug}/cartas",
         "gestora": slug,
         "classe": "primaria",
@@ -230,8 +238,8 @@ def entrada_para_registro(c: sqlite3.Connection, descoberta: str) -> dict[str, A
         "permissao": {
             "estado": "verificada",
             "robots_url": robots_url,
-            "robots_http": 200 if d["robots_sha256"] else 404,
-            "robots_permite_caminho": bool(d["robots_permite"]) if d["robots_permite"] is not None else True,
+            "robots_http": 200 if d["robots_sha256"] else None,
+            "robots_permite_caminho": True,
             "robots_veta_ia": veta_ia,
             "termos_url": dec["termos_url"],
             "termos_restricao": restr,
@@ -255,6 +263,8 @@ def entrada_para_registro(c: sqlite3.Connection, descoberta: str) -> dict[str, A
         },
         "nota": dec["motivo"],
     }
+    Fonte.model_validate(entrada)
+    return entrada
 
 
 def listar_descobertas(c: sqlite3.Connection) -> list[dict[str, Any]]:

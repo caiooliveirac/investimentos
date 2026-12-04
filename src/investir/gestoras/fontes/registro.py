@@ -9,19 +9,25 @@ from copy import deepcopy
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from pydantic import ValidationError
 
+from ...radar.base import sem_acento
 from .banco import _home_leitura
 from .modelo import ORDEM_PERMISSAO, ORDEM_RETENCAO, Fonte, Gestora, Registro
 
 CHAVES_AJUSTE = frozenset({"limites", "frequencia_dias", "backfill_desde", "parametros", "estado"})
+CHAVES_PARAMETROS_BLOQUEADAS_AJUSTE = frozenset({"token_env", "endpoint", "headers", "graphql_url", "api_url"})
 
 
 def exclui_url(fonte: Fonte, url: str) -> bool:
-    """Aplica o filtro editorial também ao acervo já indexado."""
+    """Aplica o filtro editorial também ao acervo já indexado (incluindo URLs percent-encoded/acentuadas)."""
     padrao = fonte.parametros.get("excluir_url")
-    return bool(padrao and re.search(padrao, url, re.I))
+    if not padrao:
+        return False
+    dec = unquote(url)
+    return bool(re.search(padrao, url, re.I) or re.search(padrao, dec, re.I) or re.search(padrao, sem_acento(dec), re.I))
 
 
 def _caminho_overlay(overlay: Path | None = None) -> Path:
@@ -151,15 +157,20 @@ def _aplicar_overlay(base: Registro, secao: Any) -> tuple[Registro, list[str]]:
                     if k == "limites" and isinstance(v, dict):
                         f_dict["limites"] = {**f_dict.get("limites", {}), **v}
                     elif k == "parametros" and isinstance(v, dict):
+                        proib_p = sorted(set(v) & CHAVES_PARAMETROS_BLOQUEADAS_AJUSTE)
+                        if proib_p:
+                            erros.append(f"ajuste de {fid}: chaves proibidas em parametros: {proib_p}")
+                            break
                         f_dict["parametros"] = {**f_dict.get("parametros", {}), **v}
                     else:
                         f_dict[k] = v
-                try:
-                    Fonte.model_validate(f_dict)
-                except ValidationError as exc:
-                    erros.append(f"ajuste de {fid}: {exc.errors()[0]['msg']}")
-                    continue
-                loc[0]["fontes"][loc[1]] = f_dict
+                else:
+                    try:
+                        Fonte.model_validate(f_dict)
+                    except ValidationError as exc:
+                        erros.append(f"ajuste de {fid}: {exc.errors()[0]['msg']}")
+                        continue
+                    loc[0]["fontes"][loc[1]] = f_dict
 
     # 4. desativar por id (sempre aceito para ids existentes)
     desativar = secao.get("desativar")
@@ -179,7 +190,7 @@ def _aplicar_overlay(base: Registro, secao: Any) -> tuple[Registro, list[str]]:
     try:
         return Registro.model_validate(dados), []
     except ValidationError as exc:
-        return base, [f"registro pós-overlay inválido: {exc}"]
+        return base, [f"registro pós-overlay inválido: {exc.errors()[0]['msg']}"]
 
 
 def _ler_overlay(overlay: Path | None = None) -> tuple[Any, list[str]]:

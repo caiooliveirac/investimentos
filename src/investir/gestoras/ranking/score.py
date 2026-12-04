@@ -268,7 +268,7 @@ class _BenchCache:
                 continue
             i0 = bisect_left(datas, inicio)
             i1 = bisect_right(datas, fim)
-            if cod not in ("CDI", "SELIC_META") and i0 > 0:
+            if i0 > 0:
                 i0 -= 1
             rec = pts[i0:i1]
             if len(rec) >= 2:

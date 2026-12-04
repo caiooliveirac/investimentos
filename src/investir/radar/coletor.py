@@ -98,7 +98,7 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
             else:
                 itens = feeds.de_rss(fonte, r.content, validos)
 
-            # Cota semanal de leads (notícias/podcasts): máx 5 por fonte por semana (ADR 004 §3.7)
+            # Cota semanal de leads (notícias/podcasts): máx 5 novos por fonte por semana (deduplica antes de cortar!)
             if fonte.get("item") == "lead":
                 ja_semana = int(
                     c.execute(
@@ -108,7 +108,10 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
                     or 0
                 )
                 folga = max(0, 5 - ja_semana)
-                itens = itens[:folga]
+                existentes = {
+                    row[0] for row in c.execute("SELECT chave FROM itens WHERE fonte=?", (fonte["nome"],)).fetchall()
+                }
+                itens = [it for it in itens if it.chave not in existentes][:folga]
 
             n = gravar(c, itens)
             if primeira and fonte.get("tipo") == "pagina" and n:
@@ -274,11 +277,35 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
                     itens.append(it)
         res["x"] = {"novos": gravar(c, itens), "gasto_mes_usd": round(discussoes.x_gasto_mes(c), 2), "teto_usd": teto, "erros": erros}
         registrar_coleta(c, "x", "erro" if erros and not itens else ("ok" if itens else "vazio"), res["x"])
+    from datetime import UTC, datetime, timedelta
+    from urllib.parse import urlsplit
+
+    from ..gestoras.fontes import permissao
+
+    robots_cache_disc: dict[str, permissao.Robots] = {}
+    corte_sem_disc = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
+
+    def _robots_ok(url_alvo: str) -> tuple[bool, str]:
+        p = urlsplit(url_alvo)
+        chave = f"{p.scheme}://{p.netloc}".lower()
+        if chave not in robots_cache_disc:
+            robots_cache_disc[chave] = permissao.ler_robots(cli, url_alvo)
+        rob = robots_cache_disc[chave]
+        if rob.erro or not permissao.caminho_permitido(rob, url_alvo):
+            return False, rob.erro or "robots.txt bloqueia o caminho"
+        return True, ""
+
     if cfg.get("google_news_papeis", True) and alvos:
         itens, erros = [], []
+        bloqueado_gn: str | None = None
         for tk in alvos[: int(cfg.get("google_news_max_papeis", 15))]:
+            url_gn = feeds.google_news_url(tk, "3d")
+            ok_r, mot_r = _robots_ok(url_gn)
+            if not ok_r:
+                bloqueado_gn = mot_r
+                break
             try:
-                r = cli.get(feeds.google_news_url(tk, "3d"))
+                r = cli.get(url_gn, headers={"User-Agent": permissao.UA})
                 r.raise_for_status()
                 it = feeds.noticias_do_papel(tk, r.content)
             except Exception as e:  # noqa: BLE001
@@ -288,13 +315,37 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
                 continue
             if it:
                 itens.append(it)
-        res["google_noticias"] = {"novos": gravar(c, itens), "erros": erros[:3]}
-        registrar_coleta(c, "google_noticias", "erro" if erros and not itens else ("ok" if itens else "vazio"), res["google_noticias"])
+        if bloqueado_gn:
+            res["google_noticias"] = {"bloqueado_robots": True, "motivo": bloqueado_gn}
+            registrar_coleta(c, "google_noticias", "vazio", res["google_noticias"])
+        else:
+            res["google_noticias"] = {"novos": gravar(c, itens), "erros": erros[:3]}
+            registrar_coleta(c, "google_noticias", "erro" if erros and not itens else ("ok" if itens else "vazio"), res["google_noticias"])
     for canal in cfg.get("youtube", []):
+        url_yt = discussoes.YT_RSS.format(cid=canal["channel_id"])
+        ok_r, mot_r = _robots_ok(url_yt)
+        if not ok_r:
+            det_r = {"bloqueado_robots": True, "motivo": mot_r}
+            registrar_coleta(c, f"youtube:{canal['nome']}", "vazio", det_r)
+            res[f"youtube:{canal['nome']}"] = f"bloqueado_robots: {mot_r}"
+            continue
         try:
-            r = cli.get(discussoes.YT_RSS.format(cid=canal["channel_id"]))
+            r = cli.get(url_yt, headers={"User-Agent": permissao.UA})
             r.raise_for_status()
-            n = gravar(c, discussoes.youtube(r.content, canal, validos))
+            itens_yt = discussoes.youtube(r.content, canal, validos)
+            fonte_yt = f"YouTube · {canal['nome']}"
+            if canal.get("item") == "lead":
+                ja_sem = int(
+                    c.execute(
+                        "SELECT COUNT(*) FROM itens WHERE fonte=? AND tipo='lead' AND coletado_em>=?",
+                        (fonte_yt, corte_sem_disc),
+                    ).fetchone()[0]
+                    or 0
+                )
+                folga = max(0, 5 - ja_sem)
+                existentes = {row[0] for row in c.execute("SELECT chave FROM itens WHERE fonte=?", (fonte_yt,)).fetchall()}
+                itens_yt = [it for it in itens_yt if it.chave not in existentes][:folga]
+            n = gravar(c, itens_yt)
             res[f"youtube:{canal['nome']}"] = n
             registrar_coleta(c, f"youtube:{canal['nome']}", "ok", {"novos": n})
         except Exception as e:  # noqa: BLE001
@@ -340,8 +391,8 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
         }
         rep = historico.reputacao(c)
         if any(rep.get(f"ranking/{nome}", {}).get("origem") != r["origem"] for nome, r in por_nome.items()):
-            if backup.recente() is None:
-                return {"status": "bloqueado", "motivo": "backup verificado recente necessário"}
+            if backup.recente(bancos_obrigatorios=("radar/radar.sqlite",)) is None:
+                return {"status": "bloqueado", "motivo": "backup verificado recente contendo radar/radar.sqlite necessário"}
             with c:
                 c.execute("DELETE FROM reputacao WHERE chave LIKE 'ranking/%' AND origem LIKE 'ranking:%'")
                 for nome, r in por_nome.items():

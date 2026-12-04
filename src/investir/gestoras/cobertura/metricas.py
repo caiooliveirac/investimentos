@@ -147,7 +147,7 @@ def resumo_ranking(c, ate: str | None = None):
                   v.gestora, v.cnpj_classe, v.id_subclasse, v.benchmark, v.cancelado_em,
                   d.valor AS drawdown, d.inicio AS inicio_drawdown, d.fim AS fim_drawdown,
                   (SELECT m.benchmark_qualidade FROM metricas m WHERE m.execucao=s.execucao AND m.veiculo=s.veiculo
-                   AND m.metrica='excesso' AND m.benchmark_qualidade IS NOT NULL
+                   AND m.metrica='excesso' AND m.benchmark_qualidade IS NOT NULL AND m.benchmark_qualidade <> ''
                    AND m.janela IN ('60m','36m','desde_inicio','12m','120m')
                    ORDER BY CASE m.janela WHEN '60m' THEN 0 WHEN '36m' THEN 1 WHEN 'desde_inicio' THEN 2 ELSE 3 END
                    LIMIT 1) AS benchmark_qualidade

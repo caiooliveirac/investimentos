@@ -93,6 +93,26 @@ _INICIO_FUNDO_RE = re.compile(
 )
 
 
+def _inicio_periodo(ref: date, precisao: str) -> date:
+    if precisao == "ano":
+        return date(ref.year, 1, 1)
+    if precisao == "semestre":
+        return date(ref.year, 1 if ref.month <= 6 else 7, 1)
+    if precisao == "trimestre":
+        return date(ref.year, ((ref.month - 1) // 3) * 3 + 1, 1)
+    if precisao == "mes":
+        return date(ref.year, ref.month, 1)
+    return ref
+
+
+def _eh_futura(ref: date, precisao: str, hoje: date | None) -> bool:
+    if hoje is None:
+        return False
+    if precisao == "dia":
+        return ref > hoje
+    return _inicio_periodo(ref, precisao) > hoje
+
+
 def _eh_data_inicio_fundo(norm: str, pos: int) -> bool:
     prefixo = norm[max(0, pos - 45) : pos]
     return bool(_INICIO_FUNDO_RE.search(prefixo))
@@ -197,6 +217,8 @@ def _parse_data_extensa_ou_curta(norm: str, *, modo_arquivo: bool = False) -> tu
     else:
         pad_mes = rf"(?<![A-Z])({_MESES_PAT})(?:\s+(?:DE\s+)?(\d{{4}})|[-_/.,]\s*(\d{{4}}|\d{{2}}))(?![\d%,.])"
     for m in re.finditer(pad_mes, norm):
+        if not modo_arquivo and _eh_data_inicio_fundo(norm, m.start()):
+            continue
         ano_str = m.group(2) if modo_arquivo else (m.group(2) or m.group(3))
         if not ano_str:
             continue
@@ -205,16 +227,19 @@ def _parse_data_extensa_ou_curta(norm: str, *, modo_arquivo: bool = False) -> tu
         if d:
             return d, "mes", "mes_AAAA"
 
-    # 5. Numérico AAAA-MM / AAAA_MM / AAAA.MM / MM/AAAA / MM-AAAA / MM.AAAA
-    m = re.search(r"(?<!\d)(\d{4})[-_/.](\d{2})(?!\d)", norm)
-    if m:
+    # 5. Numérico AAAA-MM / AAAA_MM / AAAA.MM (e "AAAA MM" em nome de arquivo) / MM-AAAA
+    pad_aaaa_mm = r"(?<!\d)(\d{4})[-_/.\s]+(\d{2})(?!\d)" if modo_arquivo else r"(?<!\d)(\d{4})[-_/.](\d{2})(?!\d)"
+    for m in re.finditer(pad_aaaa_mm, norm):
+        if not modo_arquivo and _eh_data_inicio_fundo(norm, m.start()):
+            continue
         ano = _ano4(m.group(1))
         mes = int(m.group(2))
         d = _fim_mes(ano, mes) if ano else None
         if d:
             return d, "mes", "AAAA-MM"
-    m = re.search(r"(?<!\d)(\d{2})[-_/.](\d{4})(?!\d)", norm)
-    if m:
+    for m in re.finditer(r"(?<!\d)(\d{2})[-_/.](\d{4})(?!\d)", norm):
+        if not modo_arquivo and _eh_data_inicio_fundo(norm, m.start()):
+            continue
         mes = int(m.group(1))
         ano = _ano4(m.group(2))
         d = _fim_mes(ano, mes) if ano else None
@@ -228,8 +253,10 @@ def _parse_data_extensa_ou_curta(norm: str, *, modo_arquivo: bool = False) -> tu
             d = _fim_mes(int(m.group(1)), int(m.group(2)))
             if d:
                 return d, "mes", "AAAAMM"
-        m = re.search(r"(?:^|[_\-/])((?:9\d|0\d|1\d|2\d))(0[1-9]|1[0-2])(?:[_\-/.]|$)", norm)
-        if m:
+        for m in re.finditer(r"(?:^|[_\-/])((?:9\d|0\d|1\d|2\d))(0[1-9]|1[0-2])(?:[_\-/.]|$)", norm):
+            # Evita confundir anos 2001..2012 (ex.: Carta_Anual_2012.pdf) com AAMM = 2020-MM
+            if m.group(1) == "20":
+                continue
             ano = _ano4(m.group(1))
             d = _fim_mes(ano, int(m.group(2))) if ano else None
             if d:
@@ -237,9 +264,10 @@ def _parse_data_extensa_ou_curta(norm: str, *, modo_arquivo: bool = False) -> tu
 
     # 7. Ano isolado apenas quando claramente associado a carta/relatório anual ou nome do arquivo
     if modo_arquivo:
-        m = re.search(r"(?:CARTA|ANUAL|RELATORIO|INVESTIDORES|PARTNERS|OCEANA|ALASKA|SQUADRA)[^0-9]*((?:199|20[0-3])\d)(?!\d)", norm)
+        nome_arq = norm.rsplit("/", 1)[-1]
+        m = re.search(r"(?:CARTA|ANUAL|RELATORIO|INVESTIDORES|PARTNERS|OCEANA|ALASKA|SQUADRA)[^0-9]*((?:199|20[0-3])\d)(?!\d)", nome_arq)
         if not m:
-            m = re.search(r"(?:^|/)((?:199|20[0-3])\d)(?:\.PDF)?$", norm)
+            m = re.search(r"(?:^|[_\-/\s])((?:199|20[0-3])\d)(?:\.PDF)?$", nome_arq)
         if m:
             ano = _ano4(m.group(1))
             if ano:
@@ -275,16 +303,20 @@ def extrair_data_nome_arquivo(url: str) -> tuple[date, str, str] | None:
     return _parse_data_extensa_ou_curta(norm, modo_arquivo=True)
 
 
+_HORA_RE = re.compile(r"(?<![A-Za-z0-9])[12]h[0-5]\d(?![A-Za-z0-9])")
+
+
 def extrair_data_texto(texto: str) -> tuple[date, str, str] | None:
     if not texto or not texto.strip():
         return None
+    limpo = _HORA_RE.sub(" ", texto)
     # 1. Prioriza o cabeçalho (primeiros 400 chars) para que "novembro/2026" no topo vença datas históricas no corpo
-    topo = sem_acento(texto[:400])
+    topo = sem_acento(limpo[:400])
     achou_topo = _parse_data_extensa_ou_curta(topo, modo_arquivo=False)
     if achou_topo is not None:
         return achou_topo
     # 2. Caso o cabeçalho não traga data (ex.: lâmina Perfin com tabela antes do mês), varre a 1ª página inteira
-    pagina = sem_acento(texto[:8000])
+    pagina = sem_acento(limpo[:8000])
     return _parse_data_extensa_ou_curta(pagina, modo_arquivo=False)
 
 
@@ -320,7 +352,13 @@ def extrair_data_api(valor: str | None) -> tuple[date, str, str] | None:
     return None
 
 
-def datar(achado: Achado, fonte: Fonte, texto_primeira_pagina: str | None = None) -> DataDoc:
+def datar(
+    achado: Achado,
+    fonte: Fonte,
+    texto_primeira_pagina: str | None = None,
+    *,
+    hoje: date | None = None,
+) -> DataDoc:
     """Determina a data real do documento seguindo `fonte.data_ordem` e declarando origem e regra."""
     pub_info = extrair_data_api(achado.data_api)
     publicacao = pub_info[0] if pub_info and pub_info[1] == "dia" else None
@@ -339,6 +377,8 @@ def datar(achado: Achado, fonte: Fonte, texto_primeira_pagina: str | None = None
             achou = extrair_data_api(achado.data_api)
         if achou is not None:
             ref, precisao, regra = achou
+            if _eh_futura(ref, precisao, hoje):
+                continue
             return DataDoc(
                 referencia=ref,
                 precisao=precisao,
