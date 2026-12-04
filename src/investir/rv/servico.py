@@ -77,6 +77,11 @@ def grupo_de(ativo: dict | None) -> str | None:
     return ativo.get("setor")
 
 
+def substituidas(teses: dict[int, dict]) -> dict[int, int]:
+    """tese antiga -> tese nova que a substitui (nova versão registrada pela oficina de teses)."""
+    return {t["payload"]["substitui"]: tid for tid, t in teses.items() if t["payload"].get("substitui") in teses}
+
+
 class RendaVariavel:
     def __init__(self, store: Store, mercado: Mercado, pol: PoliticaRV, tickers_nucleo: set[str] = frozenset()):
         self.store, self.mercado, self.pol = store, mercado, pol
@@ -108,7 +113,10 @@ class RendaVariavel:
         agora = agora or datetime.now(UTC)
         teses, rel = self.teses()
         pont = self.mercado.pontuacao_atual()
-        return {tid: estado_tese(t, rel.get(tid, []), agora, pont, self.pol) for tid, t in teses.items()}
+        est = {tid: estado_tese(t, rel.get(tid, []), agora, pont, self.pol) for tid, t in teses.items()}
+        for velha, nova in substituidas(teses).items():
+            est[velha] = EstadoTese(velha, "encerrada", [f"substituída pela tese #{nova}"], est[velha].tickers)
+        return est
 
     def satelite(self, investido_nucleo: float, agora: datetime | None = None) -> SateliteState:
         pos = {t: p for t, p in self.posicoes().items() if t not in self.tickers_nucleo}
@@ -137,7 +145,8 @@ class RendaVariavel:
         agora = agora or datetime.now(UTC)
         pos = self.posicoes()
         teses, rel = self.teses()
-        abertas = {tid: t for tid, t in teses.items() if t["payload"].get("tickers")}
+        subst = substituidas(teses)
+        abertas = {tid: t for tid, t in teses.items() if t["payload"].get("tickers") and tid not in subst}
         investido = investido_nucleo + sum(p.valor for t, p in pos.items() if t not in self.tickers_nucleo)
         hist = {t: [n for _, n in v] for t, v in self.mercado.historico_notas().items()}
         return gatilhos(pos, investido, abertas, rel, hist, agora, self.pol, self.tickers_nucleo)

@@ -97,7 +97,7 @@ def e(x: Any) -> str:
 def _layout(titulo: str, ativo: str, email: str, corpo: str, selo: str = "", scripts: str = "") -> str:
     nav = "".join(
         f'<a href="{href}"{" aria-current=page" if ativo == key else ""}>{nome}</a>'
-        for key, href, nome in (("hoje", "/", "Hoje"), ("mercado", "/mercado", "Mercado"), ("radar", "/radar", "Radar"), ("memoria", "/memoria", "Memória"), ("politica", "/politica", "Política"))
+        for key, href, nome in (("hoje", "/", "Hoje"), ("mercado", "/mercado", "Mercado"), ("radar", "/radar", "Radar"), ("teses", "/teses", "Teses"), ("memoria", "/memoria", "Memória"), ("politica", "/politica", "Política"))
     )
     return f"""<!doctype html>
 <html lang="pt-BR">

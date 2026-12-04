@@ -25,7 +25,7 @@ from starlette.staticfiles import StaticFiles
 import re
 from contextlib import closing
 
-from . import auth, dados, mercado as mdados, paginas, paginas_mercado, radar
+from . import auth, dados, mercado as mdados, paginas, paginas_mercado, radar, teses
 
 log = logging.getLogger("investir.web")
 
@@ -48,8 +48,10 @@ class Guarda(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next) -> Response:
         if request.method not in ("GET", "HEAD"):
-            # Única escrita: triagem do radar (radar.sqlite), vinda de uma página do próprio painel.
-            if not (request.method == "POST" and radar.ROTA_POST.match(request.url.path) and radar.mesma_origem(request)):
+            # Escritas: triagem do radar (radar.sqlite) e oficina de teses (teses.sqlite), vindas do próprio painel.
+            # A memória continua somente leitura para o painel.
+            rota_ok = radar.ROTA_POST.match(request.url.path) or teses.ROTA_POST.match(request.url.path)
+            if not (request.method == "POST" and rota_ok and radar.mesma_origem(request)):
                 return PlainTextResponse("Somente leitura.", status_code=405)
         if request.url.path != "/saude":
             if self.verifier is not None:
@@ -170,6 +172,13 @@ def create_app(verifier: auth.Verifier | None = None, *, require_auth: bool = Tr
             Route("/radar", radar.tela),
             Route("/radar/ideia/{id}", radar.ideia),
             Route("/radar/{id}/triagem", radar.triagem, methods=["POST"]),
+            Route("/teses", teses.lista),
+            Route("/teses/nova", teses.nova, methods=["POST"]),
+            Route("/teses/{id:int}", teses.ver),
+            Route("/teses/{id:int}/editar", teses.editar),
+            Route("/teses/{id:int}/salvar", teses.salvar, methods=["POST"]),
+            Route("/teses/{id:int}/comentar", teses.comentar, methods=["POST"]),
+            Route("/teses/{id:int}/registrar", teses.registrar, methods=["POST"]),
             Route("/memoria", memoria),
             Route("/politica", politica),
             Route("/api/resumo", api_resumo),

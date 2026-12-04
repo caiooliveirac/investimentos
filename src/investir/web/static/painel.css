@@ -385,3 +385,36 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
 .triagem.estreita { min-width: 640px; }
 .triagem .num { text-align: right; font-variant-numeric: tabular-nums; }
 .tabela-rolagem.rolavel { overflow-x: auto; margin: 0 -6px; }
+
+/* teses guiadas */
+.acoes-tese { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.acoes-tese form.inline { display: inline; margin: 0; }
+.botao, .form-tese button, .acoes-tese button { font: inherit; font-size: 13.5px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--linha-forte); background: var(--superficie); color: var(--tinta); text-decoration: none; cursor: pointer; }
+.acoes-tese button[disabled] { opacity: .5; cursor: not-allowed; }
+.etapas { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.etapa { display: flex; gap: 10px; font-size: 13.5px; }
+.etapa ul { margin: 4px 0 0; padding-left: 16px; color: var(--tinta-3); font-size: 12.5px; }
+.etapa-n { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; background: var(--trilho); color: var(--tinta-2); }
+.etapa.ok .etapa-n { background: var(--verde-fundo); color: var(--verde); }
+.tese-resumo { font: 500 19px/1.4 var(--serif); margin: 0 0 12px; }
+.bloco h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--tinta-3); margin: 18px 0 6px; }
+.citacao { margin: 0 0 18px; }
+.citacao blockquote { margin: 0 0 6px; padding: 4px 0 4px 16px; border-left: 3px solid var(--linha-forte); font: 16px/1.5 var(--serif); }
+.citacao figcaption { font-size: 12.5px; color: var(--tinta-2); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.mudo { color: var(--tinta-3); font-size: 12.5px; }
+.debate { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.argumentos { padding-left: 18px; font-size: 13.5px; display: grid; gap: 8px; }
+.argumentos li.descartado { opacity: .55; text-decoration: line-through; text-decoration-color: var(--tinta-3); }
+.comentarios { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 10px; }
+.comentarios p { margin: 2px 0 0; }
+.form-tese { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; align-items: end; }
+.form-tese label { display: grid; gap: 4px; font-size: 12.5px; color: var(--tinta-2); }
+.form-tese .largo, .form-tese h3, .form-tese fieldset { grid-column: 1 / -1; }
+.form-tese input, .form-tese textarea, .form-tese select { font: inherit; font-size: 14px; padding: 7px 9px; border: 1px solid var(--linha); border-radius: 8px; background: var(--papel); color: var(--tinta); width: 100%; box-sizing: border-box; }
+.form-tese label.check { display: flex; gap: 6px; align-items: center; }
+.form-tese label.check input { width: auto; }
+.form-tese fieldset { border: 1px solid var(--linha); border-radius: 10px; padding: 12px 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; }
+.form-tese fieldset legend { font-size: 12.5px; color: var(--tinta-3); padding: 0 6px; }
+@media (max-width: 760px) {
+  .etapas, .debate, .form-tese, .form-tese fieldset { grid-template-columns: 1fr; }
+}

@@ -33,6 +33,8 @@ CapabilityBoundingSet=
 ReadOnlyPaths=/var/lib/investir
 # Exceção: a triagem do radar (botões descartar/guardar/virar tese) grava só aqui.
 ReadWritePaths=-/var/lib/investir/radar
+# Exceção: a oficina de teses (rascunhos versionados, comentários, pedidos de registro). A memória continua só leitura.
+ReadWritePaths=-/var/lib/investir/teses
 
 [Install]
 WantedBy=multi-user.target
