@@ -155,7 +155,8 @@ def test_artefato_adulterado_falha(base, entrada):
         evidencia.registrar(ct, entrada, cp)
 
 
-def test_sec_filing_por_data_e_anexo(base):
+def test_sec_filing_por_data_e_anexo(base, monkeypatch):
+    monkeypatch.setenv("INVESTIR_SEC_UA", "Contato Artificial pesquisa@fixture.invalid")
     _, cp = base
     recent = {
         "form": ["10-K", "10-K", "10-Q"],

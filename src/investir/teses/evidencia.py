@@ -22,7 +22,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
-from .. import config
+from .. import config, sec_contato
 from .modelo import METRICAS, Medida, TeseGuiada
 
 UA = "Mozilla/5.0 (compatible; investir-pessoal/0.1; leitura de documento publico)"
@@ -92,8 +92,9 @@ def guardar(conteudo: bytes, tipo: str, url: str | None = None, raiz: Path | Non
 def baixar(url: str, raiz: Path | None = None) -> dict:
     import httpx
 
-    r = httpx.get(url, headers={"User-Agent": UA}, follow_redirects=True, timeout=60)
-    r.raise_for_status()
+    with httpx.Client(follow_redirects=True, timeout=60) as cli:
+        r = sec_contato.get(cli, url, headers={"User-Agent": UA})
+        r.raise_for_status()
     ct = r.headers.get("content-type", "")
     tipo = "pdf" if ("pdf" in ct or r.content[:5] == b"%PDF-") else "html" if "html" in ct else "txt"
     return guardar(r.content, tipo, url, raiz)

@@ -7,9 +7,10 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 
+import httpx
 import pytest
 
-from investir import config, server
+from investir import config, sec_contato, server
 from investir.pesquisa import artefatos, banco as pesquisa, fatos
 from investir.terminal import (
     agentes, banco, cadeias, consulta, fila, investigacoes, leitor, modelos, scout, universo,
@@ -181,6 +182,8 @@ def test_universo_setor_e_porte(mundo):
 
 def test_universo_eua_de_company_tickers_offline(tmp_path, monkeypatch):
     monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    monkeypatch.delenv("INVESTIR_SEC_UA", raising=False)
+    monkeypatch.setattr(httpx, "Client", lambda *a, **kw: pytest.fail("Cache offline não consulta rede"))
     cp = pesquisa.conectar()
     dado = {"fields": ["cik", "name", "ticker", "exchange"],
             "data": [[1, "Alpha Memory Inc", "ALFM", "Nasdaq"], [1, "Alpha Memory Inc", "ALFM.P", "Nasdaq"],
@@ -189,7 +192,7 @@ def test_universo_eua_de_company_tickers_offline(tmp_path, monkeypatch):
     frame = {"data": [{"cik": 9, "val": 5e9, "accn": "x"}]}
     for tag in ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax"):
         artefatos.registrar(cp, f"https://data.sec.gov/api/xbrl/frames/us-gaap/{tag}/USD/CY2025.json", "sec",
-                            json.dumps(frame).encode())
+                            json.dumps(frame | {"tag": tag}).encode())
     linhas, fonte = universo.linhas_eua(cp, 2025)
     assert [(l["id"], l["tickers"], l.get("receita")) for l in linhas] == [
         ("sec:0000000001", ["ALFM", "ALFM.P"], None), ("sec:0000000009", ["GGPU"], 5e9)]
@@ -879,3 +882,41 @@ def test_arquitetura_10_7_alinhada_com_mcp():
     secao = doc.read_text().split("### 10.7 MCP da entrega 2", 1)[1].split("### 10.8", 1)[0]
     for nome in NOVAS:
         assert f"def {nome}(" in secao, nome
+
+
+# ------------------------------------------------------------------ issue #84: universo não mascara bloqueio SEC
+@pytest.mark.parametrize(("ua", "motivo"), [
+    (None, "ausente"), ("configuracao-invalida", "invalido"),
+    ("Projeto contato@exemplo.com.br", "exemplo"),
+])
+def test_universo_eua_e_sic_sem_contato_nao_consultam(tmp_path, monkeypatch, ua, motivo):
+    from contextlib import closing
+
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    monkeypatch.delenv("INVESTIR_SEC_UA", raising=False)
+    if ua is not None:
+        monkeypatch.setenv("INVESTIR_SEC_UA", ua)
+    cliente_real = httpx.Client
+    hits = []
+
+    def responder(req):
+        hits.append(req.url.host)
+        pytest.fail("Sem configuração válida não pode consultar SEC")
+
+    monkeypatch.setattr(httpx, "Client", lambda *a, **kw: cliente_real(
+        *a, **kw, transport=httpx.MockTransport(responder)))
+    with closing(banco.conectar()) as c, closing(pesquisa.conectar()) as cp:
+        universo.carregar(c, "US", [{"id": "sec:0000000001", "nome": "Empresa fictícia", "ticker": "FICT"}], "fixture")
+        for chamar in (lambda: universo.linhas_eua(cp), lambda: universo.preencher_sic(c, cp)):
+            with pytest.raises(sec_contato.ErroConfiguracaoSEC) as err:
+                chamar()
+            assert err.value.motivo == motivo
+        # O índice pode estar em cache, mas a primeira consulta viva dos frames
+        # ainda deve propagar o erro tipado (não confundir com porte ausente).
+        artefatos.registrar(cp, universo.SEC_TICKERS, "sec", json.dumps({
+            "fields": ["cik", "name", "ticker", "exchange"], "data": [[1, "Empresa fictícia", "FICT", "NYSE"]]}).encode())
+        with pytest.raises(sec_contato.ErroConfiguracaoSEC) as err:
+            universo.linhas_eua(cp)
+        assert err.value.motivo == motivo
+        assert c.execute("SELECT sic FROM universo").fetchone()[0] is None
+    assert hits == []

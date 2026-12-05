@@ -17,7 +17,7 @@ from starlette.responses import HTMLResponse, PlainTextResponse, RedirectRespons
 
 from ..mercado import base as mbase
 from ..radar import base as rbase
-from ..radar import dossie
+from ..radar import dossie, sec13f
 from ..radar import jogo
 from ..radar import historico as rhist
 from ..radar import mercado as rk
@@ -63,6 +63,7 @@ def _sinal_cls(s: int) -> str:
 _STATUS_FONTES = {
     rbase.COM_NOVIDADES: "Sucesso · com novidades",
     rbase.SEM_NOVIDADES: "Sucesso · sem novidades",
+    rbase.SEM_COMPARAVEIS: "Sem relatórios comparáveis",
     rbase.PARCIAL: "Parcial",
     rbase.ERRO: "Erro",
     rbase.DESABILITADA: "Desabilitada",
@@ -96,6 +97,8 @@ def _fontes(saude: dict) -> str:
                        f'<p class="rd-sub">{e(texto)}</p></details>')
         else:
             detalhe = f'<span class="rd-sub">{e(texto)}</span>' if texto else ""
+        if f["grupo"] == "13f":
+            detalhe += f'<span class="rd-sub">{e(sec13f.LIMITACAO_EMENDAS)}</span>'
         antigo = '<span class="rd-fonte-antiga">Antigo</span>' if f["antigo"] else ""
         return f"""<tr>
         <th scope="row">{e(nome)}<span class="rd-sub">{cadencia}</span></th>
@@ -176,6 +179,30 @@ def _botoes(it: dict, volta: str) -> str:
             f'<input type="hidden" name="volta" value="{e(volta)}">{bs}</form>')
 
 
+def _dados_13f(it: dict) -> str:
+    p = it["payload"]
+    peso = p.get("peso", 0.0 if p.get("movimento") == "zerou" else None)
+    pesos = []
+    if peso is not None:
+        pesos.append(f"Atual: {peso:.1%}")
+    if p.get("peso_anterior") is not None:
+        pesos.append(f"Anterior: {p['peso_anterior']:.1%}")
+    campos = [
+        ("Emissor", p.get("empresa")),
+        ("CUSIP", p.get("cusip")),
+        ("Movimento", MOV.get(p.get("movimento"), p.get("movimento"))),
+        ("Peso na carteira divulgada", " · ".join(pesos)),
+        ("Trimestre encerrado em", p.get("periodo")),
+        ("Data de entrega", p.get("data_entrega") or it["data_evento"]),
+        ("Trimestre anterior", p.get("periodo_anterior")),
+        ("Entrega anterior", p.get("data_entrega_anterior")),
+    ]
+    dados = "".join(f"<div><dt>{e(rotulo)}</dt><dd>{e(valor or 'Não registrado')}</dd></div>"
+                    for rotulo, valor in campos)
+    sem_ticker = '<p class="rd-sub">Sem associação comprovada a ticker.</p>' if not it["tickers"] else ""
+    return f'<dl class="rd-13f-dados">{dados}</dl>{sem_ticker}'
+
+
 def _cartao(it: dict, ctx: dict, m, volta: str, detalhe: bool = False) -> str:
     s = it["sinal"]
     mov = MOV.get(it["payload"].get("movimento", ""), "")
@@ -187,7 +214,8 @@ def _cartao(it: dict, ctx: dict, m, volta: str, detalhe: bool = False) -> str:
     ) or ('<span class="rd-semtese">Sem tese sua sobre isso ainda.</span>' if it["tickers"] else "")
     contra = jogo.advogado(it, ctx, m)
     contra_html = "".join(f"<li>{e(x)}</li>" for x in (contra if detalhe else contra[:2]))
-    url = f'<a class="rd-fonte-link" href="{e(it["url"])}" rel="noopener noreferrer" target="_blank">abrir fonte ↗</a>' if it.get("url") else ""
+    url = f'<a class="rd-fonte-link" href="{e(it["url"])}" rel="noopener noreferrer" target="_blank">{"arquivo na SEC" if it["tipo"] == "guru" else "abrir fonte"} ↗</a>' if it.get("url") else ""
+    dados_13f = _dados_13f(it) if it["tipo"] == "guru" else ""
     resumo = f'<p class="rd-resumo">{e(it["resumo"])}</p>' if it.get("resumo") and (detalhe or it["tipo"] in ("carta", "manual", "mercado", "discussao")) else ""
     nota = f'<p class="rd-nota">Sua nota: {e(it["nota"])}</p>' if it.get("nota") else ""
     return f"""<article class="rd-card t-{e(it['tipo'])}">
@@ -199,6 +227,7 @@ def _cartao(it: dict, ctx: dict, m, volta: str, detalhe: bool = False) -> str:
   </header>
   <h3><a href="/radar/ideia/{it['id']}">{e(it['titulo'])}</a></h3>
   <p class="rd-meta"><span class="rd-quem">{e(it['fonte'])}</span>{tks}{conv}</p>
+  {dados_13f}
   {resumo}
   <div class="rd-teses">{teses}</div>
   <details class="rd-contra" open><summary>Advogado do diabo</summary><ul>{contra_html}</ul></details>
@@ -247,6 +276,28 @@ def _pauta(p: dossie.Pauta, volta: str, aberta: bool = False) -> str:
   <footer><form method="post" action="/radar/{ids[0]}/triagem" class="rd-acoes">
     <input type="hidden" name="volta" value="{e(volta)}"><input type="hidden" name="outros" value="{outros}">{botoes}</form></footer>
 </article>"""
+
+
+def _gestores(itens: list[dict], saude: dict, ctx: dict, m, volta: str) -> str:
+    """Última tentativa por gestor, junto dos sinais no filtro de triagem atual."""
+    fs = [f for f in saude["fontes"] if f["fonte"].startswith("13f:")]
+    if not fs:
+        fs = [f for f in saude["fontes"] if f["fonte"] == "13f"]
+    estados = "".join(
+        f'<li><strong>{e(f["fonte"].split(":", 1)[-1] if f["fonte"] != "13f" else "SEC · 13F")}</strong> · '
+        f'<span class="rd-fonte-status {e(f["status"])}">{_STATUS_FONTES[f["status"]]}</span>'
+        f'<span class="rd-sub">{e(f["detalhe"])}</span></li>' for f in fs
+    )
+    movimentos = "".join(_cartao(i, ctx, m, volta) for i in dossie.gestores_13f(itens))
+    if not movimentos:
+        movimentos = '<p class="rd-sub">Nenhum sinal 13F neste filtro de triagem. Consulte o resultado da última tentativa acima.</p>'
+    return f"""<section class="rd-gestores" aria-labelledby="rd-gestores-titulo">
+    <h2 id="rd-gestores-titulo">Gestores · SEC 13F</h2>
+    <p class="rd-dica">Posições divulgadas com defasagem trimestral, não compras em tempo real.
+    CUSIP identifica o ativo no formulário; não é ticker nem CIK.</p>
+    <p class="rd-dica">{e(sec13f.LIMITACAO_EMENDAS)}</p>
+    <h3>Última tentativa por gestor</h3><ul class="rd-lista rd-13f-status">{estados}</ul>
+    <h3>Movimentos no filtro atual</h3>{movimentos}</section>"""
 
 
 def _leituras(its: list[dict]) -> str:
@@ -342,10 +393,11 @@ async def tela(request: Request) -> Response:
         else:
             ps = dossie.pautas(f["itens"], jogo.teses_por_ticker(f["teses"]), ctx, m, universo)
             mostrar = ps if todas else ps[:10]
-            cartoes = "".join(_pauta(x, volta) for x in mostrar) or vazio
+            cartoes = "".join(_pauta(x, volta) for x in mostrar) or '<p class="rd-sub">Nenhuma pauta por ticker neste filtro.</p>'
             if len(ps) > len(mostrar):
                 cartoes += (f'<p class="rd-mais"><a href="/radar?todas=1{"&estado=" + estado if estado != "novo" else ""}">'
                             f"Ver as outras {len(ps) - len(mostrar)} empresas</a> · as 10 de cima são as que mais pedem decisão.</p>")
+            cartoes += _gestores(f["itens"], saude, ctx, m, volta)
             leituras = _leituras(dossie.leituras(f["itens"]))
             n_rev = sum(1 for x in ps if x.acao_tipo == "revisar")
             n_est = sum(1 for x in ps if x.acao_tipo == "estudar")

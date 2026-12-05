@@ -46,20 +46,49 @@ Bluesky, X, Google Notícias por papel e canais YouTube têm também registros i
 | `parcial` | Parte das consultas foi válida; há falhas ou lacunas explicitadas no detalhe. |
 | `erro` | Nenhuma consulta aproveitável ou uma falha que invalida a coleta. |
 | `desabilitada` | Não consultada: falta configuração, está desligada ou não há alvos. |
+| `sem_comparaveis` | SEC 13F: índice consultado, mas menos de dois relatórios originais de períodos diferentes. Não é sucesso nem ausência de novidades. |
 
-O 13F exige `INVESTIR_SEC_UA` (ou configuração SEC válida no radar.json); X continua desligado
-sem `INVESTIR_X_BEARER`. A tela e o log mostram somente nomes de configuração e descrições
+A SEC exige `INVESTIR_SEC_UA` em todo acesso vivo: somente o ambiente privado do operador é aceito,
+não a chave antiga do radar.json. Identificação e e-mail devem estar em formato válido (ASCII),
+sem valores de exemplo; isso não comprova a identidade/entrega do contato. Cache local permanece
+consultável sem contato. A política `investir.sec_contato` sincroniza os consumidores da mesma
+instalação (mesmo `INVESTIR_HOME`): intervalo mínimo de 0,25 s entre requisições, com lock no
+descritor do diretório aberto para leitura, inclusive entre hosts, retries e redirects. Não há
+novo arquivo ou permissão de escrita. O operador deve respeitar o teto agregado da SEC também
+se houver outros clientes/instalações no mesmo IP.
+
+X continua desligado sem `INVESTIR_X_BEARER`. A tela e o log mostram somente nomes de configuração e descrições
 seguras de falhas, não mensagens brutas de exceção, URLs de configuração ou valores de variáveis.
 Uma subfonte opcional desabilitada não invalida as consultas habilitadas de seu grupo.
 
 A CLI `investir-radar [fonte ...]` imprime JSON com `status` geral e `fontes` (resultados por
 grupo, incluindo `subfontes`). Algum resultado aproveitável — mesmo sem novidades — dá código 0;
 se parte falhou ou não foi habilitada, o status geral é parcial. Só erros, ou só desabilitações,
-dão código 1. A falha não apaga itens já gravados. O CDA atualiza seus retratos em uma transação,
+dão código 1; se só há 13F sem comparáveis, também dá código 1. A falha não apaga itens já gravados. O CDA atualiza seus retratos em uma transação,
 e o histórico não substitui uma série válida por série incompleta. Falhas de insumo exigem
 nova tentativa no histórico; lacunas naturais de cobertura podem manter o ritmo mensal
 quando ao menos metade das gestoras tem fundo localizado, sem marcar sucesso. Verificar um mês
 já processado registra a tentativa (`sem_consulta`), mas não redata a última coleta válida.
+
+### Comparação 13F no Radar
+
+A seção **Gestores · SEC 13F** da visão padrão mostra emissor, CUSIP, movimento, peso das
+posições consideradas, trimestre e data de entrega, além do link para o XML divulgado na SEC.
+CUSIP não é ticker nem CIK; não se cria associação por nome ou semelhança de identificador.
+A coleta compara dois originais `13F-HR` distintos no índice recente de cada gestor; revalida
+as duas tabelas de posições antes de substituir os retratos e registra os dois trimestres,
+datas de entrega e protocolos em `coletas`. A deduplicação conserva a triagem.
+
+**Limitações:** emendas `13F-HR/A` não são aplicadas, inclusive republicações do período; essa
+ressalva aparece também no detalhe da fonte. Não há busca em arquivos históricos de submissions.
+Assim, menos de dois originais no índice recente significa falta de comparáveis. Resposta HTTP
+de erro, índice inconsistente, tabela ilegível ou sem posições comparáveis são erros, não sinais
+de venda. Só duas tabelas válidas sem sinal novo (inclusive sinais já registrados) geram
+`sucesso_sem_novidades`; 13F antigos sem essa prova são lidos como não confirmados.
+O 13F tem defasagem de publicação, e o sinal de aumento/redução usa quantidade e critérios de
+materialidade (1% de peso e 25% de variação); não implica uma operação nos últimos dias nem
+representa todo o patrimônio do gestor. Opções são excluídas.
+
 
 ### Contrato de leitura compartilhado
 

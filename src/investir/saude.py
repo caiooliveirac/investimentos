@@ -14,9 +14,10 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import execucoes
+from . import execucoes, sec_contato
 from .mercado import frescor
 from .radar import base as rbase
+from .radar.sec13f import LIMITACAO_EMENDAS
 from .terminal import banco as tbanco, fila
 from .web import dados
 
@@ -224,6 +225,11 @@ def _radar(agora: datetime) -> dict:
             status, detalhe = "falhou", "Não foi possível ler a base do Radar."
         elif st == rbase.DESABILITADA:
             status, detalhe = "desabilitado", "Fonte não habilitada ou sem configuração."
+            # Só mensagens fixas da política SEC; nunca repassa detalhe livre da coleta.
+            if grupo == "13f" and f["detalhe"] in sec_contato.MOTIVOS.values():
+                detalhe = f["detalhe"]
+        elif st == rbase.SEM_COMPARAVEIS:
+            status, detalhe = "sem_dados", "Menos de dois relatórios 13F comparáveis."
         elif st == rbase.ERRO:
             status, detalhe = "falhou", "A última consulta falhou."
         elif st == rbase.PARCIAL:
@@ -239,6 +245,8 @@ def _radar(agora: datetime) -> dict:
                                              else "Consulta válida, com novidades.")
         else:
             status, detalhe = "sem_dados", "Ainda não há sucesso de coleta comprovado."
+        if grupo == "13f":
+            detalhe = f"{detalhe} {LIMITACAO_EMENDAS}"
         fontes[chave] = _registro(status, cadencia, detalhe, f["ultima_tentativa"], f["ultimo_sucesso"],
                                    nome=rotulo, grupo=grupo, cadencia_dias=f["cadencia_dias"],
                                    limite_dias=f["limite_dias"])
