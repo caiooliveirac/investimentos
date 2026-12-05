@@ -29,10 +29,10 @@ já integradas na base de trabalho. Não é a memória financeira pessoal.
 |---|---|---|---|
 | 2026-12-05 | Acréscimo da memória atômico: reservar escrita com BEGIN IMMEDIATE antes de ler último hash, em uma transação; timeout explícito, journal e SQL histórico preservados. Implementado na t1. | Dois processos não podem encadear novos eventos ao mesmo predecessor; sem migração ou perda dos legados. | [provas t1](docs/evidencias/issue-83/t1/README.md), `src/investir/store.py`. |
 | 2026-12-05 | Registro de tese idempotente por origem/versão, contestações por referência/pacote/papel e aceite recuperável; versão explícita inexistente recusada. Implementado na t1. | Retomar após interrupção entre bancos sem repetir tese/objeções ou trocar o debate original. | [provas t1](docs/evidencias/issue-83/t1/README.md), `src/investir/teses/servico.py`. |
-| 2026-12-05 | Estado da memória deve distinguir ausente, vazia, íntegra e adulterada; não mascarar leitura de base mutável com modo imutável. **Em implementação na t2**, ainda não disponível na base desta parte. | Ausência não é integridade comprovada; leitores precisam dos commits atuais. | [M3, critério 2](docs/missoes-propostas.md#m3--entregar-sem-perder-a-memória), #92; validação independente pendente. |
-| 2026-12-05 | Atualizador testa candidato sem privilégio e prepara snapshot SQLite consistente, manifesto verificável, restauração offline e recuperação seletiva de versão, serviços e bases. Memória mais nova não é descartada automaticamente. Implementado na t3, aceito em sandbox. | Teste prévio só não basta; falha pós-instalação não pode apagar novos eventos nem deixar versão quebrada ativa. | [provas t3](docs/evidencias/issue-83/t3/README.md), `src/investir/copia.py`, `deploy/investir-atualizar.sh`. |
+| 2026-12-05 | Estado da memória distingue cinco estados exatos (`ausente`, `vazia`, `integra`, `adulterada`, `ilegivel`); apenas `integra` recebe selo positivo. `GET /saude` (200 `ok`) é vida; `GET /saude/pronto` (200 `pronto` ou 503 `não pronto`) é prontidão local pública sem dados nem criação de bases; `/saude/detalhe` e `/api/saude` seguem autenticadas. Removido `immutable`, mantidos journals históricos com timeouts explícitos e fechamento de conexões. Implementado na t2 e validado/reforçado na t5. | Ausência não é integridade comprovada; leitores precisam dos commits atuais sem vazar dados em sondas públicas nem exibir dados adulterados. | [provas t2](docs/evidencias/issue-83/t2/README.md), [saúde operacional](docs/saude-operacional.md), `src/investir/web/dados.py`, `src/investir/saude.py`. |
+| 2026-12-05 | Atualizador testa candidato sem privilégio e usa a CLI `investir-copia` (`snapshot`, `verificar`, `restaurar --offline --somente-invalidos`, nunca `--permitir-perda-eventos`) para snapshot SQLite consistente, manifesto verificável, restauração offline e recuperação seletiva de versão, serviços e bases. Memória mais nova não é descartada automaticamente. Implementado na t3 e validado/reforçado na t5 (preservação de dono nos auxiliares WAL sob root), aceito em sandbox. | Teste prévio só não basta; falha pós-instalação não pode apagar novos eventos nem deixar versão quebrada ativa ou auxiliares WAL pertencentes a root. | [provas t3](docs/evidencias/issue-83/t3/README.md), `src/investir/copia.py`, `deploy/investir-atualizar.sh`. |
 | 2026-12-05 | Regras únicas versionadas; check de espaços/segredos e suíte no PR para main (cota Free; PRs de partes têm checagem local/orquestrada); revisão independente. | Regras auditáveis por máquina e Git com custo controlado. | [AGENTS.md](AGENTS.md), [workflow](.github/workflows/pr.yml), [provas t4](docs/evidencias/issue-83/t4/README.md). |
-| 2026-12-05 | Sem autorização clara, desativar Fundamentus e consulta de preço Yahoo da pesquisa por padrão; brapi ainda não integrado, condicionado aos termos e cota. | Acesso público não implica licença de coleta; não converter lacuna em dado válido. | [termos e fronteiras](docs/governanca/termos-de-fontes.md). |
+| 2026-12-05 | Sem autorização clara, desativar Fundamentus (`INVESTIR_FUNDAMENTUS_AUTORIZADO=1`), preço Yahoo da pesquisa (`INVESTIR_YAHOO_AUTORIZADO=1`) e benchmark Yahoo do histórico do Radar (`INVESTIR_RADAR_YAHOO_AUTORIZADO=1`, adicionado na t5 preservando CDA/CVM/CDI); brapi ainda não integrado, condicionado aos termos e cota. | Acesso público não implica licença de coleta; não converter lacuna em dado válido. | [termos e fronteiras](docs/governanca/termos-de-fontes.md). |
 
 ### Divergência conhecida da main
 
@@ -56,9 +56,9 @@ O [mapa de ramos](docs/governanca/ramos.md) detalha a divergência.
   ramos por nome; analisar sobreposições e precedência das missões paralelas
   com a main atual. [Matriz e destinos propostos](docs/governanca/ramos.md).
 - **Termos — aguarda mantenedor/operador.** Autorização expressa de Fundamentus
-  e Yahoo antes de qualquer liberação de coleta; a chamada legada do Radar
-  merece tratamento antes da promoção. Cota e condições da brapi antes de
-  implementar. [Avaliação](docs/governanca/termos-de-fontes.md).
+  e Yahoo antes de qualquer liberação de coleta (inclusive o histórico do Radar,
+  agora protegido por padrão via `INVESTIR_RADAR_YAHOO_AUTORIZADO`). Cota e
+  condições da brapi antes de implementar. [Avaliação](docs/governanca/termos-de-fontes.md).
 - **VPS — aguarda operador.** Confirmar SHA efetivo, alvo da atualização,
   `systemd-analyze verify`, timers, caminhos/modos, runuser e Python, saúde
   autenticada, vida/prontidão, contagem e cadeia de eventos, compatibilidade de
@@ -67,6 +67,7 @@ O [mapa de ramos](docs/governanca/ramos.md) detalha a divergência.
   Não induzir falhas na VPS; não confundir prova em sandbox com aceite real.
   [Checklist de t3](docs/evidencias/issue-83/t3/README.md#limites-e-conferências-pendentes-do-operador),
   [diagnóstico](docs/roadmap/diagnostico.md#conferência-na-produção--não-verificado-daqui).
-- **Revisão t5 e check do PR final — pendentes.** A M3 só é promovida após a
-  revisão independente e checks da entrega integrada; não se presume aceite
-  operacional por haver PR ou teste local aprovado.
+- **Check do PR final para main e aceite operacional — pendentes.** A revisão
+  independente t5 está registrada em [revisão M3](docs/evidencias/issue-83/revisao/README.md);
+  a promoção à `main` ainda depende do PR final reconciliado com `origin/main`
+  (checks hospedados verdes) e posterior conferência operacional na VPS.

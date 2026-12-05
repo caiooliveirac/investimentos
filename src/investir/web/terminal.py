@@ -1105,7 +1105,7 @@ def investigacao(request: Request) -> Response:
 
 # ------------------------------------------------------------------ Empresas
 def _radar_por_ticker(ticker: str | None = None, limite: int = 12):
-    c = _ro(config.home() / "radar" / "radar.sqlite")
+    c = _ro(config.home(criar=False) / "radar" / "radar.sqlite")
     if c is None:
         return [] if ticker else {}
     with closing(c):
@@ -1124,7 +1124,7 @@ def _radar_por_ticker(ticker: str | None = None, limite: int = 12):
 
 
 def _teses_por_ticker() -> dict[str, list[dict]]:
-    c = _ro(config.home() / "teses" / "teses.sqlite")
+    c = _ro(config.home(criar=False) / "teses" / "teses.sqlite")
     if c is None:
         return {}
     from ..teses import oficina

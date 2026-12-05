@@ -1393,3 +1393,74 @@ def test_caminhos_web_fecham_conexoes_inclusive_erros(painel, home, monkeypatch)
     conferir_fechadas()
     assert painel.get("/saude/pronto").status_code == 503
     conferir_fechadas()
+
+
+def test_memoria_ilegivel_e_adulterada_nao_geram_500_nem_exibem_dados_adulterados(cliente, chave, home):
+    import sqlite3
+    from contextlib import closing
+    from investir.store import Store
+
+    db = home / "investir.sqlite"
+    (home / "estado.json").unlink()
+    t = h(token(chave))
+
+    # 1) Memória ilegível: nenhuma tela do painel pode quebrar com 500.
+    db.write_bytes(b"arquivo artificial corrompido")
+    for rota in ("/", "/memoria", "/politica", "/dados", "/radar", "/teses", "/desk",
+                 "/empresas", "/saude/detalhe", "/api/saude", "/api/resumo"):
+        r = cliente.get(rota, headers=t)
+        assert r.status_code == 200, (rota, r.status_code)
+    assert cliente.get("/saude/pronto").status_code == 503
+
+    # 2) Memória adulterada: não pré-preencher /dados nem exibir carteira/teses adulteradas em /politica ou /radar.
+    db.unlink()
+    with Store(db) as s:
+        s.append("estado", {
+            "renda_mensal": "99999", "available_cash": "50000",
+            "monthly_essential_expenses": "1000", "reserve_balance": "10000", "debts": [],
+        })
+        s.append("tese", {
+            "tema": "Tese artificial adulterada", "tese": "MARCADOR-ADULTERADO-T5",
+            "tickers": ["FAKE3"], "probabilidade": 0.9, "horizonte_meses": 12,
+            "criterio_invalidacao": "x",
+        })
+    with closing(sqlite3.connect(db)) as c, c:
+        c.execute("DROP TRIGGER events_no_update")
+        c.execute("UPDATE events SET payload = replace(payload, '99999', '88888') WHERE id = 1")
+    assert dados.integridade().estado == "adulterada"
+
+    r_dados = cliente.get("/dados", headers=t)
+    assert r_dados.status_code == 200
+    assert "88.888" not in r_dados.text and "88888" not in r_dados.text
+    assert "Memória adulterada" in r_dados.text
+
+    r_pol = cliente.get("/politica", headers=t)
+    assert r_pol.status_code == 200
+    assert "FAKE3" not in r_pol.text and "MARCADOR-ADULTERADO-T5" not in r_pol.text
+    assert "Memória adulterada" in r_pol.text
+
+    r_rad = cliente.get("/radar", headers=t)
+    assert r_rad.status_code == 200
+    assert "MARCADOR-ADULTERADO-T5" not in r_rad.text
+    assert "Memória adulterada" in r_rad.text
+
+
+def test_rotas_get_nao_criam_diretorio_investir_home(cliente, chave, tmp_path, monkeypatch):
+    ausente = tmp_path / "home-inexistente"
+    monkeypatch.setenv("INVESTIR_HOME", str(ausente))
+    t = h(token(chave))
+    for rota, codigo in (("/", 200), ("/politica", 200), ("/empresas", 200),
+                         ("/teses", 200), ("/teses/1", 404), ("/radar", 200),
+                         ("/dados", 200), ("/desk", 200), ("/saude/pronto", 503)):
+        r = cliente.get(rota, headers=t)
+        assert r.status_code == codigo, (rota, r.status_code)
+        assert not ausente.exists(), f"GET {rota} criou {ausente}"
+
+
+def test_post_recusa_origin_null_ou_esquema_invalido(cliente, chave, home):
+    t = h(token(chave))
+    corpo = {"pergunta": "empresas de energia", "universo": "br", "profundidade": "triagem"}
+    for origem in ("null", "javascript://testserver", "file://testserver"):
+        r = cliente.post("/desk/pedir", data=corpo, headers=t | {"Origin": origem})
+        assert r.status_code == 405, (origem, r.status_code)
+    assert not (home / "terminal-fila" / "fila.sqlite").exists()

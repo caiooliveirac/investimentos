@@ -29,9 +29,12 @@ fonte única das regras de trabalho.
 
 ## Memória (`store.Store`)
 
-SQLite só de acréscimo (triggers bloqueiam UPDATE/DELETE) com cadeia de hashes.
+SQLite só de acréscimo (triggers bloqueiam UPDATE/DELETE) com cadeia de hashes e acréscimo atômico entre processos (`BEGIN IMMEDIATE`).
 Tipos: `estado`, `macro`, `proposta`, `tese`, `contestacao`, `decisao`, `politica`, `resultado`, `revisao`, `operacao`, `gatilho`, `dossie`.
 Contestações e decisões referenciam o evento-alvo (`ref`).
+No painel e na saúde operacional, a integridade distingue exatamente cinco estados (`EstadoMemoria`):
+`ausente`, `vazia`, `integra`, `adulterada` e `ilegivel` — apenas `integra` recebe selo positivo.
+Snapshots verificáveis e restauração offline protegida usam a CLI `investir-copia` (`snapshot`, `verificar`, `restaurar`).
 
 ## Ferramentas MCP (fase 1)
 
@@ -59,8 +62,9 @@ POSTs são exceções locais: `/dados`, `/radar/{id}/triagem`, `/teses/nova`,
 `/teses/{id}/salvar`, `/teses/{id}/comentar`, `/teses/{id}/registrar` e `/desk/pedir`.
 Exigem autenticação e mesma origem; não relaxar essas guardas nem as permissões
 dos bancos. O registro enfileirado é escrito na memória pelo trabalhador, não pela
-rota. `GET /saude` é público e só sinaliza vida (`ok`); `/saude/detalhe` e
-`/api/saude` são autenticadas e não expõem dados pessoais. Ver
+rota. `GET /saude` (200 `ok`, vida) e `GET /saude/pronto` (200 `pronto` ou 503
+`não pronto`, prontidão local sem dados nem criação de bases) são públicos;
+`/saude/detalhe` e `/api/saude` são autenticadas e não expõem dados pessoais. Ver
 [README](README.md#painel-web-leitura-financeira-escritas-locais-limitadas) e
 [contrato de saúde](docs/saude-operacional.md).
 

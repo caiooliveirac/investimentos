@@ -1,6 +1,6 @@
 """Painel web do Investir: atrás do Cloudflare Access (memória e terminal em modo somente leitura).
 
-Rotas (GET, salvo as três exceções de escrita abaixo):
+Rotas (GET/HEAD, salvo as exceções de escrita local explícitas abaixo):
   /             hoje: proposta da cascata, macro, reserva, dívidas, integridade
   /memoria      linha do tempo da memória só de acréscimo (?tipo=)
   /politica     política de alocação vigente

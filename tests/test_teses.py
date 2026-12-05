@@ -424,6 +424,26 @@ def test_registro_hash_inexistente_nao_consome_pedido_valido(home, oficina_memor
     assert store.todos() == [] and [p["versao_hash"] for p in O.pedidos_pendentes(c)] == [vhash]
 
 
+def test_registro_recusado_por_faltas_nao_consome_pedido_valido_de_outra_versao(home, oficina_memoria):
+    c, store = oficina_memoria
+    tid, vhash, _ = _preparar_registro(home, c)
+    t = O.ultima(c, tid)["tese"]
+    # Nova versão sem debate: tentar registrar a versão mais recente (ou explícita)
+    # deve recusar sem apagar o pedido pendente válido da versão anterior.
+    O.salvar(c, tid, t.model_copy(update={"resumo": "Versão posterior sem debate"}), "fixture")
+    v2_hash = O.ultima(c, tid)["hash"]
+    for alvo in (None, v2_hash):
+        r = servico.registrar(c, store, tid, alvo)
+        assert not r["registrado"] and any("debate" in f for f in r["faltas"])
+        assert [p["versao_hash"] for p in O.pedidos_pendentes(c)] == [vhash]
+        assert store.todos() == []
+    # O pedido pendente da versão anterior continua atendível por registrar_pendentes.
+    out = servico.registrar_pendentes(c, store)
+    assert len(out) == 1 and out[0]["registrado"]
+    assert store.get(out[0]["evento_id"])["payload"]["versao_hash"] == vhash
+    assert O.pedidos_pendentes(c) == []
+
+
 def test_registro_recusa_pedido_com_hash_inexistente(home, oficina_memoria):
     c, store = oficina_memoria
     tid, _, _ = _preparar_registro(home, c, pedir=False)

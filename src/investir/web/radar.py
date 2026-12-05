@@ -46,7 +46,7 @@ def _conexoes(*, radar_ok: bool = True):
             r = None
     with ExitStack() as pilha:
         r = pilha.enter_context(closing(r or rbase.abrir(":memory:")))
-        mem = dados._conn()
+        mem = dados.abrir_se_integra()
         if mem is not None:
             pilha.callback(mem.close)
         m = mbase.abrir_leitura()
@@ -443,7 +443,11 @@ def mesma_origem(request: Request) -> bool:
     if site is not None:
         return site == "same-origin"
     origem = request.headers.get("origin")
-    return origem is not None and urlparse(origem).netloc == request.headers.get("host", "")
+    host = request.headers.get("host", "")
+    if not origem or not host:
+        return False
+    parsed = urlparse(origem)
+    return parsed.scheme in ("http", "https") and parsed.netloc == host
 
 
 ROTA_POST = re.compile(r"^/radar/\d+/triagem$")

@@ -1,6 +1,8 @@
 import hashlib
 import json
 import multiprocessing
+import os
+import signal
 import sqlite3
 import time
 from contextlib import closing
@@ -97,6 +99,79 @@ def test_store_dois_processos_sem_perda_nem_bifurcacao(tmp_path):
         assert s.verify_chain()
         _confere_guardas(s, eventos[0]["id"])
         assert s.todos() == eventos and s.verify_chain()
+
+
+def _escritor_rapido(caminho, barreira, autor, qtd):
+    with Store(caminho) as s:
+        for n in range(qtd):
+            barreira.wait(timeout=30)
+            s.append("estado", {"n": n, "autor": autor}, author=autor)
+
+
+def _escritor_morto_no_meio(caminho, travado, esperar):
+    with Store(caminho) as s:
+        s.conn.execute("BEGIN IMMEDIATE")
+        prev = s._last_hash()
+        s.conn.execute(
+            "INSERT INTO events (ts, type, author, ref, payload, prev_hash, hash) VALUES (?,?,?,?,?,?,?)",
+            ("2026-12-05T00:00:00+00:00", "estado", "vitima", None, '{"parcial": true}', prev, "nao-commitado"),
+        )
+        travado.set()
+        esperar.wait(timeout=30)
+
+
+def test_store_quatro_processos_e_escritor_morto_no_meio_da_transacao(tmp_path):
+    caminho = tmp_path / "quatro.sqlite"
+    ctx = multiprocessing.get_context("spawn")
+    barreira = ctx.Barrier(4)
+    autores = ("p1", "p2", "p3", "p4")
+    processos = [ctx.Process(target=_escritor_rapido, args=(caminho, barreira, a, 20)) for a in autores]
+    try:
+        for p in processos:
+            p.start()
+        for p in processos:
+            p.join(timeout=60)
+        assert [p.exitcode for p in processos] == [0, 0, 0, 0]
+    finally:
+        for p in processos:
+            if p.pid is not None:
+                if p.is_alive():
+                    p.terminate()
+                p.join()
+                p.close()
+
+    with Store(caminho) as s:
+        eventos = s.todos()
+        assert len(eventos) == 80
+        assert {(e["author"], e["payload"]["n"]) for e in eventos} == {
+            (a, n) for a in autores for n in range(20)
+        }
+        assert len({e["prev_hash"] for e in eventos}) == 80
+        assert s.verify_chain()
+
+    # Escritor morto abruptamente (SIGKILL) depois de BEGIN IMMEDIATE + INSERT e antes do COMMIT.
+    travado, esperar = ctx.Event(), ctx.Event()
+    vitima = ctx.Process(target=_escritor_morto_no_meio, args=(caminho, travado, esperar))
+    vitima.start()
+    try:
+        assert travado.wait(timeout=15)
+        os.kill(vitima.pid, signal.SIGKILL)
+        vitima.join(timeout=15)
+        assert vitima.exitcode == -signal.SIGKILL
+    finally:
+        if vitima.is_alive():
+            vitima.kill()
+            vitima.join()
+        vitima.close()
+
+    with Store(caminho) as s:
+        assert s.verify_chain()
+        assert len(s.todos()) == 80
+        assert all(e["author"] != "vitima" for e in s.todos())
+        novo_id = s.append("estado", {"pos_sigkill": True}, author="sobrevivente")
+        assert novo_id == 81
+        assert s.verify_chain()
+        _confere_guardas(s, 1)
 
 
 def test_store_abre_base_legada_sem_reescrever_eventos(tmp_path):

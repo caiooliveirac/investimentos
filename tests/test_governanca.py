@@ -165,3 +165,61 @@ def test_documentos_de_regras_e_decisoes_mesma_fonte():
     assert "(AGENTS.md)" in documentos["DECISIONS.md"]
     for nome in ("README.md", "SPEC.md"):
         assert "(AGENTS.md)" in documentos[nome] and "(DECISIONS.md)" in documentos[nome]
+
+
+def test_detecta_camelcase_aspas_triplas_url_banco_inline_e_chaves_sem_vazar_valores(repo):
+    s_camel = "CAMEL_" + "SEGREDO_99"
+    s_tripla = "TRIPLA_" + "SEGREDO_99"
+    s_banco = "SENHA_" + "BANCO_99"
+    s_inline = "INLINE_" + "SEGREDO_99"
+    tripla = '"' * 3
+    (repo / "app.js").write_text('const accessToken = "' + s_camel + '";\n')
+    (repo / "app.py").write_text('clientSecret = "' + s_camel + '"\nsecret = ' + tripla + s_tripla + tripla + "\n")
+    (repo / "db.py").write_text('DSN = "postgres://' + "usr:" + s_banco + '@db.example.invalid/app"\n')
+    (repo / "ci.yml").write_text("      run: API_KEY" + "=" + s_inline + " curl https://example.invalid\n")
+    (repo / "cert.p12").write_bytes(b"\x00\x01binario-ficticio-pkcs12")
+    (repo / "id_ed25519").write_text("chave ficticia sem cabecalho pem\n")
+    git(repo, "add", "-f", ".")
+    res = checar(repo)
+    assert res.returncode == 1 and res.stderr == ""
+    assert '"app.js":1: segredo em atribuição [valor mascarado]' in res.stdout
+    assert '"app.py":1: segredo em atribuição [valor mascarado]' in res.stdout
+    assert '"app.py":2: segredo em atribuição [valor mascarado]' in res.stdout
+    assert '"db.py":1: credencial em URL [valor mascarado]' in res.stdout
+    assert '"ci.yml":1: segredo em atribuição [valor mascarado]' in res.stdout
+    assert '"cert.p12":1: chave ou certificado privado [valor mascarado]' in res.stdout
+    assert '"id_ed25519":1: chave ou certificado privado [valor mascarado]' in res.stdout
+    for vazamento in (s_camel, s_tripla, s_banco, s_inline):
+        assert vazamento not in res.stdout + res.stderr
+
+
+def test_documentos_coerentes_com_rotas_estados_memoria_copia_licenca_e_workflow():
+    import tomllib
+
+    # Sem LICENSE nem campo license em pyproject.toml (espera decisão explícita do Caio).
+    assert not list(RAIZ.glob("LICENSE*"))
+    pyproject = tomllib.loads((RAIZ / "pyproject.toml").read_text(encoding="utf-8"))
+    assert "license" not in pyproject["project"]
+    assert pyproject["project"]["scripts"]["investir-copia"] == "investir.copia:main"
+
+    # Workflow com permissões mínimas (contents: read) e apenas em PR para main.
+    wf = (RAIZ / ".github" / "workflows" / "pr.yml").read_text(encoding="utf-8")
+    assert "branches: [main]" in wf
+    assert "contents: read" in wf
+    assert "write" not in wf
+    assert "persist-credentials: false" in wf
+
+    # Coerência entre README, SPEC, AGENTS e DECISIONS quanto a rotas de saúde,
+    # comando de snapshot e os cinco estados exatos da memória implementados por t2/t3.
+    estados = ("ausente", "vazia", "integra", "adulterada", "ilegivel")
+    rotas_saude = ("/saude", "/saude/pronto", "/saude/detalhe", "/api/saude")
+    for nome in ("README.md", "SPEC.md", "AGENTS.md", "DECISIONS.md"):
+        txt = (RAIZ / nome).read_text(encoding="utf-8")
+        for rota in rotas_saude:
+            assert rota in txt, f"{nome} não cita a rota {rota}"
+        assert "investir-copia" in txt, f"{nome} não cita o comando investir-copia"
+        for estado in estados:
+            assert estado in txt, f"{nome} não cita o estado de memória {estado!r}"
+    decisions = (RAIZ / "DECISIONS.md").read_text(encoding="utf-8")
+    assert "Em implementação na t2" not in decisions
+    assert "ainda não disponível na base desta parte" not in decisions
