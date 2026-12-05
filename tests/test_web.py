@@ -928,6 +928,19 @@ def test_hoje_estado_salvo_depois_da_proposta(cliente, chave, home):
     novo = server.ritual_diario()
     assert novo["estado_hash"] != out["estado_hash"]
     assert dados.situacao_ritual().status == "atual"
+    assert cliente.post("/dados", data=form | {"faturas_cartao": ""}, headers=_mesmo(t),
+                        follow_redirects=False).status_code == 303
+    assert dados.situacao_ritual().status == "incompleto"
+    assert "Dados incompletos" in _sem_proposta_atual(cliente, h(t))
+
+
+def test_hoje_proposta_legada_sem_completude_aguarda_nova_rodada(cliente, chave, home):
+    out = server.ritual_diario()
+    legado = {k: v for k, v in out.items() if k not in ("completo", "estado_hash", "estado_atualizado_em")}
+    server._store().append("proposta", legado)
+    assert not dados.rodada_valida(legado)
+    assert dados.situacao_ritual().status == "aguardando_ritual"
+    assert "Aguardando o ritual" in _sem_proposta_atual(cliente, h(token(chave)))
 
 
 def test_hoje_novo_estado_durante_ritual(cliente, chave, home, monkeypatch):

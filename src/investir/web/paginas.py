@@ -193,6 +193,7 @@ def hoje(r: Resumo, email: str, salvo: bool = False) -> str:
 def _cabecalho(r: Resumo) -> str:
     p = r.proposta
     s = r.situacao_ritual
+    detalhes = []
     if s.status == "atual":
         total = sum((D(a["amount"]) for a in p.get("allocations", [])), Decimal(0))
         if p.get("allocations"):
@@ -202,8 +203,8 @@ def _cabecalho(r: Resumo) -> str:
             manchete = "Nada a fazer hoje."
         sub = (f"Proposta para {data_curta(date.fromisoformat(s.proposta_data))} · "
                f"registrada em {quando(s.proposta_ts, ano=True)} · "
-               f"macro de {data_curta(date.fromisoformat(s.macro_da_proposta))} · "
-               f"política v{e(p.get('policy_version', '?'))} · entradas {e(p.get('inputs_hash', ''))}")
+               f"macro de {data_curta(date.fromisoformat(s.macro_da_proposta))}")
+        detalhes.append(f"Política v{e(p.get('policy_version', '?'))} · entradas {e(p.get('inputs_hash', ''))}")
         status = '<span class="pilula feita">Proposta atual</span>' + _status_decisao(r)
     elif s.status == "sem_dados":
         manchete = "Ainda não há dados para uma proposta."
@@ -238,14 +239,15 @@ def _cabecalho(r: Resumo) -> str:
         sub = "Confira os dados em Meus dados e aguarde uma nova rodada do ritual."
         status = '<span class="pilula alerta">Ritual com alerta</span>'
     if s.status != "atual" and s.proposta_ts:
-        sub += (f' Última rodada registrada em {quando(s.proposta_ts, ano=True)}. '
-                'A rodada anterior não é uma proposta atual. <a href="/memoria?tipo=proposta">Ver histórico</a>.')
+        detalhes.append(f'Última rodada registrada em {quando(s.proposta_ts, ano=True)}. '
+                        'A rodada anterior não é uma proposta atual. <a href="/memoria?tipo=proposta">Ver histórico</a>')
     if s.estado_ts:
-        sub += f" Dados salvos em {quando(s.estado_ts, ano=True)}."
+        detalhes.append(f"Dados salvos em {quando(s.estado_ts, ano=True)}")
     return f"""<section class="cabeca">
   <p class="data">{data_longa(r.hoje)}</p>
   <h1>{manchete}</h1>
   <div class="cabeca-meta">{status}<p class="sub">{sub}</p></div>
+  {f'<p class="rodape-bloco">{" · ".join(detalhes)}</p>' if detalhes else ''}
   <p class="editar-dados"><a href="/dados">{"Atualizar" if r.estado else "Preencher"} meus dados</a></p>
 </section>"""
 
@@ -259,9 +261,11 @@ def _status_decisao(r: Resumo) -> str:
 
 
 def _destino(s: str) -> str:
-    for pref in ("amortizar: ", "núcleo: "):
-        if s.startswith(pref):
-            return s[len(pref):]
+    if s.startswith("amortizar: "):
+        return s[len("amortizar: "):]
+    if s.startswith("núcleo: "):
+        nome, sep, instrumento = s[len("núcleo: "):].partition(" via ")
+        return nome.replace("_", " ") + sep + instrumento
     return s.split(" (")[0]
 
 
@@ -276,7 +280,8 @@ def _cascata(r: Resumo) -> str:
     total = sum((D(a["amount"]) for a in allocs), Decimal(0))
     descr = {
         "1-divida-cara": "Rotativo e cheque especial primeiro; demais dívidas caras após a reserva inicial.",
-        "1b-reserva-inicial": f"Colchão de {e(r.politica.starter_reserve_months)} mês(es) de despesas antes de amortizar dívida cara comum.",
+        "1b-reserva-inicial": (f"Colchão de {e(r.politica.starter_reserve_months)} "
+                              f"{'mês' if r.politica.starter_reserve_months == 1 else 'meses'} de despesas antes de amortizar dívida cara comum."),
         "2-reserva": f"Completar a reserva de emergência até {e(r.politica.reserve_target_months)} meses de despesas.",
         "3a-satelite": "Parte do aporte para teses aptas, respeitando os limites da política de renda variável.",
         "3-nucleo": "Classes abaixo do peso-alvo recebem primeiro, sem vender nada.",
@@ -357,14 +362,16 @@ def _reserva(r: Resumo) -> str:
 
 def _dividas(r: Resumo) -> str:
     debts = [d for d in (r.estado or {}).get("debts", []) if D(d.get("balance")) > 0]
-    topo = '<header class="bloco-topo"><h2>Dívidas</h2><p>Custo efetivo anual contra o Tesouro Selic líquido. Acima da linha, amortizar vence investir.</p></header>'
+    macro_valido = r.idade_macro is not None and 0 <= r.idade_macro <= r.politica.max_data_age_days
+    descr = ("Custo efetivo anual contra o Tesouro Selic líquido. Acima da linha, amortizar vence investir."
+             if macro_valido else "Custo efetivo anual das dívidas registradas. A comparação exige uma leitura válida do Banco Central.")
+    topo = f'<header class="bloco-topo"><h2>Dívidas</h2><p>{descr}</p></header>'
     if not r.estado:
         return f'<section class="bloco">{topo}<p class="vazio">Sem retrato de dívidas ainda.</p></section>'
     if not debts:
         return f'<section class="bloco">{topo}<p class="vazio">Nenhuma dívida em aberto nos dados salvos.</p></section>'
     rates = [(d, (1 + D(d["monthly_rate"])) ** 12 - 1) for d in debts]
     # Mesma régua do motor (cascade.expensive_debts): Selic líquida + margem, só dívidas pré-pagáveis.
-    macro_valido = r.idade_macro is not None and 0 <= r.idade_macro <= r.politica.max_data_age_days
     corte = r.selic_liquida + r.politica.debt_margin if macro_valido else None
     if corte is None:
         escala = max(a for _, a in rates) or Decimal(1)
