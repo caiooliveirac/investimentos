@@ -325,3 +325,16 @@ def test_investir_mercado_coleta_e_pontua_no_mesmo_servico():
     ]  # systemd só executa o segundo comando quando o primeiro não falha totalmente
     assert svc["User"] == svc["Group"] == ["investir"]
     assert svc["ReadWritePaths"] == ["/var/lib/investir"]
+
+
+def test_investir_pesquisa_registra_uma_rodada_semanal_sem_ampliar_escrita():
+    svc = _parse_unit(DEPLOY / "investir-pesquisa.service")["Service"]
+    assert svc["Type"] == ["oneshot"]
+    assert svc["ExecStart"] == ["/opt/investir/.venv/bin/investir-pesquisa semanal"]
+    assert svc["ReadOnlyPaths"] == ["/var/lib/investir"]
+    assert svc["ReadWritePaths"] == ["/var/lib/investir/pesquisa /var/lib/investir/radar"]
+    assert svc["User"] == svc["Group"] == ["investir"]
+    assert svc["ProtectSystem"] == ["strict"]
+    assert svc["ProtectHome"] == svc["NoNewPrivileges"] == ["true"]
+    timer = _parse_unit(DEPLOY / "investir-pesquisa.timer")["Timer"]
+    assert timer["OnCalendar"] == ["Sat *-*-* 07:30:00 America/Bahia"]

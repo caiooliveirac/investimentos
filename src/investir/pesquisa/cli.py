@@ -14,10 +14,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from contextlib import closing
 from datetime import date
 from pathlib import Path
 
-from .. import config
+from .. import config, execucoes
 from ..store import Store
 from . import banco, cvm, debate, dossie, exportar, sec
 
@@ -41,9 +42,70 @@ def _empresa(t: str) -> dossie.Empresa:
     return dossie.PILOTOS[t]
 
 
+def _conviccao(c, meses: int) -> dict:
+    from ..radar.coletor import carregar_config
+    from . import conviccao
+    r = conviccao.backfill(c, carregar_config().get("gestoras", []), meses=meses)
+    print(json.dumps({"novos": list(r["novos"]), "completos": r["completos"]}, ensure_ascii=False))
+    return r
+
+
+def _triagem(c, hoje: date, *, ingerir: bool, limite: int | None = None, sem_radar: bool = False) -> dict:
+    from . import conviccao, triagem
+    if ingerir:
+        print(json.dumps(cvm.ingerir_todas(c, range(2014, hoje.year), range(hoje.year - 1, hoje.year + 1))))
+    merc = config.home() / "mercado.sqlite"
+    res = triagem.rodar(c, merc, hoje, limite)
+    triagem.juntar_conviccao(res, conviccao.medir(c, merc))
+    d = banco.raiz() / "triagem"
+    d.mkdir(exist_ok=True)
+    f = d / f"{hoje.isoformat()}.json"
+    f.write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str))
+    dest = triagem.destaques(res)
+    if not sem_radar:
+        from ..radar import base as rbase
+        with closing(rbase.abrir()) as rc:
+            n = rbase.gravar(rc, triagem.itens_radar(res))
+            rbase.registrar_coleta(rc, "triagem", "ok", f"{len(res['linhas'])} empresas, {n} itens novos")
+        print(f"radar: {n} itens novos")
+    print(f"{len(res['linhas'])} empresas, {len(res['falhas'])} falhas, {len(dest)} destaques -> {f}")
+    for l in dest[:15]:
+        e = l["expectativa"]
+        print(f"  {l['ticker']:6} q={l['nota_qualidade']:.2f} TIR={e['retorno_implicito'] or 0:.1%} "
+              f"WACC={l['wacc']:.1%} conv={(l.get('conviccao') or {}).get('n_convictas', 0)} {l['quadrante']}")
+    return res
+
+
+def _semanal() -> int:
+    """A rodada agendada prova CDA + ingestão CVM + triagem, nessa ordem."""
+    try:
+        with execucoes.registrar("pesquisa") as registro:
+            with closing(banco.conectar()) as c:
+                conv = _conviccao(c, 24)
+                # Uma falha na triagem não apaga a coleta aproveitável de CDA.
+                tem_cda = bool(conv["completos"])
+                registro.status = "parcial" if tem_cda else "falhou"
+                res = _triagem(c, date.today(), ingerir=True)
+                tem_triagem = bool(res["linhas"])
+                if tem_cda and tem_triagem and not res["falhas"]:
+                    registro.status = "ok"
+                elif tem_cda or tem_triagem:
+                    registro.status = "parcial"
+                else:
+                    registro.status = "falhou"
+        status = registro.status
+    except Exception:
+        # Sem detalhes livres de provedores, caminhos ou dados no registro.
+        print(json.dumps({"status": "falhou", "erro": "Rodada semanal interrompida."}))
+        return 1
+    print(json.dumps({"status": status}))
+    return 1 if status == "falhou" else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="investir-pesquisa")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("semanal", help="rotina agendada: convicção, CVM e triagem")
     a = sub.add_parser("ingerir"); a.add_argument("tickers", nargs="+")
     sub.add_parser("taxa-base")
     a = sub.add_parser("dossie"); a.add_argument("tickers", nargs="+"); a.add_argument("--data")
@@ -57,6 +119,8 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--ingerir", action="store_true", help="reingere DFP/ITR de todas as companhias antes")
     a = sub.add_parser("exportar"); a.add_argument("tickers", nargs="+"); a.add_argument("--para", required=True)
     args = ap.parse_args(argv)
+    if args.cmd == "semanal":
+        return _semanal()
     c = banco.conectar()
     hoje = date.today()
 
@@ -93,33 +157,9 @@ def main(argv: list[str] | None = None) -> int:
                   f"árbitro {r['arbitro'][papel]['contagem']} · motor {v.get('por_acao')}")
         print("custo", json.dumps(r["custo"]["custo_lista_total_usd"]), "·", f)
     elif args.cmd == "conviccao":
-        from ..radar.coletor import carregar_config
-        from . import conviccao
-        r = conviccao.backfill(c, carregar_config().get("gestoras", []), meses=args.meses)
-        print(json.dumps({"novos": list(r["novos"]), "completos": r["completos"]}, ensure_ascii=False))
+        _conviccao(c, args.meses)
     elif args.cmd == "triagem":
-        from . import conviccao, triagem
-        if args.ingerir:
-            print(json.dumps(cvm.ingerir_todas(c, range(2014, hoje.year), range(hoje.year - 1, hoje.year + 1))))
-        merc = config.home() / "mercado.sqlite"
-        res = triagem.rodar(c, merc, hoje, args.limite)
-        triagem.juntar_conviccao(res, conviccao.medir(c, merc))
-        d = banco.raiz() / "triagem"
-        d.mkdir(exist_ok=True)
-        f = d / f"{hoje.isoformat()}.json"
-        f.write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str))
-        dest = triagem.destaques(res)
-        if not args.sem_radar:
-            from ..radar import base as rbase
-            rc = rbase.abrir()
-            n = rbase.gravar(rc, triagem.itens_radar(res))
-            rbase.registrar_coleta(rc, "triagem", "ok", f"{len(res['linhas'])} empresas, {n} itens novos")
-            print(f"radar: {n} itens novos")
-        print(f"{len(res['linhas'])} empresas, {len(res['falhas'])} falhas, {len(dest)} destaques -> {f}")
-        for l in dest[:15]:
-            e = l["expectativa"]
-            print(f"  {l['ticker']:6} q={l['nota_qualidade']:.2f} TIR={e['retorno_implicito'] or 0:.1%} "
-                  f"WACC={l['wacc']:.1%} conv={(l.get('conviccao') or {}).get('n_convictas', 0)} {l['quadrante']}")
+        _triagem(c, hoje, ingerir=args.ingerir, limite=args.limite, sem_radar=args.sem_radar)
     elif args.cmd == "falsificadores":
         store = Store(config.db_path())
         for ev in store.todos("tese"):

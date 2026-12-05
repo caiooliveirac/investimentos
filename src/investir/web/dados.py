@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -40,7 +41,7 @@ def eventos(tipo: str | None = None, limite: int = 50) -> list[dict[str, Any]]:
     c = _conn()
     if c is None:
         return []
-    with c:
+    with closing(c):
         q, args = "SELECT * FROM events", []
         if tipo:
             q += " WHERE type = ?"
@@ -59,7 +60,7 @@ def decisao_de(proposta_id: int) -> dict[str, Any] | None:
     c = _conn()
     if c is None:
         return None
-    with c:
+    with closing(c):
         r = c.execute(
             "SELECT * FROM events WHERE type='decisao' AND ref=? ORDER BY id DESC LIMIT 1", (proposta_id,)
         ).fetchone()
@@ -70,7 +71,7 @@ def contagem() -> dict[str, int]:
     c = _conn()
     if c is None:
         return {}
-    with c:
+    with closing(c):
         return {r["type"]: r["n"] for r in c.execute("SELECT type, COUNT(*) n FROM events GROUP BY type")}
 
 
@@ -86,7 +87,7 @@ def integridade() -> Integridade:
     if c is None:
         return Integridade(True, 0, "genesis")
     prev, n = "genesis", 0
-    with c:
+    with closing(c):
         for r in c.execute("SELECT * FROM events ORDER BY id"):
             digest = hashlib.sha256(
                 f"{prev}|{r['ts']}|{r['type']}|{r['author']}|{r['ref']}|{r['payload']}".encode()
@@ -123,16 +124,36 @@ class SituacaoRitual:
     limite_macro_dias: int
 
 
-def rodada_valida(payload: dict) -> bool:
-    """Critério histórico (na data da rodada), inclusive para propostas de aguardar."""
-    if (payload.get("completo") is not True or payload.get("status") != "ok"
-            or payload.get("faltando") or payload.get("alerts")):
-        return False
+def status_rodada(payload: dict) -> str:
+    """Classifica uma tentativa na data da rodada, inclusive a saída da CLI."""
+    if payload.get("status") == "incompleto" or payload.get("completo") is False or payload.get("faltando"):
+        return "incompleto"
     try:
         idade = (date.fromisoformat(payload["as_of"]) - date.fromisoformat(payload["macro_reference_date"])).days
-        return 0 <= idade <= payload["max_data_age_days"]
+        if not 0 <= idade <= payload["max_data_age_days"]:
+            return "macro_vencido"
     except (KeyError, ValueError, TypeError):
-        return False
+        return "alerta"
+    if payload.get("completo") is not True or payload.get("status") != "ok" or payload.get("alerts"):
+        return "alerta"
+    return "ok"
+
+
+def rodada_valida(payload: dict) -> bool:
+    """Critério histórico (na data da rodada), inclusive para propostas de aguardar."""
+    return status_rodada(payload) == "ok"
+
+
+def ultimo_ritual_valido() -> str | None:
+    """Último registro comprovadamente válido; não publica o conteúdo da memória."""
+    c = _conn()
+    if c is None:
+        return None
+    with closing(c):
+        for r in c.execute("SELECT ts, payload FROM events WHERE type='proposta' ORDER BY id DESC"):
+            if rodada_valida(json.loads(r["payload"])):
+                return r["ts"]
+    return None
 
 
 def _situacao_ritual(hoje: date, pol: Policy, arq: dict | None, p: dict | None, m: dict | None) -> SituacaoRitual:
@@ -166,10 +187,10 @@ def _situacao_ritual(hoje: date, pol: Policy, arq: dict | None, p: dict | None, 
     )
 
 
-def situacao_ritual() -> SituacaoRitual:
+def situacao_ritual(hoje: date | None = None) -> SituacaoRitual:
     """Situação atual do ritual, reutilizável pela saúde sem renderizar o painel."""
     arq = estado_arquivo()
-    return _situacao_ritual(date.today(), config.load_policy(arq or {}), arq, ultimo("proposta"), ultimo("macro"))
+    return _situacao_ritual(hoje or date.today(), config.load_policy(arq or {}), arq, ultimo("proposta"), ultimo("macro"))
 
 
 @dataclass
