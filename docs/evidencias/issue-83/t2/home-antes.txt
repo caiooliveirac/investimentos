@@ -1,0 +1,44 @@
+/work/repo/docs/evidencias/issue-83/t2/medir_home.py:13: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient
+SQLite: 3.45.1 Python: 3.12.3
+Código: src/investir/web/dados.py
+Linhas: {'ativos': 500, 'precos': 652000, 'tecnico': 250000, 'fundamentos': 250000, 'pontuacao': 250000, 'coletas': 7824}
+Memória: 10000 eventos; payload aproximado 1 KiB.
+Home GET (ms): [17773.33, 18694.98, 16384.37, 15189.47, 15175.77, 11659.72, 11280.22, 12181.45, 12002.01]
+Mediana (ms): 15175.77 máx: 18694.98
+         65065 function calls (65057 primitive calls) in 11.768 seconds
+
+   Ordered by: cumulative time
+   List reduced from 199 to 30 due to restriction <30>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000   11.687   11.687 /tmp/investir-t2-baseline-4wx25otf/src/investir/saude.py:315(resumo)
+        1    0.000    0.000   11.684   11.684 /tmp/investir-t2-baseline-4wx25otf/src/investir/saude.py:175(_mercado)
+        1    0.000    0.000   11.683   11.683 /tmp/investir-t2-baseline-4wx25otf/src/investir/mercado/frescor.py:247(saude_mercado)
+      538   11.445    0.021   11.445    0.021 {method 'execute' of 'sqlite3.Connection' objects}
+        1    0.001    0.001   11.425   11.425 /tmp/investir-t2-baseline-4wx25otf/src/investir/mercado/frescor.py:221(notas)
+        1    0.012    0.012   11.418   11.418 /tmp/investir-t2-baseline-4wx25otf/src/investir/mercado/frescor.py:108(ultimas_notas)
+        1    0.000    0.000    0.250    0.250 /tmp/investir-t2-baseline-4wx25otf/src/investir/mercado/frescor.py:143(__init__)
+        1    0.188    0.188    0.248    0.248 /tmp/investir-t2-baseline-4wx25otf/src/investir/mercado/frescor.py:61(carregar)
+        1    0.000    0.000    0.081    0.081 /tmp/investir-t2-baseline-4wx25otf/src/investir/web/dados.py:223(resumo)
+        1    0.053    0.053    0.078    0.078 /tmp/investir-t2-baseline-4wx25otf/src/investir/web/dados.py:85(integridade)
+     1506    0.007    0.000    0.025    0.000 /tmp/investir-t2-baseline-4wx25otf/src/investir/mercado/frescor.py:53(_objeto)
+     1506    0.005    0.000    0.018    0.000 /usr/lib/python3.12/json/__init__.py:299(loads)
+    10000    0.016    0.000    0.016    0.000 {built-in method _hashlib.openssl_sha256}
+     1506    0.004    0.000    0.012    0.000 /usr/lib/python3.12/json/decoder.py:332(decode)
+    10000    0.006    0.000    0.006    0.000 {method 'hexdigest' of '_hashlib.HASH' objects}
+      523    0.006    0.000    0.006    0.000 {method 'fetchone' of 'sqlite3.Cursor' objects}
+      500    0.001    0.000    0.005    0.000 /tmp/investir-t2-baseline-4wx25otf/src/investir/mercado/frescor.py:168(motivo)
+      504    0.000    0.000    0.004    0.000 /tmp/investir-t2-baseline-4wx25otf/src/investir/mercado/frescor.py:39(data_fresca)
+        4    0.000    0.000    0.003    0.001 /tmp/investir-t2-baseline-4wx25otf/src/investir/saude.py:62(_seguro)
+      504    0.001    0.000    0.003    0.000 /tmp/investir-t2-baseline-4wx25otf/src/investir/mercado/frescor.py:32(dias_uteis_atraso)
+     1506    0.003    0.000    0.003    0.000 /usr/lib/python3.12/json/decoder.py:343(raw_decode)
+      510    0.002    0.000    0.003    0.000 {built-in method builtins.sum}
+     3012    0.003    0.000    0.003    0.000 {method 'match' of 're.Pattern' objects}
+    10073    0.003    0.000    0.003    0.000 {method 'encode' of 'str' objects}
+        1    0.000    0.000    0.002    0.002 /tmp/investir-t2-baseline-4wx25otf/src/investir/saude.py:98(_ritual)
+        5    0.000    0.000    0.002    0.000 /tmp/investir-t2-baseline-4wx25otf/src/investir/web/dados.py:54(ultimo)
+        5    0.000    0.000    0.002    0.000 /tmp/investir-t2-baseline-4wx25otf/src/investir/web/dados.py:40(eventos)
+        8    0.000    0.000    0.002    0.000 /tmp/investir-t2-baseline-4wx25otf/src/investir/web/dados.py:25(_conn)
+       14    0.000    0.000    0.001    0.000 /tmp/investir-t2-baseline-4wx25otf/src/investir/config.py:15(home)
+        1    0.000    0.000    0.001    0.001 /tmp/investir-t2-baseline-4wx25otf/src/investir/web/dados.py:190(situacao_ritual)
