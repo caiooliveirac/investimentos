@@ -404,3 +404,60 @@ def test_deploy_converge_carga_e_checagem_com_trabalhador_ja_instalado(tmp_path)
         assert (etc / f"{prefixo}.timer").is_file()
         assert f"{prefixo}.timer" in enable
     assert rodar()[0] == ""
+
+
+def test_carga_e_falsificadores_respeitam_permissoes_das_units_no_disco(tmp_path, monkeypatch, capsys):
+    """Confirma na prática que `carga` escreve só em pesquisa/ e terminal/ e `falsificadores` só em terminal/."""
+    import json
+    import httpx
+    from fixtures_terminal_carga import (
+        ANO_FCA, ANO_RECEITA, FontesFixture, UA_FIXTURE, mercado_fixture, sementes_fixture,
+    )
+    from investir import sec_contato
+    from investir.terminal import cli
+
+    home = tmp_path / "investir"
+    for d in (home, home / "pesquisa", home / "terminal", home / "radar", home / "terminal-fila"):
+        d.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("INVESTIR_HOME", str(home))
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_FIXTURE)
+    monkeypatch.delenv("INVESTIR_LLM", raising=False)
+    mercado_fixture()
+    pasta = tmp_path / "sementes"
+    sementes_fixture(pasta)
+    fontes = FontesFixture()
+    cliente = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda *a, **kw: cliente(*a, **kw, transport=httpx.MockTransport(fontes.responder)))
+    monkeypatch.setattr(sec_contato.time, "sleep", lambda _: None)
+
+    merc = home / "mercado.sqlite"
+    try:
+        if os.geteuid() != 0:
+            merc.chmod(0o444)
+            (home / "radar").chmod(0o555)
+            (home / "terminal-fila").chmod(0o555)
+            home.chmod(0o555)
+        monkeypatch.setattr("sys.argv", [
+            "investir-terminal", "carga", "--limite-sic", "200",
+            "--ano-fca", str(ANO_FCA), "--ano-receita-eua", str(ANO_RECEITA), "--sementes", str(pasta),
+        ])
+        assert cli.main() in (None, 0)
+        r_carga = json.loads(capsys.readouterr().out)
+        assert r_carga["status"] == "ok"
+
+        if os.geteuid() != 0:
+            (home / "pesquisa" / "pesquisa.sqlite").chmod(0o444)
+            (home / "pesquisa").chmod(0o555)
+        monkeypatch.setattr(httpx, "Client", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("sem rede")))
+        monkeypatch.setattr("sys.argv", ["investir-terminal", "falsificadores", "checar", "--registrar-rodada"])
+        assert cli.main() in (None, 0)
+        r_fals = json.loads(capsys.readouterr().out)
+        assert r_fals["status"] == "ok" and r_fals["etapas"]["falsificadores"]["cumpriram"] == 1
+    finally:
+        home.chmod(0o755)
+        (home / "pesquisa").chmod(0o755)
+        if (home / "pesquisa" / "pesquisa.sqlite").exists():
+            (home / "pesquisa" / "pesquisa.sqlite").chmod(0o644)
+        (home / "radar").chmod(0o755)
+        (home / "terminal-fila").chmod(0o755)
+        merc.chmod(0o644)

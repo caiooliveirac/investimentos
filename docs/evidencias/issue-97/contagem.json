@@ -1,0 +1,189 @@
+{
+  "consultado_em": "2026-12-05T11:28:08.254174+00:00",
+  "BR": {
+    "n": 3,
+    "com_setor": 3,
+    "com_porte": 0,
+    "com_sic": 0,
+    "ausentes": 0,
+    "setor_incerto": 1,
+    "porte_descritivo": 0,
+    "sic_em": null,
+    "ultima_base_valida": {
+      "ts": "2026-12-05T11:28:08.115794+00:00",
+      "n": 3,
+      "fonte": "https://dados.cvm.gov.br/dados/CIA_ABERTA/CAD/DADOS/cad_cia_aberta.csv sha256:bdc4be350ec22d21941e570086617d61bf07689369def9d70af390894ad7eea5 (coletado em 2026-12-05T11:28:07+00:00) + https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/FCA/DADOS/fca_cia_aberta_2026.zip sha256:071ad9775c48633e3ad2694c51d5dadcb2828f603b3aef7e8b963edb5e94f1ec (coletado em 2000-01-01T00:00:00+00:00)"
+    },
+    "ultima_tentativa": {
+      "status": "ok",
+      "n": 3,
+      "fonte": "https://dados.cvm.gov.br/dados/CIA_ABERTA/CAD/DADOS/cad_cia_aberta.csv sha256:bdc4be350ec22d21941e570086617d61bf07689369def9d70af390894ad7eea5 (coletado em 2026-12-05T11:28:07+00:00) + https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/FCA/DADOS/fca_cia_aberta_2026.zip sha256:071ad9775c48633e3ad2694c51d5dadcb2828f603b3aef7e8b963edb5e94f1ec (coletado em 2000-01-01T00:00:00+00:00)",
+      "avisos": [],
+      "cobertura": {
+        "n": 3,
+        "com_setor": 3,
+        "com_porte": 0,
+        "com_sic": 0,
+        "ausentes": 0,
+        "setor_incerto": 1,
+        "porte_descritivo": 0,
+        "sic_em": null
+      },
+      "ts": "2026-12-05T11:28:08.130682+00:00",
+      "rodada": 2
+    }
+  },
+  "US": {
+    "n": 5,
+    "com_setor": 5,
+    "com_porte": 5,
+    "com_sic": 5,
+    "ausentes": 0,
+    "setor_incerto": 0,
+    "porte_descritivo": 5,
+    "sic_em": "2026-12-05T11:28:07.988394+00:00",
+    "ultima_base_valida": {
+      "ts": "2026-12-05T11:28:08.149714+00:00",
+      "n": 5,
+      "fonte": "https://www.sec.gov/files/company_tickers_exchange.json sha256:7bbfd58777504de2454b6702771f084d08b0e0b2d6ec50bb8df5005cbdbe59f5 (coletado em 2026-12-05T11:28:08+00:00)"
+    },
+    "ultima_tentativa": {
+      "status": "ok",
+      "n": 5,
+      "fonte": "https://www.sec.gov/files/company_tickers_exchange.json sha256:7bbfd58777504de2454b6702771f084d08b0e0b2d6ec50bb8df5005cbdbe59f5 (coletado em 2026-12-05T11:28:08+00:00)",
+      "avisos": [],
+      "cobertura": {
+        "n": 5,
+        "com_setor": 5,
+        "com_porte": 5,
+        "com_sic": 5,
+        "ausentes": 0,
+        "setor_incerto": 0,
+        "porte_descritivo": 5,
+        "sic_em": "2026-12-05T11:28:07.988394+00:00"
+      },
+      "ts": "2026-12-05T11:28:08.158991+00:00",
+      "rodada": 2
+    }
+  },
+  "ultima_rodada": {
+    "id": 2,
+    "tipo": "carga",
+    "inicio": "2026-12-05T11:28:08.098357+00:00",
+    "fim": "2026-12-05T11:28:08.192754+00:00",
+    "status": "ok",
+    "etapas": {
+      "BR": {
+        "status": "ok",
+        "n": 3,
+        "fonte": "https://dados.cvm.gov.br/dados/CIA_ABERTA/CAD/DADOS/cad_cia_aberta.csv sha256:bdc4be350ec22d21941e570086617d61bf07689369def9d70af390894ad7eea5 (coletado em 2026-12-05T11:28:07+00:00) + https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/FCA/DADOS/fca_cia_aberta_2026.zip sha256:071ad9775c48633e3ad2694c51d5dadcb2828f603b3aef7e8b963edb5e94f1ec (coletado em 2000-01-01T00:00:00+00:00)",
+        "avisos": [],
+        "cobertura": {
+          "n": 3,
+          "com_setor": 3,
+          "com_porte": 0,
+          "com_sic": 0,
+          "ausentes": 0,
+          "setor_incerto": 1,
+          "porte_descritivo": 0,
+          "sic_em": null
+        },
+        "ts": "2026-12-05T11:28:08.130682+00:00",
+        "rodada": 2
+      },
+      "SIC": {
+        "preenchidos": 0,
+        "tentados": 0,
+        "falhas": 0,
+        "pendentes": 0,
+        "limite": 200,
+        "status": "ok",
+        "motivo": "Sem pendências SIC; não se reconsulta SIC válido.",
+        "cobertura": {
+          "n": 5,
+          "com_setor": 5,
+          "com_porte": 5,
+          "com_sic": 5,
+          "ausentes": 0,
+          "setor_incerto": 0,
+          "porte_descritivo": 5,
+          "sic_em": "2026-12-05T11:28:07.988394+00:00"
+        },
+        "ts": "2026-12-05T11:28:08.166288+00:00",
+        "rodada": 2
+      },
+      "US": {
+        "status": "ok",
+        "n": 5,
+        "fonte": "https://www.sec.gov/files/company_tickers_exchange.json sha256:7bbfd58777504de2454b6702771f084d08b0e0b2d6ec50bb8df5005cbdbe59f5 (coletado em 2026-12-05T11:28:08+00:00)",
+        "avisos": [],
+        "cobertura": {
+          "n": 5,
+          "com_setor": 5,
+          "com_porte": 5,
+          "com_sic": 5,
+          "ausentes": 0,
+          "setor_incerto": 0,
+          "porte_descritivo": 5,
+          "sic_em": "2026-12-05T11:28:07.988394+00:00"
+        },
+        "ts": "2026-12-05T11:28:08.158991+00:00",
+        "rodada": 2
+      },
+      "sementes": {
+        "status": "ok",
+        "arquivos": [
+          {
+            "arquivo": "fixture.json",
+            "status": "ok",
+            "novas_sustentadas": 0,
+            "novas_hipoteses": 0,
+            "preservadas": 1,
+            "erros": 0
+          }
+        ],
+        "origem": "sementes versionadas; importação offline, apenas novas relações",
+        "ts": "2026-12-05T11:28:08.185614+00:00",
+        "rodada": 2
+      }
+    }
+  },
+  "ultima_checagem": {
+    "id": 3,
+    "tipo": "falsificadores",
+    "inicio": "2026-12-05T11:28:08.213316+00:00",
+    "fim": "2026-12-05T11:28:08.239732+00:00",
+    "status": "ok",
+    "etapas": {
+      "falsificadores": {
+        "status": "ok",
+        "checados": 1,
+        "sem_dado": 0,
+        "cumpriram": 1,
+        "ts": "2026-12-05T11:28:08.233930+00:00",
+        "rodada": 3
+      }
+    }
+  },
+  "ultimo_lote_sic": {
+    "preenchidos": 0,
+    "tentados": 0,
+    "falhas": 0,
+    "pendentes": 0,
+    "limite": 200,
+    "status": "ok",
+    "motivo": "Sem pendências SIC; não se reconsulta SIC válido.",
+    "cobertura": {
+      "n": 5,
+      "com_setor": 5,
+      "com_porte": 5,
+      "com_sic": 5,
+      "ausentes": 0,
+      "setor_incerto": 0,
+      "porte_descritivo": 5,
+      "sic_em": "2026-12-05T11:28:07.988394+00:00"
+    },
+    "ts": "2026-12-05T11:28:08.166288+00:00",
+    "rodada": 2
+  }
+}

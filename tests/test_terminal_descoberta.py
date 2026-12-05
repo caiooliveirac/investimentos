@@ -1299,3 +1299,38 @@ def test_sic_404_nao_impede_outros_emissores(carga_fixture, capsys):
     r = json.loads(capsys.readouterr().out)["etapas"]["SIC"]
     assert r["status"] == "parcial" and r["tentados"] == 5
     assert r["preenchidos"] == 4 and r["pendentes"] == 1 and r["falhas"] == 1
+
+
+def test_carga_br_tolera_linhas_canceladas_ou_estrangeiras_sem_cnpj(carga_fixture, capsys):
+    """No cad_cia_aberta.csv real da CVM há registros CANCELADA ou estrangeiros sem CNPJ_CIA;
+    eles não devem derrubar a carga BR nem casar CNPJ vazio no FCA."""
+    import io
+    import zipfile
+    from contextlib import closing
+    from fixtures_terminal_carga import _csv
+
+    fontes, rodar = carga_fixture
+    fontes.respostas[cvm.CADASTRO] = _csv(
+        ["CD_CVM", "DENOM_SOCIAL", "CNPJ_CIA", "SETOR_ATIV", "SIT"],
+        [
+            *[(i, nome, f"{i:014d}", setor, "ATIVO") for i, nome, _, setor in BR],
+            (901, "Antiga Cancelada S.A.", "", "Serviços Diversos", "CANCELADA"),
+            (902, "Estrangeira BDR Corp", "", "Serviços Diversos", "ATIVO"),
+        ],
+    )
+    # Também inclui linha FCA com CNPJ vazio para garantir que não casa com a estrangeira sem CNPJ.
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr(f"fca_cia_aberta_valor_mobiliario_{ANO_FCA}.csv", _csv(
+            ["Codigo_Negociacao", "Valor_Mobiliario", "Data_Fim_Negociacao", "Mercado", "CNPJ_Companhia"],
+            [
+                *[(ticker, "Ações Ordinárias", "", "Bolsa", f"{i:014d}") for i, _, ticker, _ in BR],
+                ("VAZI3", "Ações Ordinárias", "", "Bolsa", ""),
+            ],
+        ))
+    fontes.respostas[fontes.fca_url] = out.getvalue()
+    rodar()
+    r = json.loads(capsys.readouterr().out)
+    assert r["etapas"]["BR"]["status"] == "ok" and r["etapas"]["BR"]["n"] == 3
+    with closing(banco.abrir_leitura()) as c:
+        assert {x["ticker"] for x in _linhas(c, "BR")} == {"FARM3", "HIGE3", "INCE3"}

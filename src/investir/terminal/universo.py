@@ -218,13 +218,16 @@ def linhas_br(c_pesq, ano: int | None = None, mercado=None, em: date | None = No
     em = em or date.today()
     ano = ano or em.year
     cad = cvm.cadastro(c_pesq)
-    if not cad or not all(cd.isdigit() and _texto(d.get("nome")) and _cnpj(d.get("cnpj"))
+    if not cad or not all(cd.isdigit() and _texto(d.get("nome"))
                           and _texto(d.get("situacao")) for cd, d in cad.items()):
+        raise ErroUniverso("Cadastro CVM vazio ou anômalo.")
+    por_cnpj = {cnpj: cd for cd, d in cad.items()
+                if d.get("situacao") == "ATIVO" and (cnpj := _cnpj(d.get("cnpj")))}
+    if not por_cnpj:
         raise ErroUniverso("Cadastro CVM vazio ou anômalo.")
     url = FCA.format(ano=ano)
     sha_fca = artefatos.obter(c_pesq, url, "cvm", max_idade=timedelta(days=7))
     vms = _csv_zip(artefatos.ler(c_pesq, sha_fca), f"valor_mobiliario_{ano}.csv")
-    por_cnpj = {_cnpj(d["cnpj"]): cd for cd, d in cad.items() if d.get("situacao") == "ATIVO"}
     tickers: dict[str, set] = {}
     for v in vms:
         if None in v or any(x is None for x in v.values()):
@@ -234,7 +237,8 @@ def linhas_br(c_pesq, ano: int | None = None, mercado=None, em: date | None = No
             continue
         if v["Data_Fim_Negociacao"].strip() or v["Mercado"] != "Bolsa":
             continue
-        cd = por_cnpj.get(_cnpj(v["CNPJ_Companhia"]))
+        cnpj_vm = _cnpj(v["CNPJ_Companhia"])
+        cd = por_cnpj.get(cnpj_vm) if cnpj_vm else None
         if cd:
             tickers.setdefault(cd, set()).add(cod)
     mercado_info = _mercado(mercado)

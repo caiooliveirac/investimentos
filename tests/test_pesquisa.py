@@ -654,3 +654,25 @@ def test_cda_pesquisa_revalidacao_invalida_preserva_extrato_e_artefatos(c, monke
         assert not c.in_transaction
         assert snapshot(c, list(estado)) == estado
         assert conviccao.medir(c)["por_raiz"]["TEST"]["gestoras"][0]["valor"] == 1000
+
+
+@pytest.mark.parametrize("reflexo", ["minusculas_corpo", "urlencoded_corpo", "minusculas_header", "url"])
+def test_sec_bloqueia_reflexo_contato_sem_distinguir_caixa_ou_escape(monkeypatch, reflexo):
+    ua = "Pesquisa Ops@Dominio.Test"
+    monkeypatch.setenv("INVESTIR_SEC_UA", ua)
+
+    def responder(req):
+        if reflexo == "minusculas_corpo":
+            return httpx.Response(200, text="eco: ops@dominio.test")
+        if reflexo == "urlencoded_corpo":
+            return httpx.Response(200, text="eco: ops%40dominio.test")
+        if reflexo == "minusculas_header":
+            return httpx.Response(200, headers={"X-Eco": "ops@dominio.test"}, text="ok")
+        return httpx.Response(200, text="ok")
+
+    url = "https://data.sec.gov/fixture?u=ops%40dominio.test" if reflexo == "url" else "https://data.sec.gov/fixture"
+    esperado = httpx.RequestError if reflexo == "url" else ValueError
+    with httpx.Client(transport=httpx.MockTransport(responder)) as cli:
+        with pytest.raises(esperado) as exc:
+            sec_contato.get(cli, url)
+    assert "ops@dominio.test" not in str(exc.value).lower()

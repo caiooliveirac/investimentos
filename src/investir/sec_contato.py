@@ -82,8 +82,9 @@ def ritmo():
 def _reflete_contato(r: httpx.Response, ua: str) -> bool:
     # Não aceita que um endpoint de erro devolva o contato como se fosse dado.
     email = _EMAIL.search(ua).group()
-    return any(s.encode("ascii") in r.content or any(s in unquote(v) for v in r.headers.values())
-               for s in (ua, email))
+    alvos = (ua.lower(), email.lower())
+    corpo = unquote(r.content.decode("latin-1")).lower()
+    return any(s in corpo or any(s in unquote(v).lower() for v in r.headers.values()) for s in alvos)
 
 
 def get(cli: httpx.Client, url: str, *, headers: dict | None = None) -> httpx.Response:
@@ -97,7 +98,8 @@ def get(cli: httpx.Client, url: str, *, headers: dict | None = None) -> httpx.Re
         sec = eh_sec(req.url.host)
         if sec:
             ua = contato()
-            if any(s in unquote(str(req.url)) for s in (ua, _EMAIL.search(ua).group())):
+            url_txt = unquote(str(req.url)).lower()
+            if any(s.lower() in url_txt for s in (ua, _EMAIL.search(ua).group())):
                 raise httpx.RequestError("URL SEC com dados de configuração.")
             if req.url.scheme != "https":
                 raise httpx.RequestError("Acesso SEC requer HTTPS.")
