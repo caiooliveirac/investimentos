@@ -32,7 +32,7 @@ fonte primária ──► artefato (sha256) ──► fato point-in-time ──�
 
 | Módulo | Faz |
 |---|---|
-| `pesquisa/artefatos.py` | Baixa com cache, limite de ritmo (SEC 4 req/s), UA declarado (`INVESTIR_SEC_UA` ou genérico sem dado pessoal), falha fechada; guarda pelo sha256 e detecta adulteração na leitura |
+| `pesquisa/artefatos.py` | Baixa com cache, limite de ritmo (SEC 4 req/s), UA declarado (`INVESTIR_SEC_UA` obrigatório e válido para SEC, sem fallback), falha fechada; guarda pelo sha256 e detecta adulteração na leitura |
 | `pesquisa/cvm.py` | DFP/ITR consolidados: contas de código fixo (3.01, 3.05, 1.01.01, 2.01.04, 6.01, 7.04.01…), capex e dividendos por linha do DFC (cada linha guardada), ações em circulação (composição do capital); data de publicação = `DT_RECEB` |
 | `pesquisa/sec.py` | companyfacts XBRL com tags em ordem de preferência, `filed` como data de publicação, arrendamentos financeiros e capex por arrendamento separados; frames para a taxa-base |
 | `pesquisa/fatos.py` | Consulta "o que se sabia em D" (reapresentação só aparece depois de publicada) e TTM = anual + acumulado − acumulado anterior (nunca soma trimestre solto) |

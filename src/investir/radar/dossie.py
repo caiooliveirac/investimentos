@@ -158,6 +158,12 @@ def pautas(itens: list[dict], teses_por_tk: dict, ctx: dict[str, dict], m: sqlit
     return out
 
 
+def gestores_13f(itens: list[dict]) -> list[dict]:
+    """Movimentos SEC independem de ticker: CUSIP não é chave da pauta por papel."""
+    return sorted((i for i in itens if i["tipo"] == "guru"),
+                  key=lambda i: (i["data_evento"], i["sinal"]), reverse=True)
+
+
 def leituras(itens: list[dict], limite: int = 8) -> list[dict]:
     """Cartas, entrevistas e vídeos sem papel citado: leitura de contexto, não ideia de compra."""
     sem = [i for i in itens if not i["tickers"] and i["tipo"] in ("carta", "discussao", "manual")]

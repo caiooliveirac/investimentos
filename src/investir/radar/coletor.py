@@ -12,7 +12,6 @@ from datetime import date, datetime
 import json
 import logging
 import os
-import re
 import sqlite3
 import sys
 from importlib.resources import files
@@ -20,13 +19,13 @@ from pathlib import Path
 
 import httpx
 
-from .. import config
+from .. import config, sec_contato
 from ..mercado import base as mbase
 from . import cda, discussoes, feeds, historico, sec13f
 from . import mercado as mk
 from . import base
 from .base import (
-    COM_NOVIDADES, DESABILITADA, ERRO, PARCIAL, SEM_NOVIDADES,
+    COM_NOVIDADES, DESABILITADA, ERRO, PARCIAL, SEM_COMPARAVEIS, SEM_NOVIDADES,
     abrir, gravar, registrar_coleta,
 )
 
@@ -64,9 +63,14 @@ def _executar(c: sqlite3.Connection, fonte: str, coleta) -> dict:
         res = coleta()
         if res.get("status") not in base.STATUS_COLETA:
             raise ValueError("Resultado fora do contrato")
+    except sec_contato.ErroConfiguracaoSEC as e:
+        c.rollback()
+        res = {"status": DESABILITADA, "detalhe": str(e), "motivo_configuracao": e.motivo}
     except Exception as e:  # noqa: BLE001
         c.rollback()
         res = {"status": ERRO, "detalhe": _falha(e)}
+    if base.grupo_fonte(fonte) == "13f":
+        res["limitacao"] = sec13f.LIMITACAO_EMENDAS
     if res["status"] in (ERRO, PARCIAL):
         log.warning("%s: %s", fonte, res.get("detalhe", "Coleta incompleta."))
     registrar_coleta(c, fonte, res["status"], {**res, "versao_status": 1}, ts=ts)
@@ -78,12 +82,14 @@ def _consolidar(res: dict, *, desabilitadas_contam: bool = False) -> dict:
     ativos = {f: r for f, r in res.items() if r["status"] != DESABILITADA}
     if not ativos:
         return {"status": DESABILITADA, "detalhe": "Nenhuma fonte habilitada."}
-    falhas = [f for f, r in ativos.items() if r["status"] in (ERRO, PARCIAL)]
+    falhas = [f for f, r in ativos.items() if r["status"] in (ERRO, PARCIAL, SEM_COMPARAVEIS)]
     if desabilitadas_contam:
         falhas += [f for f in res if f not in ativos]
     n = sum(r.get("novos", 0) for r in ativos.values())
     if all(r["status"] == ERRO for r in ativos.values()):
         status = ERRO
+    elif all(r["status"] == SEM_COMPARAVEIS for r in ativos.values()) and not (desabilitadas_contam and len(ativos) != len(res)):
+        status = SEM_COMPARAVEIS
     elif falhas:
         status = PARCIAL
     else:
@@ -98,6 +104,7 @@ def carregar_config() -> dict:
     f = config.home() / "radar.json"
     if f.exists():
         cfg.update(json.loads(f.read_text()))
+    cfg.pop("sec_user_agent", None)  # contato SEC só pelo ambiente privado
     return cfg
 
 
@@ -153,7 +160,7 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
     res = {}
     for fonte in fontes:
         def coletar():
-            r = cli.get(fonte["url"])
+            r = sec_contato.get(cli, fonte["url"])
             r.raise_for_status()
             primeira = not c.execute("SELECT 1 FROM itens WHERE fonte=? LIMIT 1", (fonte["nome"],)).fetchone()
             if fonte.get("tipo") == "pagina":
@@ -253,20 +260,45 @@ def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
 
 
 def rodar_13f(c: sqlite3.Connection, cfg: dict) -> dict:
-    ua = os.environ.get("INVESTIR_SEC_UA") or cfg.get("sec_user_agent", "")
-    if not re.search(r"\S+@\S+\.\S+", ua) or "exemplo" in ua:
-        desabilitada = {"status": DESABILITADA, "detalhe": "Falta configurar INVESTIR_SEC_UA."}
-        res = {f"13f:{g['nome']}": _executar(c, f"13f:{g['nome']}", lambda: desabilitada)
-               for g in cfg.get("gurus", [])}
-        return {**desabilitada, "subfontes": res}
-    if not cfg.get("gurus"):
+    gurus = cfg.get("gurus", [])
+    if not gurus:
         return {"status": DESABILITADA, "detalhe": "Nenhum investidor 13F configurado em radar.json."}
     res = {}
-    with httpx.Client(timeout=60, headers={"User-Agent": ua}, follow_redirects=True) as cli:
-        for guru in cfg.get("gurus", []):
-            chave = f"13f:{guru['nome']}"
-            res[chave] = _executar(c, chave, lambda: _sucesso(gravar(c, sec13f.coletar(c, guru, cli))))
-    return {**_consolidar(res), "subfontes": res}
+    for guru in gurus:
+        chave = f"13f:{guru['nome']}"
+
+        def coleta():
+            sec_contato.contato()
+            with httpx.Client(timeout=60, follow_redirects=True) as cli:
+                comp = sec13f.coletar(c, guru, cli)
+            if not comp.comparaveis:
+                return {"status": SEM_COMPARAVEIS, "novos": 0, "relatorios": comp.relatorios,
+                        "detalhe": f"Menos de dois relatórios comparáveis ({len(comp.relatorios)} original(is) no índice recente)."}
+            n = gravar(c, comp.itens, commit=False)
+            atual, anterior = comp.relatorios
+            par = (f"Dois relatórios válidos: trimestre {atual['periodo']} (entrega {atual['data']}) "
+                   f"e {anterior['periodo']} (entrega {anterior['data']}).")
+            if n:
+                det = f"{n} movimento(s) novo(s)."
+            elif comp.itens:
+                det = f"{len(comp.itens)} movimento(s) já registrado(s); nenhum novo."
+            else:
+                det = "Nenhum movimento atingiu os critérios de sinal."
+            return _sucesso(n, movimentos=len(comp.itens), relatorios=comp.relatorios,
+                            comparacao_validada=True, detalhe=f"{par} {det}")
+
+        res[chave] = _executar(c, chave, coleta)
+    geral = _consolidar(res, desabilitadas_contam=True)
+    if geral["status"] == DESABILITADA:
+        # Todos os gurus usam exatamente a mesma política.
+        primeiro = next(iter(res.values()))
+        geral = {k: v for k, v in primeiro.items() if k in ("status", "detalhe", "motivo_configuracao")}
+    elif geral["status"] == SEM_COMPARAVEIS:
+        geral["detalhe"] = "Nenhum gestor tem dois relatórios comparáveis."
+    elif geral["status"] in base.SUCESSOS:
+        geral["comparacao_validada"] = True
+        geral["detalhe"] = "Dois relatórios originais comparados por gestor."
+    return {**geral, "subfontes": res}
 
 
 def _cliente_bluesky() -> httpx.Client:
@@ -578,7 +610,7 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001
         resultado = {"status": ERRO, "detalhe": _falha(e)}
     print(json.dumps(resultado, ensure_ascii=False, indent=2, default=str))
-    return 1 if resultado["status"] in (ERRO, DESABILITADA) else 0
+    return 1 if resultado["status"] in (ERRO, DESABILITADA, SEM_COMPARAVEIS) else 0
 
 
 if __name__ == "__main__":

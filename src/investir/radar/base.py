@@ -39,8 +39,9 @@ SEM_NOVIDADES = "sucesso_sem_novidades"
 PARCIAL = "parcial"
 ERRO = "erro"
 DESABILITADA = "desabilitada"
+SEM_COMPARAVEIS = "sem_comparaveis"
 SUCESSOS = (COM_NOVIDADES, SEM_NOVIDADES)
-STATUS_COLETA = (*SUCESSOS, PARCIAL, ERRO, DESABILITADA)
+STATUS_COLETA = (*SUCESSOS, PARCIAL, ERRO, DESABILITADA, SEM_COMPARAVEIS)
 
 # Cadências de publicação/coleta, em dias corridos. Mercado tem folga para fins de semana;
 # mês/trimestre têm folga para sua duração variável. Não medem o frescor do mercado.sqlite.
@@ -55,7 +56,7 @@ CREATE TABLE IF NOT EXISTS coletas (
     ts TEXT NOT NULL,
     fonte TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('ok', 'erro', 'vazio',
-        'sucesso_com_novidades', 'sucesso_sem_novidades', 'parcial', 'desabilitada')),
+        'sucesso_com_novidades', 'sucesso_sem_novidades', 'parcial', 'desabilitada', 'sem_comparaveis')),
     detalhe TEXT
 )
 """
@@ -126,7 +127,7 @@ def abrir(path: Path | str | None = None) -> sqlite3.Connection:
 def _migrar_coletas(c: sqlite3.Connection) -> None:
     """Amplia o CHECK de uma base antiga, atomicamente; IDs e registros são preservados."""
     def antiga() -> bool:
-        return COM_NOVIDADES not in c.execute(
+        return SEM_COMPARAVEIS not in c.execute(
             "SELECT sql FROM sqlite_master WHERE name='coletas' AND type='table'"
         ).fetchone()[0]
 
@@ -202,7 +203,8 @@ def registrar_coleta(c: sqlite3.Connection, fonte: str, status: str, detalhe: An
         reduzido = {"truncado": True, "inicio": detalhe[:19000]}
         if resumo is not None:
             reduzido = {"truncado": True, "versao_status": 1, "detalhe": resumo.get("detalhe", "")[:2000],
-                        "sem_consulta": resumo.get("sem_consulta", False), "novos": resumo.get("novos", 0)}
+                        "sem_consulta": resumo.get("sem_consulta", False), "novos": resumo.get("novos", 0),
+                        "comparacao_validada": resumo.get("comparacao_validada", False)}
         detalhe = json.dumps(reduzido, ensure_ascii=False)
     c.execute("INSERT INTO coletas (ts, fonte, status, detalhe) VALUES (?,?,?,?)", (ts or agora(), fonte, status, detalhe))
     c.commit()
@@ -228,6 +230,10 @@ def _resultado_registrado(r: sqlite3.Row) -> tuple[str, str, bool]:
         det = {}
     det = det if isinstance(det, dict) else {}
     status, fonte = r["status"], r["fonte"]
+    # Antes da comparação explícita, 13F "sem novidades" também podia significar
+    # menos de dois relatórios. Não atribui sucesso a esse registro ambíguo.
+    if grupo_fonte(fonte) == "13f" and status == SEM_NOVIDADES and det.get("comparacao_validada") is not True:
+        return "legado", "Registro antigo sem prova de dois relatórios comparáveis.", False
     if status in STATUS_COLETA:
         if det.get("versao_status") == 1:
             detalhe = det.get("detalhe", "") if isinstance(det.get("detalhe"), str) else ""
@@ -238,6 +244,8 @@ def _resultado_registrado(r: sqlite3.Row) -> tuple[str, str, bool]:
     # Só reaproveita sucessos antigos inequívocos. 'vazio' também significava
     # falta de configuração/dados; 'ok' podia esconder falhas em discussões/histórico.
     n = det.get("novos")
+    if grupo_fonte(fonte) == "13f" and n == 0:
+        return "legado", "Registro antigo sem prova de dois relatórios comparáveis.", False
     if isinstance(n, int) and (
         fonte.startswith(("feed:", "13f:", "youtube:"))
         or (fonte in ("bluesky", "x", "google_noticias") and det.get("erros") == [])

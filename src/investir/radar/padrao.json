@@ -1,6 +1,5 @@
 {
   "_leia": "Mudar esta lista refaz as carteiras na próxima coleta. Padrão do radar. Para mudar, copie para $INVESTIR_HOME/radar.json e edite. Tudo aqui é público e grátis. 'padroes' são expressões regulares sobre o nome do fundo na CVM (sem acento, maiúsculas); fundos de previdência, macro e crédito ficam de fora. CIKs da SEC: confira em https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&type=13F-HR.",
-  "sec_user_agent": "Investir radar pessoal contato@exemplo.com.br",
   "gestoras": [
     {
       "nome": "Dynamo",

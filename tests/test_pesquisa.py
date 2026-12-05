@@ -9,7 +9,10 @@ import zipfile
 from dataclasses import replace
 from datetime import UTC, date, datetime
 
+import httpx
 import pytest
+
+from investir import sec_contato
 
 from investir.pesquisa import artefatos, banco, cvm, debate, dossie, exportar, sec, taxa_base
 from investir.pesquisa import fatos as F
@@ -343,3 +346,186 @@ def test_painel_mostra_tese_v2_dossie_e_contestacao_sem_quebrar():
     assert "Dossiê TESTE" in _resumo_evento("dossie", {"ticker": "TESTE", "data_base": "2026-01-10", "hash_pacote": "a" * 64})
     assert "cara" in _resumo_evento("contestacao", {"papel": "cetico", "veredito_final": "cara", "nota": "n"})
     assert "0%" in _resumo_evento("tese", {"tema": "legado", "tese": "x", "probabilidade": None, "horizonte_meses": 3})
+
+
+# ------------------------------------------------------------------ contato SEC único (issue #84)
+UA_SEC_FIXTURE = "Projeto Ficticio pesquisa@fixture.invalid"
+
+
+@pytest.fixture
+def sec_http_simulado(monkeypatch):
+    respostas = {}
+    hits = []
+    cliente_real = httpx.Client
+
+    def responder(req):
+        hits.append((req.url.host, req.url.path, req.headers.get("User-Agent")))
+        if req.url.host.endswith("sec.gov"):
+            assert req.headers.get("User-Agent") == UA_SEC_FIXTURE
+        if str(req.url) not in respostas:
+            pytest.fail("Consulta inesperada em HTTP simulado")
+        return respostas[str(req.url)]
+
+    monkeypatch.setattr(httpx, "Client", lambda *a, **kw: cliente_real(
+        *a, **kw, transport=httpx.MockTransport(responder)))
+    monkeypatch.delenv("INVESTIR_SEC_UA", raising=False)
+    return respostas, hits
+
+
+@pytest.mark.parametrize(("ua", "motivo"), [
+    (None, "ausente"), ("formato-incorreto", "invalido"),
+    ("Projeto contato@Example.org", "exemplo"),
+    ("Projeto a..b@fixture.invalid", "invalido"),
+    ("Projeto contato@fixture.invalid\r\nX: valor", "invalido"),
+])
+def test_sec_pesquisa_sem_contato_valido_nao_consulta(c, sec_http_simulado, monkeypatch, ua, motivo):
+    _, hits = sec_http_simulado
+    if ua is not None:
+        monkeypatch.setenv("INVESTIR_SEC_UA", ua)
+    from investir.teses import evidencia as oficina
+    chamadas = [
+        lambda: artefatos.obter(c, sec.FACTS.format(cik="0000000001"), "sec"),
+        lambda: artefatos.obter(c, "https://efts.sec.gov/fixture", "outro"),
+        lambda: artefatos.obter(c, "https://sec.gov/fixture", "outro"),
+        lambda: sec.ingerir(c, "1"),
+        lambda: sec.frame(c, "Revenues", "CY2025"),
+        lambda: oficina.baixar("https://www.sec.gov/fixture"),
+    ]
+    for executar in chamadas:
+        with pytest.raises(sec_contato.ErroConfiguracaoSEC) as err:
+            executar()
+        assert err.value.motivo == motivo
+        assert str(err.value) == sec_contato.MOTIVOS[motivo]
+        if ua:
+            assert ua not in str(err.value)
+    assert hits == []
+    assert c.execute("SELECT COUNT(*) FROM artefatos").fetchone()[0] == 0
+
+
+def test_sec_cache_offline_sem_contato(c, sec_http_simulado):
+    _, hits = sec_http_simulado
+    url = sec.FACTS.format(cik="0000000001")
+    sha = artefatos.registrar(c, url, "sec", b'{"facts":{}}')
+    assert artefatos.obter(c, url, "sec") == sha
+    assert hits == []
+
+
+def test_sec_redirect_de_outro_host_nao_contorna_configuracao(c, sec_http_simulado):
+    respostas, hits = sec_http_simulado
+    url = "https://fixture.invalid/documento"
+    respostas[url] = httpx.Response(302, headers={"Location": "https://data.sec.gov/fixture"})
+    with pytest.raises(sec_contato.ErroConfiguracaoSEC, match="ausente"):
+        artefatos.obter(c, url, "outro")
+    assert [h[0] for h in hits] == ["fixture.invalid"]
+
+
+def test_sec_contato_compartilhado_ritmo_e_redirecionamento(c, monkeypatch):
+    from types import SimpleNamespace
+    from investir.radar import base as rb, sec13f
+
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_SEC_FIXTURE)
+    agora = [100.0]
+    hits = []
+    monkeypatch.setattr(sec_contato, "time", SimpleNamespace(monotonic=lambda: agora[0],
+                          sleep=lambda dt: agora.__setitem__(0, agora[0] + dt)))
+
+    def responder(req):
+        assert req.headers["User-Agent"] == UA_SEC_FIXTURE
+        hits.append((req.url.host, agora[0]))
+        if req.url.path.startswith("/submissions/"):
+            return httpx.Response(200, json={"filings": {"recent": {
+                "form": [], "accessionNumber": [], "filingDate": [], "reportDate": []}}})
+        if req.url.host == "www.sec.gov":
+            return httpx.Response(302, headers={"Location": "https://data.sec.gov/fixture"})
+        return httpx.Response(200, json={"fixture": True})
+
+    with httpx.Client(transport=httpx.MockTransport(responder), follow_redirects=True) as cli:
+        with rb.abrir(":memory:") as radar:
+            assert not sec13f.coletar(radar, {"cik": "1", "nome": "Gestor fictício"}, cli).comparaveis
+        sha = artefatos.obter(c, "https://www.sec.gov/fixture", "sec", client=cli)
+        assert artefatos.ler(c, sha) == b'{"fixture":true}'
+        assert cli.headers["User-Agent"] != UA_SEC_FIXTURE
+    assert [h[0] for h in hits] == ["data.sec.gov", "www.sec.gov", "data.sec.gov"]
+    assert [h[1] for h in hits] == pytest.approx([100.25, 100.5, 100.75])
+    assert UA_SEC_FIXTURE not in str([tuple(x) for x in c.execute("SELECT * FROM artefatos")])
+
+
+def test_sec_erro_http_e_comunicacao_sem_vazar_contato(c, monkeypatch, caplog):
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_SEC_FIXTURE)
+    url = "https://data.sec.gov/fixture"
+
+    def responder(req):
+        assert req.headers["User-Agent"] == UA_SEC_FIXTURE
+        return httpx.Response(403, text=UA_SEC_FIXTURE)
+
+    with httpx.Client(transport=httpx.MockTransport(responder)) as cli:
+        with pytest.raises(RuntimeError, match="HTTP 403") as erro:
+            artefatos.obter(c, url, "sec", client=cli)
+    assert UA_SEC_FIXTURE not in str(erro.value)
+
+    def falhar(req):
+        raise httpx.ConnectError(UA_SEC_FIXTURE, request=req)
+
+    with httpx.Client(transport=httpx.MockTransport(falhar)) as cli:
+        with pytest.raises(RuntimeError, match="Falha de comunicação") as erro:
+            artefatos.obter(c, url, "sec", client=cli, tentativas=1)
+    assert UA_SEC_FIXTURE not in str(erro.value) + caplog.text
+    assert c.execute("SELECT COUNT(*) FROM artefatos").fetchone()[0] == 0
+
+
+def test_sec_nao_envia_contato_para_redirect_externo(c, monkeypatch):
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_SEC_FIXTURE)
+    hosts = []
+
+    def responder(req):
+        hosts.append(req.url.host)
+        return httpx.Response(302, headers={"Location": "https://fixture.invalid/saida"})
+
+    with httpx.Client(transport=httpx.MockTransport(responder), follow_redirects=True) as cli:
+        with pytest.raises(RuntimeError, match="Falha de comunicação"):
+            artefatos.obter(c, "https://data.sec.gov/fixture", "sec", client=cli, tentativas=1)
+    assert hosts == ["data.sec.gov"]
+
+
+def test_sec_ritmo_aplica_a_retries(c, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_SEC_FIXTURE)
+    pausas = []
+    monkeypatch.setattr(sec_contato, "time", SimpleNamespace(sleep=pausas.append))
+    # Retries da pesquisa têm backoff próprio, além do intervalo compartilhado.
+    monkeypatch.setattr(artefatos, "time", SimpleNamespace(sleep=lambda _: None))
+    hits = []
+
+    def responder(req):
+        hits.append(req.headers["User-Agent"])
+        if len(hits) < 3:
+            return httpx.Response(429, text="limite")
+        return httpx.Response(200, content=b"dado artificial")
+
+    with httpx.Client(transport=httpx.MockTransport(responder)) as cli:
+        artefatos.obter(c, "https://data.sec.gov/fixture", "sec", client=cli)
+    assert hits == [UA_SEC_FIXTURE] * 3
+    assert pausas == [sec_contato.INTERVALO] * 3
+
+
+def test_sec_ritmo_bloqueia_outro_descritor_do_mesmo_home(c, monkeypatch):
+    import fcntl
+    import os
+    from types import SimpleNamespace
+    from investir import config
+
+    monkeypatch.setattr(sec_contato, "time", SimpleNamespace(sleep=lambda _: None))
+    with sec_contato.ritmo():
+        fd = os.open(config.home(), os.O_RDONLY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+    # Nenhum arquivo de controle novo nem lock órfão após a coleta.
+    fd = os.open(config.home(), os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        os.close(fd)

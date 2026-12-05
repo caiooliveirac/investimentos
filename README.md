@@ -71,7 +71,12 @@ de triagem gravam só no `radar.sqlite`. Pelo Claude: `radar_feed`, `radar_ideia
 `radar_vincular`, `radar_registrar` (tweets e artigos colados à mão), `radar_triar`.
 
 Fontes padrão em `src/investir/radar/padrao.json`; para mudar, copie para `$INVESTIR_HOME/radar.json`.
-O 13F só roda com `INVESTIR_SEC_UA` (nome e e-mail, exigência da SEC) em `/etc/investir/radar.env`.
+Todo acesso ao vivo à SEC (13F, pesquisa, universo EUA/SIC e documentos) exige
+`INVESTIR_SEC_UA` com identificação e e-mail de contato real, configurado privadamente pelo operador
+(`/etc/investir/radar.env` nas rotinas que o leem). A antiga chave `sec_user_agent` em radar.json
+não é mais aceita; não coloque o contato em arquivos do repositório.
+O Radar padrão inclui **Gestores · SEC 13F**, sem deduzir ticker de CUSIP; compare as datas de entrega
+e a última tentativa de cada gestor. Emendas 13F-HR/A não entram na comparação.
 Servidor: `install -d -o investir -g investir -m 700 /var/lib/investir/radar`, copie
 `deploy/investir-radar.{service,timer}` para `/etc/systemd/system/` e ative o timer.
 Roadmap de fronteira: [prioridades](docs/roadmap.md) e [missões prontas](docs/missoes-propostas.md).

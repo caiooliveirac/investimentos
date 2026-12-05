@@ -10,7 +10,7 @@ import pytest
 import httpx
 from starlette.testclient import TestClient
 
-from investir import server
+from investir import sec_contato, server
 from investir.mercado import base as mbase
 from investir.radar import base as rb
 from investir.radar import cda, coletor, discussoes, feeds, jogo, sec13f
@@ -92,11 +92,11 @@ def test_13f_infotable_soma_e_ignora_opcoes():
 def test_13f_ultimos_ignora_emendas_e_repetidos():
     sub = {"filings": {"recent": {
         "form": ["13F-HR", "13F-HR/A", "13F-HR", "4", "13F-HR"],
-        "accessionNumber": ["a3", "a2b", "a2", "x", "a1"],
+        "accessionNumber": ["0000000001-26-000003", "0000000001-26-000004", "0000000001-26-000002", "x", "0000000001-26-000001"],
         "filingDate": ["2026-11-14", "2026-09-01", "2026-08-14", "2026-08-01", "2026-05-15"],
         "reportDate": ["2026-09-30", "2026-06-30", "2026-06-30", "", "2026-03-31"],
     }}}
-    assert [f["acc"] for f in sec13f.ultimos_13f(sub)] == ["a3", "a2"]
+    assert [f["acc"] for f in sec13f.ultimos_13f(sub)] == ["0000000001-26-000003", "0000000001-26-000002"]
 
 
 def test_13f_compara(home):
@@ -617,7 +617,7 @@ def sem_rede(home, monkeypatch):
     respostas = {}
 
     def responder(req):
-        if req.url.host not in ("fixture.invalid", "public.api.bsky.app", "news.google.com", "data.sec.gov"):
+        if req.url.host not in ("fixture.invalid", "public.api.bsky.app", "news.google.com", "data.sec.gov", "www.sec.gov"):
             pytest.fail("Host inesperado no teste")
         chave = str(req.url)
         if chave not in respostas:
@@ -719,7 +719,8 @@ def test_radar_sem_configuracao_13f_e_x(sem_rede, monkeypatch, capsys):
     cfg, _ = sem_rede
     cfg["gurus"] = [{"nome": "Gestor artificial", "cik": "1"}]
     with closing(rb.abrir()) as c:
-        rb.registrar_coleta(c, "13f", rb.SEM_NOVIDADES, ts="2026-11-04T10:00:00+00:00")
+        rb.registrar_coleta(c, "13f", rb.SEM_NOVIDADES,
+                            {"comparacao_validada": True, "versao_status": 1}, ts="2026-11-04T10:00:00+00:00")
         rb.registrar_coleta(c, "x", rb.SEM_NOVIDADES, ts="2026-12-04T10:00:00+00:00")
     codigo, r = _cli(monkeypatch, capsys, "13f", "discussoes")
     assert codigo != 0 and r["status"] == rb.DESABILITADA
@@ -793,7 +794,7 @@ def test_radar_http_200_com_corpo_invalido_nao_e_sucesso(sem_rede, monkeypatch, 
     assert codigo != 0 and r["status"] == rb.ERRO
 
 
-def test_radar_13f_http_erro_nao_e_coleta_vazia(sem_rede, monkeypatch, capsys):
+def test_radar_13f_http_erro_nao_e_coleta_vazia(sem_rede, monkeypatch, capsys, caplog):
     cfg, respostas = sem_rede
     ua = "Contato Artificial usuario@fixture.invalid"
     monkeypatch.setenv("INVESTIR_SEC_UA", ua)
@@ -802,7 +803,11 @@ def test_radar_13f_http_erro_nao_e_coleta_vazia(sem_rede, monkeypatch, capsys):
     codigo, r = _cli(monkeypatch, capsys, "13f")
     assert codigo != 0 and r["status"] == rb.ERRO
     assert "HTTP 403" in r["fontes"]["13f"]["subfontes"]["13f:Gestor fictício"]["detalhe"]
-    assert ua not in json.dumps(r)
+    assert ua not in json.dumps(r) + caplog.text
+    with closing(rb.abrir()) as c:
+        assert ua not in str([tuple(x) for x in c.execute("SELECT * FROM coletas")])
+    html = TestClient(create_app(require_auth=False)).get("/radar").text
+    assert "Resposta HTTP 403" in html and "sem novidades" not in html and ua not in html
 
 
 def test_radar_base_ausente_sem_criar_arquivo(home):
@@ -822,7 +827,8 @@ def test_radar_frescor_respeita_cadencia(home):
     with closing(rb.abrir()) as c:
         for fonte, dias in (("mercado", 2), ("feeds", 2), ("cda", 20), ("13f", 60), ("historico", 40),
                              ("discussoes", 0), ("x", 0)):
-            rb.registrar_coleta(c, fonte, rb.SEM_NOVIDADES, ts=(agora - timedelta(days=dias)).isoformat())
+            rb.registrar_coleta(c, fonte, rb.SEM_NOVIDADES, {"comparacao_validada": True, "versao_status": 1},
+                                ts=(agora - timedelta(days=dias)).isoformat())
     ss = _fontes(agora_em=agora)
     assert {f for f, r in ss.items() if r["antigo"]} == {"feeds", "historico"}
     assert ss["13f"]["cadencia_dias"] == 93 and ss["cda"]["cadencia_dias"] == 31
@@ -969,3 +975,242 @@ def test_radar_tela_com_banco_corrompido_exibe_alerta_sem_alterar_arquivo(home):
     assert r.status_code == 200
     assert "Não foi possível ler os registros de coleta." in r.text
     assert arq.read_bytes() == b"corrompido-fixture"
+
+
+# ---------- issue #84: SEC fechada sem contato e comparação 13F explícita ----------
+UA_13F_FIXTURE = "Projeto Ficticio contato-13f@fixture.invalid"
+GURU_13F_FIXTURE = {"nome": "Gestor Fictício", "cik": "1"}
+CUSIP_13F_FIXTURE = "FICT00001"
+ACC_13F_FIXTURE = ("0000000001-26-000002", "0000000001-26-000001")
+
+
+def _13f_xml(qtd: int, valor: int = 100) -> bytes:
+    return f"""<informationTable xmlns="http://www.sec.gov/edgar/document/thirteenf/informationtable">
+    <infoTable><nameOfIssuer>EMISSOR FICTICIO</nameOfIssuer><titleOfClass>COM</titleOfClass>
+    <cusip>{CUSIP_13F_FIXTURE}</cusip><value>{valor}</value>
+    <shrsOrPrnAmt><sshPrnamt>{qtd}</sshPrnamt><sshPrnamtType>SH</sshPrnamtType></shrsOrPrnAmt>
+    </infoTable></informationTable>""".encode()
+
+
+def _13f_respostas(*, qtd_atual: int = 20, n: int = 2, emenda: bool = False):
+    recent = {"form": ["13F-HR"] * n, "accessionNumber": list(ACC_13F_FIXTURE[:n]),
+              "filingDate": ["2026-11-14", "2026-08-14"][:n],
+              "reportDate": ["2026-09-30", "2026-06-30"][:n]}
+    if emenda:
+        for k, v in zip(recent, ("13F-HR/A", "0000000001-26-000003", "2026-11-20", "2026-09-30")):
+            recent[k].insert(0, v)
+    out = {sec13f.SUBMISSIONS.format(cik="0000000001"): httpx.Response(200, json={"filings": {"recent": recent}})}
+    if n == 2:
+        for acc, qtd in zip(ACC_13F_FIXTURE, (qtd_atual, 10), strict=True):
+            pasta = sec13f.ARQUIVO.format(cik_int=1, acc=acc.replace("-", ""))
+            out[pasta + "index.json"] = httpx.Response(200, json={"directory": {"item": [{"name": "table.xml"}]}})
+            out[pasta + "table.xml"] = httpx.Response(200, content=_13f_xml(qtd))
+    return out
+
+
+@pytest.mark.parametrize(("ua", "motivo"), [
+    (None, "ausente"), ("contato-nao-vazio", "invalido"),
+    ("Projeto Contato@EXEMPLO.com.br", "exemplo"),
+])
+def test_13f_bloqueio_sem_http_e_motivo_visivel(sem_rede, monkeypatch, caplog, ua, motivo):
+    cfg, _ = sem_rede  # qualquer HTTP é falha do teste
+    cfg["gurus"] = [GURU_13F_FIXTURE, {"nome": "Segundo gestor", "cik": "2"}]
+    cfg["sec_user_agent"] = UA_13F_FIXTURE  # radar.json não contorna a política
+    if ua is not None:
+        monkeypatch.setenv("INVESTIR_SEC_UA", ua)
+    resultado = coletor.rodar(["13f"])["13f"]
+    assert (resultado["status"], resultado["motivo_configuracao"]) == (rb.DESABILITADA, motivo)
+    with closing(rb.abrir()) as c, httpx.Client() as cliente:
+        with pytest.raises(sec_contato.ErroConfiguracaoSEC) as err:
+            sec13f.coletar(c, GURU_13F_FIXTURE, cliente)
+        assert err.value.motivo == motivo
+        coletas = c.execute("SELECT * FROM coletas ORDER BY id").fetchall()
+        assert len(coletas) == 3
+        for r in coletas:
+            assert r["status"] == rb.DESABILITADA
+            assert json.loads(r["detalhe"])["motivo_configuracao"] == motivo
+        assert c.execute("SELECT COUNT(*) FROM carteiras").fetchone()[0] == 0
+    web = TestClient(create_app(require_auth=False))
+    html = web.get("/radar").text
+    saude = web.get("/api/saude").text
+    for texto in (sec_contato.MOTIVOS[motivo], "Gestores · SEC 13F", "13F-HR/A"):
+        assert texto in html
+    assert sec_contato.MOTIVOS[motivo] in web.get("/saude/detalhe").text
+    assert "sem novidades" not in html
+    if ua:
+        assert all(ua not in s for s in (html, saude, caplog.text, str(err.value),
+                                         json.dumps(resultado), str([tuple(r) for r in coletas])))
+
+
+@pytest.mark.parametrize("n", [0, 1])
+def test_13f_menos_de_dois_distintos_nao_e_sucesso(sem_rede, monkeypatch, capsys, n):
+    cfg, respostas = sem_rede
+    cfg["gurus"] = [GURU_13F_FIXTURE]
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_13F_FIXTURE)
+    respostas.update(_13f_respostas(n=n, emenda=True))
+    codigo, cli = _cli(monkeypatch, capsys, "13f")
+    assert codigo != 0 and cli["status"] == rb.SEM_COMPARAVEIS
+    fontes = _fontes()
+    assert fontes["13f"]["status"] == rb.SEM_COMPARAVEIS
+    assert fontes["13f:Gestor Fictício"]["ultimo_sucesso"] is None
+    html = TestClient(create_app(require_auth=False)).get("/radar").text
+    assert "Menos de dois relatórios comparáveis" in html
+    assert "sem novidades" not in html
+
+
+@pytest.mark.parametrize("dado_anomalo", ["json", "arrays", "indice", "xml", "valor", "linha", "vazio"])
+def test_13f_resposta_anomala_nao_e_ausencia_de_movimento(sem_rede, monkeypatch, dado_anomalo):
+    cfg, respostas = sem_rede
+    cfg["gurus"] = [GURU_13F_FIXTURE]
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_13F_FIXTURE)
+    respostas.update(_13f_respostas())
+    sub = sec13f.SUBMISSIONS.format(cik="0000000001")
+    pasta = sec13f.ARQUIVO.format(cik_int=1, acc=ACC_13F_FIXTURE[1].replace("-", ""))
+    if dado_anomalo == "json":
+        respostas[sub] = httpx.Response(200, json={"mensagem": UA_13F_FIXTURE})
+    elif dado_anomalo == "arrays":
+        respostas[sub] = httpx.Response(200, json={"filings": {"recent": {
+            "form": ["13F-HR"], "accessionNumber": [], "filingDate": [], "reportDate": []}}})
+    elif dado_anomalo == "indice":
+        respostas[pasta + "index.json"] = httpx.Response(200, json={"directory": {"item": {}}})
+    else:
+        xml = {"xml": b"<xml", "valor": _13f_xml(10).replace(b"<value>100</value>", b"<value>nan</value>"),
+               "linha": _13f_xml(10).replace(b"<cusip>FICT00001</cusip>", b""),
+               "vazio": b"<informationTable/>"}[dado_anomalo]
+        respostas[pasta + "table.xml"] = httpx.Response(200, content=xml)
+    r = coletor.rodar(["13f"])["13f"]
+    assert r["status"] == rb.ERRO
+    assert r["subfontes"]["13f:Gestor Fictício"]["status"] == rb.ERRO
+    with closing(rb.abrir()) as c:
+        assert c.execute("SELECT COUNT(*) FROM carteiras").fetchone()[0] == 0
+        assert c.execute("SELECT COUNT(*) FROM itens").fetchone()[0] == 0
+    html = TestClient(create_app(require_auth=False)).get("/radar").text
+    assert "Erro" in html and "sem novidades" not in html
+    assert UA_13F_FIXTURE not in html
+
+
+@pytest.mark.parametrize("qtd_atual", [10, 20])
+def test_13f_comparacao_validada_na_tela_padrao_e_idempotencia(sem_rede, monkeypatch, caplog, qtd_atual):
+    cfg, respostas = sem_rede
+    cfg["gurus"] = [GURU_13F_FIXTURE]
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_13F_FIXTURE)
+    respostas.update(_13f_respostas(qtd_atual=qtd_atual, emenda=True))
+    movimento = qtd_atual != 10
+    fonte = "13f:Gestor Fictício"
+    r = coletor.rodar(["13f"])["13f"]["subfontes"][fonte]
+    assert r["status"] == (rb.COM_NOVIDADES if movimento else rb.SEM_NOVIDADES)
+    assert r["novos"] == r["movimentos"] == int(movimento)
+    assert [(f["periodo"], f["data"]) for f in r["relatorios"]] == [
+        ("2026-09-30", "2026-11-14"), ("2026-06-30", "2026-08-14")]
+    with closing(rb.abrir()) as c:
+        itens = c.execute("SELECT * FROM itens").fetchall()
+        assert len(itens) == int(movimento)
+        if movimento:
+            it = rb.linha(itens[0])
+            assert it["tickers"] == [] and it["payload"]["cusip"] == CUSIP_13F_FIXTURE
+            assert it["payload"]["data_entrega_anterior"] == "2026-08-14"
+            assert it["payload"]["peso"] == 1
+        assert json.loads(c.execute("SELECT detalhe FROM coletas WHERE fonte=?", (fonte,)).fetchone()[0])["relatorios"] == r["relatorios"]
+    web = TestClient(create_app(require_auth=False))
+    html = web.get("/radar").text
+    assert all(t in html for t in ("Gestores · SEC 13F", "Dois relatórios válidos", "2026-09-30",
+                                   "2026-11-14", "2026-06-30", "2026-08-14", "13F-HR/A"))
+    if movimento:
+        secao = html.split('id="rd-gestores-titulo"', 1)[1]
+        assert all(t in secao for t in ("Emissor Ficticio", "CUSIP", CUSIP_13F_FIXTURE, "Aumentou",
+                                       "100.0%", "arquivo na SEC", "table.xml", "Sem associação comprovada a ticker"))
+        assert f"/ativo/{CUSIP_13F_FIXTURE}" not in secao
+        assert "sem novidades" not in secao
+    else:
+        assert "Nenhum movimento atingiu os critérios de sinal" in html
+        assert "sem novidades" in html
+    respostas.update(_13f_respostas(qtd_atual=qtd_atual, emenda=True))
+    repetida = coletor.rodar(["13f"])["13f"]["subfontes"][fonte]
+    assert repetida["status"] == rb.SEM_NOVIDADES and repetida["novos"] == 0
+    if movimento:
+        assert "já registrado" in repetida["detalhe"]
+    with closing(rb.abrir()) as c:
+        assert c.execute("SELECT COUNT(*) FROM itens").fetchone()[0] == int(movimento)
+        assert UA_13F_FIXTURE not in str([tuple(v) for v in c.execute("SELECT * FROM coletas")])
+    assert UA_13F_FIXTURE not in caplog.text + html + json.dumps(repetida)
+
+
+def test_13f_estado_antigo_sem_prova_nao_vira_sem_novidades(home):
+    with closing(rb.abrir()) as c:
+        rb.registrar_coleta(c, "13f:Gestor antigo", rb.SEM_NOVIDADES, {"versao_status": 1, "novos": 0})
+    f = _fontes()["13f:Gestor antigo"]
+    assert f["status"] == "legado" and f["ultimo_sucesso"] is None
+    assert "sem novidades" not in TestClient(create_app(require_auth=False)).get("/radar").text
+
+
+def test_13f_falha_posterior_preserva_par_valido_e_ideias(sem_rede, monkeypatch):
+    cfg, respostas = sem_rede
+    cfg["gurus"] = [GURU_13F_FIXTURE]
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_13F_FIXTURE)
+    respostas.update(_13f_respostas())
+    assert coletor.rodar(["13f"])["13f"]["status"] == rb.COM_NOVIDADES
+    fonte = "13f:Gestor Fictício"
+    sucesso = _fontes()[fonte]["ultimo_sucesso"]
+    with closing(rb.abrir()) as c:
+        antes = [tuple(r) for r in c.execute("SELECT * FROM carteiras ORDER BY periodo, ativo")]
+        itens = [tuple(r) for r in c.execute("SELECT * FROM itens")]
+    respostas.update(_13f_respostas(qtd_atual=50))
+    pasta = sec13f.ARQUIVO.format(cik_int=1, acc=ACC_13F_FIXTURE[1].replace("-", ""))
+    respostas[pasta + "table.xml"] = httpx.Response(503)
+    assert coletor.rodar(["13f"])["13f"]["status"] == rb.ERRO
+    with closing(rb.abrir()) as c:
+        assert [tuple(r) for r in c.execute("SELECT * FROM carteiras ORDER BY periodo, ativo")] == antes
+        assert [tuple(r) for r in c.execute("SELECT * FROM itens")] == itens
+    f = _fontes()[fonte]
+    assert f["antigo"] and f["ultimo_sucesso"] == sucesso and f["status"] == rb.ERRO
+
+
+def test_13f_misto_nao_renova_sucesso_do_grupo(sem_rede, monkeypatch):
+    cfg, respostas = sem_rede
+    cfg["gurus"] = [GURU_13F_FIXTURE, {"nome": "Gestor sem par", "cik": "2"}]
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_13F_FIXTURE)
+    respostas.update(_13f_respostas(qtd_atual=10))
+    respostas[sec13f.SUBMISSIONS.format(cik="0000000002")] = httpx.Response(200, json={"filings": {"recent": {
+        "form": [], "accessionNumber": [], "filingDate": [], "reportDate": []}}})
+    assert coletor.rodar(["13f"])["13f"]["status"] == rb.PARCIAL
+    f = _fontes()
+    assert f["13f"]["ultimo_sucesso"] is None
+    assert f["13f:Gestor Fictício"]["status"] == rb.SEM_NOVIDADES
+    assert f["13f:Gestor sem par"]["status"] == rb.SEM_COMPARAVEIS
+
+
+def test_13f_migracao_check_m1_preserva_coletas(home):
+    with closing(sqlite3.connect(rb.caminho())) as c:
+        c.execute(rb._COLETAS.replace(", 'sem_comparaveis'", ""))
+        c.execute("INSERT INTO coletas VALUES (42, ?, '13f', ?, ?)",
+                  ("2026-11-15T00:00:00+00:00", rb.SEM_NOVIDADES, '{"versao_status":1,"novos":0}'))
+        c.commit()
+    assert _fontes()["13f"]["status"] == "legado"
+    with closing(rb.abrir()) as c:
+        rb.registrar_coleta(c, "13f", rb.SEM_COMPARAVEIS)
+        assert [tuple(r) for r in c.execute("SELECT id,status FROM coletas ORDER BY id")] == [
+            (42, rb.SEM_NOVIDADES), (43, rb.SEM_COMPARAVEIS)]
+    assert _fontes()["13f"]["status"] == rb.SEM_COMPARAVEIS
+
+
+def test_feed_configuravel_para_sec_tambem_falha_fechado(sem_rede):
+    cfg, _ = sem_rede
+    cfg["feeds"] = [{"nome": "Feed SEC artificial", "url": "https://www.sec.gov/fixture"}]
+    r = coletor.rodar(["feeds"])["feeds"]
+    assert r["status"] == rb.DESABILITADA
+    assert r["subfontes"]["feed:Feed SEC artificial"]["motivo_configuracao"] == "ausente"
+
+
+def test_13f_visivel_mesmo_fora_dos_3000_sinais_diarios(sem_rede, monkeypatch):
+    cfg, respostas = sem_rede
+    cfg["gurus"] = [GURU_13F_FIXTURE]
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_13F_FIXTURE)
+    respostas.update(_13f_respostas())
+    coletor.rodar(["13f"])
+    with closing(rb.abrir()) as c:
+        rb.gravar(c, [rb.Item(chave=f"manual:{i}", tipo="manual", fonte="Fixture",
+                             titulo="Sinal diário artificial", data_evento="2026-12-01") for i in range(3000)])
+        f = jogo.feed(c, None, None, limite=100000)
+        assert len([i for i in f["itens"] if i["tipo"] == "guru"]) == 1
+    html = TestClient(create_app(require_auth=False)).get("/radar").text
+    assert CUSIP_13F_FIXTURE in html
