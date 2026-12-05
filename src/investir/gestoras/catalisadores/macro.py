@@ -189,11 +189,19 @@ def coletar_copom(
         except (httpx.HTTPError, ValueError) as exc:
             res["erros"].append(f"nota {nid}: {type(exc).__name__}")
             continue
+        # A API devolve {"conteudo": [{titulo, corpo, dataPublicacao, ...}]}; aceita também lista ou objeto direto.
+        if isinstance(nota, dict) and isinstance(nota.get("conteudo"), list):
+            nota = nota["conteudo"]
         if isinstance(nota, list):
             nota = nota[0] if nota else {}
+        if not isinstance(nota, dict):
+            nota = {}
         titulo = str(nota.get("titulo") or nota.get("Titulo") or "")
         corpo = str(nota.get("corpo") or nota.get("Corpo") or "")
-        if not corpo or not eh_calendario_copom(titulo) and "copom" not in sem_acento(corpo).lower():
+        if not corpo:
+            res["erros"].append(f"nota {nid}: resposta sem corpo")
+            continue
+        if not eh_calendario_copom(titulo) and "copom" not in sem_acento(corpo).lower():
             continue
         publicado = _data_publicacao(nota.get("dataPublicacao") or nota.get("DataPublicacao"), hoje)
         bruto = f"<html><body><h1>{html.escape(titulo)}</h1>{corpo}</body></html>".encode()
