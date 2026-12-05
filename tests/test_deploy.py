@@ -313,3 +313,15 @@ def test_atualizar_segue_main_por_padrao():
     """A produção segue a main; o padrão antigo (`producao`, ref inexistente) faria o fetch falhar."""
     script = ATUALIZAR.read_text(encoding="utf-8")
     assert re.search(r"^BRANCH=\$\{INVESTIR_BRANCH:-main\}", script, flags=re.M)
+
+
+
+def test_investir_mercado_coleta_e_pontua_no_mesmo_servico():
+    svc = _parse_unit(DEPLOY / "investir-mercado.service")["Service"]
+    assert svc["Type"] == ["oneshot"]
+    assert svc["ExecStart"] == [
+        "/opt/investir/.venv/bin/investir-mercado",
+        "/opt/investir/.venv/bin/investir-pontuar",
+    ]  # systemd só executa o segundo comando quando o primeiro não falha totalmente
+    assert svc["User"] == svc["Group"] == ["investir"]
+    assert svc["ReadWritePaths"] == ["/var/lib/investir"]

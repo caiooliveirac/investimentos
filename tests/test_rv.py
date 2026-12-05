@@ -1,5 +1,4 @@
 import json
-import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 
@@ -26,7 +25,7 @@ def tese(id=1, tickers=("BOA3",), ts=T0, horizonte=12):
     return ev(id, "tese", {"tickers": list(tickers), "horizonte_meses": horizonte}, ts)
 
 
-BOA = {"BOA3": {"total": 0.8, "alertas": []}}
+BOA = {"BOA3": {"total": 0.8, "alertas": [], "data": "2026-12-01", "fresca": True}}
 
 
 # ------------------------------------------------------------------ estado da tese
@@ -44,9 +43,9 @@ def test_tese_contestada_respeita_reflexao_e_depois_fica_apta():
 
 def test_nota_baixa_e_alerta_bloqueante_bloqueiam():
     rel = [ev(2, "contestacao", {}, ref=1)]
-    baixa = {"BOA3": {"total": 0.5, "alertas": []}}
+    baixa = {"BOA3": {"total": 0.5, "alertas": [], "fresca": True}}
     assert estado_tese(tese(), rel, T0 + timedelta(days=2), baixa, POL).estado == "bloqueada"
-    alerta = {"BOA3": {"total": 0.9, "alertas": ["prejuízo nos últimos 12 meses (P/L negativo)"]}}
+    alerta = {"BOA3": {"total": 0.9, "fresca": True, "alertas": ["prejuízo nos últimos 12 meses (P/L negativo)"]}}
     e = estado_tese(tese(), rel, T0 + timedelta(days=2), alerta, POL)
     assert e.estado == "bloqueada" and "prejuízo" in e.motivos[0]
 
@@ -134,17 +133,30 @@ def home(tmp_path, monkeypatch):
         {"name": "acoes_brasil", "target_weight": "1", "current_value": "10000", "instrument": "BOVA11"}]}))
     monkeypatch.setattr(server.bcb, "macro_snapshot",
                         lambda: MacroSnapshot(selic_annual=D("0.15"), reference_date=date.today()))
-    conn = sqlite3.connect(tmp_path / "mercado.sqlite")
-    conn.executescript("""
-      CREATE TABLE ativos(ticker TEXT PRIMARY KEY, classe TEXT, setor TEXT, subsetor TEXT);
-      CREATE TABLE tecnico(ticker TEXT, data TEXT, fechamento REAL);
-      CREATE TABLE pontuacao(data TEXT, ticker TEXT, metodologia_versao TEXT, fundamentalista REAL, tecnica REAL,
-        setorial REAL, total REAL, justificativa TEXT);
-      INSERT INTO ativos VALUES ('BOA3','acao','Energia',NULL), ('LOGI11','fii','Tijolo','Logística');
-      INSERT INTO tecnico VALUES ('BOA3','2026-12-03',12.0), ('LOGI11','2026-12-03',100.0);
-      INSERT INTO pontuacao VALUES ('2026-12-02','BOA3','rv-0.1.0',0.8,0.7,0.8,0.82,'{"alertas":[]}'),
-                                   ('2026-12-03','BOA3','rv-0.1.0',0.8,0.7,0.8,0.85,'{"alertas":[]}');
-    """)
+    from investir.analise import adaptador
+    from investir.mercado import base, frescor
+    from test_adaptador import registrar_rodada
+
+    conn = base.abrir(tmp_path / "mercado.sqlite")
+    dia = frescor.dia_mercado()
+    pregao = dia - timedelta(days=max(0, dia.weekday() - 4))
+    anterior = pregao - timedelta(days=1)
+    conn.executemany("INSERT INTO ativos (ticker,classe,setor,subsetor,atualizado_em) VALUES (?,?,?,?,'t')",
+                     [("BOA3", "acao", "Energia", None), ("LOGI11", "fii", "Tijolo", "Logística")])
+    for ticker, preco in (("BOA3", 12.0), ("LOGI11", 100.0)):
+        conn.execute("INSERT INTO tecnico (ticker,data,fechamento,pregoes,volume_fin_med_60d,mm200) VALUES (?,?,?,260,5e7,9)",
+                     (ticker, pregao.isoformat(), preco))
+        conn.execute("INSERT INTO precos VALUES (?,?,?,?,?,?,5e7,100)",
+                     (ticker, pregao.isoformat(), preco, preco, preco, preco))
+    conn.execute("INSERT INTO fundamentos VALUES (?, 'BOA3','fundamentus',?)",
+                 (dia.isoformat(), json.dumps({"pl": 5, "roe": .2})))
+    conn.commit()
+    registrar_rodada(conn, dia.isoformat(), pregao.isoformat())
+    fontes = frescor.Leitura(conn, dia).fontes("acao")
+    conn.execute(adaptador.SCHEMA_PONTUACAO)
+    for d, n in ((anterior, .82), (pregao, .85)):
+        j = {"alertas": [], "coletas": fontes, "fonte_data": {"fundamentos": dia.isoformat(), "tecnico": d.isoformat()}}
+        conn.execute("INSERT INTO pontuacao VALUES (?, 'BOA3','rv-0.1.0',.8,.7,.8,?,?)", (d.isoformat(), n, json.dumps(j)))
     conn.commit()
     conn.close()
     return tmp_path
@@ -184,3 +196,63 @@ def test_operacao_valida_entrada(home):
         server.registrar_operacao("BOA3", "compra", 0, 10.0, "2026-12-03")
     with pytest.raises(ValueError):
         server.registrar_operacao("BOA3", "compra", 1, 10.0, "03/12/2026")
+
+
+
+def test_frescor_desconhecido_ou_vencido_bloqueia_mesmo_nota_alta():
+    rel = [ev(2, "contestacao", {}, ref=1)]
+    for nota in ({"total": .99, "data": "2026-11-25"},
+                 {"total": .99, "data": "2026-11-25", "fresca": False, "motivo": "fundamentos vencidos"}):
+        est = estado_tese(tese(), rel, T0 + timedelta(days=2), {"BOA3": nota}, POL)
+        assert est.estado == "bloqueada"
+        assert "BOA3: nota de 2026-11-25 vencida" in est.motivos[0]
+
+
+def test_leitura_nota_antiga_bloqueia_satelite_e_aparece_com_data(home, monkeypatch):
+    from investir.mercado import base, frescor
+    from investir.rv.servico import Mercado, RendaVariavel
+    from investir.store import Store
+    from investir.web import mercado as tela, paginas_mercado as paginas
+
+    path = home / "mercado.sqlite"
+    mercado = Mercado(path)
+    hoje = frescor.dia_mercado()
+    boa = mercado.pontuacao_atual(hoje)["BOA3"]
+    assert boa["fresca"] and boa["total"] == .85
+    store = Store(home / "teste-rv.sqlite")
+    tid = store.append("tese", {"tickers": ["BOA3"]}, author="teste")
+    store.append("contestacao", {}, author="teste", ref=tid)
+    rv = RendaVariavel(store, mercado, POL)
+    agora = datetime.combine(hoje, datetime.min.time(), tzinfo=UTC) + timedelta(hours=12)
+    # Usa uma tese artificial anterior à rodada, em qualquer data de execução.
+    monkeypatch.setattr(rv, "teses", lambda: ({tid: tese(tid, ts=agora - timedelta(days=3))}, {tid: [ev(2, "contestacao", {}, ref=tid)]}))
+    assert [c.ticker for c in rv.satelite(10000, agora).candidatos] == ["BOA3"]
+
+    # Uma tentativa posterior sem resultado já invalida a nota, mesmo no mesmo pregão.
+    c = base.abrir(path)
+    base.registrar_coleta(c, "mercado", "iniciada")
+    notas = mercado.pontuacao_atual(hoje)
+    assert not notas["BOA3"]["fresca"]
+    est = rv.estados(agora)[tid]
+    assert est.estado == "bloqueada" and f"nota de {boa['data']} vencida" in est.motivos[0]
+    assert rv.satelite(10000, agora).candidatos == []
+    linha = tela.ativo(c, "BOA3")
+    assert linha.nota["total"] == .85
+    html = paginas.ativo(linha, [], "teste", "")
+    assert f"Nota antiga de {boa['data']}" in html
+    html = paginas.mercado({"acao": tela.linhas(c, "acao")}, {}, tela.datas(c), tela.ultimas_coletas(c), "teste", "")
+    assert f"{boa['data']} · antiga" in html
+    sem = tela.ativo(c, "LOGI11")
+    assert "sem nota:" in paginas.ativo(sem, [], "teste", "")
+    c.close()
+    mercado.conn.close()
+
+
+
+def test_limites_setor_e_segmento_continuam_restringindo_aporte():
+    acao = Candidato("BOA3", 1, 0.9, "acao", "Energia")
+    fii = Candidato("FIIC11", 2, 0.9, "fii", "Papel")
+    assert espaco_satelite(1000, 10000, 1000, [acao], {"Energia": 300}, POL)[0][1] == pytest.approx(25)
+    assert espaco_satelite(1000, 10000, 1000, [fii], {"Papel": 500}, POL)[0][1] == pytest.approx(20)
+    assert POL.max_posicao == {"acao": 0.05, "fii": 0.05, "etf": 0.10}
+    assert POL.nota_minima_entrada == .70 and POL.contestacoes_minimas == 1 and POL.reflexao_horas == 24

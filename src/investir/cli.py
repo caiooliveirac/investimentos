@@ -13,20 +13,19 @@ from . import server
 
 
 def pontuar() -> int:
-    """investir-pontuar [AAAA-MM-DD]: calcula a pontuação de renda variável no mercado.sqlite."""
-    from datetime import date
-
+    """investir-pontuar: calcula notas com a data do último pregão validado."""
     from . import config
     from .analise import adaptador
 
-    data = sys.argv[1] if len(sys.argv) > 1 else date.today().isoformat()
-    caminho = config.home() / "mercado.sqlite"
-    if not caminho.exists():
-        print(json.dumps({"status": "sem-mercado", "erro": f"{caminho} não existe"}, ensure_ascii=False))
-        return 2
-    n = adaptador.executar(caminho, data)
-    print(json.dumps({"status": "ok", "data": data, "ativos_pontuados": n}, ensure_ascii=False))
-    return 0
+    if len(sys.argv) > 1:
+        out = {"status": "erro", "erro": "a data da nota é definida pelos insumos; não informe uma data"}
+    else:
+        try:
+            out = adaptador.executar(config.home() / "mercado.sqlite")
+        except Exception as e:
+            out = {"status": "erro", "erro": str(e)}
+    print(json.dumps(out, ensure_ascii=False))
+    return 1 if out["status"] == "erro" else 0
 
 
 def main() -> int:
