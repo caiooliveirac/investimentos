@@ -6,6 +6,8 @@ radar.sqlite. A memória e o mercado continuam abertos somente para leitura.
 
 from __future__ import annotations
 
+import logging
+
 import re
 import sqlite3
 from contextlib import closing
@@ -24,6 +26,8 @@ from ..radar import historico as rhist
 from ..radar import mercado as rk
 from . import dados, paginas
 from .paginas import MESES, e
+
+log = logging.getLogger(__name__)
 
 ICONE = {"gestora": "◆", "guru": "★", "fato": "!", "insider": "◎", "carta": "✉", "lead": "○", "mercado": "↯", "manual": "✎", "discussao": "❝", "qualidade": "◇", "analise": "▲"}
 MOV = {"nova": "Nova posição", "aumento": "Aumentou", "reducao": "Reduziu", "zerou": "Zerou",
@@ -405,6 +409,37 @@ def _historico(gestoras: list[dict]) -> str:
 
 # ---------- rotas ----------
 
+def _ponte() -> str:
+    """Liga o radar ao resto do estudo: próximos eventos das teses e onde ver o placar delas."""
+    from datetime import date as _date
+
+    from .. import estudo
+    try:
+        hoje = _date.today().isoformat()
+        prox = []
+        for t in estudo.todas():
+            if not t["viva"]:
+                continue
+            if t.get("revisar_em"):
+                prox.append({"data": t["revisar_em"], "rotulo": "Revisar tese", "tickers": [t["ticker"]], "titulo": t["titulo"]})
+            for p_ in t.get("prazos", []):
+                rot = "Checar invalidação" if p_["tipo"] == "invalidacao" else "Checar premissa"
+                prox.append({"data": p_["data"], "rotulo": rot, "tickers": [t["ticker"]], "titulo": p_["texto"]})
+        prox = sorted((x for x in prox if x["data"] >= hoje), key=lambda x: x["data"])[:3]
+    except Exception:  # a ponte nunca derruba o radar
+        log.exception("ponte do radar")
+        prox = []
+
+    def linha(ev: dict) -> str:
+        tks = ", ".join(ev.get("tickers") or [])
+        return f'{e(ev["rotulo"])}{(" de " + e(tks)) if tks else ""}: {e(ev["titulo"][:80])}'
+    itens = "".join(f'<li><b>{_dia(ev["data"])}</b> · {linha(ev)}</li>' for ev in prox)
+    agenda = f'<ul>{itens}</ul>' if itens else '<p>Nenhum prazo das suas teses nos próximos meses.</p>'
+    return (f'<section class="rd-ponte"><div><h2>Prazos das suas teses</h2>{agenda}'
+            f'<p><a href="/catalisadores">Catalisadores</a> · <a href="/teses">Premissas de pé e violadas</a> · '
+            f'<a href="/laboratorio">Suas teses contra o BOVA11</a></p></div></section>')
+
+
 async def tela(request: Request) -> Response:
     tipo = request.query_params.get("tipo") or None
     tipo = tipo if tipo in rbase.TIPOS else None
@@ -464,6 +499,7 @@ async def tela(request: Request) -> Response:
 depois as ideias novas com mais de uma fonte a favor. Nada aqui é recomendação.</p></div></section>
 {_fontes(saude)}
 {_placar(p)}
+{_ponte()}
 {topo}
 <div class="rd-grade"><div class="rd-feed{" pautas" if not lista else ""}">{cartoes}</div>{_lateral(revisar, f['convergentes'], fontes, gestoras, leituras)}</div>"""
     return HTMLResponse(paginas._layout("Radar", "radar", request.state.email, corpo, paginas.selo(dados.integridade())))

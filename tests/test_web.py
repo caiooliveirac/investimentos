@@ -409,7 +409,7 @@ def test_calendario_disponivel_e_laboratorio_em_breve(painel):
     c = painel.get("/catalisadores").text
     assert "Catalisadores" in c and "confirmadas" in c and "inferidas" in c
     l = painel.get("/laboratorio").text
-    assert "Em breve" in l and "walk-forward" in l
+    assert "Modo estudo" in l and "ainda não terminou a primeira vez" in l
 
 
 def test_painel_do_terminal_nao_grava(painel, terminal_demo):

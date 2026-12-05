@@ -1,0 +1,22 @@
+[Unit]
+Description=Investir: laboratório (histórico COTAHIST e testes walk-forward)
+After=network-online.target investir-mercado.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=investir
+Group=investir
+Environment=INVESTIR_HOME=/var/lib/investir
+WorkingDirectory=/opt/investir
+ExecStart=/opt/investir/.venv/bin/investir-laboratorio
+# A primeira execução baixa os anos de pregão desde 2012 (um arquivo por vez).
+TimeoutStartSec=120min
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+# Lê mercado.sqlite e pesquisa.sqlite; só escreve no próprio diretório.
+ReadOnlyPaths=/var/lib/investir
+ReadWritePaths=/var/lib/investir/laboratorio
+PrivateTmp=true

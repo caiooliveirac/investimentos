@@ -185,3 +185,8 @@
 .rd-voz .rd-tk { font-size: 11px; padding: 2px 5px; }
 .rd-peso { font: 500 11px var(--mono); color: var(--tinta-3); }
 .rd-voz.t-analise { --cor: #8a5a2f; } .rd-voz.t-carta { --cor: #2f6a8a; } .rd-voz.t-discussao { --cor: #1185fe; }
+/* ponte com catalisadores, teses e laboratório */
+.rd-ponte { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 16px 20px; margin: 0 0 20px; font-size: 14px; }
+.rd-ponte h2 { font: 600 12px/1 var(--sans); text-transform: uppercase; letter-spacing: .06em; color: var(--tinta-3); margin: 0 0 10px; }
+.rd-ponte ul { margin: 0 0 10px; padding-left: 18px; line-height: 1.6; }
+.rd-ponte p { margin: 0; color: var(--tinta-2); }
