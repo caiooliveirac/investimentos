@@ -16,12 +16,17 @@ from ..mercado import base as mbase
 from ..server import _store, mcp, registrar_tese
 from ..web import dados as wdados
 from . import base as rb
+from . import cda_revalidacao as cda_rev
 from . import jogo
 from . import mercado as rk
 
 
 def _resumo(i: dict) -> dict:
-    return {k: i.get(k) for k in ("id", "tipo", "fonte", "titulo", "tickers", "data_evento", "estado", "sinal", "url", "tese_id")}
+    out = {k: i.get(k) for k in ("id", "tipo", "fonte", "titulo", "tickers", "data_evento", "estado", "sinal", "url", "tese_id")}
+    rotulo = cda_rev.rotulo_item(i)
+    if rotulo:
+        out.update(rotulo_cda=rotulo, coletado_em=i["coletado_em"], extratos_cda=i["payload"].get("extratos", []))
+    return out
 
 
 @mcp.tool()

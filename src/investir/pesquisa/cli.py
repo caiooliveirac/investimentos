@@ -44,9 +44,11 @@ def _empresa(t: str) -> dossie.Empresa:
 
 def _conviccao(c, meses: int) -> dict:
     from ..radar.coletor import carregar_config
+    from ..radar.cda_revalidacao import Politica
     from . import conviccao
-    r = conviccao.backfill(c, carregar_config().get("gestoras", []), meses=meses)
-    print(json.dumps({"novos": list(r["novos"]), "completos": r["completos"]}, ensure_ascii=False))
+    cfg = carregar_config()
+    r = conviccao.backfill(c, cfg.get("gestoras", []), meses=meses, politica=Politica.de_config(cfg))
+    print(json.dumps({**r, "novos": list(r["novos"])}, ensure_ascii=False))
     return r
 
 
@@ -65,7 +67,7 @@ def _triagem(c, hoje: date, *, ingerir: bool, limite: int | None = None, sem_rad
     if not sem_radar:
         from ..radar import base as rbase
         with closing(rbase.abrir()) as rc:
-            n = rbase.gravar(rc, triagem.itens_radar(res))
+            n = triagem.gravar_radar(rc, res)
             rbase.registrar_coleta(rc, "triagem", "ok", f"{len(res['linhas'])} empresas, {n} itens novos")
         print(f"radar: {n} itens novos")
     print(f"{len(res['linhas'])} empresas, {len(res['falhas'])} falhas, {len(dest)} destaques -> {f}")
