@@ -8,7 +8,7 @@ Base: diagnóstico original da issue #65 (`633b1d9`), revisto na issue #67 sobre
 
 ## 1. O que já funciona de verdade
 
-O núcleo vale preservar. A base auditada tem 18.393 linhas de Python em `src/investir/` (contadas com `wc -l`), 16 arquivos `tests/test_*.py`. A [revisão independente](debate.md#revisão-independente) registra o resultado da suíte completa nesta branch. As evidências abaixo são de lógica executável, testes com dados artificiais e demonstrações registradas, não uma certificação de todas as integrações externas.
+O núcleo vale preservar. A base auditada tem 18.393 linhas de Python em `src/investir/` (contadas com `wc -l`), 16 arquivos `tests/test_*.py`. A [revisão independente](debate.md#revisão-independente) executou `uv run pytest -q`: **301 testes passaram, 1 aviso** (54,05 s, usuário sem privilégios de root; [saída](../evidencias/issue-67/pytest.txt)). As evidências abaixo são de lógica executável, testes com dados artificiais e demonstrações registradas, não uma certificação de todas as integrações externas.
 
 | Área | O que já se pode demonstrar | Código e prova |
 |---|---|---|
