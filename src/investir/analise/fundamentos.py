@@ -266,3 +266,46 @@ def pontuar_acoes_metricas(mets: dict[str, dict], setor: dict[str, str]) -> list
 def pontuar_fiis_metricas(mets: dict[str, dict], segmento: dict[str, str]) -> list[Nota]:
     seg = {t: (s or "?").lower() for t, s in segmento.items()}
     return _pontuar_metricas("fii", mets, seg, REGRAS_FII, GRUPOS_FII, _ajuste_fiis)
+
+
+# ---------------------------------------------------------------- retrato do Fundamentus
+
+def _inv(x):
+    return 1 / x if x not in (None, 0) else None
+
+
+def metricas_fundamentus_acao(p: dict) -> tuple[dict, dict, list[str]]:
+    """payload do Fundamentus -> (métricas para nota, referências de preço-teto)."""
+    pl, pvp, preco, dy = p.get("pl"), p.get("pvp"), p.get("cotacao") or p.get("preco"), p.get("dy")
+    mets = {
+        "roe": p.get("roe"),
+        "margem_liquida": p.get("margem_liquida"),
+        "roic": p.get("roic"),
+        "divida_pl": p.get("div_bruta_patrimonio"),
+        "earnings_yield": _inv(pl),  # P/L negativo -> rendimento negativo (prejuízo)
+        "ebit_ev": _inv(p.get("ev_ebit")),
+        "book_to_market": _inv(pvp) if (pvp or 0) > 0 else None,
+        "dy_12m": dy,
+    }
+    lpa = preco / pl if preco and pl else None
+    vpa = preco / pvp if preco and pvp else None
+    graham = (22.5 * lpa * vpa) ** 0.5 if lpa and vpa and lpa > 0 and vpa > 0 else None
+    bazin = dy * preco / 0.06 if dy and preco and dy > 0 else None
+    refs = {"lpa": lpa, "vpa": vpa, "preco_teto_graham": graham, "preco_teto_bazin": bazin}
+    alertas = []
+    if pl is not None and pl < 0:
+        alertas.append("prejuízo nos últimos 12 meses (P/L negativo)")
+    if pvp is not None and pvp <= 0:
+        alertas.append("patrimônio líquido negativo")
+    return mets, refs, alertas
+
+
+def metricas_fundamentus_fii(p: dict) -> dict:
+    return {
+        "p_vp": p.get("pvp"),
+        "dy_12m": p.get("dy"),
+        "ffo_yield": p.get("ffo_yield"),
+        "vacancia": p.get("vacancia"),
+        "qtd_imoveis": p.get("qtd_imoveis"),
+        "valor_mercado": p.get("valor_mercado"),
+    }

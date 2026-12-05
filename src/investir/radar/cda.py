@@ -143,7 +143,7 @@ def protegidos(posicoes_antes: dict[str, Posicao], sigilo_depois: set[str]) -> s
     return {t for t, p in posicoes_antes.items() if p.fundos & sigilo_depois}
 
 
-def gravar_retrato(c: sqlite3.Connection, gestora: str, periodo: str, posicoes: dict[str, Posicao]) -> None:
+def gravar_retrato(c: sqlite3.Connection, gestora: str, periodo: str, posicoes: dict[str, Posicao], *, commit: bool = True) -> None:
     total = sum(p.valor for p in posicoes.values()) or 1.0
     fonte = f"cda:{gestora}"
     c.execute("DELETE FROM carteiras WHERE fonte=? AND periodo=?", (fonte, periodo))
@@ -151,7 +151,8 @@ def gravar_retrato(c: sqlite3.Connection, gestora: str, periodo: str, posicoes: 
         "INSERT INTO carteiras (fonte, periodo, ativo, nome, quantidade, valor, peso) VALUES (?,?,?,?,?,?,?)",
         [(fonte, periodo, p.ticker, p.nome, p.quantidade, p.valor, p.valor / total) for p in posicoes.values()],
     )
-    c.commit()
+    if commit:
+        c.commit()
 
 
 def _retrato(c: sqlite3.Connection, fonte: str, periodo: str) -> dict[str, sqlite3.Row]:

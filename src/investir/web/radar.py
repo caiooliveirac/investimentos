@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime
 from urllib.parse import urlencode, urlparse
 
 from starlette.requests import Request
@@ -22,7 +22,7 @@ from ..radar import jogo
 from ..radar import historico as rhist
 from ..radar import mercado as rk
 from . import dados, paginas
-from .paginas import MESES, e, quando
+from .paginas import MESES, e
 
 ICONE = {"gestora": "◆", "guru": "★", "fato": "!", "insider": "◎", "carta": "✉", "mercado": "↯", "manual": "✎", "discussao": "❝", "qualidade": "◇"}
 MOV = {"nova": "Nova posição", "aumento": "Aumentou", "reducao": "Reduziu", "zerou": "Zerou",
@@ -30,8 +30,20 @@ MOV = {"nova": "Nova posição", "aumento": "Aumentou", "reducao": "Reduziu", "z
 ACOES = {"descartar": "Descartar", "guardar": "Guardar", "promover": "Virar tese"}
 
 
-def _conexoes() -> tuple[sqlite3.Connection, sqlite3.Connection | None, sqlite3.Connection | None]:
-    return rbase.abrir(), dados._conn(), mbase.abrir_leitura()
+def _conexoes(*, radar_ok: bool = True) -> tuple[sqlite3.Connection, sqlite3.Connection | None, sqlite3.Connection | None]:
+    # GET em base ausente ou ilegível usa uma base vazia em memória; não disfarça a ausência
+    # criando radar.sqlite nem migra a base existente pelo painel.
+    r = None
+    if radar_ok:
+        try:
+            r = rbase.abrir_leitura()
+            if r is not None:
+                r.execute("SELECT 1 FROM itens LIMIT 1")
+        except (sqlite3.Error, OSError):
+            if r is not None:
+                r.close()
+            r = None
+    return r or rbase.abrir(":memory:"), dados._conn(), mbase.abrir_leitura()
 
 
 def _dia(d: str) -> str:
@@ -47,6 +59,73 @@ def _sinal_cls(s: int) -> str:
 
 
 # ---------- blocos ----------
+
+_STATUS_FONTES = {
+    rbase.COM_NOVIDADES: "Sucesso · com novidades",
+    rbase.SEM_NOVIDADES: "Sucesso · sem novidades",
+    rbase.PARCIAL: "Parcial",
+    rbase.ERRO: "Erro",
+    rbase.DESABILITADA: "Desabilitada",
+    "sem_tentativa": "Sem tentativa",
+    "legado": "Não confirmado",
+}
+_NOMES_FONTES = {"mercado": "Mercado", "feeds": "Cartas e feeds", "cda": "CVM · CDA",
+                 "13f": "SEC · 13F", "discussoes": "Discussões", "historico": "Histórico das gestoras",
+                 "x": "X", "bluesky": "Bluesky", "google_noticias": "Google Notícias (papéis)"}
+_CADENCIA_FONTES = {"mercado": "Por pregão", "feeds": "Diária", "cda": "Mensal", "13f": "Trimestral",
+                    "discussoes": "Diária", "historico": "Mensal"}
+
+
+def _data_coleta(ts: str | None) -> str:
+    if ts:
+        try:
+            d = datetime.fromisoformat(ts).astimezone(paginas.TZ)
+            return f'<time datetime="{e(ts)}">{d:%d/%m/%Y %H:%M}</time>'
+        except (ValueError, TypeError):
+            pass
+    return '<span class="rd-sub">—</span>'
+
+
+def _fontes(saude: dict) -> str:
+    def linha(f: dict) -> str:
+        nome = _NOMES_FONTES.get(f["fonte"], f["fonte"].split(":", 1)[-1])
+        cadencia = _CADENCIA_FONTES[f["grupo"]]
+        texto = f["detalhe"]
+        if len(texto) > 120:
+            detalhe = (f'<details class="rd-fonte-detalhe"><summary>{e(texto[:100])}…</summary>'
+                       f'<p class="rd-sub">{e(texto)}</p></details>')
+        else:
+            detalhe = f'<span class="rd-sub">{e(texto)}</span>' if texto else ""
+        antigo = '<span class="rd-fonte-antiga">Antigo</span>' if f["antigo"] else ""
+        return f"""<tr>
+        <th scope="row">{e(nome)}<span class="rd-sub">{cadencia}</span></th>
+        <td><span class="rd-fonte-status {e(f['status'])}">{_STATUS_FONTES[f['status']]}</span>{detalhe}</td>
+        <td><span class="rd-fonte-col" aria-hidden="true">Última tentativa</span>{_data_coleta(f['ultima_tentativa'])}</td>
+        <td><span class="rd-fonte-col" aria-hidden="true">Último sucesso</span>{_data_coleta(f['ultimo_sucesso'])}{antigo}</td></tr>"""
+
+    def tabela(fontes: list[dict]) -> str:
+        return f"""<div class="rd-fontes-scroll"><table class="rd-fontes-tab">
+        <thead><tr><th scope="col">Fonte / frequência</th><th scope="col">Último status</th>
+        <th scope="col">Última tentativa</th><th scope="col">Último sucesso</th></tr></thead>
+        <tbody>{''.join(linha(f) for f in fontes)}</tbody></table></div>"""
+
+    por_fonte = {f["fonte"]: f for f in saude["fontes"]}
+    principais = [por_fonte[f] for f in ("mercado", "feeds", "cda", "13f", "discussoes", "x", "historico")]
+    sub = [f for f in saude["fontes"] if f not in principais]
+    alerta = {"base_ausente": "Base do Radar ausente. Nenhuma coleta registrada.",
+              "erro": "Não foi possível ler os registros de coleta."}.get(saude["status"])
+    aviso = f'<p class="rd-fontes-alerta">{alerta}</p>' if alerta else ""
+    detalhes = ""
+    if sub:
+        detalhes = f'<details><summary>Detalhes por fonte ({len(sub)})</summary>{tabela(sub)}</details>'
+    return f"""<section class="rd-fontes" aria-labelledby="rd-fontes-titulo">
+    <header><h2 id="rd-fontes-titulo">Fontes</h2>
+    <p class="rd-sub">Tentativa e sucesso são diferentes. Horários locais.</p></header>
+    {aviso}{tabela(principais)}{detalhes}
+    <p class="rd-dica">Antigo: o último sucesso passou da frequência esperada ou houve uma tentativa
+    posterior sem sucesso completo. Parcial conserva o que foi coletado; não renova o último sucesso.</p>
+    </section>"""
+
 
 def _placar(p: jogo.Placar) -> str:
     falta = ""
@@ -238,6 +317,7 @@ async def tela(request: Request) -> Response:
     estado = estado if estado in rbase.ESTADOS else "novo"
     lista = request.query_params.get("vista") == "lista" or tipo is not None
     todas = request.query_params.get("todas") == "1"
+    saude = rbase.saude_fontes()
     r, mem, m = _conexoes()
     with closing(r):
         f = jogo.feed(r, mem, m, estado=estado, tipo=tipo, limite=60 if lista else 100000)
@@ -252,7 +332,6 @@ async def tela(request: Request) -> Response:
         for i in f["todos"]:
             if i["estado"] == estado:
                 contagem[i["tipo"]] = contagem.get(i["tipo"], 0) + 1
-        ultima = r.execute("SELECT MAX(ts) FROM coletas").fetchone()[0]
         volta = str(request.url.path) + (f"?{request.url.query}" if request.url.query else "")
         vazio = ('<p class="vazio">Nada aqui. O radar coleta às 06:40 e às 22:15; carteiras de fundos e 13F mudam '
                  'uma vez por mês ou trimestre.</p>')
@@ -284,7 +363,8 @@ async def tela(request: Request) -> Response:
     corpo = f"""<link rel="stylesheet" href="/static/radar.css">
 <section class="cabeca rd-cabeca"><div><h1>Radar</h1>
 <p>Uma empresa por cartão, com o motivo de estar aqui, o que mudou e o que fazer. Primeiro o que mexe nas suas teses,
-depois as ideias novas com mais de uma fonte a favor. Nada aqui é recomendação. Última coleta {quando(ultima)}.</p></div></section>
+depois as ideias novas com mais de uma fonte a favor. Nada aqui é recomendação.</p></div></section>
+{_fontes(saude)}
 {_placar(p)}
 {topo}
 <div class="rd-grade"><div class="rd-feed{" pautas" if not lista else ""}">{cartoes}</div>{_lateral(revisar, f['convergentes'], fontes, gestoras, leituras)}</div>"""

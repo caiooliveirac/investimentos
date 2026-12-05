@@ -1,0 +1,20 @@
+Validação local — issue #71 — dados artificiais / ambientes temporários
+
+$ uv run pytest -q tests/test_web.py tests/test_store_server.py tests/test_cascade.py
+91 passed, 1 warning in 22.09s
+
+$ uv run pytest -q
+317 passed, 1 warning in 58.74s
+
+Aviso de depreciação do Starlette TestClient (httpx); nenhuma falha.
+
+$ uv run python docs/evidencias/issue-71/capturar_hoje.py
+ausente: sem_dados, 83582 bytes
+parcial: incompleto, 100474 bytes
+atual-satelite-nucleo: atual, 199086 bytes
+proposta-vencida: proposta_vencida, 115800 bytes
+macro-vencido: macro_vencido, 123834 bytes
+aguardando-ritual: aguardando_ritual, 118125 bytes
+
+Os testes do ritual substituem o BCB por snapshots/falhas artificiais.
+As capturas usam o Chromium local em loopback, sem consultar fontes reais.

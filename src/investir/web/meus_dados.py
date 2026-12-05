@@ -108,18 +108,18 @@ def ler_formulario(form, nomes_nucleo: list[str]) -> dict[str, Any]:
         faltando.append("faturas do cartão")
     if fixos is None:
         faltando.append("outros gastos do mês")
-    if essenciais is None:
-        essenciais = (fixos or 0) + (faturas or 0) + parcelas
-    if caixa is None:
+    if essenciais is None and not faltando:
+        essenciais = fixos + faturas + parcelas
+    if caixa is None and essenciais is not None:
         caixa = max(Decimal(0), renda - essenciais)
     out.update({
-        "available_cash": str(caixa),
-        "monthly_essential_expenses": str(essenciais),
+        "available_cash": str(caixa) if caixa is not None else None,
+        "monthly_essential_expenses": str(essenciais) if essenciais is not None else None,
         "reserve_balance": str(reserva),
         "renda_mensal": str(renda) if renda is not None else None,
         "faturas_cartao": str(faturas) if faturas is not None else None,
         "gastos_fixos": str(fixos) if fixos is not None else None,
-        "faltando": faltando if renda is not None and form.get("available_cash") in (None, "") else [],
+        "faltando": faltando,
     })
     for i, n in enumerate(nomes_nucleo):
         v = numero(form.get(f"n{i}"), n, obrigatorio=False)
@@ -198,7 +198,7 @@ def pagina(email: str, selo: str, erro: str | None = None) -> str:
 {f'<p class="erro-form" role="alert">{e(erro)}</p>' if erro else ''}
 <form method="post" action="/dados" class="form-dados">
 <section class="bloco">
-  <header class="bloco-topo"><h2>Este mês</h2><p>Só a renda é obrigatória. O resto pode ficar em branco e ser preenchido depois; a conta avisa o que falta.</p></header>
+  <header class="bloco-topo"><h2>Este mês</h2><p>Você pode salvar um rascunho com a renda ou o dinheiro que sobra. Para gerar uma proposta, preencha também as faturas e os outros gastos (digite 0 se não houver).</p></header>
   <div class="campos">
     {_campo("renda_mensal", "Renda líquida do mês", _v(est.get("renda_mensal")), "O que cai na conta, já sem impostos.")}
     {_campo("faturas_cartao", "Faturas de cartão deste mês", _v(est.get("faturas_cartao")), "A soma das faturas de todos os cartões que vencem no mês.")}

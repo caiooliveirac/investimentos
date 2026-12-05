@@ -1,0 +1,43 @@
+$ uv run pytest -q tests/test_radar.py tests/test_web.py tests/test_deploy.py
+........................................................................ [ 54%]
+...........................................................              [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:11
+  /work/repo/tests/test_radar.py:11: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+131 passed, 1 warning in 25.08s
+
+$ uv run pytest -q tests/test_saude.py tests/test_radar.py tests/test_web.py tests/test_deploy.py (versão final)
+........................................................................ [ 47%]
+........................................................................ [ 94%]
+.........                                                                [100%]
+=============================== warnings summary ===============================
+tests/test_saude.py:10
+  /work/repo/tests/test_saude.py:10: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+153 passed, 1 warning in 26.86s
+
+$ uv run pytest -q (versão final)
+........................................................................ [ 19%]
+........................................................................ [ 38%]
+........................................................................ [ 57%]
+........................................................................ [ 76%]
+........................................................................ [ 95%]
+.................                                                        [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:11
+  /work/repo/tests/test_radar.py:11: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+377 passed, 1 warning in 78.97s (0:01:18)
+
+$ uv run python docs/evidencias/issue-77/capturar_saude.py
+tudo-ok: {'ritual': 'ok', 'mercado': 'ok', 'notas': 'ok', 'radar': 'ok', 'pesquisa': 'ok', 'terminal': 'ok'}; 239838 bytes
+atencao: {'ritual': 'atrasado', 'mercado': 'atrasado', 'notas': 'atrasado', 'radar': 'parcial', 'pesquisa': 'base_ausente', 'terminal': 'falhou'}; 244763 bytes
+
+systemd-analyze não instalado no container; validação offline das units em tests/test_deploy.py.

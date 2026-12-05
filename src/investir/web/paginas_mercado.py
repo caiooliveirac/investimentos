@@ -114,7 +114,7 @@ PLURAL = {"acao": "ações", "fii": "FIIs", "etf": "ETFs"}
 
 def _qs(params: dict, **mud) -> str:
     p = {**params, **mud}
-    p = {k: v for k, v in p.items() if v not in (None, "", False)}
+    p = {k: v for k, v in p.items() if v is not None and v != "" and v is not False}
     return "?" + urlencode(p) if p else ""
 
 
@@ -131,7 +131,7 @@ def mercado(todas: dict[str, list[Linha]], params: dict, datas: dict, coletas: l
         liq_min = 1_000_000
     cols = COLUNAS[classe]
     chaves = {"ticker", "setor", *(c[0] for c in cols)}
-    ordem = params.get("ordem") if params.get("ordem") in chaves else ("nota" if any(l.nota for l in base) else "liquidez")
+    ordem = params.get("ordem") if params.get("ordem") in chaves else ("nota" if any(l.valor("nota") is not None for l in base) else "liquidez")
     direcao = "asc" if params.get("dir") == "asc" else "desc"
 
     linhas = [
@@ -140,7 +140,7 @@ def mercado(todas: dict[str, list[Linha]], params: dict, datas: dict, coletas: l
         and (not interesse or interesse in l.interesse)
         and (not so_universo or l.no_universo)
         and (not busca or busca in l.ticker or busca in (l.nome or "").upper())
-        and ((l.valor("liquidez") or 0) >= liq_min or l.no_universo)
+        and ((l.valor("liquidez") or 0) >= liq_min or l.no_universo or busca == l.ticker)
     ]
     com = [l for l in linhas if l.valor(ordem) not in (None, "")]
     sem = [l for l in linhas if l.valor(ordem) in (None, "")]
@@ -151,7 +151,7 @@ def mercado(todas: dict[str, list[Linha]], params: dict, datas: dict, coletas: l
 
     # filtros
     estado = {"classe": classe, "setor": setor, "interesse": interesse, "q": busca.lower() if busca else "",
-              "universo": "1" if so_universo else "", "liq": liq_min if liq_min != 1_000_000 else "",
+              "universo": "1" if so_universo else "", "liq": str(liq_min) if liq_min != 1_000_000 else "",
               "ordem": params.get("ordem") or "", "dir": params.get("dir") or ""}
     abas = "".join(
         f'<a href="/mercado{_qs({"classe": k})}"{" aria-current=page" if k == classe else ""}>{nome}'
@@ -200,8 +200,16 @@ def mercado(todas: dict[str, list[Linha]], params: dict, datas: dict, coletas: l
         for k, _, fmt, _ in cols:
             v = l.valor(k)
             tom = tom_var(v) if k in VARIACOES else ""
-            if k == "nota" and v is not None:
-                celulas.append(f'<td class="num"><span class="nota n{min(9, int(v * 10))}">{fmt(v)}</span></td>')
+            if k == "nota":
+                n = l.nota or {}
+                if v is None:
+                    celulas.append(f'<td class="num nota-celula">sem nota<small>{e(n.get("motivo") or "pontuação ainda não calculada")}</small></td>')
+                else:
+                    estado = " · antiga" if not n.get("fresca") else ""
+                    motivo = n.get("motivo") or ""
+                    antiga = " nota-antiga" if not n.get("fresca") else ""
+                    celulas.append(f'<td class="num nota-celula"><span class="nota n{min(9, int(v * 10))}{antiga}">{fmt(v)}</span>'
+                                   f'<small title="{e(motivo)}">{e(n.get("data") or "")}{estado}</small></td>')
             else:
                 celulas.append(f'<td class="num{tom}">{fmt(v)}</td>')
         marca = '<span class="meu" title="No meu universo">●</span>' if l.no_universo else ""
@@ -228,14 +236,28 @@ def mercado(todas: dict[str, list[Linha]], params: dict, datas: dict, coletas: l
                 if base else "Aguardando a primeira coleta de mercado.")
     fontes = (f"Fundamentos de {data_curta(date.fromisoformat(df))} (Fundamentus)" if df else "Sem fundamentos ainda") + " · " + \
              (f"cotações até {data_curta(date.fromisoformat(dt))} (COTAHIST, B3)" if dt else "sem cotações ainda") + \
-             (f" · notas de {data_curta(date.fromisoformat(datas['pontuacao']))}" if datas.get("pontuacao") else "")
-    erros = [c for c in coletas if c["status"] == "erro"]
-    aviso = (f'<p class="aviso-coleta">Última coleta com erro em: {e(", ".join(c["fonte"] for c in erros))}. '
-             "Os dados mostrados são da última coleta que funcionou.</p>") if erros else ""
+             (f" · nota mais recente de {data_curta(date.fromisoformat(datas['pontuacao']))}" if datas.get("pontuacao") else "")
+    nomes_fonte = {
+        "mercado": "coleta de mercado",
+        "pontuacao": "pontuação",
+        "cotahist": "COTAHIST",
+        "tecnico": "indicadores técnicos",
+        "fundamentus": "Fundamentus",
+        "fundamentus-acoes": "Fundamentus (ações)",
+        "fundamentus-fiis": "Fundamentus (FIIs)",
+        "fundamentus-setores": "setores",
+        "cvm-fii": "CVM (FIIs)",
+        "noticias": "notícias",
+    }
+    erros = [c for c in coletas if c["status"] in ("erro", "parcial", "iniciada")]
+    aviso = (f'<p class="aviso-coleta">Coleta ou pontuação incompleta em: '
+             f'{e(", ".join(nomes_fonte.get(c["fonte"], c["fonte"]) for c in erros))}. '
+             "Confira a data e o frescor de cada nota.</p>") if erros else ""
     corpo_html = f"""<section class="cabeca curta">
   <p class="data">Renda variável</p>
   <h1>{manchete}</h1>
   <p class="sub">{fontes}. Retornos são de preço, sem proventos.</p>
+  <p class="sub">Para ver ativos sem liquidez ou sem base, busque pelo ticker ou reduza o filtro de liquidez.</p>
   {aviso}
 </section>
 <nav class="abas" aria-label="Classe de ativo">{abas}</nav>
@@ -387,7 +409,7 @@ def _bloco_fund(l: Linha) -> str:
                  ("Dív. bruta / PL", f_mult(f.get("div_bruta_patrimonio")), ""),
                  ("Liquidez corrente", f_mult(f.get("liquidez_corrente")), ""),
                  ("Receita 5 anos", f_var(f.get("cresc_receita_5a")), "Crescimento anual composto")]
-    return f'<section class="bloco"><header class="bloco-topo"><h2>Fundamentos</h2><p>Fundamentus</p></header>{_dl(itens)}</section>'
+    return f'<section class="bloco"><header class="bloco-topo"><h2>Fundamentos</h2><p>Fundamentus {e(f.get("data") or "")}</p></header>{_dl(itens)}</section>'
 
 
 def _bloco_cvm(l: Linha) -> str:
@@ -431,9 +453,12 @@ def _bloco_tec(l: Linha) -> str:
 
 
 def _bloco_nota(l: Linha, preco) -> str:
-    n = l.nota
-    if not n:
-        return ""
+    n = l.nota or {}
+    if n.get("total") is None:
+        return (f'<section class="bloco nota-bloco"><header class="bloco-topo"><h2>Nota</h2></header>'
+                f'<p class="vazio">sem nota: {e(n.get("motivo") or "pontuação ainda não calculada")}</p></section>')
+    aviso = (f'<p class="aviso-coleta">Nota antiga de {e(n.get("data") or "")}: '
+             f'{e(n.get("motivo") or "frescor não comprovado")}.</p>') if not n.get("fresca") else ""
     j = n.get("justificativa") or {}
     notas = j.get("notas") or {}
     linhas = []
@@ -455,6 +480,7 @@ def _bloco_nota(l: Linha, preco) -> str:
     total = n.get("total")
     return f"""<section class="bloco nota-bloco">
   <header class="bloco-topo"><h2>Nota</h2><p>Metodologia {e(n.get("metodologia_versao", ""))} · {e(n.get("data", ""))}</p></header>
+  {aviso}
   <p class="nota-grande">{f_nota(total)}<span>/100</span></p>
   <ul class="componentes">{"".join(linhas)}</ul>
   {ref_html}

@@ -10,8 +10,7 @@ Group=investir
 Environment=INVESTIR_HOME=/var/lib/investir
 WorkingDirectory=/opt/investir
 EnvironmentFile=-/etc/investir/radar.env
-ExecStart=/opt/investir/.venv/bin/investir-pesquisa conviccao
-ExecStart=/opt/investir/.venv/bin/investir-pesquisa triagem --ingerir
+ExecStart=/opt/investir/.venv/bin/investir-pesquisa semanal
 TimeoutStartSec=90min
 Nice=10
 NoNewPrivileges=true

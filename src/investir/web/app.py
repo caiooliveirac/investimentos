@@ -5,7 +5,8 @@ Rotas (GET, salvo as três exceções de escrita abaixo):
   /memoria      linha do tempo da memória só de acréscimo (?tipo=)
   /politica     política de alocação vigente
   /api/resumo   o mesmo que /, em JSON
-  /saude        verificação de vida (sem dados)
+  /saude        verificação pública de vida (sem dados)
+  /saude/detalhe, /api/saude   saúde operacional autenticada
 
 Terminal de research (web/terminal.py):
   /explorador, /explorador/tema/{id}, /explorador/no/{id}, /explorador/relacao/{id}, /evidencia/{id}
@@ -23,6 +24,7 @@ import os
 from importlib.resources import files
 
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -33,7 +35,8 @@ from starlette.staticfiles import StaticFiles
 import re
 from contextlib import closing
 
-from . import auth, dados, meus_dados, mercado as mdados, paginas, paginas_mercado, radar, teses, terminal
+from .. import saude as operacional
+from . import auth, dados, meus_dados, mercado as mdados, paginas, paginas_mercado, paginas_saude, radar, teses, terminal
 
 log = logging.getLogger("investir.web")
 
@@ -83,7 +86,9 @@ class Guarda(BaseHTTPMiddleware):
 
 
 async def hoje(request: Request) -> Response:
-    return HTMLResponse(paginas.hoje(dados.resumo(), request.state.email, salvo=request.query_params.get("salvo") == "1"))
+    s = await run_in_threadpool(operacional.resumo)
+    return HTMLResponse(paginas.hoje(dados.resumo(), request.state.email,
+                                     salvo=request.query_params.get("salvo") == "1", saude_atencao=s["atencao"]))
 
 
 async def memoria(request: Request) -> Response:
@@ -178,7 +183,16 @@ async def service_worker(request: Request) -> Response:
 
 
 async def saude(request: Request) -> Response:
+    # Exclusão de autenticação deliberadamente restrita a este sinal de vida.
     return PlainTextResponse("ok")
+
+
+async def detalhe_saude(request: Request) -> Response:
+    return HTMLResponse(paginas_saude.tela(await run_in_threadpool(operacional.resumo)))
+
+
+async def api_saude(request: Request) -> Response:
+    return JSONResponse(await run_in_threadpool(operacional.resumo))
 
 
 def create_app(verifier: auth.Verifier | None = None, *, require_auth: bool = True) -> Starlette:
@@ -225,6 +239,8 @@ def create_app(verifier: auth.Verifier | None = None, *, require_auth: bool = Tr
             Route("/politica", politica),
             Route("/api/resumo", api_resumo),
             Route("/saude", saude),
+            Route("/saude/detalhe", detalhe_saude),
+            Route("/api/saude", api_saude),
             Mount("/static", static, name="static"),
         ],
         middleware=[Middleware(Guarda, verifier=verifier)],
