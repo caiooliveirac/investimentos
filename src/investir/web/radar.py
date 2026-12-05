@@ -24,7 +24,7 @@ from ..radar import mercado as rk
 from . import dados, paginas
 from .paginas import MESES, e
 
-ICONE = {"gestora": "◆", "guru": "★", "fato": "!", "insider": "◎", "carta": "✉", "lead": "○", "mercado": "↯", "manual": "✎", "discussao": "❝", "qualidade": "◇"}
+ICONE = {"gestora": "◆", "guru": "★", "fato": "!", "insider": "◎", "carta": "✉", "lead": "○", "mercado": "↯", "manual": "✎", "discussao": "❝", "qualidade": "◇", "analise": "▲"}
 MOV = {"nova": "Nova posição", "aumento": "Aumentou", "reducao": "Reduziu", "zerou": "Zerou",
        "volume": "Volume", "maxima": "Máxima 52s", "qualidade_em_queda": "Qualidade em queda"}
 ACOES = {"descartar": "Descartar", "guardar": "Guardar", "promover": "Virar tese"}
@@ -249,6 +249,27 @@ def _pauta(p: dossie.Pauta, volta: str, aberta: bool = False) -> str:
 </article>"""
 
 
+def _vozes(gs: list[dict], total: int) -> str:
+    """Faixa no topo: quem falou nos últimos 14 dias. Aqui aparecem gestoras, casas, podcasts e vídeos
+    mesmo quando não citam um papel."""
+    if not gs:
+        return ""
+    blocos = []
+    for g in gs:
+        li = "".join(
+            f'<li><a href="{e(i["url"] or "/radar/ideia/" + str(i["id"]))}" rel="noopener noreferrer" target="_blank">{e(i["titulo"][:120])}</a>'
+            + "".join(f' <a class="rd-tk" href="/ativo/{e(t)}">{e(t)}</a>' for t in i["tickers"][:3])
+            + f'<span class="rd-sub">{_dia(i["data_evento"])}</span></li>' for i in g["itens"]
+        )
+        peso = f' <span class="rd-peso" title="Peso pelo histórico da fonte">×{g["reputacao"]:.2f}</span>' if abs(g["reputacao"] - 1) > 0.01 else ""
+        mais = f'<span class="rd-sub">+{g["n"] - len(g["itens"])} nos últimos 14 dias</span>' if g["n"] > len(g["itens"]) else ""
+        blocos.append(f'<div class="rd-voz t-{e(g["tipo"])}"><h3><span class="rd-ico" aria-hidden="true">{ICONE.get(g["tipo"], "•")}</span> '
+                      f'{e(g["fonte"])}{peso}</h3><ul>{li}</ul>{mais}</div>')
+    return f"""<section class="rd-vozes"><header><h2>O que gestores, casas e podcasts disseram</h2>
+  <span class="rd-sub">{total} fontes falaram nos últimos 14 dias · as de maior peso primeiro</span></header>
+  <div class="rd-vozes-grade">{"".join(blocos)}</div></section>"""
+
+
 def _leituras(its: list[dict]) -> str:
     if not its:
         return ""
@@ -346,7 +367,9 @@ async def tela(request: Request) -> Response:
             if len(ps) > len(mostrar):
                 cartoes += (f'<p class="rd-mais"><a href="/radar?todas=1{"&estado=" + estado if estado != "novo" else ""}">'
                             f"Ver as outras {len(ps) - len(mostrar)} empresas</a> · as 10 de cima são as que mais pedem decisão.</p>")
-            leituras = _leituras(dossie.leituras(f["itens"]))
+            leituras = ""
+            todas_vozes = dossie.vozes(f["todos"], limite=1000)
+            cartoes = _vozes(todas_vozes[:8], len(todas_vozes)) + cartoes
             n_rev = sum(1 for x in ps if x.acao_tipo == "revisar")
             n_est = sum(1 for x in ps if x.acao_tipo == "estudar")
             resumo = (f"<strong>{n_rev}</strong> tese{'s' if n_rev != 1 else ''} sua{'s' if n_rev != 1 else ''} com fato novo · "

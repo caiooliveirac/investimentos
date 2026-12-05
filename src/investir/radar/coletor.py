@@ -28,7 +28,7 @@ from . import mercado as mk
 from . import base
 from .base import (
     COM_NOVIDADES, DESABILITADA, ERRO, PARCIAL, SEM_NOVIDADES,
-    abrir, gravar, registrar_coleta,
+    abrir, definir_apelidos, gravar, registrar_coleta,
 )
 
 log = logging.getLogger("investir.radar")
@@ -641,6 +641,10 @@ def rodar(fontes: list[str] | None = None) -> dict:
     # O log INFO de httpx inclui a URL inteira. Não publica URLs de configuração.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
+    m = mbase.abrir_leitura()
+    if m is not None:
+        with closing(m):
+            definir_apelidos(mk.apelidos(m))
     with closing(abrir()) as c:
         def com_http(fn):
             with httpx.Client(timeout=600, headers=UA_PADRAO, follow_redirects=True) as cli:

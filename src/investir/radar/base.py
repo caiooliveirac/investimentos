@@ -32,6 +32,7 @@ TIPOS = {
     "discussao": "Discussão",  # Bluesky e YouTube citando o papel
     "manual": "Você",  # tweet, artigo ou dica registrada à mão pelo Claude
     "qualidade": "Qualidade a preço",  # triagem da pesquisa: qualidade, retorno implícito e convicção de gestoras
+    "analise": "Casa de análise",  # recomendação, preço-alvo ou carteira de banco/corretora/research
 }
 ESTADOS = ("novo", "guardado", "descartado", "promovido")
 
@@ -340,9 +341,26 @@ def sem_acento(s: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFKD", s) if not unicodedata.combining(ch)).upper()
 
 
+_APELIDOS: dict[str, str] = {}
+_APELIDO_RE: re.Pattern | None = None
+# nomes de pregão que também são palavras comuns em manchete
+NOMES_AMBIGUOS = {"VALE", "BRASIL", "ENERGIA", "BANCO", "SANTOS", "OI", "TIM", "VIVO", "GOL", "AZUL", "CIELO", "MOVIDA",
+                  "ALPARGATAS", "NATURA", "HAPVIDA", "MELIUZ", "DIRECIONAL", "ALIANSCE", "MARCOPOLO", "TUPY", "TRES TENTOS"}
+
+
+def definir_apelidos(mapa: dict[str, str]) -> None:
+    """Nome de pregão -> ticker (o mais líquido), para achar a empresa em manchete que não cita o código."""
+    global _APELIDOS, _APELIDO_RE
+    _APELIDOS = {sem_acento(k).strip(): v for k, v in mapa.items() if len(k.strip()) >= 4}
+    nomes = sorted(_APELIDOS, key=len, reverse=True)
+    _APELIDO_RE = re.compile(r"(?<![A-Z0-9])(" + "|".join(re.escape(n) for n in nomes) + r")(?![A-Z0-9])") if nomes else None
+
+
 def achar_tickers(texto: str, validos: set[str] | None) -> list[str]:
-    """Tickers B3 citados no texto. Com `validos`, só os que existem no mercado.sqlite."""
+    """Tickers B3 citados no texto, pelo código ou pelo nome de pregão. Com `validos`, só os que existem no mercado.sqlite."""
     achados = set(TICKER_RE.findall(texto or ""))
+    if _APELIDO_RE is not None and texto:
+        achados |= {_APELIDOS[n] for n in _APELIDO_RE.findall(sem_acento(texto))}
     if validos is not None:
         achados &= validos
     return sorted(achados)

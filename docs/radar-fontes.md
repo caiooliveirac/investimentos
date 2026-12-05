@@ -79,13 +79,17 @@ investir-gestoras backup restaurar <pasta> --confirmar
 |---|---|---|
 | Google Notícias por gestora/gestor (21 buscas) | RSS de busca, 7 dias, teto 5/semana | `lead` |
 | Google Notícias por papel vigiado (até 15) | RSS de busca, 3 dias, 1 ideia/dia | `discussao` |
-| Market Makers, Stock Pickers, Outliers | RSS do podcast, 14 dias, teto 5/semana | `lead` |
+| Market Makers, Stock Pickers | RSS do podcast, 14 dias, teto 5/semana | `lead` |
 | Verde, Encore, Kapitalo, Ibiuna (YouTube) | RSS do canal, sem transcrição autorizada | `lead` |
 | XP Asset, Clube do Valor, Fundamentei, Tiago Reis, Investidor Sardinha | RSS do canal, só com ticker | `discussao` |
 | Brazil Journal | RSS, 3 dias, só com ticker | `mercado` |
+| Casas de análise: BTG, XP, Itaú BBA, Bradesco BBI, Safra, Genial, Empiricus, bancos estrangeiros (Google Notícias) e Money Times, InfoMoney, Seu Dinheiro, Genial Analisa (RSS) | só com ticker e verbo de recomendação (eleva, rebaixa, preço-alvo, inicia cobertura); a fonte vira o nome da casa citada | `analise` |
 | Oaktree, Berkshire | página de cartas | `carta` |
 | Dynamo (cartas) | índice de links/títulos apenas (política ADR 004: sem corpo/LLM) | `carta` |
 | CVM CDA (17 gestoras), SEC 13F (7 gurus), fatos relevantes | ver README | `gestora`/`guru`/`fato` |
+
+Sem canal oficial verificado (dez/2026): SPX (canal sem vínculo comprovado), Guepardo, Genoa, Dynamo, Squadra,
+Absolute, Legacy. Eles aparecem pelas entrevistas nos podcasts e pelo Google Notícias (sempre como `lead`).
 
 ## Saúde da coleta
 

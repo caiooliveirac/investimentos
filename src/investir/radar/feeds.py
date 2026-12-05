@@ -59,12 +59,37 @@ def de_rss(fonte: dict, conteudo: bytes, validos: set[str] | None, hoje: date | 
         tks = achar_tickers(f"{titulo} {resumo}", validos)
         if fonte.get("exigir_ticker") and not tks:
             continue
+        filtro = RECOMENDACAO if fonte.get("filtro") == "RECOMENDACAO" else fonte.get("filtro")
+        if filtro and not re.search(filtro, f"{titulo} {resumo}", re.I):
+            continue
+        quem = (casa_citada(titulo) or fonte["nome"]) if fonte.get("detectar_casa") else fonte["nome"]
         out.append(Item(
-            chave=_chave(fonte["nome"], link), tipo=fonte.get("item", "carta"), fonte=fonte["nome"], titulo=titulo, resumo=resumo,
+            chave=_chave(fonte["nome"], link), tipo=fonte.get("item", "carta"), fonte=quem, titulo=titulo, resumo=resumo,
             url=link, data_evento=dia, tickers=tks or fonte.get("tickers", []), forca=float(fonte.get("forca", 0.5)),
             payload={"origem": "rss"},
         ))
     return out
+
+
+# ---------- casas de análise ----------
+
+CASAS = [
+    ("BTG Pactual", r"\bBTG\b"), ("XP", r"\bXP\b(?! Asset)"), ("Itaú BBA", r"Ita[uú] ?BBA"), ("Bradesco BBI", r"\bBBI\b|Bradesco BBI"),
+    ("Safra", r"\bSafra\b"), ("Santander", r"\bSantander\b"), ("Genial", r"\bGenial\b"), ("Empiricus", r"\bEmpiricus\b"),
+    ("Ágora", r"\b[ÁA]gora Investimentos\b"), ("UBS BB", r"\bUBS\b"), ("Goldman Sachs", r"\bGoldman\b"),
+    ("JPMorgan", r"\bJ\.? ?P\.? ?Morgan\b|\bJPMorgan\b"), ("Morgan Stanley", r"Morgan Stanley"), ("Citi", r"\bCiti(group)?\b"),
+    ("Bank of America", r"Bank of America|\bBofA\b"), ("Itaú", r"\bIta[uú]\b(?! ?BBA)"), ("Inter", r"\bInter (Invest|Research)"),
+    ("Nord", r"\bNord (Research|Investimentos)\b"), ("Suno", r"\bSuno\b"), ("Levante", r"\bLevante\b"), ("Eleven", r"\bEleven\b"),
+]
+RECOMENDACAO = (r"recomenda|pre[cç]o[- ]alvo|eleva|rebaixa|reitera|inicia cobertura|carteira recomendada|"
+                r"compra|venda|neutr|overweight|underweight|outperform|upgrade|downgrade|potencial de alta")
+
+
+def casa_citada(texto: str) -> str | None:
+    for nome, rx in CASAS:
+        if re.search(rx, texto or ""):
+            return nome
+    return None
 
 
 # ---------- Google Notícias (RSS de busca, sem conta) ----------
@@ -82,8 +107,11 @@ def fontes_google_news(cfg: dict) -> list[dict]:
     for g in cfg.get("google_news", []):
         out.append({
             "nome": f"Notícias · {g['nome']}", "url": google_news_url(g["q"], g.get("janela", "7d")),
-            "item": "lead", "max": g.get("max", 5), "dias": g.get("dias", 7),
+            # Notícia de gestora é pista (`lead`), nunca `carta`; casas de análise entram como `analise`.
+            "item": "lead" if g.get("item", "lead") == "carta" else g.get("item", "lead"),
+            "max": g.get("max", 5), "dias": g.get("dias", 7),
             "exigir_ticker": g.get("exigir_ticker", False), "forca": g.get("forca", 0.35),
+            **{k: g[k] for k in ("filtro", "detectar_casa") if k in g},
         })
     return out
 
