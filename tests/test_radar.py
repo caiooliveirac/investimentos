@@ -941,3 +941,31 @@ def test_radar_mercado_parcial_preserva_noticias(home, monkeypatch):
     assert r["status"] == rb.PARCIAL and r["novos"] == 1 and "tecnico" in r["detalhe"]
     with closing(rb.abrir_leitura()) as c:
         assert c.execute("SELECT chave FROM itens").fetchone()[0] == "fato:teste"
+
+
+def test_x_so_espacos_permanece_desabilitada_sem_http(home, monkeypatch):
+    monkeypatch.setenv("INVESTIR_X_BEARER", "   ")
+    monkeypatch.setattr(coletor, "carregar_config", lambda: {"bluesky": False, "google_news_papeis": False, "youtube": []})
+
+    def sem_rede(*args, **kwargs):
+        raise AssertionError("X com espaços em branco não deve chamar rede")
+
+    monkeypatch.setattr(httpx.Client, "get", sem_rede)
+    res = coletor.rodar(["discussoes"])["discussoes"]
+    assert res["status"] == rb.DESABILITADA
+    assert res["subfontes"]["x"]["status"] == rb.DESABILITADA
+    assert "INVESTIR_X_BEARER" in res["subfontes"]["x"]["detalhe"]
+
+
+def test_radar_tela_com_banco_corrompido_exibe_alerta_sem_alterar_arquivo(home):
+    from starlette.testclient import TestClient
+    from investir.web.app import create_app
+
+    (home / "radar").mkdir(parents=True, exist_ok=True)
+    arq = home / "radar" / "radar.sqlite"
+    arq.write_bytes(b"corrompido-fixture")
+    cli = TestClient(create_app(require_auth=False))
+    r = cli.get("/radar")
+    assert r.status_code == 200
+    assert "Não foi possível ler os registros de coleta." in r.text
+    assert arq.read_bytes() == b"corrompido-fixture"

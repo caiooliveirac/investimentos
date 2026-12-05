@@ -465,3 +465,40 @@ def test_radar_verificacao_sem_nova_consulta_preserva_sucesso(home):
     assert atual["status"] == "ok"
     assert atual["ultima_tentativa"] > atual["ultimo_sucesso"] == antes["ultimo_sucesso"]
     assert "sem novo sucesso" in atual["detalhe"]
+
+
+def test_ritual_instantes_sem_microssegundos_fuso_bahia_e_singular_plural(home):
+    # Às 22h na Bahia do dia 05/12 (01h UTC do dia 06/12), a proposta de 05/12 continua atual.
+    noite_bahia = datetime(2026, 12, 6, 1, 0, tzinfo=UTC)
+    estado(home)
+    # Grava execução CLI anterior com microssegundos (.100000) e proposta posterior no mesmo segundo sem microssegundos.
+    with closing(sqlite3.connect(execucoes.caminho("ritual"))) as c:
+        c.executescript(execucoes.SCHEMA)
+        c.execute(
+            "INSERT INTO execucoes(inicio,fim,status) VALUES (?,?,?)",
+            ("2026-12-05T10:00:00.100000+00:00", "2026-12-05T10:00:00.200000+00:00", "falhou"),
+        )
+        c.commit()
+    proposta(home, datetime(2026, 12, 5, 10, 0, 1, tzinfo=UTC), as_of=date(2026, 12, 5))
+    r = saude.resumo(agora_em=noite_bahia)["componentes"]["ritual"]
+    assert r["status"] == "ok" and "Proposta atual" in r["detalhe"]
+
+    # Mesmo segundo: CLI termina em .000000 depois de proposta em .500000 não é mais recente.
+    with closing(sqlite3.connect(execucoes.caminho("ritual"))) as c:
+        c.execute(
+            "INSERT INTO execucoes(inicio,fim,status) VALUES (?,?,?)",
+            ("2026-12-05T10:00:00.900000+00:00", "2026-12-05T10:00:01.000000+00:00", "falhou"),
+        )
+        c.commit()
+    # 10:00:01.000000 == 10:00:01+00:00: CLI mais recente/igual prevalece e acusa falha.
+    assert saude.resumo(agora_em=noite_bahia)["componentes"]["ritual"]["status"] == "falhou"
+
+    # Singular/plural em /saude/detalhe.
+    from investir.web import paginas_saude
+
+    s = saude.resumo(agora_em=AGORA)
+    s["componentes"]["notas"]["contagens"] = {"frescas": 1, "antigas": 1, "sem_nota": 0}
+    s["componentes"]["terminal"]["contagens"] = {"pendentes": 1, "falhas": 1, "aguardando_dados": 0}
+    html = paginas_saude.tela(s)
+    assert "1 atual · 1 antiga · 0 sem nota." in html
+    assert "Fila: 1 pendente · 1 investigação falha · 0 aguardando dados." in html

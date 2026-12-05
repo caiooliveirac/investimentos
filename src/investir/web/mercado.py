@@ -55,8 +55,8 @@ class Linha:
 
 
 def datas(c: sqlite3.Connection) -> dict[str, str | None]:
-    f = c.execute("SELECT MAX(data) FROM fundamentos WHERE fonte='fundamentus'").fetchone()[0]
-    t = c.execute("SELECT MAX(data) FROM tecnico").fetchone()[0]
+    f = c.execute("SELECT MAX(data) FROM fundamentos WHERE fonte='fundamentus'").fetchone()[0] if _tem_tabela(c, "fundamentos") else None
+    t = c.execute("SELECT MAX(data) FROM tecnico").fetchone()[0] if _tem_tabela(c, "tecnico") else None
     p = max((n["data"] for n in frescor.ultimas_notas(c).values()), default=None)
     return {"fundamentos": f, "tecnico": t, "pontuacao": p}
 
@@ -85,11 +85,13 @@ def linhas(c: sqlite3.Connection, classe: str) -> list[Linha]:
 
 
 def ativo(c: sqlite3.Connection, ticker: str) -> Linha | None:
+    if not _tem_tabela(c, "ativos"):
+        return None
     a = c.execute("SELECT classe FROM ativos WHERE ticker=?", (ticker,)).fetchone()
     if not a:
         return None
     l = next((l for l in linhas(c, a["classe"]) if l.ticker == ticker), None)
-    if l is not None and l.classe == "fii":
+    if l is not None and l.classe == "fii" and _tem_tabela(c, "fundamentos"):
         r = c.execute("SELECT payload FROM fundamentos WHERE ticker=? AND fonte='cvm-fii' ORDER BY data DESC LIMIT 1",
                       (ticker,)).fetchone()
         l.cvm = json.loads(r["payload"]) if r else {}
@@ -97,11 +99,16 @@ def ativo(c: sqlite3.Connection, ticker: str) -> Linha | None:
 
 
 def serie(c: sqlite3.Connection, ticker: str, dias: int = 520) -> dict:
+    if not _tem_tabela(c, "precos"):
+        return {"ticker": ticker, "velas": [], "volume": [], "eventos": []}
     rows = c.execute(
         "SELECT data, abertura, maxima, minima, fechamento, volume_fin FROM precos WHERE ticker=? ORDER BY data DESC LIMIT ?",
         (ticker, dias),
     ).fetchall()[::-1]
-    eventos = c.execute("SELECT data, fator FROM eventos_preco WHERE ticker=? ORDER BY data", (ticker,)).fetchall()
+    eventos = (
+        c.execute("SELECT data, fator FROM eventos_preco WHERE ticker=? ORDER BY data", (ticker,)).fetchall()
+        if _tem_tabela(c, "eventos_preco") else []
+    )
     # Ajuste por desdobramento/grupamento: multiplica preços anteriores ao evento.
     def fator(d: str) -> float:
         k = 1.0
