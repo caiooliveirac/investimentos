@@ -1197,14 +1197,17 @@ def test_memoria_estados_na_funcao_no_html_e_na_saude(cliente, chave, home):
         assert j["integridade"]["integra"] == (estado == "integra")
         if estado in ("adulterada", "ilegivel"):
             assert j["proposta"] is None
-        assert cliente.get("/api/saude", headers=t).json()["memoria"] == {"estado": estado}
+        saude = cliente.get("/api/saude", headers=t).json()
+        assert saude["memoria"] == {"estado": estado}
+        if estado in ("adulterada", "ilegivel"):
+            assert saude["componentes"]["ritual"]["status"] == "falhou"
+            assert saude["componentes"]["ritual"]["ultimo_sucesso"] is None
     assert db.exists()
 
 
 def test_prontidao_publica_minima_e_rotas_autenticadas(cliente, chave, home, monkeypatch):
     import sqlite3
     from contextlib import closing
-    from investir import saude
     from investir.mercado import base as mercado
     from investir.pesquisa import banco as pesquisa
     from investir.radar import base as radar
@@ -1260,6 +1263,133 @@ def test_prontidao_publica_minima_e_rotas_autenticadas(cliente, chave, home, mon
     conferir(False)
     assert not raiz_ausente.exists()
 
-    # Vida não depende nem de tentativa de ler a memória.
-    monkeypatch.setattr(dados, "integridade", lambda: pytest.fail("vida não consulta dados"))
-    assert cliente.get("/saude").text == "ok"
+    # Vida não depende nem de tentativa de ler a memória, e uma falha
+    # inesperada na sonda de prontidão não publica a exceção.
+    def falha():
+        raise RuntimeError("MARCADOR-FICTICIO-92")
+    monkeypatch.setattr(dados, "integridade", falha)
+    conferir(False)
+
+
+def test_caminhos_web_fecham_conexoes_inclusive_erros(painel, home, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+    from investir.mercado import base as mercado
+    from investir.pesquisa import banco as pesquisa
+    from investir.radar import base as radar
+    from investir.store import Store
+    from investir.teses import oficina
+    from investir.terminal import banco as terminal, fila
+    from investir.teses.modelo import TeseGuiada
+    from investir import execucoes
+
+    with Store(home / "investir.sqlite") as s:
+        s.append("resultado", {"artificial": True})
+    for abrir in (mercado.abrir, radar.abrir, pesquisa.conectar, terminal.conectar, fila.abrir):
+        with closing(abrir()):
+            pass
+    with closing(oficina.abrir()) as c:
+        tid = oficina.criar(c, TeseGuiada(ticker="FIC3", gestora="Fixture", titulo="Tese artificial",
+                             resumo="Somente dados artificiais"), "fixture")
+    with execucoes.registrar("ritual") as r:
+        r.status = "ok"
+
+    abertas = []
+    original = sqlite3.connect
+
+    class Conexao(sqlite3.Connection):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            abertas.append(self)
+            self.fechada = False
+
+        def close(self):
+            super().close()
+            self.fechada = True
+
+    def conectar(*args, **kwargs):
+        return original(*args, **(kwargs | {"factory": Conexao}))
+
+    def conferir_fechadas():
+        # Mantém referências fortes: a coleta de lixo NÃO pode disfarçar
+        # a falta de close explícito. Também funcionaria sem ResourceWarning.
+        assert abertas
+        assert all(c.fechada for c in abertas)
+        abertas.clear()
+
+    monkeypatch.setattr(sqlite3, "connect", conectar)
+    for rota, codigo in (("/", 200), ("/memoria", 200), ("/api/resumo", 200),
+                         ("/politica", 200), ("/mercado", 200), ("/radar", 200),
+                         ("/radar/ideia/999", 404), ("/teses", 200), (f"/teses/{tid}", 200),
+                         ("/teses/999", 404), ("/desk", 200), ("/explorador", 200),
+                         ("/api/saude", 200), ("/saude/pronto", 200)):
+        assert painel.get(rota).status_code == codigo, rota
+        conferir_fechadas()
+    dados.acompanhamento("FIC3")
+    conferir_fechadas()
+    # Erro depois de adquirir duas conexões (memória e mercado).
+    def falhar(*args):
+        raise RuntimeError("falha artificial")
+    with monkeypatch.context() as m:
+        m.setattr(dados.RendaVariavel, "posicoes", falhar)
+        with pytest.raises(RuntimeError, match="falha artificial"):
+            dados.rv()
+        conferir_fechadas()
+    # Falha ao abrir uma das fontes: as conexões anteriormente abertas pelo
+    # Radar também fecham, inclusive a memória.
+    with monkeypatch.context() as m:
+        m.setattr(mercado, "abrir_leitura", falhar)
+        with pytest.raises(RuntimeError, match="falha artificial"):
+            painel.get("/radar")
+        conferir_fechadas()
+
+    # Falhas de inicialização de schema não devolvem uma conexão ao chamador.
+    db = home / "arquivo-invalido.sqlite"
+    db.write_bytes(b"arquivo artificial invalido")
+    for abrir in (Store, mercado.abrir, radar.abrir, pesquisa.conectar, oficina.abrir,
+                  terminal.conectar, fila.abrir):
+        with pytest.raises(sqlite3.Error):
+            abrir(db)
+        conferir_fechadas()
+
+    # Leitores dos trabalhadores de pesquisa também fecham se a consulta
+    # de mercado falhar, sem depender da coleta de lixo.
+    from investir.pesquisa import conviccao, mercado as pesquisa_mercado, triagem
+    from investir.teses.evidencia import Dados
+    for ler in (lambda: conviccao._fatores(db),
+                lambda: pesquisa_mercado.preco_b3(None, "FIC3", date.today(), db),
+                lambda: triagem.universo(None, db),
+                lambda: Dados(pesquisa=db)):
+        with pytest.raises(sqlite3.Error):
+            ler()
+        conferir_fechadas()
+
+    # O trabalhador do ritual usa Store e Mercado emprestado/possuído
+    # conforme o contexto. Há fechamento em sucesso e em exceção.
+    server.ritual_diario()
+    conferir_fechadas()
+    with monkeypatch.context() as m:
+        m.setattr(server, "propose", falhar)
+        with pytest.raises(RuntimeError, match="falha artificial"):
+            server.ritual_diario()
+        conferir_fechadas()
+    server.carteira_rv()
+    conferir_fechadas()
+
+    # Falha antes mesmo de registrar o início da coleta/pontuação.
+    from investir.mercado import coletor
+    from investir.analise import adaptador
+    with monkeypatch.context() as m:
+        m.setattr(mercado, "registrar_coleta", falhar)
+        for rodar in (lambda: coletor.rodar(["--so-tecnico"]),
+                      lambda: adaptador.executar(home / "mercado.sqlite")):
+            with pytest.raises(RuntimeError, match="falha artificial"):
+                rodar()
+            conferir_fechadas()
+
+    # Erro durante a leitura, não apenas ao conectar.
+    (home / "investir.sqlite").write_bytes(b"arquivo artificial invalido")
+    assert dados.integridade().estado == "ilegivel"
+    conferir_fechadas()
+    assert painel.get("/saude/pronto").status_code == 503
+    conferir_fechadas()

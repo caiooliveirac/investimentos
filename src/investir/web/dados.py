@@ -135,7 +135,7 @@ def integridade() -> Integridade:
             return Integridade("ausente")
         with closing(c):
             return _integridade(c)
-    except (sqlite3.Error, OSError, ValueError, TypeError, IndexError):
+    except (sqlite3.Error, OSError, ValueError, TypeError, IndexError, RecursionError):
         return Integridade("ilegivel")
 
 
@@ -151,7 +151,7 @@ def retrato_memoria(tipo: str | None) -> tuple[list[dict], dict[str, int], Integ
             if integ.estado in ("adulterada", "ilegivel"):
                 return [], {}, integ
             return _eventos(c, tipo, 200), _contagem(c), integ
-    except (sqlite3.Error, OSError, ValueError, TypeError, IndexError):
+    except (sqlite3.Error, OSError, ValueError, TypeError, IndexError, RecursionError):
         return [], {}, Integridade("ilegivel")
 
 
@@ -299,12 +299,17 @@ def resumo(hoje: date | None = None) -> Resumo:
                     decisao = _decisao_de(c, p["id"]) if p else None
                 if integ.estado != "ilegivel":
                     contagens = _contagem(c)
-        situacao = _situacao_ritual(hoje, pol, arq, p, m)
-    except (sqlite3.Error, OSError, ValueError, TypeError, IndexError, KeyError):
+    except (sqlite3.Error, OSError, ValueError, TypeError, IndexError, KeyError, RecursionError):
         integ = Integridade("ilegivel")
         m = p = e = decisao = sucesso = None
         contagens = {}
-        situacao = _situacao_ritual(hoje, pol, arq, None, None)
+    try:
+        situacao = _situacao_ritual(hoje, pol, arq, p, m)
+    except (KeyError, TypeError, ValueError):
+        # Uma cadeia pode ser íntegra mas conter insumo semanticamente
+        # inválido. O ritual fica com alerta, sem chamar isso de adulteração.
+        m = p = e = decisao = None
+        situacao = replace(_situacao_ritual(hoje, pol, arq, None, None), status="alerta")
     if integ.estado in ("adulterada", "ilegivel"):
         situacao = replace(situacao, status="memoria_indisponivel")
     # Apenas a proposta atual e de uma cadeia verificada pode orientar a Home.

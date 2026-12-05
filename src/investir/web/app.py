@@ -85,18 +85,20 @@ class Guarda(BaseHTTPMiddleware):
         return resp
 
 
-async def hoje(request: Request) -> Response:
-    r = await run_in_threadpool(dados.resumo)
-    s = await run_in_threadpool(operacional.resumo, memoria=r)
+def hoje(request: Request) -> Response:
+    # Starlette executa handlers síncronos no pool, não no event loop.
+    # Mesmo se SQLite aguardar um commit, /saude pode responder.
+    r = dados.resumo()
+    s = operacional.resumo(memoria=r)
     return HTMLResponse(paginas.hoje(r, request.state.email,
                                      salvo=request.query_params.get("salvo") == "1", saude_atencao=s["atencao"]))
 
 
-async def memoria(request: Request) -> Response:
+def memoria(request: Request) -> Response:
     tipo = request.query_params.get("tipo") or None
     if tipo and tipo not in paginas.TIPOS:
         tipo = None
-    evs, contagem, integ = await run_in_threadpool(dados.retrato_memoria, tipo)
+    evs, contagem, integ = dados.retrato_memoria(tipo)
     return HTMLResponse(paginas.memoria(evs, tipo, contagem, request.state.email, paginas.selo(integ),
                                          estado_memoria=integ.estado))
 
@@ -110,13 +112,13 @@ def _tentar(f, *args):
         return None
 
 
-async def politica(request: Request) -> Response:
+def politica(request: Request) -> Response:
     return HTMLResponse(paginas.politica(dados.politica(), request.state.email, paginas.selo(dados.integridade()),
                                          _tentar(dados.rv)))
 
 
-async def api_resumo(request: Request) -> Response:
-    r = await run_in_threadpool(dados.resumo)
+def api_resumo(request: Request) -> Response:
+    r = dados.resumo()
     return JSONResponse(
         {
             "hoje": r.hoje.isoformat(),
@@ -138,7 +140,7 @@ def _selo() -> str:
     return paginas.selo(dados.integridade())
 
 
-async def tela_mercado(request: Request) -> Response:
+def tela_mercado(request: Request) -> Response:
     c = mdados.conectar()
     todas, datas, coletas = {}, {}, []
     if c is not None:
@@ -149,7 +151,7 @@ async def tela_mercado(request: Request) -> Response:
     return HTMLResponse(paginas_mercado.mercado(todas, dict(request.query_params), datas, coletas, request.state.email, _selo()))
 
 
-async def tela_ativo(request: Request) -> Response:
+def tela_ativo(request: Request) -> Response:
     t = request.path_params["ticker"].upper()
     if not TICKER.match(t):
         return PlainTextResponse("Ticker inválido.", status_code=400)
@@ -165,7 +167,7 @@ async def tela_ativo(request: Request) -> Response:
                                               _tentar(dados.acompanhamento, t)))
 
 
-async def api_serie(request: Request) -> Response:
+def api_serie(request: Request) -> Response:
     t = request.path_params["ticker"].upper()
     if not TICKER.match(t):
         return JSONResponse({"erro": "ticker inválido"}, status_code=400)

@@ -364,14 +364,16 @@ _BASES_PRONTIDAO = {
 
 def pronto() -> bool:
     """Prontidão local (não frescor, nem sucesso das rotinas). Não cria bases."""
-    if dados.integridade().estado not in ("vazia", "integra"):
-        return False
     try:
+        if dados.integridade().estado not in ("vazia", "integra"):
+            return False
         for nome, tabelas in _BASES_PRONTIDAO.items():
             path = _home() / nome
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as c:
                 for tabela in tabelas:
                     c.execute(f"SELECT 1 FROM {tabela} LIMIT 1").fetchone()
         return True
-    except (sqlite3.Error, OSError, ValueError):
+    except Exception:
+        # Falha fechada: resposta pública não distingue lock, corrupção,
+        # permissão ou erro inesperado. O detalhe autenticado é separado.
         return False

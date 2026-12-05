@@ -9,6 +9,8 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from pathlib import Path
 
@@ -153,7 +155,7 @@ MATRIZ = {
     "pesquisa": ("pesquisa/pesquisa.sqlite", "fatos", "delete", 5, 30),
     "terminal": ("terminal/terminal.sqlite", "nos", "delete", 30, 30),
     "fila": ("terminal-fila/fila.sqlite", "pedidos", "delete", 30, 30),
-    "execucoes": ("ritual.execucoes.sqlite", "execucoes", "delete", 5, 1),
+    "execucoes": ("pesquisa/execucoes.sqlite", "execucoes", "delete", 5, 1),
 }
 
 
@@ -166,9 +168,9 @@ def abrir_escritores(pilha, home):
         cs[nome] = pilha.enter_context(closing(abrir()))
     # Inicialização pelo verdadeiro registrador de execução; mantém outra
     # conexão do trabalhador aberta para o ensaio de contenção.
-    with execucoes.registrar("ritual") as registro:
+    with execucoes.registrar("pesquisa") as registro:
         registro.status = "ok"
-    cs["execucoes"] = pilha.enter_context(closing(sqlite3.connect(execucoes.caminho("ritual"), timeout=5)))
+    cs["execucoes"] = pilha.enter_context(closing(sqlite3.connect(execucoes.caminho("pesquisa"), timeout=5)))
     return store, cs
 
 
@@ -191,7 +193,7 @@ def gravar(store, cs, n):
                   (f"empresa:anon:ficticia{n}", f"Empresa artificial {n}", TS))
     fila.pedir(cs["fila"], f"Pergunta artificial {n}", {}, "cli", "fixture")
     if n > 1:
-        with execucoes.registrar("ritual") as registro:
+        with execucoes.registrar("pesquisa") as registro:
             registro.status = "parcial"
 
 
@@ -215,6 +217,17 @@ def mandar(proc, s):
 
 def escritor(home):
     with ExitStack() as pilha:
+        # Comparação direta: com último escritor encerrado e auxiliares
+        # removidos pelo SQLite, DELETE permite leitura estritamente ro,
+        # WAL requer auxiliares acessíveis ou permissão para recriá-los.
+        for journal in ("delete", "wal"):
+            p = home / f"{journal}-sem-aux.sqlite"
+            with closing(sqlite3.connect(p)) as c, c:
+                c.execute(f"PRAGMA journal_mode={journal}")
+                c.execute("CREATE TABLE dados_artificiais(n)")
+                c.execute("INSERT INTO dados_artificiais VALUES (1)")
+            assert not Path(f"{p}-wal").exists()
+            assert not Path(f"{p}-shm").exists()
         store, cs = abrir_escritores(pilha, home)
         gravar(store, cs, 1)
         for nome, (arq, tabela, journal, tw, tr) in MATRIZ.items():
@@ -257,7 +270,34 @@ def escritor(home):
                     assert ler_mensagem(proc) == "LIDO", nome
                 dizer(f"{nome}: {journal}, timeout escritor/leitor {MATRIZ[nome][3]}/{MATRIZ[nome][4]} s, "
                       "permissão negada, commit visível, contenção exercitada")
-            mandar(proc, "fim")
+            cs["execucoes"].execute("BEGIN EXCLUSIVE")
+            try:
+                mandar(proc, "limite")
+                assert ler_mensagem(proc, 5) == "TIMEOUT"
+            finally:
+                cs["execucoes"].rollback()
+            dizer("execucoes: lock persistente respeitou timeout finito de 1 s")
+
+            cs["mercado"].execute("BEGIN EXCLUSIVE")
+            try:
+                mandar(proc, "vida")
+                assert ler_mensagem(proc, 5) == "VIDA_DURANTE_LOCK"
+            finally:
+                cs["mercado"].rollback()
+            mandar(proc, "liberado")
+            assert ler_mensagem(proc) == "HTTP_LIDO"
+            dizer("mercado: GET aguardava lock; /saude respondeu antes de liberar escritor")
+
+            # Um leitor de memória mantém snapshot enquanto o verdadeiro
+            # Store.append espera o fim da leitura para confirmar. A próxima
+            # leitura, inclusive HTTP, deve ver o evento (sem cache).
+            mandar(proc, "snapshot")
+            assert ler_mensagem(proc) == "SNAPSHOT"
+            mandar(proc, "escrevendo")
+            store.append("resultado", {"artificial": 3}, author="fixture")
+            mandar(proc, "confirmado")
+            assert ler_mensagem(proc) == "MEMORIA_ATUALIZADA"
+            dizer("memoria: append real durante snapshot; leitura seguinte confirmou evento 3")
             assert proc.wait(timeout=10) == 0
         finally:
             if proc.poll() is None:
@@ -271,6 +311,9 @@ def escritor(home):
 
 def leitor(home):
     abi = somente_leitura()
+    with closing(evidencia._ro(home / "delete-sem-aux.sqlite")) as c:
+        assert c.execute("SELECT n FROM dados_artificiais").fetchone()[0] == 1
+    assert evidencia._ro(home / "wal-sem-aux.sqlite") is None, "WAL sem auxiliares não pode ser lido como congelado"
     for arq, *_ in MATRIZ.values():
         p = home / arq
         # Provas de permissão do SO independentes de mode=ro do SQLite.
@@ -302,7 +345,7 @@ def leitor(home):
 
         def conferir(nome, n):
             if nome == "execucoes":
-                assert execucoes.leitura("ritual")["status"] == ("ok" if n == 1 else "parcial")
+                assert execucoes.leitura("pesquisa")["status"] == ("ok" if n == 1 else "parcial")
             else:
                 tabela = MATRIZ[nome][1]
                 assert cs[nome].execute(f"SELECT COUNT(*) FROM {tabela}").fetchone()[0] == n, nome
@@ -315,24 +358,60 @@ def leitor(home):
                 assert painel.get("/saude/pronto").text == "pronto"
                 for rota, esperado in (("/mercado", f"FIC{n}3"), ("/radar?vista=lista", f"Ideia artificial {n}"),
                                        ("/teses", f"Tese artificial {n}"), ("/desk", f"Pergunta artificial {n}"),
-                                       ("/explorador", "Explorador")):
+                                       (f"/explorador/no/empresa:anon:ficticia{n}", f"Empresa artificial {n}")):
                     r = painel.get(rota)
                     assert r.status_code == 200 and esperado in r.text, (rota, esperado, r.status_code)
-                assert painel.get("/api/saude").status_code == 200
+                r = painel.get("/api/saude")
+                assert r.status_code == 200
+                assert r.json()["componentes"]["pesquisa"]["status"] == ("ok" if n == 1 else "parcial")
 
             for nome in MATRIZ:
                 conferir(nome, 1)
             web(1)
-            dizer(f"LEITOR UID={os.geteuid()} Landlock ABI={abi}")
+            dizer(f"LEITOR UID={os.geteuid()} Landlock ABI={abi}; DELETE sem auxiliares legível, WAL sem auxiliares indisponível")
             assert input() == "confirmado"
             for nome in MATRIZ:
                 conferir(nome, 2)
             web(2)
             dizer("ATUALIZADO")
-            while (nome := input()) != "fim":
+            while (nome := input()) != "limite":
                 dizer("LENDO")
                 conferir(nome, 2)
                 dizer("LIDO")
+            inicio = time.monotonic()
+            try:
+                execucoes.leitura("pesquisa")
+            except sqlite3.OperationalError as e:
+                assert "locked" in str(e).lower()
+                assert time.monotonic() - inicio >= 0.9
+            else:
+                raise AssertionError("Lock persistente deveria esgotar timeout")
+            dizer("TIMEOUT")
+            assert input() == "vida"
+            # Mesmo app e event loop do TestClient: uma requisição espera o
+            # lock, outra pergunta se o processo está vivo.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                futura = pool.submit(painel.get, "/mercado")
+                time.sleep(0.2)
+                assert not futura.done()
+                r = painel.get("/saude")
+                assert r.status_code == 200 and r.text == "ok"
+                dizer("VIDA_DURANTE_LOCK")
+                assert input() == "liberado"
+                assert futura.result(timeout=10).status_code == 200
+            dizer("HTTP_LIDO")
+            assert input() == "snapshot"
+            cs["memoria"].execute("BEGIN")
+            conferir("memoria", 2)
+            dizer("SNAPSHOT")
+            assert input() == "escrevendo"
+            time.sleep(0.15)
+            conferir("memoria", 2)
+            cs["memoria"].rollback()
+            assert input() == "confirmado"
+            conferir("memoria", 3)
+            assert painel.get("/api/resumo").json()["integridade"]["eventos"] == 3
+            dizer("MEMORIA_ATUALIZADA")
 
 
 if __name__ == "__main__":

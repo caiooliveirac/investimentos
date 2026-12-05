@@ -484,3 +484,41 @@ def test_saude_mercado_legado_sem_iniciada_preenche_ultima_tentativa(tmp_path):
     sm = frescor.saude_mercado(path, date(2026, 12, 4))
     assert sm["ultima_tentativa"] == "2026-12-04T22:00:00+00:00"
     assert sm["ultimo_sucesso"] == "2026-12-04T22:00:00+00:00"
+
+
+def test_ultimas_notas_legadas_consulta_em_lote_preserva_escolha(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from investir.analise.adaptador import SCHEMA_PONTUACAO
+    from investir.mercado.frescor import ultimas_notas
+
+    # PK histórica, sem índice novo. Empates, JSON inválido, nota nula e
+    # histórico sem proveniência exercitam a compatibilidade da consulta.
+    with closing(sqlite3.connect(tmp_path / "legado.sqlite")) as c:
+        c.row_factory = sqlite3.Row
+        c.executescript(SCHEMA_PONTUACAO)
+        registros = [
+            ("FIC1", "2026-12-05", "z", .9, "{"),
+            ("FIC1", "2026-12-04", "a", .3, '{"coletas":{"tecnico":1}}'),
+            ("FIC1", "2026-12-04", "b", .4, '{"coletas":{"tecnico":2}}'),
+            ("FIC1", "2026-12-04", "c", None, '{"coletas":{"tecnico":3}}'),
+            ("FIC1", "2026-12-04", "d", .8, '{}'),
+            ("FIC2", "2026-12-05", "z", .5, '{}'),
+            ("FIC2", "2026-12-04", "z", .2, '{"coletas":[]}'),
+            ("FIC3", "2026-12-05", "z", .7, '{"coletas":{"tecnico":9}}'),
+            ("FIC3", "2026-12-04", "z", .1, '{"coletas":{"tecnico":2}}'),
+            ("FIC4", "2026-12-05", "z", .6, '{"coletas":{}}'),
+        ]
+        with c:
+            c.executemany("INSERT INTO pontuacao(ticker,data,metodologia_versao,total,justificativa) VALUES (?,?,?,?,?)",
+                          registros)
+        comandos = []
+        c.set_trace_callback(comandos.append)
+        notas = ultimas_notas(c)
+        assert {t: (n["data"], n["metodologia_versao"], n["total"]) for t, n in notas.items()} == {
+            "FIC1": ("2026-12-04", "b", .4), "FIC2": ("2026-12-05", "z", .5),
+            "FIC3": ("2026-12-05", "z", .7), "FIC4": ("2026-12-05", "z", .6),
+        }
+        # Uma consulta de notas recentes e UMA alternativa para todos os
+        # tickers sem proveniência, não uma varredura da tabela por ticker.
+        assert sum("FROM pontuacao p JOIN" in sql for sql in comandos) == 2

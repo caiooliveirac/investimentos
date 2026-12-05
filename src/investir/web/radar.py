@@ -319,7 +319,7 @@ def _historico(gestoras: list[dict]) -> str:
 
 # ---------- rotas ----------
 
-async def tela(request: Request) -> Response:
+def tela(request: Request) -> Response:
     tipo = request.query_params.get("tipo") or None
     tipo = tipo if tipo in rbase.TIPOS else None
     estado = request.query_params.get("estado") or "novo"
@@ -376,7 +376,7 @@ depois as ideias novas com mais de uma fonte a favor. Nada aqui é recomendaçã
     return HTMLResponse(paginas._layout("Radar", "radar", request.state.email, corpo, paginas.selo(dados.integridade())))
 
 
-async def ideia(request: Request) -> Response:
+def ideia(request: Request) -> Response:
     try:
         iid = int(request.path_params["id"])
     except ValueError:

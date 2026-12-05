@@ -438,17 +438,19 @@ def memoria(evs: list[dict], tipo: str | None, contagem: dict[str, int], email: 
         if contagem.get(k):
             filtros.append(f'<a href="/memoria?tipo={k}"{" aria-current=true" if tipo == k else ""}>{nome} <span>{contagem[k]}</span></a>')
     if estado_memoria in ("adulterada", "ilegivel"):
+        filtros = []  # contagem indisponível não é zero
         itens = '<p class="vazio">Histórico indisponível: a memória não pôde ser validada.</p>'
     elif estado_memoria == "ausente":
+        filtros = []
         itens = '<p class="vazio">A memória ainda não foi criada.</p>'
     else:
         itens = "".join(_evento(ev) for ev in evs) or '<p class="vazio">Nenhum evento ainda.</p>'
     corpo = f"""<section class="cabeca curta">
   <p class="data">Memória só de acréscimo</p>
   <h1>Tudo o que o sistema viu, propôs e você decidiu.</h1>
-  <p class="sub">Cada evento carrega o hash do anterior. Nada é apagado ou reescrito.</p>
+  <p class="sub">Cada evento carrega o hash do anterior. Os registros são de acréscimo, sem edição ou exclusão.</p>
 </section>
-<nav class="filtros" aria-label="Filtrar por tipo">{"".join(filtros)}</nav>
+{f'<nav class="filtros" aria-label="Filtrar por tipo">{"".join(filtros)}</nav>' if filtros else ""}
 <ol class="linha-tempo">{itens}</ol>"""
     return _layout("Memória", "memoria", email, corpo, selo)
 
