@@ -13,7 +13,7 @@ from datetime import date
 
 from ..pesquisa import fatos as F
 from ..teses.modelo import Medida, hash_conteudo
-from . import cadeias
+from . import cadeias, universo as universo_cache
 from .consulta import METRICAS, carregar_vocabulario, normalizar
 from .modelo import Candidato, Consulta, Motivo
 
@@ -93,7 +93,12 @@ def medir(metrica: str, linha: dict, em: date, cp=None, dados=None) -> dict:
         if metrica == "universo:receita":
             if linha.get("receita") is None:
                 return {"indisponivel": "receita anual ausente no universo"}
-            return {"valor": linha["receita"], "as_of": None, "ref": [linha.get("receita_ref")], "moeda": linha.get("moeda")}
+            m = {"valor": linha["receita"], "as_of": None, "ref": [linha.get("receita_ref")], "moeda": linha.get("moeda")}
+            if linha.get("pais") == "US":
+                if em < date.today():
+                    return {"indisponivel": "receita dos frames SEC é descritiva, sem data de arquivamento; não point-in-time"}
+                m.update(metodo=universo_cache.PORTE_DESCRITIVO, point_in_time=False)
+            return m
         if metrica == "universo:liquidez_brl":
             if linha.get("liquidez_brl") is None:
                 return {"indisponivel": "liquidez só existe com mercado.sqlite (B3)"}
@@ -121,7 +126,7 @@ def _universo(c, paises):
         linhas = c.execute(f"SELECT * FROM universo WHERE pais IN ({','.join('?' * len(paises))})", paises).fetchall()
     except sqlite3.OperationalError:
         return {}
-    return {r["id"]: dict(r) | {"tickers": json.loads(r["tickers"])} for r in linhas}
+    return {r["id"]: dict(r) | {"tickers": json.loads(r["tickers"])} for r in linhas if not dict(r).get("ausente_desde")}
 
 
 def _linha_do_no(c, no_id, universo):
@@ -190,7 +195,7 @@ def triar(c, consulta: Consulta, em: date | None = None, limite: int = 20, cp=No
     # temas: empresas expostas por relações sustentadas
     for tema in consulta.temas:
         if not cadeias.obter_no(c, tema):
-            lacunas_gerais.append(f"tema {tema} ainda não tem grafo; importe a semente da entrega 1")
+            lacunas_gerais.append(f"tema {tema} ainda não tem grafo; acompanhe a carga agendada ou registre evidências")
             continue
         for e in cadeias.empresas_expostas(c, tema, em):
             linha, no = _linha_do_no(c, e["id"], universo)
@@ -276,21 +281,25 @@ def triar(c, consulta: Consulta, em: date | None = None, limite: int = 20, cp=No
             else:
                 reprovado = f"{f.metrica} = {m['valor']:.4g} não cumpre {f.operador} {f.limiar:g}"
         if linha.get("fora_do_universo"):
-            lacunas.append("emissor fora do universo carregado (rode `investir-terminal universo carregar`)")
+            lacunas.append("emissor ausente da listagem válida ou fora do universo carregado")
+        tipo_porte = linha.get("porte_tipo")
         if linha.get("porte") is None:
             lacunas.append("porte desconhecido: receita anual ausente")
+        elif linha["pais"] == "US":
+            tipo_porte = "descritivo"
+            lacunas.append("porte EUA descritivo (frames SEC); não point-in-time, não comprova porte histórico")
         if reprovado:
             excluidos.append({"id": id_, "ticker": linha["ticker"], "motivo": reprovado, "metricas": metricas})
             continue
         motivos.sort(key=lambda m: (-m.pontos, m.criterio, m.detalhe))
         candidatos.append(Candidato(
             id=id_, ticker=linha["ticker"], nome=linha["nome"], pais=linha["pais"], setor=linha.get("setor"),
-            porte=linha.get("porte"), pontos=sum(m.pontos for m in motivos), motivos=motivos, metricas=metricas,
+            porte=linha.get("porte"), porte_tipo=tipo_porte, pontos=sum(m.pontos for m in motivos), motivos=motivos, metricas=metricas,
             lacunas=lacunas))
-    candidatos.sort(key=lambda x: (-x.pontos, -PORTE.get(x.porte, 0),
+    candidatos.sort(key=lambda x: (-x.pontos, -PORTE.get(x.porte, 0) if x.porte_tipo != "descritivo" or em >= date.today() else 0,
                                    -(achados[x.id]["linha"].get("liquidez_brl") or 0), x.ticker))
     if not universo:
-        lacunas_gerais.append("universo vazio: rode `investir-terminal universo carregar --br --eua`")
+        lacunas_gerais.append("universo vazio: acompanhe a rotina de carga no Research Desk")
     excluidos.sort(key=lambda e: e["ticker"])
     corpo = {"consulta": consulta.model_dump(mode="json"), "em": em.isoformat(),
              "candidatos": [x.model_dump(mode="json") for x in candidatos[:limite]], "excluidos": excluidos}

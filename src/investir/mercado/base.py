@@ -105,12 +105,13 @@ CREATE TABLE IF NOT EXISTS coletas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL,
     fonte TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('ok', 'erro', 'vazio')),
+    status TEXT NOT NULL CHECK (status IN ('ok', 'erro', 'vazio', 'parcial', 'iniciada')),
     detalhe TEXT
 );
 
 CREATE INDEX IF NOT EXISTS precos_data ON precos(data);
 CREATE INDEX IF NOT EXISTS tecnico_data ON tecnico(data);
+CREATE INDEX IF NOT EXISTS fundamentos_fonte_ticker_data ON fundamentos(fonte, ticker, data);
 """
 
 
@@ -122,6 +123,24 @@ def abrir(path: Path | None = None) -> sqlite3.Connection:
     c = sqlite3.connect(str(path or caminho()), timeout=30)
     c.row_factory = sqlite3.Row
     c.executescript(SCHEMA)
+    # Bases instaladas antes da orquestração tinham um CHECK com apenas três estados.
+    schema = c.execute("SELECT sql FROM sqlite_master WHERE name='coletas'").fetchone()[0]
+    if "'iniciada'" not in schema:
+        c.executescript("""
+            BEGIN IMMEDIATE;
+            ALTER TABLE coletas RENAME TO coletas_legado;
+            CREATE TABLE coletas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts TEXT NOT NULL,
+                fonte TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ('ok', 'erro', 'vazio', 'parcial', 'iniciada')),
+                detalhe TEXT
+            );
+            INSERT INTO coletas SELECT * FROM coletas_legado;
+            DROP TABLE coletas_legado;
+            COMMIT;
+        """)
+    c.execute("CREATE INDEX IF NOT EXISTS coletas_fonte_id ON coletas(fonte, id)")
     return c
 
 
@@ -138,8 +157,21 @@ def agora() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def registrar_coleta(c: sqlite3.Connection, fonte: str, status: str, detalhe: Any = "") -> None:
+def registrar_coleta(c: sqlite3.Connection, fonte: str, status: str, detalhe: Any = "") -> int:
     if not isinstance(detalhe, str):
         detalhe = json.dumps(detalhe, ensure_ascii=False, default=str)
-    c.execute("INSERT INTO coletas (ts, fonte, status, detalhe) VALUES (?,?,?,?)", (agora(), fonte, status, detalhe))
+    r = c.execute("INSERT INTO coletas (ts, fonte, status, detalhe) VALUES (?,?,?,?)", (agora(), fonte, status, detalhe))
     c.commit()
+    return r.lastrowid
+
+
+def tem_tabela(c: sqlite3.Connection, nome: str) -> bool:
+    return bool(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (nome,)).fetchone())
+
+
+def ultimas_coletas(c: sqlite3.Connection) -> dict[str, dict]:
+    """Último resultado (ou início sem resultado) por fonte, inclusive em bases antigas."""
+    if not tem_tabela(c, "coletas"):
+        return {}
+    return {r["fonte"]: dict(r) for r in c.execute(
+        "SELECT c.* FROM coletas c JOIN (SELECT fonte, MAX(id) id FROM coletas GROUP BY fonte) m ON m.id=c.id")}

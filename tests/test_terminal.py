@@ -155,7 +155,8 @@ def test_artefato_adulterado_falha(base, entrada):
         evidencia.registrar(ct, entrada, cp)
 
 
-def test_sec_filing_por_data_e_anexo(base):
+def test_sec_filing_por_data_e_anexo(base, monkeypatch):
+    monkeypatch.setenv("INVESTIR_SEC_UA", "Contato Artificial pesquisa@fixture.invalid")
     _, cp = base
     recent = {
         "form": ["10-K", "10-K", "10-Q"],
@@ -404,3 +405,117 @@ def test_aresta_sustentada_por_fato_recebe_confianca_alta_e_fecha_lacuna(base, g
     assert sust["situacao"] == "sustentada" and sust["confianca"] == "alta"
     abertas = [l["pergunta"] for l in lacunas.abertas(ct, f"aresta:{sust['aresta']}")]
     assert cadeias.PERGUNTA_RELACAO not in abertas
+
+
+def test_sementes_agendadas_preservam_arestas_revisadas_e_tema_humano(base, monkeypatch):
+    from investir.terminal import carga
+    ct, cp = base
+    monkeypatch.setattr(httpx, "Client", lambda *a, **k: pytest.fail("semente tentou rede"))
+    r = carga.executar(ct, cp, etapas=("sementes",), pasta=DEMO)
+    assert r["status"] == "ok"
+    arquivos = r["etapas"]["sementes"]["arquivos"]
+    assert {a["arquivo"] for a in arquivos} == {"saude.json", "saude-br.json", "gargalos-ia.json"}
+    assert sum(a["novas_sustentadas"] for a in arquivos) == 21
+    estados = cadeias._estados(ct)
+    assert all(a["autor"].startswith("semente:") for a in estados)
+    # Rejeição, encerramento e edição explícita são estados de acréscimo,
+    # não atualizações da linha original.
+    for atual, situacao in zip(estados[:3], ("refutada", "encerrada", "sustentada")):
+        ct.execute("""INSERT INTO arestas_estados(aresta,confianca_motivo,situacao,evidencias,publicado_em,
+                      registrado_em,autor,nota) VALUES (?,?,?,?,?,?,?,?)""",
+                   (atual["id"], "Revisão humana", situacao, json.dumps(atual["evidencias"]),
+                    atual["publicado_em"], banco.agora(), "humano", "Nota editorial preservada"))
+    ct.commit()
+    tema = explorador.temas(ct)[0]
+    editado = TemaEconomico.model_validate(tema["conteudo"]).model_copy(update={"mecanismo": "Revisão editorial humana."})
+    explorador.salvar_tema(ct, editado, "humano", versao_base=tema["n"])
+    antes = cadeias._estados(ct)
+    tabelas = ("nos", "nos_apelidos", "arestas", "arestas_estados", "temas_versoes", "evidencias",
+               "lacunas", "lacunas_fechamentos", "afirmacoes", "falsificadores")
+    cont = {t: ct.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tabelas}
+    r = carga.executar(ct, cp, etapas=("sementes",), pasta=DEMO)
+    assert r["status"] == "ok"
+    assert sum(a["preservadas"] for a in r["etapas"]["sementes"]["arquivos"]) == 21
+    assert all(a["novas_sustentadas"] == a["novas_hipoteses"] == 0 for a in r["etapas"]["sementes"]["arquivos"])
+    assert cadeias._estados(ct) == antes
+    assert explorador.tema(ct, tema["tema"])["autor"] == "humano"
+    assert cont == {t: ct.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tabelas}
+
+
+def test_semente_offline_fixada_ao_manifesto_nao_confunde_recortes_com_coleta(base, monkeypatch):
+    from investir.terminal import carga
+    ct, cp = base
+    # Índice vivo artificial (mais recente) não é a gravação do manifesto.
+    manifesto = json.loads((DEMO / "gravacoes/manifesto.json").read_text())
+    indice = next(r for r in manifesto if r["tipo"] == "recorte/edgar-indice")
+    url = indice["url"]
+    sha_vivo = artefatos.registrar(cp, url, "sec", b'{"filings": {"recent": {}}}', "application/json",
+                                   coletado_em=datetime.fromisoformat("2099-01-01T00:00:00+00:00"))
+    monkeypatch.setattr(httpx, "Client", lambda *a, **k: pytest.fail("semente ou cache tentou rede"))
+    r = carga.executar(ct, cp, etapas=("sementes",), pasta=DEMO)
+    assert r["status"] == "ok"  # usa hashes do manifesto, não índice vivo artificial
+    assert artefatos.obter(cp, url, "sec") == sha_vivo
+    # O cache vivo ignora recortes mesmo quando são o artefato mais recente.
+    recorte = artefatos.registrar(cp, url, "sec", b'{"recorte": 1}', "recorte/edgar-indice",
+                                  coletado_em=datetime.fromisoformat("2100-01-01T00:00:00+00:00"))
+    assert recorte != sha_vivo and artefatos.obter(cp, url, "sec") == sha_vivo
+
+
+def test_falsificadores_execstart_da_unit_com_fixture_sem_rede(base, tmp_path, monkeypatch, capsys):
+    from investir.terminal import cli, carga
+    import shlex
+    ct, _ = base
+    m = sqlite3.connect(tmp_path / "mercado.sqlite")
+    m.executescript("""CREATE TABLE tecnico (ticker TEXT, data TEXT, fechamento REAL);
+        INSERT INTO tecnico VALUES ('FICT3','2025-06-11',22);""")
+    m.close()
+    id_f = falsificadores.registrar(ct, Falsificador(sujeito="tema:fixture", descricao="Preço abaixo de 25",
+        ticker="FICT3", medida={"metrica": "tecnico:fechamento", "operador": "<", "limiar": 25},
+        checar_ate=ATE), "fixture")
+    unit = DEMO.parents[1] / "deploy/investir-terminal-falsificadores.service"
+    execstart = next(l.split("=", 1)[1] for l in unit.read_text().splitlines() if l.startswith("ExecStart="))
+    monkeypatch.setattr(sys, "argv", shlex.split(execstart))
+    monkeypatch.setattr(httpx, "Client", lambda *a, **k: pytest.fail("falsificadores tentaram acessar rede"))
+    cli.main()
+    r = json.loads(capsys.readouterr().out)
+    assert r["status"] == "ok"
+    assert r["etapas"]["falsificadores"]["checados"] == r["etapas"]["falsificadores"]["cumpriram"] == 1
+    check = ct.execute("SELECT * FROM falsificadores_checagens WHERE falsificador=?", (id_f,)).fetchone()
+    assert check["valor"] == 22 and check["cumpriu"] == 1
+    assert carga.situacao(ct)["ultima_checagem"]["id"] == r["id"]
+    cli.main()
+    r = json.loads(capsys.readouterr().out)
+    assert r["etapas"]["falsificadores"]["checados"] == 0
+    assert ct.execute("SELECT COUNT(*) FROM falsificadores_checagens").fetchone()[0] == 1
+
+
+def test_falsificadores_checar_aceita_gestora_peso_yyyymm_e_data_invalida(base, tmp_path):
+    """gestora:peso devolve período AAAAMM (CVM CDA); a checagem agendada não pode falhar com ValueError."""
+    from contextlib import closing
+    from investir.radar import base as rbase
+
+    ct, _ = base
+    with closing(rbase.abrir()) as r:
+        r.execute("INSERT INTO carteiras VALUES ('cda:G1','202505','FICT3','Ficticia',100,1000,0.08)")
+        r.execute("INSERT INTO carteiras VALUES ('cda:G2','2025-05','FICT3','Ficticia',100,1000,0.03)")
+        r.execute("INSERT INTO carteiras VALUES ('cda:G3','invalida','FICT3','Ficticia',100,1000,0.02)")
+        r.commit()
+    id_g1 = falsificadores.registrar(ct, Falsificador(
+        sujeito="tema:fixture", descricao="Peso de G1 abaixo de 5%", ticker="FICT3",
+        medida={"metrica": "gestora:peso", "operador": "<", "limiar": 0.05, "parametro": "G1"},
+        checar_ate=ATE,
+    ), "fixture")
+    id_g2 = falsificadores.registrar(ct, Falsificador(
+        sujeito="tema:fixture", descricao="Peso de G2 abaixo de 5%", ticker="FICT3",
+        medida={"metrica": "gestora:peso", "operador": "<", "limiar": 0.05, "parametro": "G2"},
+        checar_ate=ATE,
+    ), "fixture")
+    id_g3 = falsificadores.registrar(ct, Falsificador(
+        sujeito="tema:fixture", descricao="Peso de G3 abaixo de 5%", ticker="FICT3",
+        medida={"metrica": "gestora:peso", "operador": "<", "limiar": 0.05, "parametro": "G3"},
+        checar_ate=ATE,
+    ), "fixture")
+    res = {r["falsificador"]: r for r in falsificadores.checar(ct, hoje=ATE)}
+    assert res[id_g1]["valor"] == pytest.approx(0.08) and res[id_g1]["cumpriu"] is False
+    assert res[id_g2]["valor"] == pytest.approx(0.03) and res[id_g2]["cumpriu"] is True
+    assert res[id_g3]["valor"] is None and res[id_g3]["cumpriu"] is None

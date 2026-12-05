@@ -1,6 +1,6 @@
 import json
 import time
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal as D
 
 import jwt
@@ -8,9 +8,9 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from starlette.testclient import TestClient
 
-from investir import server
-from investir.models import MacroSnapshot
-from investir.web import auth
+from investir import cli, server
+from investir.models import MacroSnapshot, SateliteState
+from investir.web import auth, dados, paginas
 from investir.web.app import create_app
 
 TEAM = "equipe.cloudflareaccess.com"
@@ -106,7 +106,7 @@ def test_sem_configuracao_nao_sobe(monkeypatch):
 def test_paginas_vazias(cliente, chave):
     r = cliente.get("/", headers=h(token(chave)))
     assert r.status_code == 200
-    assert "Ainda não há proposta" in r.text
+    assert "Aguardando o ritual" in r.text and "Sem proposta atual" in r.text
     assert r.headers["content-security-policy"].startswith("default-src 'self'")
     assert r.headers["cache-control"] == "no-store"
     assert cliente.get("/memoria", headers=h(token(chave))).status_code == 200
@@ -405,9 +405,9 @@ def closing_(c):
     return closing(c)
 
 
-def test_catalisadores_e_laboratorio_sem_dados_explicam_o_que_falta(painel):
+def test_calendario_disponivel_e_laboratorio_em_breve(painel):
     c = painel.get("/catalisadores").text
-    assert "Modo estudo" in c and "Confirmada" in c and "Estimada" in c and "ainda não rodou" in c
+    assert "Catalisadores" in c and "confirmadas" in c and "inferidas" in c
     l = painel.get("/laboratorio").text
     assert "Modo estudo" in l and "ainda não terminou a primeira vez" in l
 
@@ -811,7 +811,7 @@ def test_meus_dados_grava_so_a_entrada_e_alimenta_o_ritual(cliente, chave, home)
     f = cliente.get("/dados", headers=h(t))
     assert f.status_code == 200 and 'name="available_cash"' in f.text and 'action="/dados"' in f.text
 
-    form = {"available_cash": "1.500,00", "monthly_essential_expenses": "8000", "reserve_balance": "R$ 20.000",
+    form = {"available_cash": "1.500,00", "faturas_cartao": "2000", "gastos_fixos": "6000", "reserve_balance": "R$ 20.000",
             "d0_nome": "cartão", "d0_tipo": "cartao_rotativo", "d0_saldo": "0", "d0_taxa": "12", "d0_quita": "1",
             "d1_nome": "carro", "d1_tipo": "financiamento", "d1_saldo": "25.000,50", "d1_taxa": "1,8",
             "d2_nome": "", "n0": "1000"}
@@ -837,7 +837,7 @@ def test_meus_dados_grava_so_a_entrada_e_alimenta_o_ritual(cliente, chave, home)
 
 
 def test_meus_dados_parciais_derivam_o_resto(cliente, chave, home):
-    """Só renda e dívidas: gastos = parcelas, caixa = renda - gastos, reserva 0, e o Hoje avisa o que falta."""
+    """Só renda e dívidas: salva o rascunho, sem inventar os gastos ou o dinheiro disponível."""
     (home / "estado.json").unlink()
     t = token(chave)
     form = {"renda_mensal": "45.000", "d0_nome": "carro", "d0_tipo": "financiamento", "d0_saldo": "122.436",
@@ -845,20 +845,224 @@ def test_meus_dados_parciais_derivam_o_resto(cliente, chave, home):
             "d1_nome": "amigo", "d1_tipo": "outra", "d1_saldo": "17.000", "d1_taxa": "", "d1_quita": "1"}
     assert cliente.post("/dados", data=form, headers=_mesmo(t), follow_redirects=False).status_code == 303
     salvo = json.loads((home / "entrada" / "estado.json").read_text())
-    assert salvo["monthly_essential_expenses"] == "4679" and salvo["available_cash"] == "40321"
+    assert salvo["monthly_essential_expenses"] is None and salvo["available_cash"] is None
     assert salvo["reserve_balance"] == "0" and salvo["debts"][0]["parcela"] == "4679"
     assert salvo["debts"][1]["monthly_rate"] == "0" and salvo["faltando"] == ["faturas do cartão", "outros gastos do mês"]
     out = server.ritual_diario()
-    regras = [a["rule"] for a in out["allocations"]]
     hoje = cliente.get("/", headers=h(t)).text
-    assert "Conta parcial" in hoje and "faturas do cartão" in hoje
-    assert regras[:2] == ["1b-reserva-inicial", "1-divida-cara"], regras
+    assert "Dados incompletos" in hoje and "faturas do cartão" in hoje and "outros gastos do mês" in hoje
+    assert "Proposta atual</span>" not in hoje and "com destino definido" not in hoje and "Sem proposta atual" in hoje
+    assert dados.situacao_ritual().status == "incompleto"
+    assert out["status"] == "incompleto" and out["completo"] is False and out["allocations"] == []
+    ev = dados.ultimo("proposta")
+    assert ev["payload"]["faltando"] == salvo["faltando"] and not dados.rodada_valida(ev["payload"])
+    assert dados.ultimo("estado")["payload"]["completo"] is False
+    assert cliente.get("/api/resumo", headers=h(t)).json()["proposta"] is None
+    assert "Rodada incompleta, sem proposta" in cliente.get("/memoria?tipo=proposta", headers=h(t)).text
     # Com as faturas e os gastos, o aviso some.
     form |= {"faturas_cartao": "12.000", "gastos_fixos": "8.000"}
     cliente.post("/dados", data=form, headers=_mesmo(t))
     salvo = json.loads((home / "entrada" / "estado.json").read_text())
-    assert salvo["available_cash"] == "20321" and salvo["faltando"] == []
+    assert salvo["monthly_essential_expenses"] == "24679" and salvo["available_cash"] == "20321" and salvo["faltando"] == []
+    assert dados.situacao_ritual().status == "aguardando_ritual"
+    out = server.ritual_diario()
+    assert dados.rodada_valida(out)
+    # O caixa real não cobre nem a reserva inicial; não sobra para amortizar.
+    assert [(a["rule"], D(a["amount"])) for a in out["allocations"]] == [("1b-reserva-inicial", D("20321"))]
     assert cliente.post("/dados", data={}, headers=_mesmo(t)).status_code == 400
+
+
+def _sem_proposta_atual(cliente, t):
+    html = cliente.get("/", headers=t).text
+    assert "Sem proposta atual" in html and "Proposta atual</span>" not in html
+    assert "com destino definido" not in html and '<ol class="degraus">' not in html
+    assert 'href="/dados"' in html and cliente.get("/api/resumo", headers=t).json()["proposta"] is None
+    return html
+
+
+def test_hoje_sem_estado_mesmo_com_proposta_na_memoria(cliente, chave, home):
+    t = h(token(chave))
+    server.ritual_diario()
+    (home / "estado.json").unlink()
+    html = _sem_proposta_atual(cliente, t)
+    assert "Aguardando seus dados" in html and "Preencher meus dados" in html
+    assert dados.situacao_ritual().status == "sem_dados"
+    assert "Ver histórico" in html
+
+
+@pytest.mark.parametrize("gastos, faltando", [
+    ({}, ["faturas do cartão", "outros gastos do mês"]),
+    ({"faturas_cartao": "0"}, ["outros gastos do mês"]),
+    ({"gastos_fixos": "1000"}, ["faturas do cartão"]),
+])
+def test_hoje_caixa_explicito_nao_dispensa_gastos(cliente, chave, home, gastos, faltando):
+    t = token(chave)
+    form = {"available_cash": "500", "reserve_balance": "1000", **gastos}
+    assert cliente.post("/dados", data=form, headers=_mesmo(t)).status_code == 200
+    salvo = json.loads((home / "entrada" / "estado.json").read_text())
+    assert salvo["faltando"] == faltando
+    # Mesmo um arquivo gravado pela versão antiga com faltando=[] não pode
+    # produzir proposta quando faturas/gastos não foram informados.
+    salvo["faltando"] = []
+    salvo["monthly_essential_expenses"] = "0"
+    (home / "entrada" / "estado.json").write_text(json.dumps(salvo))
+    assert all(campo in _sem_proposta_atual(cliente, h(t)) for campo in faltando)
+    out = server.ritual_diario()
+    assert out["completo"] is False and out["faltando"] == faltando and out["allocations"] == []
+
+
+def test_hoje_estado_salvo_depois_da_proposta(cliente, chave, home):
+    t = token(chave)
+    out = server.ritual_diario()
+    antes = dados.situacao_ritual()
+    assert antes.status == "atual"
+    form = {"renda_mensal": "4000", "faturas_cartao": "1000", "gastos_fixos": "1000", "reserve_balance": "15000"}
+    assert cliente.post("/dados", data=form, headers=_mesmo(t), follow_redirects=False).status_code == 303
+    depois = dados.situacao_ritual()
+    assert depois.status == "aguardando_ritual" and depois.estado_ts > antes.proposta_ts
+    assert depois.proposta_ts == antes.proposta_ts
+    html = _sem_proposta_atual(cliente, h(t))
+    assert "Aguardando o ritual" in html and paginas.quando(antes.proposta_ts, ano=True) in html
+    assert "A rodada anterior não é uma proposta atual" in html
+    assert str(out["inputs_hash"]) not in html
+    novo = server.ritual_diario()
+    assert novo["estado_hash"] != out["estado_hash"]
+    assert dados.situacao_ritual().status == "atual"
+    assert cliente.post("/dados", data=form | {"faturas_cartao": ""}, headers=_mesmo(t),
+                        follow_redirects=False).status_code == 303
+    assert dados.situacao_ritual().status == "incompleto"
+    assert "Dados incompletos" in _sem_proposta_atual(cliente, h(t))
+
+
+def test_hoje_proposta_legada_sem_completude_aguarda_nova_rodada(cliente, chave, home):
+    out = server.ritual_diario()
+    legado = {k: v for k, v in out.items() if k not in ("completo", "estado_hash", "estado_atualizado_em")}
+    server._store().append("proposta", legado)
+    assert not dados.rodada_valida(legado)
+    assert dados.situacao_ritual().status == "aguardando_ritual"
+    assert "Aguardando o ritual" in _sem_proposta_atual(cliente, h(token(chave)))
+
+
+def test_hoje_novo_estado_durante_ritual(cliente, chave, home, monkeypatch):
+    t = token(chave)
+    ler_macro = server.bcb.macro_snapshot
+
+    def bcb_com_salvamento():
+        assert cliente.post("/dados", data={"renda_mensal": "1000", "faturas_cartao": "0", "gastos_fixos": "500"},
+                            headers=_mesmo(t), follow_redirects=False).status_code == 303
+        return ler_macro()
+
+    monkeypatch.setattr(server.bcb, "macro_snapshot", bcb_com_salvamento)
+    out = server.ritual_diario()
+    s = dados.situacao_ritual()
+    # O arquivo mudou entre a leitura do estado e a gravação da proposta.
+    assert s.estado_ts < s.proposta_ts and s.status == "aguardando_ritual"
+    assert dados.rodada_valida(out) and "Aguardando o ritual" in _sem_proposta_atual(cliente, h(t))
+
+
+def test_hoje_macro_e_proposta_envelhecem(cliente, chave, home, monkeypatch):
+    hoje = date.today()
+    limite = server.config.load_policy().max_data_age_days
+    monkeypatch.setattr(server.bcb, "macro_snapshot", lambda: MacroSnapshot(
+        selic_annual=D(".15"), reference_date=hoje - timedelta(days=limite)))
+    out = server.ritual_diario()
+    assert dados.rodada_valida(out) and dados.situacao_ritual().status == "atual"
+    assert dados.situacao_ritual().idade_macro == limite
+
+    class Amanha(date):
+        @classmethod
+        def today(cls):
+            return hoje + timedelta(days=1)
+
+    monkeypatch.setattr(dados, "date", Amanha)
+    s = dados.situacao_ritual()
+    assert s.status == "macro_vencido" and s.idade_macro == limite + 1
+    t = h(token(chave))
+    html = _sem_proposta_atual(cliente, t)
+    assert "Macro vencido" in html and "leitura vencida do BCB" in html
+    # Nova leitura isolada não torna atual uma proposta feita com macro antigo.
+    server._store().append("macro", MacroSnapshot(selic_annual=D(".15"), reference_date=Amanha.today()).model_dump(mode="json"))
+    assert dados.situacao_ritual().status == "macro_vencido"
+
+
+def test_hoje_proposta_de_ontem_nao_e_atual(cliente, chave, home, monkeypatch):
+    server.ritual_diario()
+    hoje = date.today()
+
+    class Amanha(date):
+        @classmethod
+        def today(cls):
+            return hoje + timedelta(days=1)
+
+    monkeypatch.setattr(dados, "date", Amanha)
+    s = dados.situacao_ritual()
+    assert s.status == "proposta_vencida" and s.proposta_data == hoje.isoformat() and s.idade_macro == 1
+    assert "A proposta anterior não é de hoje" in _sem_proposta_atual(cliente, h(token(chave)))
+
+
+def test_hoje_post_ate_cli_com_reservas_distintas(cliente, chave, home, monkeypatch, capsys):
+    (home / "estado.json").unlink()
+    t = token(chave)
+    form = {
+        "renda_mensal": "10000", "faturas_cartao": "0", "gastos_fixos": "1000", "reserve_balance": "0",
+        "d0_nome": "Rotativo fictício", "d0_tipo": "cartao_rotativo", "d0_saldo": "200", "d0_taxa": "12",
+        "d0_quita": "1",
+        "d1_nome": "Empréstimo fictício", "d1_tipo": "pessoal", "d1_saldo": "1000", "d1_taxa": "2",
+        "d1_quita": "1",
+    }
+    assert "Aguardando seus dados" in _sem_proposta_atual(cliente, h(t))
+    assert cliente.post("/dados", data=form, headers=_mesmo(t), follow_redirects=False).status_code == 303
+    assert "Aguardando o ritual" in _sem_proposta_atual(cliente, h(t))
+    # O .path aciona investir-ritual, cujo ponto de entrada real é cli.main.
+    monkeypatch.setattr("sys.argv", ["investir-ritual"])
+    assert cli.main() == 0
+    out = json.loads(capsys.readouterr().out)
+    assert dados.rodada_valida(out)
+    assert [(a["rule"], D(a["amount"])) for a in out["allocations"][:4]] == [
+        ("1-divida-cara", D("200")), ("1b-reserva-inicial", D("1000")),
+        ("1-divida-cara", D("1000")), ("2-reserva", D("5000")),
+    ]
+    assert sum(D(a["amount"]) for a in out["allocations"]) == D("9000")
+    s = dados.situacao_ritual()
+    assert s.status == "atual" and s.proposta_data == date.today().isoformat()
+    assert s.proposta_ts == dados.ultimo("proposta")["ts"]
+    html = cliente.get("/", headers=h(t)).text
+    assert "Proposta atual</span>" in html and paginas.quando(s.proposta_ts, ano=True) in html
+    assert f"Proposta para {paginas.data_curta(date.today())}" in html
+    assert "<h3>Reserva inicial</h3><span class=\"valor\">R$ 1.000,00" in html
+    assert "<h3>Reserva-alvo</h3><span class=\"valor\">R$ 5.000,00" in html
+    assert "Total da proposta: <strong>R$ 9.000,00</strong>" in html
+
+
+def test_hoje_satelite_e_nucleo_na_mesma_cascata(cliente, chave, home, monkeypatch):
+    est = {"available_cash": "1000", "monthly_essential_expenses": "1000", "reserve_balance": "6000", "debts": []}
+    (home / "estado.json").write_text(json.dumps(est))
+    pol = json.loads((home / "politica.json").read_text())
+    for c in pol["core"]:
+        c["current_value"] = "10000"
+    (home / "politica.json").write_text(json.dumps(pol))
+    satelite = SateliteState(candidatos=[{"ticker": "TEST3", "tese_id": 1, "nota": .9, "classe": "acao", "grupo": "Teste"}])
+    monkeypatch.setattr(server.RendaVariavel, "satelite", lambda self, nucleo: satelite)
+    out = server.ritual_diario()
+    assert {a["rule"] for a in out["allocations"]} == {"3a-satelite", "3-nucleo"}
+    html = cliente.get("/", headers=h(token(chave))).text
+    cascata = html[html.index('<section class="bloco cascata">'):]
+    cascata = cascata[:cascata.index("</section>")]
+    assert "<h3>Satélite</h3><span class=\"valor\">R$ 300,00" in cascata and "satélite: TEST3" in cascata
+    assert "<h3>Núcleo</h3><span class=\"valor\">R$ 700,00" in cascata
+    assert "Total da proposta: <strong>R$ 1.000,00</strong>" in cascata
+    assert "R$ 1.000,00 com destino definido" in html and "Proposta atual</span>" in html
+
+
+@pytest.mark.parametrize("caixa", ["0", "20"])
+def test_hoje_aguardar_ou_nada_a_fazer_e_proposta_valida(cliente, chave, home, caixa):
+    (home / "estado.json").write_text(json.dumps(
+        {"available_cash": caixa, "monthly_essential_expenses": "1000", "reserve_balance": "6000"}))
+    out = server.ritual_diario()
+    assert dados.rodada_valida(out)
+    html = cliente.get("/", headers=h(token(chave))).text
+    assert "Proposta atual</span>" in html and "Proposta para" in html
+    assert ("Nada a fazer hoje" if caixa == "0" else "R$ 20,00 com destino definido") in html
 
 
 def test_meus_dados_recusa_valor_invalido(cliente, chave, home):
@@ -885,3 +1089,95 @@ def test_pwa(cliente, chave):
     assert 'apple-touch-icon' in html and "/static/pwa.js" in html
     assert cliente.get("/static/offline.html", headers=t).status_code == 200
     assert cliente.get("/static/manifest.json").status_code == 403  # continua atrás do Access
+
+
+def test_saude_detalhada_exige_access_e_nao_aceita_escrita(cliente, chave):
+    autorizado = h(token(chave))
+    for rota in ("/saude/detalhe", "/api/saude"):
+        assert cliente.get(rota).status_code == 403
+        assert cliente.head(rota).status_code == 403
+        assert cliente.get(rota, headers=h(token(chave, email="outro@exemplo.com"))).status_code == 403
+        assert cliente.get(rota, headers=autorizado).status_code == 200
+        assert cliente.post(rota, headers=autorizado | {"Sec-Fetch-Site": "same-origin"}).status_code == 405
+
+
+def test_saude_publica_nunca_consulta_bases(cliente, monkeypatch):
+    from investir import saude
+
+    def falhar():
+        raise AssertionError("Sinal público não deve consultar a saúde.")
+
+    monkeypatch.setattr(saude, "resumo", falhar)
+    assert cliente.get("/saude").content == b"ok"
+    assert cliente.head("/saude").content == b""
+    assert cliente.get("/saude/detalhe").status_code == 403
+    assert cliente.get("/api/saude").status_code == 403
+
+
+def test_saude_privacidade_e_aviso_no_hoje(cliente, chave, home, monkeypatch):
+    from contextlib import closing
+    from investir import saude
+    from investir.radar import base as rbase
+
+    estado = json.loads((home / "estado.json").read_text())
+    estado["available_cash"] = "987654321.12"
+    estado["monthly_essential_expenses"] = "876543210.34"
+    estado["reserve_balance"] = "765432109.56"
+    estado["debts"][0]["name"] = "CREDOR-SENTINELA"
+    estado["debts"][0]["balance"] = "654321098.76"
+    estado["marcador"] = "SEGREDO-SENTINELA"
+    estado["renda_mensal"] = "543210987.65"
+    estado["faturas_cartao"] = "0"
+    estado["gastos_fixos"] = "0"
+    (home / "estado.json").write_text(json.dumps(estado))
+    server.ritual_diario()
+    with closing(rbase.abrir()) as c:
+        rbase.registrar_coleta(c, "feeds", rbase.PARCIAL, "SEGREDO-SENTINELA")
+        rbase.registrar_coleta(c, "feed:CARTEIRASENTINELA11", rbase.ERRO,
+                              {"versao_status": 1, "detalhe": "SEGREDO-SENTINELA"})
+    credencial = h(token(chave))
+    for rota in ("/saude/detalhe", "/api/saude"):
+        r = cliente.get(rota, headers=credencial)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+        for sentinela in ("987654321", "876543210", "765432109", "654321098", "543210987",
+                         "CREDOR-SENTINELA", "SEGREDO-SENTINELA", "CARTEIRASENTINELA11", "caio@exemplo.com",
+                         "987.654.321", "876.543.210", "765.432.109", "654.321.098", "543.210.987"):
+            assert sentinela not in r.text
+    assert cliente.get("/api/saude", headers=credencial).json()["componentes"]["mercado"]["status"] == "base_ausente"
+    html = cliente.get("/", headers=credencial).text
+    assert 'class="aviso-saude"' in html and "Conferir saúde operacional" in html
+    assert 'href="/saude/detalhe"' in html
+    # O aviso desaparece quando o contrato não pede atenção.
+    monkeypatch.setattr(saude, "resumo", lambda: {"atencao": 0})
+    assert 'class="aviso-saude"' not in cliente.get("/", headers=credencial).text
+    assert cliente.get("/saude").content == b"ok"
+
+
+def test_mercado_filtro_liquidez_qualquer_preserva_liq_zero_e_rotulos(cliente, chave, home):
+    import re
+    from contextlib import closing
+    from investir.mercado import base as mbase
+
+    with closing(mbase.abrir(home / "mercado.sqlite")) as c:
+        c.execute("INSERT INTO ativos(ticker,classe,nome,setor,no_universo,atualizado_em) VALUES ('SEM3','acao','Sem Base',NULL,0,'t')")
+        c.execute("INSERT INTO coletas(ts,fonte,status,detalhe) VALUES ('2026-12-05T10:00:00+00:00','pontuacao','parcial','{}')")
+        c.commit()
+    credencial = h(token(chave))
+    r = cliente.get("/mercado?liq=0", headers=credencial)
+    assert r.status_code == 200
+    assert "SEM3" in r.text and "sem cotações" in r.text
+    assert "Liquidez: Qualquer" in r.text
+    assert "incompleta em: pontuação." in r.text
+    # Links de ordenação mantêm liq=0 em vez de descartá-lo por 0 == False.
+    links_ordem = re.findall(r'href="(/mercado\?[^"]*ordem=ticker[^"]*)"', r.text)
+    assert links_ordem and "liq=0" in links_ordem[0]
+
+
+def test_mercado_banco_vazio_nao_gera_erro_500_nem_modifica_arquivo(cliente, chave, home):
+    path = home / "mercado.sqlite"
+    path.write_bytes(b"")
+    credencial = h(token(chave))
+    assert cliente.get("/mercado", headers=credencial).status_code == 200
+    assert cliente.get("/ativo/TEST3", headers=credencial).status_code == 404
+    assert cliente.get("/api/serie/TEST3", headers=credencial).json()["velas"] == []
+    assert path.read_bytes() == b""

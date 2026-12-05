@@ -1,0 +1,45 @@
+=== Critério 1 ===
+$ uv run pytest -q tests/test_web.py tests/test_store_server.py tests/test_cascade.py
+........................................................................ [ 75%]
+........................                                                 [100%]
+=============================== warnings summary ===============================
+tests/test_web.py:9
+  /work/repo/tests/test_web.py:9: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+96 passed, 1 warning in 34.48s
+
+=== Critério 2 ===
+$ uv run pytest -q tests/test_deploy.py tests/test_mercado.py tests/test_adaptador.py tests/test_rv.py
+................................................................         [100%]
+64 passed in 7.96s
+
+=== Critério 3 ===
+$ uv run pytest -q tests/test_radar.py tests/test_web.py tests/test_deploy.py tests/test_saude.py
+........................................................................ [ 45%]
+........................................................................ [ 91%]
+..............                                                           [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:11
+  /work/repo/tests/test_radar.py:11: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+158 passed, 1 warning in 43.87s
+
+=== Suíte completa ===
+$ uv run pytest -q
+........................................................................ [ 18%]
+........................................................................ [ 37%]
+........................................................................ [ 56%]
+........................................................................ [ 75%]
+........................................................................ [ 93%]
+........................                                                 [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:11
+  /work/repo/tests/test_radar.py:11: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+384 passed, 1 warning in 90.74s (0:01:30)

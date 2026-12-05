@@ -128,3 +128,18 @@ def test_quebra_de_unidade_nao_vira_retorno_e_bdr_fica_fora(tmp_path):
     ms = sorted(s)
     assert max(s[b].fechamento / s[a].fechamento for a, b in zip(ms, ms[1:])) < 1.01
     assert s[ms[0]].bruto == 0.05 and "TOYB3" not in backtest.universo(p, ms[0])  # papel de centavos fora
+
+
+from starlette.testclient import TestClient
+
+
+def test_teses_mostra_as_da_memoria(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    from investir import config
+    from investir.store import Store
+    from investir.web.app import create_app
+    Store(config.db_path()).append("tese", {"tese": "Allos distribui muito", "tickers": ["ALOS3"], "horizonte_meses": 12,
+                                            "probabilidade": 0.55, "criterio_invalidacao": "alavancagem > 2x"}, author="claude/x")
+    t = TestClient(create_app(require_auth=False)).get("/teses").text
+    assert "Registradas na memória" in t and "ALOS3" in t and "alavancagem" in t and "Transforme numa tese guiada" in t
+    assert "Modo estudo" in t

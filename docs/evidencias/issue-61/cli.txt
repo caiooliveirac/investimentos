@@ -1,0 +1,23 @@
+usage: investir-gestoras [-h]
+                         {fontes,ranking,teses,catalisadores,cobertura,backup}
+                         ...
+
+Inteligência de gestoras: fontes, ingestão, ranking, teses, catalisadores e
+cobertura (ADR 004).
+
+positional arguments:
+  {fontes,ranking,teses,catalisadores,cobertura,backup}
+    fontes              registro de fontes oficiais, coleta, backfill, saúde e
+                        descoberta
+    ranking             ranking histórico de gestores com drawdown (CVM +
+                        benchmarks)
+    teses               agentes de leitura de teses de gestoras, rubrica,
+                        histórico e oficina
+    catalisadores       calendário de catalisadores: IPE/CVM, SEC, teses, RI e
+                        reconciliação
+    cobertura           métricas somente leitura e relatório Markdown/JSON
+    backup              backup consistente (API SQLite), verificação e
+                        restauração
+
+options:
+  -h, --help            show this help message and exit

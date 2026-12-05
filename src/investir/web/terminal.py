@@ -29,6 +29,7 @@ from .. import config
 from ..terminal import (
     banco,
     cadeias,
+    carga,
     evidencia as tev,
     explorador as texp,
     fila as tfila,
@@ -60,7 +61,8 @@ SITUACAO = {"sustentada": ("sustentada", "feita"), "hipotese": ("hipótese", "pe
 BASE_EXPOSICAO = {"receita_origem": "da receita de quem fornece", "receita_destino": "da receita de quem recebe",
                   "custo_destino": "do custo de quem recebe", "capacidade_global": "da capacidade global"}
 TIPO_NO = {"empresa": "Empresa", "produto": "Produto", "insumo": "Insumo", "tema": "Tema"}
-FONTE = {"sec": "SEC (EDGAR)", "cvm": "CVM", "ri": "Relações com investidores", "bcb": "Banco Central",
+FONTE = {"sec": "SEC (EDGAR)", "cvm": "CVM", "ri": "Relações com investidores", "gestora": "Gestora",
+         "imprensa": "Imprensa", "b3": "B3", "manual": "Manual", "bcb": "Banco Central",
          "fred": "FRED", "ibge": "IBGE", "anp": "ANP", "aneel": "ANEEL", "comex": "Comex Stat",
          "ctgov": "ClinicalTrials.gov", "openfda": "openFDA", "usaspending": "USAspending"}
 ESTADO_INV = {
@@ -111,8 +113,7 @@ def _pagina(request: Request, titulo: str, ativo: str, corpo: str, status: int =
 
 def _vazio_terminal(request: Request, titulo: str, ativo: str) -> HTMLResponse:
     corpo = f"""<section class="cabeca"><div><h1>{e(titulo)}</h1>
-<p class="sub">O terminal de research ainda não tem dados neste servidor. Para começar, importe as cadeias de exemplo:
-<code>investir-terminal cadeia importar exemplos/cadeias/gargalos-ia.json --offline</code>.</p></div></section>{AVISO}"""
+<p class="sub">O terminal de research ainda não tem dados neste servidor. A carga agendada importa as sementes automaticamente; acompanhe o estado no <a href="/desk">Research Desk</a>.</p></div></section>{AVISO}"""
     return _pagina(request, titulo, ativo, corpo)
 
 
@@ -591,8 +592,30 @@ async def evidencia(request: Request) -> Response:
         ctx_html = (e(ctx[:i]) + "<mark>" + e(trecho) + "</mark>" + e(ctx[i + len(trecho):])) if i >= 0 else e(ctx)
         contexto = f'<section class="bloco"><div class="bloco-topo"><h2>Contexto no documento</h2><p>Texto ao redor do trecho, extraído da cópia local.</p></div><p class="tr-contexto">…{ctx_html}…</p></section>'
     else:
-        contexto = ('<section class="bloco"><p class="mudo">O documento integral não está na cópia local deste servidor; '
-                    'confira pelo link da fonte e pelo hash.</p></section>')
+        expurgado = False
+        try:
+            from ..gestoras.fontes import banco as fbanco
+
+            cf = fbanco.abrir_leitura()
+            if cf is not None:
+                try:
+                    expurgado = cf.execute(
+                        "SELECT 1 FROM expurgos WHERE sha256 = ? LIMIT 1", (ev.conteudo_sha256,)
+                    ).fetchone() is not None
+                except sqlite3.OperationalError:
+                    expurgado = False
+                finally:
+                    cf.close()
+        except Exception:
+            expurgado = False
+        if expurgado:
+            contexto = (
+                '<section class="bloco"><p class="mudo">Documento consultado na fonte original; '
+                'cópia integral não mantida conforme termos de uso. Confira pelo link da fonte e pelo hash.</p></section>'
+            )
+        else:
+            contexto = ('<section class="bloco"><p class="mudo">O documento integral não está na cópia local deste servidor; '
+                        'confira pelo link da fonte e pelo hash.</p></section>')
     meta = paginas_dl([
         ("Fonte", e(FONTE.get(ev.fonte, ev.fonte))),
         ("Localizador", e(ev.localizador)),
@@ -701,6 +724,60 @@ def _form_pedir(valores: dict[str, str] | None, *, feitos_hoje: int, limite_dia:
 <p class="rodape-bloco">Triagem roda sem modelo (custo zero); completa faz as etapas aprofundadas. Limite do painel: {feitos_hoje} de {limite_dia} pedidos hoje (horário de {e(tfila.FUSO_LIMITE)}).</p></section>"""
 
 
+def _carga_universo(s: dict) -> str:
+    """Resumo somente leitura do bootstrap, independente da saúde da fila."""
+    rotulos = {"ok": "OK", "parcial": "Parcial", "bloqueada": "Bloqueada",
+               "erro": "Erro", "em_andamento": "Em andamento ou interrompida"}
+
+    def estado(r):
+        if not r:
+            return "Sem tentativa registrada"
+        motivo = r.get("motivo", "")
+        if r.get("configuracao") == "ausente":
+            motivo = "Falta contato SEC (INVESTIR_SEC_UA)"
+        if r.get("avisos"):
+            motivo = " ".join(r["avisos"])
+        return f"{rotulos.get(r['status'], r['status'])}: {motivo}" if motivo else rotulos.get(r["status"], r["status"])
+
+    def rodada(r):
+        return f'{e(estado(r))} · {quando(r.get("fim") or r["inicio"], ano=True)}' if r else "Sem rodada registrada"
+
+    if not s or "erro" in s:
+        msg = "Não foi possível ler a carga do terminal." if s else "Ainda não há base do universo. A carga é agendada diariamente."
+        return f'<section class="bloco"><h2>Carga do universo</h2><p>{e(msg)}</p></section>'
+    linhas = []
+    for pais, nome in (("BR", "Brasil"), ("US", "EUA")):
+        v = s[pais]
+        base = v["ultima_base_valida"]
+        tentativa = v["ultima_tentativa"]
+        fonte = e(base["fonte"]) if base else "Sem fonte válida"
+        nome_fonte = ("CVM/FCA" if pais == "BR" else "SEC · Nasdaq/NYSE") if base else "—"
+        linha_sic = (f'{v["com_sic"]}/{v["n"]} · último preenchimento {quando(v["sic_em"], ano=True)}'
+                     if pais == "US" else "Não se aplica")
+        incertos = f"{v['setor_incerto']} {'incerto' if v['setor_incerto'] == 1 else 'incertos'}"
+        linhas.append(f"""<tr><th scope="row">{nome}</th><td>{v['n']} ativos · {v['ausentes']} ausentes preservados</td>
+<td>{v['com_setor']}/{v['n']} com setor · {incertos}</td><td>{linha_sic}</td>
+<td>{v['com_porte']}/{v['n']} com porte{f" · {v['porte_descritivo']} descritivos (não point-in-time)" if pais == "US" else ""}</td>
+<td>{quando(base['ts'], ano=True) if base else "Não registrada"}<details><summary>Origem: {nome_fonte}</summary>{fonte}</details></td>
+<td>{e(estado(tentativa))} · {quando(tentativa['ts'], ano=True) if tentativa else "—"}</td></tr>""")
+    r = s.get("ultima_rodada")
+    etapas = " · ".join(f"{e(k)}: {e(estado(v))}" for k, v in (r or {}).get("etapas", {}).items())
+    sic = s.get("ultimo_lote_sic")
+    checagem = s.get("ultima_checagem")
+    resumo_checks = (checagem or {}).get("etapas", {}).get("falsificadores", {})
+    qtd_checks = f' · {resumo_checks["checados"]} checados, {resumo_checks["sem_dado"]} sem dado' if "checados" in resumo_checks else ""
+    return f"""<section class="bloco"><header class="bloco-topo"><h2>Carga do universo</h2>
+<p>Rotina diária · última rodada: {rodada(r)}. Cobertura consultada em {quando(s['consultado_em'], ano=True)} (horário da Bahia).</p>
+<p>{etapas}</p></header>
+<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela tr-carga"><thead><tr><th>País</th><th>Emissores</th><th>Setor</th>
+<th>SIC</th><th>Porte</th><th>Última base válida (origem)</th><th>Última tentativa</th></tr></thead>
+<tbody>{''.join(linhas)}</tbody></table></div>
+<p>Último lote SIC: {e(estado(sic))}{' · '+quando(sic['ts'], ano=True) if sic else ""}.</p>
+<p>Falsificadores: {rodada(checagem)}{qtd_checks}.</p>
+<p class="rodape-bloco">Setor só pela CVM é classificação ampla, incerta. Ausências de uma listagem válida não apagam a triagem anterior.
+Porte EUA por frames é descritivo, não histórico seguro. Falhas não substituem a última listagem válida.</p></section>"""
+
+
 def _render_desk(
     request: Request,
     *,
@@ -715,8 +792,13 @@ def _render_desk(
     itens: list[dict] = []
     b: dict | None = None
     status_map: dict[int, dict] = {}
+    estado_carga = {}
     with _terminal() as c:
         if c is not None:
+            try:
+                estado_carga = carga.situacao(c)
+            except (sqlite3.Error, ValueError):
+                estado_carga = {"erro": True}
             try:
                 itens = tinv.recentes(c, 50)
                 b = tinv.briefing(c, desde.isoformat())
@@ -791,8 +873,7 @@ def _render_desk(
     else:
         topo_dados = (
             '<section class="bloco"><p class="sub">O terminal de research ainda não tem dados neste servidor. '
-            'Para começar, importe as cadeias de exemplo: '
-            '<code>investir-terminal cadeia importar exemplos/cadeias/gargalos-ia.json --offline</code>.</p></section>'
+            'A carga agendada importa as sementes automaticamente.</p></section>'
         )
     form_pedir = _form_pedir(valores, feitos_hoje=feitos_hoje, limite_dia=limite_dia)
     corpo = f"""<section class="cabeca"><div><h1>Research Desk</h1>
@@ -800,6 +881,7 @@ def _render_desk(
 se pedido, a investigação completa. Cada etapa registra agente, modelo, latência e custo.</p></div></section>
 {banner}
 {topo_dados}
+{_carga_universo(estado_carga)}
 {form_pedir}
 <section class="bloco"><div class="bloco-topo"><h2>Descobrir empresas</h2><p>Pergunte em português. O painel mostra o filtro exato
 que aplicou e a triagem; não grava nada.</p></div>
@@ -934,8 +1016,10 @@ def _candidatos(cands: list[dict]) -> str:
             f'{" " + _refs([str(i) for i in (v.get("ref") or []) if i]) if v.get("ref") else ""}</li>'
             for k, v in (x.get("metricas") or {}).items())
         lac = "".join(f'<li class="tr-lac">{e(l)}</li>' for l in x.get("lacunas") or [])
+        porte = x.get("porte")
+        porte_rotulo = (f" · porte {porte}" + (" (descritivo; não point-in-time)" if x["pais"] == "US" else "")) if porte else ""
         linhas.append(
-            f'<tr><td><a href="/empresas/{quote(x["ticker"])}"><b>{e(x["ticker"])}</b></a><div class="tr-nota">{e(x["nome"])}</div></td>'
+            f'<tr><td><a href="/empresas/{quote(x["ticker"])}"><b>{e(x["ticker"])}</b></a><div class="tr-nota">{e(x["nome"])}{e(porte_rotulo)}</div></td>'
             f'<td>{e(x["pais"])}</td><td>{e(x.get("setor") or "—")}</td><td class="num">{x["pontos"]}</td>'
             f'<td><ul class="tr-motivos">{motivos}{metricas}{lac}</ul></td></tr>')
     return (f'<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr><th>Empresa</th><th>País</th><th>Setor</th>'
@@ -1229,7 +1313,10 @@ async def empresa(request: Request) -> Response:
         uni = None
         if c is not None:
             try:
-                r = c.execute("SELECT * FROM universo WHERE ticker=? OR tickers LIKE ? LIMIT 1", (t, f'%"{t}"%')).fetchone()
+                colunas = {r["name"] for r in c.execute("PRAGMA table_info(universo)")}
+                ordem = " ORDER BY ausente_desde IS NOT NULL, carregado_em DESC" if "ausente_desde" in colunas else ""
+                r = c.execute("SELECT * FROM universo WHERE ticker=? OR tickers LIKE ?" + ordem + " LIMIT 1",
+                              (t, f'%"{t}"%')).fetchone()
                 uni = dict(r) if r else None
             except sqlite3.OperationalError:
                 uni = None
@@ -1275,6 +1362,10 @@ async def empresa(request: Request) -> Response:
     if uni:
         meta.append(f'{e(uni["pais"])} · {e(uni.get("bolsa") or "")} · setor {e(uni.get("setor") or "não classificado")}'
                     + (f' <span class="mudo">({e(uni["setor_fonte"])})</span>' if uni.get("setor_fonte") else ""))
+        if uni.get("porte"):
+            meta.append(f'porte {e(uni["porte"])}' + (" (descritivo; não point-in-time)" if uni["pais"] == "US" else ""))
+        if uni.get("ausente_desde"):
+            meta.append(f'ausente da listagem válida desde {quando(uni["ausente_desde"], ano=True)} (histórico preservado)')
     elif nos and nos[0].get("pais"):
         meta.append(e(nos[0]["pais"]))
     links = []
@@ -1311,14 +1402,6 @@ async def empresa(request: Request) -> Response:
 
 # ------------------------------------------------------------------ áreas em construção
 EM_BREVE = {
-    "catalisadores": ("Catalisadores", "Entrega 5 do plano", [
-        "Calendário de eventos por empresa: resultados, assembleias, vencimentos e decisões regulatórias.",
-        "Data <strong>confirmada</strong> (vem de documento: calendário de eventos corporativos da CVM, filings da SEC) "
-        "separada de data <strong>inferida</strong> (regra, por exemplo o padrão dos trimestres anteriores).",
-        "Cada catalisador ligado aos temas e às teses pelo grafo, com o que pode mudar se ele acontecer.",
-        "Falsificadores com prazo de checagem chegando.",
-        "Sem consenso de mercado licenciado e sem calendário de terceiros sem autorização.",
-    ]),
     "laboratorio": ("Laboratório", "Segunda fase do plano", [
         "Replay no tempo: a mesma pergunta respondida só com o que existia numa data passada.",
         "Backtest walk-forward com empresas deslistadas incluídas, custos e sem olhar o futuro.",
@@ -1341,7 +1424,6 @@ def _em_breve(chave: str):
     return tela
 
 
-catalisadores = _em_breve("catalisadores")
 laboratorio = _em_breve("laboratorio")
 
 

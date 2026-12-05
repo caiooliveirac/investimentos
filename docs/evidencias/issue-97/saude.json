@@ -1,0 +1,168 @@
+{
+  "consultado_em": "2026-12-05T11:27:50.425955+00:00",
+  "componentes": {
+    "ritual": {
+      "status": "sem_dados",
+      "ultima_tentativa": null,
+      "ultimo_sucesso": null,
+      "cadencia": "Diária, às 07h, e ao salvar Meus dados",
+      "detalhe": "Preencha Meus dados para iniciar o ritual.",
+      "data_proposta": null,
+      "data_macro": null
+    },
+    "mercado": {
+      "status": "base_ausente",
+      "ultima_tentativa": null,
+      "ultimo_sucesso": null,
+      "cadencia": "Por pregão (1 dia útil de tolerância)",
+      "detalhe": "A base de mercado ainda não existe."
+    },
+    "notas": {
+      "status": "base_ausente",
+      "ultima_tentativa": null,
+      "ultimo_sucesso": null,
+      "cadencia": "Por pregão (1 dia útil de tolerância)",
+      "detalhe": "A base de mercado ainda não existe."
+    },
+    "radar": {
+      "status": "parcial",
+      "ultima_tentativa": "2026-12-05T11:27:49+00:00",
+      "ultimo_sucesso": null,
+      "cadencia": "Por fonte",
+      "detalhe": "Consulte a tentativa e o sucesso de cada fonte.",
+      "fontes": {
+        "mercado": {
+          "status": "ok",
+          "ultima_tentativa": "2026-12-05T11:27:49+00:00",
+          "ultimo_sucesso": "2026-12-05T11:27:49+00:00",
+          "cadencia": "Por pregão",
+          "detalhe": "Consulta válida, sem novidades.",
+          "nome": "Sinais de mercado",
+          "grupo": "mercado",
+          "cadencia_dias": 1,
+          "limite_dias": 3
+        },
+        "feeds": {
+          "status": "ok",
+          "ultima_tentativa": "2026-12-05T11:27:49+00:00",
+          "ultimo_sucesso": "2026-12-05T11:27:49+00:00",
+          "cadencia": "Diária",
+          "detalhe": "Consulta válida, sem novidades.",
+          "nome": "Cartas e feeds",
+          "grupo": "feeds",
+          "cadencia_dias": 1,
+          "limite_dias": 1
+        },
+        "cda": {
+          "status": "ok",
+          "ultima_tentativa": "2026-12-05T11:27:49+00:00",
+          "ultimo_sucesso": "2026-12-05T11:27:49+00:00",
+          "cadencia": "Mensal",
+          "detalhe": "Consulta válida, com novidades.",
+          "nome": "Carteiras CDA",
+          "grupo": "cda",
+          "cadencia_dias": 31,
+          "limite_dias": 31
+        },
+        "13f": {
+          "status": "parcial",
+          "ultima_tentativa": "2026-12-05T11:27:49+00:00",
+          "ultimo_sucesso": null,
+          "cadencia": "Trimestral",
+          "detalhe": "Algumas consultas falharam ou ficaram incompletas. Emendas 13F-HR/A ficam fora: a comparação usa apenas os relatórios originais 13F-HR.",
+          "nome": "Carteiras 13F",
+          "grupo": "13f",
+          "cadencia_dias": 93,
+          "limite_dias": 93
+        },
+        "discussoes": {
+          "status": "ok",
+          "ultima_tentativa": "2026-12-05T11:27:49+00:00",
+          "ultimo_sucesso": "2026-12-05T11:27:49+00:00",
+          "cadencia": "Diária",
+          "detalhe": "Consulta válida, sem novidades.",
+          "nome": "Discussões",
+          "grupo": "discussoes",
+          "cadencia_dias": 1,
+          "limite_dias": 1
+        },
+        "historico": {
+          "status": "ok",
+          "ultima_tentativa": "2026-12-05T11:27:49+00:00",
+          "ultimo_sucesso": "2026-12-05T11:27:49+00:00",
+          "cadencia": "Mensal",
+          "detalhe": "Consulta válida, sem novidades.",
+          "nome": "Histórico de gestoras",
+          "grupo": "historico",
+          "cadencia_dias": 31,
+          "limite_dias": 31
+        },
+        "x": {
+          "status": "desabilitado",
+          "ultima_tentativa": "2026-12-05T11:27:49+00:00",
+          "ultimo_sucesso": null,
+          "cadencia": "Diária",
+          "detalhe": "Fonte não habilitada ou sem configuração.",
+          "nome": "X",
+          "grupo": "discussoes",
+          "cadencia_dias": 1,
+          "limite_dias": 1
+        },
+        "13f:1": {
+          "status": "ok",
+          "ultima_tentativa": "2026-12-05T11:27:49+00:00",
+          "ultimo_sucesso": "2026-12-05T11:27:49+00:00",
+          "cadencia": "Trimestral",
+          "detalhe": "Consulta válida, com novidades. Emendas 13F-HR/A ficam fora: a comparação usa apenas os relatórios originais 13F-HR.",
+          "nome": "Investidor 13F 1",
+          "grupo": "13f",
+          "cadencia_dias": 93,
+          "limite_dias": 93
+        },
+        "13f:2": {
+          "status": "ok",
+          "ultima_tentativa": "2026-12-05T11:27:49+00:00",
+          "ultimo_sucesso": "2026-12-05T11:27:49+00:00",
+          "cadencia": "Trimestral",
+          "detalhe": "Consulta válida, sem novidades. Emendas 13F-HR/A ficam fora: a comparação usa apenas os relatórios originais 13F-HR.",
+          "nome": "Investidor 13F 2",
+          "grupo": "13f",
+          "cadencia_dias": 93,
+          "limite_dias": 93
+        },
+        "13f:3": {
+          "status": "sem_dados",
+          "ultima_tentativa": "2026-12-05T11:27:49+00:00",
+          "ultimo_sucesso": null,
+          "cadencia": "Trimestral",
+          "detalhe": "Menos de dois relatórios 13F comparáveis. Emendas 13F-HR/A ficam fora: a comparação usa apenas os relatórios originais 13F-HR.",
+          "nome": "Investidor 13F 3",
+          "grupo": "13f",
+          "cadencia_dias": 93,
+          "limite_dias": 93
+        }
+      },
+      "contagens": {
+        "desabilitado": 1,
+        "ok": 7,
+        "parcial": 1,
+        "sem_dados": 1
+      }
+    },
+    "pesquisa": {
+      "status": "sem_dados",
+      "ultima_tentativa": null,
+      "ultimo_sucesso": null,
+      "cadencia": "Semanal, sábado às 07h30",
+      "detalhe": "Ainda não há uma rodada registrada."
+    },
+    "terminal": {
+      "status": "base_ausente",
+      "ultima_tentativa": null,
+      "ultimo_sucesso": null,
+      "cadencia": "A cada 5 minutos (rodada de até 20 min)",
+      "detalhe": "Base ausente: terminal e fila."
+    }
+  },
+  "atencao": 6
+}

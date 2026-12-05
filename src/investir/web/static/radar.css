@@ -1,6 +1,39 @@
 /* Radar: feed de ideias. Usa os tokens de painel.css. */
 .rd-cabeca p { color: var(--tinta-2); max-width: 64ch; }
 
+.rd-fontes { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio);
+  padding: 14px 16px; margin: 14px 0; }
+.rd-fontes header { display: flex; align-items: baseline; gap: 8px 16px; flex-wrap: wrap; }
+.rd-fontes h2 { font: 500 18px/1.3 var(--serif); margin: 0; }
+.rd-fontes header p { margin: 0; }
+.rd-fontes-scroll { overflow-x: auto; }
+.rd-fontes-tab { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 13px; }
+.rd-fontes-tab th, .rd-fontes-tab td { text-align: left; border-bottom: 1px solid var(--linha); padding: 6px 10px 6px 0; vertical-align: top; }
+.rd-fontes-tab thead th { font-weight: 500; color: var(--tinta-3); font-size: 12px; }
+.rd-fontes-tab tbody th { color: var(--tinta); font-weight: 600; width: 23%; }
+.rd-fontes-tab td:nth-child(2) { width: 35%; overflow-wrap: anywhere; }
+.rd-fontes-tab time { font: 12px/1.5 var(--mono); }
+.rd-fonte-status { font-weight: 600; color: var(--tinta-2); }
+.rd-fonte-status.sucesso_com_novidades, .rd-fonte-status.sucesso_sem_novidades { color: var(--verde); }
+.rd-fonte-status.parcial, .rd-fonte-antiga { color: var(--ocre); }
+.rd-fonte-status.erro, .rd-fontes-alerta { color: var(--tijolo); }
+.rd-fonte-antiga { display: block; font-size: 12px; font-weight: 600; }
+.rd-fontes details summary { font-size: 13px; cursor: pointer; color: var(--tinta-2); }
+.rd-fonte-detalhe p { margin: 4px 0; }
+.rd-fonte-detalhe summary { overflow-wrap: anywhere; }
+.rd-fontes-alerta { font-size: 13px; margin: 8px 0 0; }
+.rd-fonte-col { display: none; }
+@media (max-width: 520px) {
+  .rd-fontes { padding: 12px; }
+  .rd-fontes-tab thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .rd-fontes-tab, .rd-fontes-tab tbody { display: block; }
+  .rd-fontes-tab tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 10px;
+    padding: 8px 0; border-bottom: 1px solid var(--linha); }
+  .rd-fontes-tab th, .rd-fontes-tab td { border: 0; padding: 0; }
+  .rd-fontes-tab tbody th, .rd-fontes-tab td:nth-child(2) { width: auto; }
+  .rd-fonte-col { display: block; font-size: 11px; color: var(--tinta-3); }
+}
+
 .rd-placar { display: grid; grid-template-columns: 1.2fr auto 2fr; gap: 14px; margin: 18px 0 14px; }
 .rd-placar > * { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 14px 16px; }
 .rd-rotulo { display: block; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--tinta-3); }
@@ -36,7 +69,7 @@
 .rd-card:hover { transform: translateY(-2px); border-color: var(--linha-forte); box-shadow: 0 8px 24px -16px rgb(0 0 0 / .35); }
 .rd-card::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0; background: var(--cor); }
 .t-gestora { --cor: var(--verde); } .t-guru { --cor: #6b4fa3; } .t-fato { --cor: var(--tijolo); }
-.t-insider { --cor: var(--ocre); } .t-carta { --cor: #2f6a8a; } .t-mercado { --cor: var(--tinta-2); } .t-manual { --cor: #a3487a; } .t-discussao { --cor: #1185fe; }
+.t-insider { --cor: var(--ocre); } .t-carta { --cor: #2f6a8a; } .t-mercado { --cor: var(--tinta-2); } .t-manual { --cor: #a3487a; } .t-discussao { --cor: #1185fe; } .t-analise { --cor: #8a5a2f; }
 .rd-card header { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--tinta-3); }
 .rd-ico { color: var(--cor); font-size: 14px; width: 16px; text-align: center; }
 .rd-tipo { text-transform: uppercase; letter-spacing: .06em; color: var(--cor); font-weight: 600; }
@@ -120,12 +153,38 @@
 .rd-fatos .rd-quando { font: 12px var(--mono); color: var(--tinta-3); margin: 0; }
 .rd-fatos .rd-ico { display: inline-block; width: 14px; }
 .rd-fatos .t-gestora { color: var(--verde); } .rd-fatos .t-insider { color: var(--ocre); } .rd-fatos .t-fato { color: var(--tijolo); }
-.rd-fatos .t-carta { color: #2f6a8a; } .rd-fatos .t-discussao { color: #1185fe; } .rd-fatos .t-guru { color: #6b4fa3; }
+.rd-fatos .t-carta { color: #2f6a8a; } .rd-fatos .t-discussao { color: #1185fe; } .rd-fatos .t-guru { color: #6b4fa3; } .rd-fatos .t-analise { color: #8a5a2f; }
 .rd-proximo { margin: 0; font-size: 14px; background: var(--trilho); border-radius: 10px; padding: 9px 12px; }
 .rd-proximo strong { color: var(--cor); }
 .rd-pauta footer { display: flex; justify-content: flex-end; }
 .rd-mais { font-size: 14px; color: var(--tinta-2); }
 @media (max-width: 700px) { .rd-cols { grid-template-columns: 1fr; } }
+
+/* 13F: sinais por CUSIP, independentes das pautas por ticker. */
+.rd-gestores { display: grid; gap: 10px; min-width: 0; }
+.rd-gestores > h2 { margin: 8px 0 0; font: 500 22px/1.3 var(--serif); }
+.rd-gestores > h3 { margin: 4px 0 0; font-size: 14px; }
+.rd-gestores > p { margin: 0; }
+.rd-13f-status { background: var(--superficie); border: 1px solid var(--linha);
+  border-radius: var(--raio); padding: 10px 16px !important; }
+.rd-13f-dados { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px 12px; margin: 0; padding: 10px; border-radius: 8px; background: var(--trilho); }
+.rd-13f-dados dt { font-size: 12px; color: var(--tinta-3); }
+.rd-13f-dados dd { margin: 2px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.rd-fonte-status.sem_comparaveis { color: var(--ocre); }
+/* Faixa "o que gestores, casas e podcasts disseram" */
+.rd-vozes { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 14px 18px 16px; }
+.rd-vozes > header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; margin-bottom: 10px; }
+.rd-vozes h2 { font: 500 17px/1.3 var(--serif); margin: 0; }
+.rd-vozes-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px 18px; }
+.rd-voz { --cor: var(--tinta-3); border-top: 2px solid var(--cor); padding-top: 8px; }
+.rd-voz h3 { font: 600 13.5px/1.3 var(--sans); margin: 0 0 6px; display: flex; align-items: center; gap: 6px; }
+.rd-voz .rd-ico { color: var(--cor); }
+.rd-voz ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.rd-voz li a:first-child { text-decoration: none; } .rd-voz li a:first-child:hover { text-decoration: underline; }
+.rd-voz .rd-tk { font-size: 11px; padding: 2px 5px; }
+.rd-peso { font: 500 11px var(--mono); color: var(--tinta-3); }
+.rd-voz.t-analise { --cor: #8a5a2f; } .rd-voz.t-carta { --cor: #2f6a8a; } .rd-voz.t-discussao { --cor: #1185fe; }
 /* ponte com catalisadores, teses e laboratório */
 .rd-ponte { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 16px 20px; margin: 0 0 20px; font-size: 14px; }
 .rd-ponte h2 { font: 600 12px/1 var(--sans); text-transform: uppercase; letter-spacing: .06em; color: var(--tinta-3); margin: 0 0 10px; }

@@ -1,263 +1,491 @@
-"""Catalisadores: agenda do que vem pela frente, ligada às suas teses. Só leitura.
+"""Tela `/catalisadores` e `/catalisadores/{id}` no painel web (somente leitura) (ADR 004 §6.4).
 
-Três fontes na mesma linha do tempo: eventos das companhias (CVM: assembleias confirmadas por edital,
-resultados estimados pela entrega do ano anterior), calendário macro oficial (Copom, IPCA) e os prazos
-que as próprias teses marcaram (revisão, premissas e invalidações com data, fim do horizonte).
+Lê `terminal/terminal.sqlite` por `terminal.banco.abrir_leitura` e tolera ausência do banco ou das tabelas `gc_*`.
+Nunca fabrica data: exibe cada intervalo com a precisão de origem ("2º sem. 2027", "01 abr a 15 mai 2026")
+e a marca derivada "vencido, sem confirmação" quando o prazo passa sem evidência de ocorrência.
 """
 
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
-from collections import defaultdict
+from contextlib import contextmanager
 from datetime import date, timedelta
+from urllib.parse import quote, urlsplit
 
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import HTMLResponse, PlainTextResponse, Response
 
-from .. import estudo as teses_estudo
-from ..catalisadores import base as cbase
-from ..mercado import base as mbase
-from .estudo import MODO_ESTUDO, dia, pagina, pil
+from ..gestoras.catalisadores import banco as gcal
+from ..gestoras.catalisadores.modelo import formatar_intervalo
+from ..gestoras.teses import banco as gtbanco
+from ..terminal import banco as tbanco
+from . import dados, paginas
 from .paginas import e, quando
-from .terminal import AVISO
 
-PASSADO, FUTURO = 15, 150
-ROTULO = {"assembleia": "Assembleia", "resultado": "Resultado", "copom": "Copom", "ipca": "IPCA", "pib": "PIB",
-          "revisao": "Revisar tese", "premissa": "Checar premissa", "invalidacao": "Checar invalidação",
-          "horizonte": "Fim do horizonte"}
+CAT_ID = re.compile(r"^k[a-f0-9]{15}$")
+
+AVISO = (
+    '<p class="tr-aviso" role="note"><strong>Material de estudo.</strong> Não é recomendação de compra ou venda. '
+    "Datas confirmadas vêm de documentos oficiais; datas inferidas declaram a regra e a fonte; nenhuma data é inventada.</p>"
+)
+
+ESTADOS_ROTULO: dict[str, tuple[str, str]] = {
+    "confirmado": ("Confirmado", "feita"),
+    "inferido": ("Inferido", "pendente"),
+    "ocorrido": ("Ocorrido", "feita"),
+    "invalidado": ("Invalidado", "neutra"),
+}
+
+ORIGEM_ROTULO: dict[str, str] = {
+    "ipe": "CVM IPE",
+    "sec": "SEC EDGAR",
+    "ri": "RI (oficial)",
+    "gestora": "Carta de gestora",
+    "falsificador": "Falsificador",
+    "setorial": "Calendário setorial",
+}
+
+TIPO_ROTULO: dict[str, str] = {
+    "resultado": "Resultado",
+    "assembleia": "Assembleia",
+    "provento": "Provento",
+    "evento_corporativo": "Evento corporativo",
+    "regulatorio": "Regulatório",
+    "guidance": "Guidance",
+    "dado_setorial": "Dado setorial",
+    "macro": "Macro",
+    "vencimento": "Vencimento",
+    "checagem": "Checagem",
+    "outro": "Outro",
+}
+
+PAPEL_ROTULO: dict[str, str] = {
+    "gatilho": "gatilho",
+    "confirma": "confirma",
+    "falsifica": "falsifica",
+}
+
+JANELAS: tuple[tuple[str, str], ...] = (
+    ("padrao", "Janela padrão (−60d a +365d)"),
+    ("30", "Próximos 30 dias"),
+    ("90", "Próximos 90 dias"),
+    ("180", "Próximos 180 dias"),
+    ("365", "Próximos 12 meses"),
+    ("passados", "Últimos 180 dias"),
+    ("todos", "Todas as datas"),
+)
+
+FONTE_EV: dict[str, str] = {
+    "sec": "SEC (EDGAR)",
+    "cvm": "CVM",
+    "ri": "Relações com investidores",
+    "gestora": "Gestora",
+    "imprensa": "Imprensa",
+    "bcb": "Banco Central",
+    "ibge": "IBGE",
+    "anp": "ANP",
+    "aneel": "ANEEL",
+    "b3": "B3",
+    "manual": "Manual",
+}
 
 
-def _digitos(s: str) -> str:
-    return re.sub(r"\D", "", s or "")
-
-
-TICKER = re.compile(r"^[A-Z0-9]{4}(3|4|5|6|7|8|11)$")
-
-
-def _mapa_tickers(m: sqlite3.Connection | None) -> tuple[dict[str, list[str]], set[str]]:
-    """CNPJ -> tickers negociados nos últimos 45 dias (o FCA traz códigos velhos, convertidos e lixo)."""
-    por_cnpj: dict[str, list[str]] = defaultdict(list)
-    universo: set[str] = set()
-    if m is None:
-        return por_cnpj, universo
+@contextmanager
+def _terminal():
+    c = tbanco.abrir_leitura()
     try:
-        desde = (date.today() - timedelta(days=45)).isoformat()
-        vivos = {r[0] for r in m.execute("SELECT DISTINCT ticker FROM precos WHERE data >= ?", (desde,))}
-        for r in m.execute("SELECT ticker, cnpj FROM emissores ORDER BY ticker"):
-            if TICKER.match(r["ticker"] or "") and (not vivos or r["ticker"] in vivos):
-                por_cnpj[_digitos(r["cnpj"])].append(r["ticker"])
-        universo = {r[0] for r in m.execute("SELECT ticker FROM ativos WHERE no_universo=1")}
+        yield c
+    finally:
+        if c is not None:
+            c.close()
+
+
+def _pagina(request: Request, titulo: str, corpo: str, status: int = 200) -> HTMLResponse:
+    email = getattr(request.state, "email", "dev@local")
+    html = paginas._layout(
+        titulo,
+        "catalisadores",
+        email,
+        '<link rel="stylesheet" href="/static/terminal.css">\n' + corpo,
+        paginas.selo(dados.integridade()),
+    )
+    return HTMLResponse(html, status_code=status)
+
+
+def _pil(texto: str, tom: str, dica: str = "") -> str:
+    t = f' title="{e(dica)}"' if dica else ""
+    return f'<span class="pilula {tom}"{t}>{e(texto)}</span>'
+
+
+def _dia(d: str | date | None) -> str:
+    if not d:
+        return "—"
+    dt = date.fromisoformat(str(d)[:10]) if not isinstance(d, date) else d
+    return paginas.data_curta(dt)
+
+
+def _blocos(mudou: str, importa: str, investigar: str, lacunas: str) -> str:
+    itens = (
+        ("O que mudou", mudou),
+        ("Por que importa", importa),
+        ("O que investigar", investigar),
+        ("Lacunas", lacunas),
+    )
+    return '<section class="tr-quatro">' + "".join(
+        f'<div class="tr-q"><h2>{t}</h2>{c}</div>' for t, c in itens
+    ) + "</section>"
+
+
+def _lista(itens: list[str], vazio: str) -> str:
+    if not itens:
+        return f'<p class="mudo">{e(vazio)}</p>'
+    return "<ul>" + "".join(f"<li>{i}</li>" for i in itens) + "</ul>"
+
+
+def _sujeito_html(item: dict) -> str:
+    tk = item.get("ticker")
+    suj = item.get("sujeito") or ""
+    if tk:
+        return f'<a href="/empresas/{quote(tk)}"><b>{e(tk)}</b></a><div class="tr-nota">{e(suj)}</div>'
+    return f'<span>{e(suj)}</span>'
+
+
+def _alvo_html(v: dict, teses_nomes: dict[str, str]) -> str:
+    alvo = v["alvo"]
+    papel = PAPEL_ROTULO.get(v["papel"], v["papel"])
+    if alvo.startswith("oficina:"):
+        oid = alvo[8:]
+        return f'<a class="tr-ev" href="/teses/{e(oid)}">oficina #{e(oid)}</a> <span class="mudo">({e(papel)})</span>'
+    if alvo.startswith("tema:"):
+        slug = alvo[5:]
+        return f'<a class="tr-ev" href="/explorador/tema/{e(slug)}">{e(alvo)}</a> <span class="mudo">({e(papel)})</span>'
+    rot = teses_nomes.get(alvo, alvo)
+    if alvo.startswith("gt:"):
+        return f'<a class="tr-ev" href="/gestoras/teses/{quote(alvo[3:])}">{e(rot)}</a> <span class="mudo">({e(papel)})</span>'
+    return f'<span class="tr-ev" title="{e(alvo)}">{e(rot)}</span> <span class="mudo">({e(papel)})</span>'
+
+
+def _nomes_teses_gt(c: sqlite3.Connection) -> dict[str, str]:
+    if not gtbanco.tabelas_existem(c):
+        return {}
+    out: dict[str, str] = {}
+    try:
+        for r in c.execute("SELECT id, gestora, ticker, empresa FROM gt_teses"):
+            alvo_emp = r["ticker"] or r["empresa"]
+            out[f"gt:{r['id']}"] = f"{r['gestora']} · {alvo_emp}"
     except sqlite3.OperationalError:
-        pass
-    return por_cnpj, universo
+        return {}
+    return out
 
 
-def _eventos_coletados(hoje: date) -> tuple[list[dict], str | None]:
-    c = cbase.abrir_leitura()
-    if c is None:
-        return [], None
-    try:
-        rows = c.execute("SELECT * FROM eventos WHERE tipo != 'calendario' AND data BETWEEN ? AND ? ORDER BY data",
-                         ((hoje - timedelta(days=PASSADO)).isoformat(), (hoje + timedelta(days=FUTURO)).isoformat())).fetchall()
-        cal = c.execute("SELECT cnpj, url, data FROM eventos WHERE tipo='calendario'").fetchall()
-        ult = c.execute("SELECT MAX(ts) FROM coletas WHERE status='ok'").fetchone()[0]
-    finally:
-        c.close()
-    calendario = {r["cnpj"]: r["url"] for r in cal}
-    out = []
-    for r in rows:
-        d = dict(r)
-        d["detalhe"] = json.loads(d["detalhe"] or "{}")
-        d["calendario"] = calendario.get(d["cnpj"])
-        out.append(d)
-    return out, ult
+def _janela_datas(janela: str, de_q: str | None, ate_q: str | None, hoje: date) -> tuple[date, date]:
+    if de_q or ate_q:
+        de = date.fromisoformat(de_q) if de_q else (hoje - timedelta(days=60))
+        ate = date.fromisoformat(ate_q) if ate_q else (hoje + timedelta(days=365))
+        return de, ate
+    if janela == "30":
+        return hoje, hoje + timedelta(days=30)
+    if janela == "90":
+        return hoje, hoje + timedelta(days=90)
+    if janela == "180":
+        return hoje, hoje + timedelta(days=180)
+    if janela == "365":
+        return hoje, hoje + timedelta(days=365)
+    if janela == "passados":
+        return hoje - timedelta(days=180), hoje
+    if janela == "todos":
+        return date(2000, 1, 1), date(2045, 12, 31)
+    return hoje - timedelta(days=60), hoje + timedelta(days=365)
 
 
-def _prazos_das_teses(teses: list[dict], hoje: date) -> list[dict]:
-    out = []
-    lim_a, lim_b = (hoje - timedelta(days=PASSADO)).isoformat(), (hoje + timedelta(days=FUTURO)).isoformat()
-    vistos = set()
-    for t in teses:
-        if not t["viva"]:
-            continue
-        chave_t = (t["origem"], t["id"])
-        base = {"tickers": [t["ticker"]], "confirmada": True, "fonte": "Sua tese", "url": t["link"], "tese": t}
-        if t.get("revisar_em") and chave_t not in vistos:
-            out.append(base | {"tipo": "revisao", "data": t["revisar_em"], "titulo": t["titulo"][:100]})
-        if t.get("horizonte_fim") and chave_t not in vistos:
-            out.append(base | {"tipo": "horizonte", "data": t["horizonte_fim"], "titulo": t["titulo"][:100]})
-        for p in t.get("prazos", []):
-            out.append(base | {"tipo": p["tipo"], "data": p["data"], "titulo": f"{p['texto'][:110]}",
-                               "medida": p.get("medida")})
-        vistos.add(chave_t)
-    return [x for x in out if lim_a <= x["data"] <= lim_b]
-
-
-def _por_que(ev: dict, teses_tk: dict[str, list[dict]]) -> tuple[str, str]:
-    """(por que importa, próximo passo), por regra."""
-    tipo = ev["tipo"]
-    if tipo in ("copom", "ipca", "pib"):
-        passo = ("Confira no Hoje se a reserva rende acima da inflação." if tipo == "ipca" else
-                 "Veja se muda a taxa da reserva e se alguma tese depende de juro em queda.")
-        return ev.get("detalhe", {}).get("por_que", ""), passo
-    if tipo in ("revisao", "premissa", "invalidacao", "horizonte"):
-        t = ev["tese"]
-        if tipo == "invalidacao":
-            return (f"Se isto se confirmar, a tese cai: {ev.get('medida') or t['invalidacao']}.",
-                    "Abra a tese e compare com o dado mais recente; invalidar uma tese vale mais que reafirmar.")
-        if tipo == "premissa":
-            return (f"Uma premissa da tese tem data para ser checada ({ev.get('medida') or 'sem medida'}).",
-                    "Abra a tese e marque se a premissa ficou de pé.")
-        if tipo == "horizonte":
-            return ("O prazo que você deu para a tese acontecer termina aqui.",
-                    "Decida: a tese se confirmou, falhou, ou precisa de novo prazo com motivo?")
-        return ("Tese sem revisão fica velha: o mundo muda e a tese não.",
-                "Releia as premissas e registre a revisão (reafirmada, enfraquecida ou invalidada).")
-    tks = ev.get("tickers") or []
-    teses = [t for tk in tks for t in teses_tk.get(tk, [])]
-    if tipo == "resultado":
-        if ev.get("detalhe", {}).get("entregue"):
-            if teses:
-                return (f"Saiu o número que testa a sua tese: “{teses[0]['titulo'][:90]}”.",
-                        "Abra o documento e confira as premissas com medida; anote o que mudou.")
-            return ("Resultado novo na CVM.", "Se a empresa está no seu estudo, compare receita, margem e dívida com o trimestre anterior.")
-        base = (f"Mexe na sua tese: “{teses[0]['titulo'][:90]}”. " if teses else "")
-        return (base + "Resultado trimestral é quando as premissas encontram os números.",
-                "Antes da data, escreva o que você espera (receita, margem, dívida); depois, compare.")
-    if tipo == "assembleia":
-        assunto = (ev.get("detalhe", {}).get("assunto") or "").lower()
-        tipo_ag = (ev.get("detalhe", {}).get("tipo_ag") or "").upper()
-        if re.search(r"dividend|provento|jcp|juros sobre", assunto):
-            motivo = "A pauta fala de proventos."
-        elif re.search(r"incorpora|fus[aã]o|cis[aã]o|aquisi", assunto):
-            motivo = "A pauta fala de incorporação, fusão ou aquisição: pode mudar a empresa."
-        elif re.search(r"capital|desdobr|grupament|bonifica", assunto):
-            motivo = "A pauta mexe no capital social ou na quantidade de ações."
-        elif tipo_ag.startswith("AGDEB") or "debentur" in tipo_ag.lower():
-            motivo = "Assembleia de debenturistas: mexe com quem tem a dívida da empresa, não com o acionista, salvo se a pauta for renegociação."
-        elif tipo_ag.startswith("AGESP"):
-            motivo = "Assembleia especial de uma classe de ações (por exemplo, preferencialistas)."
-        elif tipo_ag.startswith("AGO"):
-            motivo = "Assembleia ordinária: aprova contas, administração e destinação do lucro."
-        else:
-            motivo = "Assembleia extraordinária: leia a pauta, é onde aparecem mudanças de estatuto, capital e operações."
-        return (("Sua tese está nesta empresa. " if teses else "") + motivo, "Leia o edital (link) e veja se algo muda a tese.")
-    return "", ""
-
-
-def _item(ev: dict, teses_tk: dict[str, list[dict]], hoje: date) -> str:
-    d = date.fromisoformat(ev["data"])
-    delta = (d - hoje).days
-    rel = "hoje" if delta == 0 else f"em {delta} dias" if delta > 0 else f"há {-delta} dias"
-    estado = pil("confirmada", "feita") if ev.get("confirmada") else pil("estimada", "pendente")
-    tks = ev.get("tickers") or []
-    alvo = ", ".join(f'<a href="/empresas/{e(t)}">{e(t)}</a>' for t in tks[:3])
-    if not alvo and ev.get("empresa"):
-        alvo = e(ev["empresa"][:40])
-    tem_tese = any(teses_tk.get(t) for t in tks) or "tese" in ev
-    selo_tese = pil("sua tese", "alerta") if tem_tese else ""
-    por_que, passo = _por_que(ev, teses_tk)
-    fonte = f'<a href="{e(ev["url"])}" rel="noreferrer">{e(ev["fonte"])}</a>' if ev.get("url") else e(ev.get("fonte", ""))
-    extra = ""
-    if ev.get("detalhe", {}).get("ano_anterior"):
-        extra = f" No ano passado, entregou em {dia(ev['detalhe']['ano_anterior'])}."
-    cal = f' · <a href="{e(ev["calendario"])}" rel="noreferrer">calendário oficial da empresa</a>' if ev.get("calendario") else ""
-    return f"""<li><div class="es-data">{dia(ev["data"], False)}<small>{e(rel)}</small></div>
-<div class="es-evento"><h3>{pil(ROTULO.get(ev["tipo"], ev["tipo"]), "neutra")}{selo_tese}{(alvo + " · ") if alvo else ""}{e(ev["titulo"])}</h3>
-<p>{e(por_que)}{e(extra)}</p>{f'<p><strong>Próximo passo:</strong> {e(passo)}</p>' if passo else ""}
-<p class="es-nota">{estado} · {fonte}{cal}</p></div></li>"""
-
-
-def agenda(hoje: date, ver: str = "seus") -> tuple[list[dict], dict[str, list[dict]], str | None]:
-    """Eventos do período (coletados + prazos das teses) e teses por ticker."""
-    m = mbase.abrir_leitura()
-    try:
-        por_cnpj, universo = _mapa_tickers(m)
-    finally:
-        if m is not None:
-            m.close()
-    teses = teses_estudo.todas()
-    teses_tk: dict[str, list[dict]] = defaultdict(list)
-    for t in teses:
-        if t["viva"]:
-            teses_tk[t["ticker"]].append(t)
-    coletados, ult = _eventos_coletados(hoje)
-    for ev in coletados:
-        ev["tickers"] = por_cnpj.get(_digitos(ev["cnpj"]), []) if ev["cnpj"] else []
-    seus_tk = set(teses_tk) | universo
-    eventos = _prazos_das_teses(teses, hoje)
-    for ev in coletados:
-        macro = not ev["cnpj"]
-        seu = macro or bool(set(ev["tickers"]) & seus_tk)
-        if ver == "seus" and not seu:
-            continue
-        if not macro and not ev["tickers"]:
-            continue  # empresa sem ação negociada (só dívida): fora do estudo
-        eventos.append(ev)
-    eventos.sort(key=lambda x: (x["data"], 0 if _da_tese(x, teses_tk) else 1))
-    return eventos, teses_tk, ult
-
-
-def _da_tese(ev: dict, teses_tk: dict[str, list[dict]]) -> bool:
-    return bool(ev.get("tese") or any(teses_tk.get(t) for t in ev.get("tickers", [])))
-
-
-def proximos_das_teses(n: int = 3, hoje: date | None = None) -> list[dict]:
-    """Os próximos eventos que mexem numa tese (para o Radar)."""
-    hoje = hoje or date.today()
-    eventos, teses_tk, _ = agenda(hoje)
-    out = [ev | {"rotulo": ROTULO.get(ev["tipo"], ev["tipo"])} for ev in eventos
-           if ev["data"] >= hoje.isoformat() and (_da_tese(ev, teses_tk) or ev["tipo"] == "copom")]
-    return out[:n]
+def _vazio(request: Request, motivo: str) -> HTMLResponse:
+    corpo = f"""<section class="cabeca"><div><h1>Calendário de catalisadores</h1>
+<p class="sub">{e(motivo)}</p></div></section>
+<section class="bloco"><p class="vazio">Nenhum catalisador registrado ainda. Para popular a partir das fontes oficiais
+e teses coletadas, rode <code>investir-gestoras catalisadores coletar</code>.</p></section>
+{AVISO}"""
+    return _pagina(request, "Catalisadores", corpo)
 
 
 async def tela(request: Request) -> Response:
-    hoje = date.today()
-    ver = request.query_params.get("ver", "seus")
-    ver = ver if ver in ("seus", "todos") else "seus"
-    eventos, teses_tk, ult = agenda(hoje, ver)
-    limite = 250
-    grupos = [("Aconteceu nos últimos 15 dias", lambda d: d < hoje), ("Próximos 7 dias", lambda d: hoje <= d <= hoje + timedelta(days=7)),
-              ("Próximas 5 semanas", lambda d: hoje + timedelta(days=7) < d <= hoje + timedelta(days=35)),
-              ("Mais adiante", lambda d: d > hoje + timedelta(days=35))]
-    blocos = []
-    usados = 0
-    for titulo, cond in grupos:
-        itens = [ev for ev in eventos if cond(date.fromisoformat(ev["data"]))]
-        if titulo.startswith("Aconteceu"):
-            itens = list(reversed(itens))
-        itens = itens[: max(0, limite - usados)]
-        usados += len(itens)
-        if not itens:
-            continue
-        blocos.append(f'<section class="bloco"><div class="bloco-topo"><h2>{e(titulo)}</h2><p>{len(itens)} eventos</p></div>'
-                      f'<ul class="es-agenda">{"".join(_item(ev, teses_tk, hoje) for ev in itens)}</ul></section>')
-    futuros_tese = [ev for ev in eventos if date.fromisoformat(ev["data"]) >= hoje and _da_tese(ev, teses_tk)]
-    destaque = ""
-    if futuros_tese:
-        p = futuros_tese[0]
-        alvo = ", ".join(p.get("tickers") or [])
-        destaque = (f'<p class="es-leitura">O próximo evento que mexe numa tese sua: <strong>{e(ROTULO.get(p["tipo"], p["tipo"]))}'
-                    f'{(" de " + e(alvo)) if alvo else ""}</strong>, {dia(p["data"])}.</p>')
-    n_conf = sum(1 for ev in eventos if ev.get("confirmada"))
-    sem_dado = "" if ult else ('<p class="es-nota">A coleta da CVM e do calendário macro ainda não rodou neste servidor '
-                               '(serviço investir-catalisadores, todo dia às 06:50). Por enquanto, só os prazos das teses.</p>')
-    filtros = "".join(f'<a href="/catalisadores?ver={k}" class="{"ativo" if k == ver else ""}">{r}</a>'
-                      for k, r in (("seus", "Suas teses, seu universo e macro"), ("todos", "Todas as empresas")))
-    corpo = f"""<section class="cabeca"><div><p class="data">Catalisadores</p>
-<h1>O que vem pela frente e o que pode mudar nas suas teses</h1>
-<p class="sub">{len(eventos)} eventos entre {dia((hoje - timedelta(days=PASSADO)).isoformat(), False)} e {dia((hoje + timedelta(days=FUTURO)).isoformat())}; {n_conf} com data confirmada por documento.
-Coleta: {e(quando(ult)) if ult else "ainda não rodou"}.</p></div></section>
-{MODO_ESTUDO}
-{destaque}{sem_dado}
-<nav class="es-filtros">{filtros}</nav>
-{"".join(blocos) or '<section class="bloco"><p class="mudo">Nenhum evento no período.</p></section>'}
-<section class="bloco"><div class="bloco-topo"><h2>Como ler</h2></div><ul class="es-lista">
-<li><strong>Confirmada</strong>: a data vem de documento oficial (edital de assembleia na CVM, calendário do Copom e do IBGE) ou de um prazo que você marcou na tese.</li>
-<li><strong>Estimada</strong>: a empresa costuma repetir o calendário; a data é a do mesmo trimestre do ano anterior, no mesmo dia da semana. Pode variar alguns dias.</li>
-<li>Sem consenso de analistas nem calendário de terceiros: o que importa é o que você esperava, escrito antes.</li>
-</ul></section>
+    estado_q = (request.query_params.get("estado") or "").strip().lower()
+    sujeito_q = (request.query_params.get("sujeito") or "").strip()[:80]
+    janela_q = (request.query_params.get("janela") or "padrao").strip().lower()
+    de_q = (request.query_params.get("de") or "").strip() or None
+    ate_q = (request.query_params.get("ate") or "").strip() or None
+    hoje_q = (request.query_params.get("hoje") or "").strip() or None
+
+    if estado_q and estado_q not in ESTADOS_ROTULO:
+        return PlainTextResponse("Estado inválido.", status_code=400)
+    try:
+        hoje = date.fromisoformat(hoje_q) if hoje_q else date.today()
+        de, ate = _janela_datas(janela_q, de_q, ate_q, hoje)
+    except ValueError:
+        return PlainTextResponse("Data inválida: use AAAA-MM-DD.", status_code=400)
+    if de > ate:
+        return PlainTextResponse("A data inicial precisa ser anterior ou igual à final.", status_code=400)
+
+    with _terminal() as c:
+        if c is None:
+            return _vazio(
+                request,
+                "O banco do terminal ainda não existe neste servidor; nenhum catalisador foi coletado.",
+            )
+        if not gcal.tabelas_existem(c):
+            return _vazio(
+                request,
+                "As tabelas de catalisadores ainda não foram preparadas neste servidor.",
+            )
+        try:
+            todos = gcal.calendario(
+                c,
+                de=de,
+                ate=ate,
+                estados=[estado_q] if estado_q else None,
+                hoje=hoje,
+            )
+            teses_nomes = _nomes_teses_gt(c)
+        except sqlite3.OperationalError:
+            return _vazio(request, "As tabelas de catalisadores não estão disponíveis para leitura.")
+
+    if sujeito_q:
+        alvo = sujeito_q.lower()
+        itens = [
+            x
+            for x in todos
+            if alvo in (x.get("sujeito") or "").lower()
+            or alvo in (x.get("ticker") or "").lower()
+            or alvo in (x.get("descricao") or "").lower()
+        ]
+    else:
+        itens = todos
+
+    # Quatro blocos executivos no padrão do terminal
+    recentes_oc = [x for x in itens if x["estado"] == "ocorrido"][-4:]
+    mudou_lista = [
+        f'<a href="/catalisadores/{e(x["id"])}">{e(x.get("ticker") or x["sujeito"])}</a>: '
+        f'{e(x["descricao"][:90])} <span class="mudo">· {e(x["intervalo_fmt"])}</span>'
+        for x in reversed(recentes_oc)
+    ]
+
+    ligados_tese = [x for x in itens if x["vinculos"] and x["estado"] in ("confirmado", "inferido")]
+    importa_lista = [
+        f'<a href="/catalisadores/{e(x["id"])}">{e(x.get("ticker") or x["sujeito"])}</a> '
+        f'({e(x["intervalo_fmt"])}): {e((x.get("impacto") or x["descricao"])[:95])}'
+        for x in ligados_tese[:4]
+    ]
+
+    proximos_30 = [
+        x
+        for x in itens
+        if x["estado"] in ("confirmado", "inferido")
+        and not x["vencido_sem_confirmacao"]
+        and date.fromisoformat(x["data_inicio"]) <= hoje + timedelta(days=30)
+    ]
+    investigar_lista = [
+        f'{e(x["intervalo_fmt"])}: <a href="/catalisadores/{e(x["id"])}">{e(x.get("ticker") or x["sujeito"])}</a> · '
+        f'{e(x["descricao"][:85])}'
+        for x in proximos_30[:4]
+    ]
+
+    vencidos = [x for x in itens if x["vencido_sem_confirmacao"]]
+    n_inf = sum(1 for x in itens if x["estado"] == "inferido")
+    n_conf = sum(1 for x in itens if x["estado"] == "confirmado")
+    lacunas_html = (
+        f"<p><strong>{len(vencidos)}</strong> vencido(s) sem confirmação oficial; "
+        f"{n_inf} inferido(s) por regra declarada; {n_conf} confirmado(s) em documento oficial.</p>"
+    )
+
+    quatro = _blocos(
+        _lista(mudou_lista, "Nenhum evento confirmado como ocorrido nesta janela."),
+        _lista(importa_lista, "Nenhum catalisador aberto vinculado a tese nesta janela."),
+        _lista(investigar_lista, "Nenhum catalisador previsto nos próximos 30 dias."),
+        lacunas_html,
+    )
+
+    # Opções dos filtros
+    est_opts = '<option value="">Todos os estados</option>' + "".join(
+        f'<option value="{k}"{" selected" if estado_q == k else ""}>{e(rot)}</option>'
+        for k, (rot, _) in ESTADOS_ROTULO.items()
+    )
+    jan_opts = "".join(
+        f'<option value="{k}"{" selected" if janela_q == k else ""}>{e(rot)}</option>'
+        for k, rot in JANELAS
+    )
+
+    linhas_html = []
+    for x in itens:
+        rot_est, tom_est = ESTADOS_ROTULO.get(x["estado"], (x["estado"], "neutra"))
+        selos = _pil(rot_est, tom_est)
+        if x["vencido_sem_confirmacao"]:
+            selos += " " + _pil("Vencido, sem confirmação", "alerta", "Prazo encerrado sem evidência oficial de ocorrência")
+        prec_nota = ""
+        if x["precisao"] != "dia" or x["data_inicio"] != x["data_fim"]:
+            prec_nota = f'<div class="tr-nota">intervalo · precisão {e(x["precisao"])}</div>'
+
+        origem_txt = ORIGEM_ROTULO.get(x["origem"], x["origem"])
+        regra_html = f'<div class="tr-nota">regra: <code>{e(x["regra"])}</code></div>' if x.get("regra") else ""
+        ev_id = x.get("evidencia_vigente")
+        ev_html = (
+            f'<a class="tr-ev" href="/evidencia/{e(ev_id)}" title="Ver evidência literal">{e(ev_id[:8])}</a>'
+            if ev_id
+            else '<span class="mudo">por regra</span>'
+        )
+        vinc_html = " ".join(_alvo_html(v, teses_nomes) for v in x["vinculos"]) or '<span class="mudo">—</span>'
+        impacto_html = f'<div class="tr-nota">{e(x["impacto"])}</div>' if x.get("impacto") else ""
+        tipo_txt = TIPO_ROTULO.get(x["tipo"], x["tipo"])
+
+        linhas_html.append(
+            f'<tr>'
+            f'<td class="tr-nowrap"><b>{e(x["intervalo_fmt"])}</b>{prec_nota}</td>'
+            f'<td>{_sujeito_html(x)}</td>'
+            f'<td><a href="/catalisadores/{e(x["id"])}">{e(x["descricao"])}</a> '
+            f'<span class="tr-tk">{e(tipo_txt)}</span>{impacto_html}</td>'
+            f'<td>{selos}<div class="tr-nota">{e(origem_txt)}</div>{regra_html}</td>'
+            f'<td>{ev_html}<div class="tr-nota">{vinc_html}</div></td>'
+            f'</tr>'
+        )
+
+    tabela = (
+        '<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela">'
+        "<thead><tr><th>Data / janela</th><th>Empresa</th><th>Catalisador e impacto</th>"
+        "<th>Estado e origem</th><th>Evidência e teses</th></tr></thead>"
+        f'<tbody>{"".join(linhas_html)}</tbody></table></div>'
+        if linhas_html
+        else '<p class="vazio">Nenhum catalisador encontrado com esses filtros.</p>'
+    )
+
+    corpo = f"""<section class="cabeca"><div><p class="data">Calendário verificável · referência {_dia(hoje)}</p>
+<h1>Catalisadores</h1>
+<p class="sub">Eventos de IPE/CVM, SEC EDGAR, RI oficial, dados setoriais, teses de gestoras e prazos de falsificadores.
+Intervalos preservam a precisão da fonte; prazos vencidos sem documento oficial ficam marcados sem alterar o estado.</p></div></section>
+{quatro}
+<form class="tr-busca" method="get" action="/catalisadores" role="search">
+<label for="cat-sujeito">Filtrar por empresa, estado ou janela</label>
+<div><input id="cat-sujeito" name="sujeito" value="{e(sujeito_q)}" maxlength="80" placeholder="WEGE3, RENT3, NVDA, ITR, assembleia…">
+<select name="estado" aria-label="Estado">{est_opts}</select>
+<select name="janela" aria-label="Janela">{jan_opts}</select>
+<button type="submit">Filtrar</button></div></form>
+<section class="bloco"><div class="bloco-topo"><h2>Agenda ({len(itens)})</h2>
+<p>De {_dia(de)} até {_dia(ate)} · ordenado por início da janela.</p></div>{tabela}</section>
 {AVISO}"""
-    return pagina(request, "Catalisadores", "catalisadores", corpo)
+    return _pagina(request, "Catalisadores", corpo)
+
+
+def _citacao_ev(ev: dict) -> str:
+    url = ev.get("url")
+    url_ok = url and urlsplit(url).scheme in {"http", "https"}
+    url_html = (
+        f'<a href="{e(url)}" rel="noopener noreferrer" target="_blank">documento original ↗</a>'
+        if url_ok
+        else "sem URL pública"
+    )
+    conf = _pil("trecho conferido", "feita") if ev.get("trecho_conferido") else _pil("trecho não conferido", "alerta")
+    fonte_txt = FONTE_EV.get(ev.get("fonte", ""), ev.get("fonte", ""))
+    trecho = ev.get("trecho") or "(evidência ligada a fato contábil)"
+    return (
+        f'<figure class="citacao"><blockquote>{e(trecho)}</blockquote><figcaption>{conf} '
+        f'<a href="/evidencia/{e(ev["id"])}">{e(ev["id"])}</a> · {e(fonte_txt)} · '
+        f'{e(ev.get("localizador") or "")} · publicado {_dia(ev.get("publicado_em"))} · {url_html}</figcaption></figure>'
+    )
+
+
+async def detalhe(request: Request) -> Response:
+    cid = request.path_params["id"]
+    if not CAT_ID.match(cid):
+        return PlainTextResponse("Catalisador inválido.", status_code=400)
+    hoje_q = (request.query_params.get("hoje") or "").strip() or None
+    try:
+        hoje = date.fromisoformat(hoje_q) if hoje_q else date.today()
+    except ValueError:
+        return PlainTextResponse("Data inválida: use AAAA-MM-DD.", status_code=400)
+
+    with _terminal() as c:
+        if c is None or not gcal.tabelas_existem(c):
+            return _vazio(request, "Calendário de catalisadores ainda não disponível neste servidor.")
+        try:
+            det = gcal.detalhe(c, cid, hoje=hoje)
+            teses_nomes = _nomes_teses_gt(c) if det is not None else {}
+        except sqlite3.OperationalError:
+            return _vazio(request, "Calendário de catalisadores temporariamente indisponível.")
+        if det is None:
+            return _pagina(
+                request,
+                "Catalisador não encontrado",
+                '<p class="tr-voltar"><a href="/catalisadores">← Catalisadores</a></p>'
+                '<p class="vazio">Catalisador não encontrado.</p>',
+                status=404,
+            )
+
+    rot_est, tom_est = ESTADOS_ROTULO.get(det["estado"], (det["estado"], "neutra"))
+    selos = _pil(rot_est, tom_est)
+    if det["vencido_sem_confirmacao"]:
+        selos += " " + _pil("Vencido, sem confirmação", "alerta")
+
+    medida_txt = "—"
+    if det.get("medida"):
+        m = det["medida"]
+        medida_txt = f'<code>{e(m["metrica"])} {e(m["operador"])} {m["limiar"]:g}</code>'
+
+    subst_html = "—"
+    partes_sub = []
+    if det.get("substitui"):
+        partes_sub.append(f'substitui <a href="/catalisadores/{e(det["substitui"])}">{e(det["substitui"])}</a>')
+    for novo in det.get("substituido_por") or []:
+        partes_sub.append(
+            f'remarcado para <a href="/catalisadores/{e(novo["id"])}">{e(novo["id"])} '
+            f'({e(formatar_intervalo(novo["data_inicio"], novo["data_fim"], novo["precisao"]))})</a>'
+        )
+    if partes_sub:
+        subst_html = " · ".join(partes_sub)
+
+    meta_itens = [
+        ("Empresa / sujeito", _sujeito_html(det)),
+        ("Tipo", e(TIPO_ROTULO.get(det["tipo"], det["tipo"]))),
+        ("Janela / data", f'<b>{e(det["intervalo_fmt"])}</b> ({e(det["data_inicio"])} a {e(det["data_fim"])} · precisão {e(det["precisao"])})'),
+        ("Estado", selos),
+        ("Origem", e(ORIGEM_ROTULO.get(det["origem"], det["origem"]))),
+        ("Regra (se inferido)", f'<code>{e(det["regra"])}</code>' if det.get("regra") else "—"),
+        ("Impacto esperado", e(det.get("impacto") or "—")),
+        ("Medida verificável", medida_txt),
+        ("Remarcações", subst_html),
+        ("Registrado por", f'{e(det["autor"])} em {quando(det["registrado_em"])}'),
+    ]
+    meta_dl = '<dl class="tr-dl">' + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in meta_itens) + "</dl>"
+
+    evs_html = "".join(_citacao_ev(ev) for ev in (det.get("evidencias_detalhe") or {}).values())
+    if not evs_html:
+        evs_html = '<p class="mudo">Sem evidência textual anexada (catalisador inferido por prazo regulatório ou checagem de falsificador).</p>'
+
+    vinc_lista = [_alvo_html(v, teses_nomes) + f' <span class="mudo">· por {e(v["autor"])}</span>' for v in det["vinculos"]]
+
+    def _ev_cel(ev_id: str | None) -> str:
+        if not ev_id:
+            return "—"
+        return f'<a class="tr-ev" href="/evidencia/{e(ev_id)}">{e(ev_id[:8])}</a>'
+
+    hist_rows = "".join(
+        f'<tr><td>#{h["id"]}</td>'
+        f'<td>{_pil(*ESTADOS_ROTULO.get(h["estado"], (h["estado"], "neutra")))}</td>'
+        f'<td class="tr-nowrap">{quando(h["ts"])}</td>'
+        f'<td>{_ev_cel(h.get("evidencia"))}</td>'
+        f'<td>{e(h.get("nota") or "—")}</td>'
+        f'<td>{e(h["autor"])}</td></tr>'
+        for h in det["historico_estados"]
+    )
+    hist_tabela = (
+        '<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela">'
+        "<thead><tr><th>#</th><th>Estado</th><th>Quando</th><th>Evidência</th><th>Nota</th><th>Autor</th></tr></thead>"
+        f"<tbody>{hist_rows}</tbody></table></div>"
+    )
+
+    corpo = f"""<p class="tr-voltar"><a href="/catalisadores">← Catalisadores</a></p>
+<section class="cabeca"><div><p class="data">Catalisador {e(cid)} · {e(det["intervalo_fmt"])}</p>
+<h1>{e(det["descricao"])}</h1><p>{selos}</p></div></section>
+<section class="bloco"><div class="bloco-topo"><h2>Detalhes</h2></div>{meta_dl}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Evidências</h2><p>Documentos e trechos literais que sustentam este catalisador.</p></div>{evs_html}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Teses e temas vinculados</h2></div>{_lista(vinc_lista, "Nenhum vínculo registrado.")}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Histórico de estados</h2><p>Só de acréscimo: cada confirmação, ocorrência ou invalidação entra como linha nova.</p></div>{hist_tabela}</section>
+{AVISO}"""
+    return _pagina(request, f"Catalisador · {det.get('ticker') or cid}", corpo)

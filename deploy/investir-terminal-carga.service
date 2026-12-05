@@ -1,0 +1,32 @@
+[Unit]
+Description=Investir: carga diária do universo e sementes do terminal
+After=network-online.target investir-mercado.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=investir
+Group=investir
+Environment=INVESTIR_HOME=/var/lib/investir
+WorkingDirectory=/opt/investir
+# Mesma configuração privada do contato SEC usada pelo Radar e pela pesquisa.
+EnvironmentFile=-/etc/investir/radar.env
+ExecStart=/opt/investir/.venv/bin/investir-terminal carga --limite-sic 200 --sementes /opt/investir/exemplos/cadeias
+TimeoutStartSec=60min
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+# Artefatos e terminal apenas. Mercado é lido via mode=ro; não toca na fila.
+ReadOnlyPaths=/var/lib/investir
+ReadWritePaths=/var/lib/investir/pesquisa /var/lib/investir/terminal

@@ -1,0 +1,464 @@
+{
+  "execucao": 3,
+  "ts": "2026-12-04T19:54:59.557615+00:00",
+  "corte": "2026-11",
+  "entradas_sha": "d744a5da9c5c57b7a7fd8ebf4e7fd85e8c95693705d9dbaee7485720a9da0a51",
+  "total_cotas_banco": 2254355,
+  "gestoras_mapeadas": 32,
+  "invariantes": {
+    "macro_com_benchmark_bolsa": 0,
+    "masters_em_scores": 0,
+    "fatores_no_intervalo_0_8_1_2": true
+  },
+  "resumo": {
+    "corte": "2026-11",
+    "veiculos_universo": 1949,
+    "veiculos_analisados": 510,
+    "estrategias_referencia": 435,
+    "por_mandato": {
+      "long_only": {
+        "total": 218,
+        "com_score": 48,
+        "confianca": {
+          "alta": 7,
+          "media": 83,
+          "baixa": 54,
+          "sem_dados": 74
+        }
+      },
+      "long_bias": {
+        "total": 52,
+        "com_score": 15,
+        "confianca": {
+          "alta": 0,
+          "media": 28,
+          "baixa": 13,
+          "sem_dados": 11
+        }
+      },
+      "long_short": {
+        "total": 42,
+        "com_score": 8,
+        "confianca": {
+          "alta": 0,
+          "media": 20,
+          "baixa": 2,
+          "sem_dados": 20
+        }
+      },
+      "macro": {
+        "total": 123,
+        "com_score": 15,
+        "confianca": {
+          "alta": 1,
+          "media": 51,
+          "baixa": 27,
+          "sem_dados": 44
+        }
+      }
+    },
+    "sobrevivencia": {
+      "long_only": {
+        "36m": {
+          "vivos_inicio": 71,
+          "encerrados_na_janela": 35
+        },
+        "60m": {
+          "vivos_inicio": 114,
+          "encerrados_na_janela": 78
+        },
+        "12m": {
+          "vivos_inicio": 36,
+          "encerrados_na_janela": 0
+        },
+        "120m": {
+          "vivos_inicio": 62,
+          "encerrados_na_janela": 34
+        }
+      },
+      "long_bias": {
+        "12m": {
+          "vivos_inicio": 12,
+          "encerrados_na_janela": 0
+        },
+        "36m": {
+          "vivos_inicio": 31,
+          "encerrados_na_janela": 19
+        },
+        "60m": {
+          "vivos_inicio": 34,
+          "encerrados_na_janela": 22
+        },
+        "120m": {
+          "vivos_inicio": 9,
+          "encerrados_na_janela": 1
+        }
+      },
+      "macro": {
+        "120m": {
+          "vivos_inicio": 34,
+          "encerrados_na_janela": 30
+        },
+        "60m": {
+          "vivos_inicio": 42,
+          "encerrados_na_janela": 35
+        },
+        "12m": {
+          "vivos_inicio": 7,
+          "encerrados_na_janela": 0
+        },
+        "36m": {
+          "vivos_inicio": 34,
+          "encerrados_na_janela": 27
+        }
+      },
+      "long_short": {
+        "120m": {
+          "vivos_inicio": 13,
+          "encerrados_na_janela": 8
+        },
+        "60m": {
+          "vivos_inicio": 17,
+          "encerrados_na_janela": 11
+        },
+        "12m": {
+          "vivos_inicio": 6,
+          "encerrados_na_janela": 0
+        },
+        "36m": {
+          "vivos_inicio": 11,
+          "encerrados_na_janela": 4
+        }
+      }
+    },
+    "regimes_detectados": 14,
+    "diferenca_proxy_2025": {
+      "IBOV": {
+        "etf": "BOVA11",
+        "disponivel": true,
+        "inicio_serie": "2008-12-02",
+        "fim_serie": "2026-12-03",
+        "pregoes": 4462,
+        "ret_proxy_2025": 0.347318,
+        "ret_oficial_2025": 0.3395,
+        "diferenca_pp": 0.78,
+        "data_base_2024": "2024-12-30",
+        "data_fim_2025": "2025-12-30"
+      },
+      "SMLL": {
+        "etf": "SMAL11",
+        "disponivel": true,
+        "inicio_serie": "2008-12-02",
+        "fim_serie": "2026-12-03",
+        "pregoes": 4344,
+        "ret_proxy_2025": 0.308319,
+        "ret_oficial_2025": 0.307,
+        "diferenca_pp": 0.13,
+        "data_base_2024": "2024-12-30",
+        "data_fim_2025": "2025-12-30"
+      },
+      "IDIV": {
+        "etf": "DIVO11",
+        "disponivel": true,
+        "inicio_serie": "2012-01-31",
+        "fim_serie": "2026-12-03",
+        "pregoes": 3678,
+        "ret_proxy_2025": 0.298657,
+        "ret_oficial_2025": 0.2999,
+        "diferenca_pp": -0.12,
+        "data_base_2024": "2024-12-30",
+        "data_fim_2025": "2025-12-30"
+      }
+    }
+  },
+  "fatores_reputacao_mandato_principal": {
+    "guepardo": {
+      "fator": 1.116,
+      "origem": "ranking:3",
+      "estrategia": "guepardo/long-only",
+      "veiculo": "06035405000141:",
+      "mandato": "long_only",
+      "score": 78.96,
+      "confianca": "media"
+    },
+    "squadra": {
+      "fator": 0.979,
+      "origem": "ranking:3",
+      "estrategia": "squadra/long-bias",
+      "veiculo": "09285146000103:",
+      "mandato": "long_bias",
+      "score": 44.67,
+      "confianca": "media"
+    },
+    "bogari": {
+      "fator": 0.87,
+      "origem": "ranking:3",
+      "estrategia": "bogari/long-only",
+      "veiculo": "08323402000139:",
+      "mandato": "long_only",
+      "score": 17.5,
+      "confianca": "media"
+    },
+    "hix": {
+      "fator": 1.018,
+      "origem": "ranking:3",
+      "estrategia": "hix/long-only",
+      "veiculo": "07317588000150:",
+      "mandato": "long_only",
+      "score": 54.38,
+      "confianca": "media"
+    },
+    "brasil-capital": {
+      "fator": 0.917,
+      "origem": "ranking:3",
+      "estrategia": "brasil-capital/long-only",
+      "veiculo": "09577036000107:",
+      "mandato": "long_only",
+      "score": 29.17,
+      "confianca": "media"
+    },
+    "ip-capital": {
+      "fator": 1.019,
+      "origem": "ranking:3",
+      "estrategia": "ip-capital/long-only",
+      "veiculo": "29544764000120:",
+      "mandato": "long_only",
+      "score": 54.79,
+      "confianca": "media"
+    },
+    "dynamo": {
+      "fator": 1.038,
+      "origem": "ranking:3",
+      "estrategia": "dynamo/long-only",
+      "veiculo": "73232530000139:",
+      "mandato": "long_only",
+      "score": 59.58,
+      "confianca": "media"
+    },
+    "encore": {
+      "fator": 0.845,
+      "origem": "ranking:3",
+      "estrategia": "encore/long-bias",
+      "veiculo": "37487351000189:",
+      "mandato": "long_bias",
+      "score": 11.33,
+      "confianca": "media"
+    },
+    "real-investor": {
+      "fator": 1.121,
+      "origem": "ranking:3",
+      "estrategia": "real-investor/long-only",
+      "veiculo": "10500884000105:",
+      "mandato": "long_only",
+      "score": 80.21,
+      "confianca": "alta"
+    },
+    "trigono": {
+      "fator": 0.998,
+      "origem": "ranking:3",
+      "estrategia": "trigono/small-caps",
+      "veiculo": "29177013000112:",
+      "mandato": "long_only",
+      "score": 49.38,
+      "confianca": "media"
+    },
+    "constellation": {
+      "fator": 0.902,
+      "origem": "ranking:3",
+      "estrategia": "constellation/long-only",
+      "veiculo": "16948298000104:",
+      "mandato": "long_only",
+      "score": 25.42,
+      "confianca": "media"
+    },
+    "spx": {
+      "fator": 0.925,
+      "origem": "ranking:3",
+      "estrategia": "spx/macro",
+      "veiculo": "12831360000114:",
+      "mandato": "macro",
+      "score": 31.33,
+      "confianca": "media"
+    },
+    "arx": {
+      "fator": 0.961,
+      "origem": "ranking:3",
+      "estrategia": "arx/dividendos",
+      "veiculo": "03168062000103:",
+      "mandato": "long_only",
+      "score": 40.21,
+      "confianca": "media"
+    },
+    "navi": {
+      "fator": 1.099,
+      "origem": "ranking:3",
+      "estrategia": "navi/long-only",
+      "veiculo": "14113340000133:",
+      "mandato": "long_only",
+      "score": 74.79,
+      "confianca": "media"
+    },
+    "perfin": {
+      "fator": 1.024,
+      "origem": "ranking:3",
+      "estrategia": "perfin/long-only",
+      "veiculo": "09401978000130:",
+      "mandato": "long_only",
+      "score": 56.04,
+      "confianca": "media"
+    },
+    "atmos": {
+      "fator": 0.989,
+      "origem": "ranking:3",
+      "estrategia": "atmos/long-only",
+      "veiculo": "11145320000156:",
+      "mandato": "long_only",
+      "score": 47.29,
+      "confianca": "media"
+    },
+    "oceana": {
+      "fator": 1.088,
+      "origem": "ranking:3",
+      "estrategia": "oceana/long-bias",
+      "veiculo": "12823624000198:",
+      "mandato": "long_bias",
+      "score": 72.0,
+      "confianca": "media"
+    },
+    "sharp": {
+      "fator": 0.986,
+      "origem": "ranking:3",
+      "estrategia": "sharp/long-only",
+      "veiculo": "12565159000132:",
+      "mandato": "long_only",
+      "score": 46.46,
+      "confianca": "media"
+    },
+    "absoluto": {
+      "fator": 0.978,
+      "origem": "ranking:3",
+      "estrategia": "absoluto/long-only",
+      "veiculo": "32738755000184:",
+      "mandato": "long_only",
+      "score": 44.38,
+      "confianca": "media"
+    },
+    "opportunity": {
+      "fator": 0.883,
+      "origem": "ranking:3",
+      "estrategia": "opportunity/macro",
+      "veiculo": "05448587000110:",
+      "mandato": "macro",
+      "score": 20.67,
+      "confianca": "media"
+    },
+    "az-quest": {
+      "fator": 1.124,
+      "origem": "ranking:3",
+      "estrategia": "az-quest/small-caps",
+      "veiculo": "11392165000172:",
+      "mandato": "long_only",
+      "score": 81.04,
+      "confianca": "alta"
+    },
+    "tarpon": {
+      "fator": 1.131,
+      "origem": "ranking:3",
+      "estrategia": "tarpon/long-only",
+      "veiculo": "22232927000190:",
+      "mandato": "long_only",
+      "score": 82.71,
+      "confianca": "alta"
+    },
+    "tempo": {
+      "fator": 1.134,
+      "origem": "ranking:3",
+      "estrategia": "tempo/long-only",
+      "veiculo": "00906044000185:",
+      "mandato": "long_only",
+      "score": 83.54,
+      "confianca": "media"
+    },
+    "kinea": {
+      "fator": 0.973,
+      "origem": "ranking:3",
+      "estrategia": "kinea/macro",
+      "veiculo": "31238370000195:",
+      "mandato": "macro",
+      "score": 43.33,
+      "confianca": "media"
+    },
+    "velt": {
+      "fator": 0.902,
+      "origem": "ranking:3",
+      "estrategia": "velt/long-only",
+      "veiculo": "08940189000104:",
+      "mandato": "long_only",
+      "score": 25.42,
+      "confianca": "media"
+    },
+    "moat": {
+      "fator": 0.867,
+      "origem": "ranking:3",
+      "estrategia": "moat/long-only",
+      "veiculo": "20658576000158:",
+      "mandato": "long_only",
+      "score": 16.67,
+      "confianca": "media"
+    },
+    "alaska": {
+      "fator": 0.867,
+      "origem": "ranking:3",
+      "estrategia": "alaska/long-bias",
+      "veiculo": "12987743000186:",
+      "mandato": "long_bias",
+      "score": 16.67,
+      "confianca": "media"
+    },
+    "verde": {
+      "fator": 1.027,
+      "origem": "ranking:3",
+      "estrategia": "verde/macro",
+      "veiculo": "01221890000124:",
+      "mandato": "macro",
+      "score": 56.67,
+      "confianca": "media"
+    },
+    "genoa": {
+      "fator": 1.149,
+      "origem": "ranking:3",
+      "estrategia": "genoa/macro",
+      "veiculo": "35828684000107:",
+      "mandato": "macro",
+      "score": 87.33,
+      "confianca": "alta"
+    },
+    "truxt": {
+      "fator": 1.043,
+      "origem": "ranking:3",
+      "estrategia": "truxt/long-bias",
+      "veiculo": "26210505000174:",
+      "mandato": "long_bias",
+      "score": 60.67,
+      "confianca": "media"
+    },
+    "charles-river": {
+      "fator": 1.0,
+      "origem": "ranking:3",
+      "estrategia": "charles-river/long-only",
+      "veiculo": "14438229000117:",
+      "mandato": "long_only",
+      "score": null,
+      "confianca": "alta"
+    },
+    "organon": {
+      "fator": 1.15,
+      "origem": "ranking:3",
+      "estrategia": "organon/long-only",
+      "veiculo": "17400251000166:",
+      "mandato": "long_only",
+      "score": 87.5,
+      "confianca": "alta"
+    }
+  }
+}

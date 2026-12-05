@@ -1,6 +1,6 @@
 import json
 import sqlite3
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal as D
 
 import pytest
@@ -9,6 +9,7 @@ from investir import server
 from investir.models import MacroSnapshot
 from investir.sources.bcb import parse_sgs
 from investir.store import Store
+from investir.web.dados import rodada_valida
 
 
 @pytest.fixture
@@ -50,9 +51,51 @@ def test_parse_sgs():
 def test_ritual_registra_proposta(home):
     out = server.ritual_diario()
     assert out["status"] == "ok"
+    assert out["completo"] is True and out["faltando"] == [] and rodada_valida(out)
     # financiamento a 1,8% a.m. (~23,9% a.a.) > Selic líquida 12,75% -> amortizar
     assert out["allocations"][0]["rule"] == "1-divida-cara"
     assert server.historico("proposta")[0]["id"] == out["evento_id"]
+
+
+def test_ritual_sem_estado(home):
+    (home / "estado.json").unlink()
+    with pytest.raises(FileNotFoundError, match="/dados"):
+        server.ritual_diario()
+    assert not (home / "investir.sqlite").exists()
+
+
+def test_ritual_incompleto_nao_chama_cascata_nem_bcb(home, monkeypatch):
+    def inesperado(*args, **kwargs):
+        pytest.fail("Rascunho não deve consultar o BCB nem rodar a cascata")
+
+    monkeypatch.setattr(server, "propose", inesperado)
+    monkeypatch.setattr(server.bcb, "macro_snapshot", inesperado)
+    (home / "estado.json").write_text(json.dumps({"renda_mensal": "1000", "faltando": ["faturas do cartão"]}))
+    out = server.ritual_diario(registrar=False)
+    assert out["completo"] is False and not rodada_valida(out) and "evento_id" not in out
+    assert server.historico("proposta") == []
+    out = server.ritual_diario()
+    ev = server.historico("proposta")[0]
+    assert ev["id"] == out["evento_id"] and ev["payload"]["status"] == "incompleto"
+    assert ev["ref"] == server.historico("estado")[0]["id"]
+    assert ev["payload"]["allocations"] == [] and not rodada_valida(ev["payload"])
+
+
+def test_ritual_fallback_macro_velho_nao_conta_como_rodada_valida(home, monkeypatch):
+    limite = server.config.load_policy().max_data_age_days
+    velho = MacroSnapshot(selic_annual=D(".13"), reference_date=date.today() - timedelta(days=limite + 1))
+    store = server._store()
+    store.append("macro", velho.model_dump(mode="json"), author="bcb")
+
+    def indisponivel():
+        raise RuntimeError("BCB indisponível (fixture)")
+
+    monkeypatch.setattr(server.bcb, "macro_snapshot", indisponivel)
+    out = server.ritual_diario()
+    assert out["completo"] is True and out["status"] == "alerta" and out["allocations"] == []
+    assert not rodada_valida(out) and out["macro_reference_date"] == velho.reference_date.isoformat()
+    assert len(store.list("macro")) == 1
+    assert not rodada_valida(store.get(out["evento_id"])["payload"])
 
 
 def test_tese_contestacao_e_debate(home):

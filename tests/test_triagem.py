@@ -129,3 +129,136 @@ def test_gestora_em_sigilo_usa_ultima_carteira_revelada(c):
     g = t["gestoras"][0]
     assert g["gestora"] == "G1" and g["ultima_revelada"] == "202605" and g["sequencia_incerta"]
     assert t["n_convictas"] == 0 or g["meses_seguidos"] >= 5
+
+
+def test_cda_parcial_completa_atualiza_mes_da_conviccao(c):
+    from fixtures_cda import CVMFake, GESTORAS, INICIO, carteira
+    from datetime import timedelta
+
+    a, b, d = "202604", "202605", "202606"
+    fake = CVMFake({a: carteira(a), b: carteira(b), d: carteira(d, q=200, v=2000, cobertura=0)})
+    with fake.client() as cli:
+        r = conviccao.backfill(c, GESTORAS, client=cli, agora=INICIO)
+        assert r["completos"] == [a, b]
+        assert conviccao.medir(c)["mes"] == b
+        fake.arquivos[d] = carteira(d, q=200, v=2000)
+        r = conviccao.backfill(c, GESTORAS, client=cli, agora=INICIO + timedelta(days=1))
+        assert r["completos"] == [a, b, d] and set(r["novos"]) == {d}
+        atual = conviccao.medir(c)
+        assert atual["mes"] == d and atual["por_raiz"]["TEST"]["gestoras"][0]["valor"] == 2000
+        assert atual["extratos"][d]["versao"] == 2
+
+
+def test_cda_republicada_atualiza_conviccao_retrato_e_triagem(c):
+    from fixtures_cda import CVMFake, GESTORAS, INICIO, carteira, snapshot
+    from investir.radar import base as rb, coletor
+    from investir.pesquisa.ferramentas import pesquisa_triagem
+    from datetime import timedelta
+    from contextlib import closing
+    import json
+
+    meses = [f"2026{m:02d}" for m in range(1, 8)]
+    mes = meses[-1]
+    fake = CVMFake({m: carteira(m, sigilo=(m == mes)) for m in meses})
+    cfg = {"gestoras": GESTORAS}
+
+    def resultado(conv):
+        ls = []
+        for ticker in ("TEST3", "BASE3"):
+            l = _linha(ticker, roic_medio=0.3, spread_roic_wacc=0.15, fcf_anos_positivos=5)
+            l["qualidade"]["anos"] = 5
+            l.update(nota_qualidade=0.8, quadrante="qualidade a preço que exige pouco", wacc=0.13, hash_pacote="b" * 64)
+            l["expectativa"] = {"retorno_implicito": 0.18, "folga_retorno": 0.05, "crescimento_exigido_5a": 0.02, "percentil_taxa_base": 0.2}
+            ls.append(l)
+        r = {"data_base": "2026-08-15", "versao": "fixture", "linhas": ls, "falhas": []}
+        triagem.juntar_conviccao(r, conv)
+        return r
+
+    with closing(rb.abrir()) as radar, fake.client() as cli:
+        conviccao.backfill(c, GESTORAS, client=cli, agora=INICIO)
+        coletor.rodar_cda(radar, cfg, cli, agora=INICIO)
+        antes = conviccao.medir(c)
+        test = antes["por_raiz"]["TEST"]
+        assert test["gestoras"][0]["valor"] == 1000
+        assert test["gestoras"][0]["ultima_revelada"] == meses[-2] and test["gestoras"][0]["sequencia_incerta"]
+        assert not test["reduziram"] and not test["compraram_na_fraqueza"]
+        assert triagem.gravar_radar(radar, resultado(antes)) == 2
+        triado = radar.execute("SELECT id FROM itens WHERE chave='triagem:BASE3:2026-08'").fetchone()[0]
+        rb.triar(radar, triado, "guardar")
+        base_triagem = tuple(radar.execute("SELECT * FROM itens WHERE id=?", (triado,)).fetchone())
+        id_test = radar.execute("SELECT id FROM itens WHERE chave='triagem:TEST3:2026-08'").fetchone()[0]
+
+        fake.arquivos[mes] = carteira(mes, q=200, v=1600)
+        depois = INICIO + timedelta(days=7)
+        rr = conviccao.backfill(c, GESTORAS, client=cli, agora=depois)
+        rad = coletor.rodar_cda(radar, cfg, cli, agora=depois)
+        assert set(rr["novos"]) == {mes} and rad["alterados"] == [mes]
+        atual = conviccao.medir(c)
+        test = atual["por_raiz"]["TEST"]
+        assert test["gestoras"][0]["valor"] == 1600
+        assert test["gestoras"][0]["peso"] == pytest.approx(1600 / 2600)
+        assert test["gestoras"][0]["ultima_revelada"] is None and not test["gestoras"][0]["sequencia_incerta"]
+        assert test["n_convictas"] == 1 and test["compraram_na_fraqueza"] == ["G1"] and not test["reduziram"]
+        retrato = radar.execute("SELECT valor, peso FROM carteiras WHERE periodo=? AND ativo='TEST3'", (mes,)).fetchone()
+        assert tuple(retrato) == (1600, pytest.approx(1600 / 2600))
+        assert rr["extratos"][mes] == rad["extratos"][mes]
+        assert radar.execute("SELECT count(*) FROM itens WHERE tipo='gestora' AND chave LIKE '%:nova'").fetchone()[0] == 0
+        r = resultado(atual)
+        assert "reconstruído" in r["conviccao_rotulo"] and r["conviccao_extratos"][mes]["versao"] == 2
+        assert r["linhas"][0]["conviccao"]["gestoras"][0]["valor"] == 1600
+        assert triagem.gravar_radar(radar, r) == 0
+        it = rb.linha(radar.execute("SELECT * FROM itens WHERE id=?", (id_test,)).fetchone())
+        assert it["payload"]["conviccao"]["compraram_na_fraqueza"] == ["G1"]
+        assert it["payload"]["conviccao"]["gestoras"][0]["valor"] == 1600 and "reconstruído" in it["resumo"]
+        assert tuple(radar.execute("SELECT * FROM itens WHERE id=?", (triado,)).fetchone()) == base_triagem
+        estado = snapshot(radar, ["itens", "acoes"])
+        assert triagem.gravar_radar(radar, resultado(conviccao.medir(c))) == 0
+        assert snapshot(radar, list(estado)) == estado
+
+        # A consulta publicada retorna a proveniência, não rotula o recorte
+        # reconstruído como informação disponível no passado.
+        d = banco.raiz() / "triagem"
+        d.mkdir(exist_ok=True)
+        (d / "2026-08-15.json").write_text(json.dumps(r))
+        consulta = pesquisa_triagem()
+        assert "não point-in-time" in consulta["conviccao_rotulo"]
+        assert consulta["conviccao_extratos"][mes]["sha256"] == rr["extratos"][mes]["sha256"]
+
+
+def test_conviccao_sigilo_atual_nao_inventa_reducao_nem_zerou(c):
+    from fixtures_cda import CVMFake, GESTORAS, INICIO, zip_cda
+
+    a, b, d = "202604", "202605", "202606"
+    pos = [("G1 ABERTO FIA", "BASE3", 100, 1000), ("G1 MASTER FIA", "TEST3", 100, 1000)]
+    fake = CVMFake({
+        a: zip_cda(a, pos), b: zip_cda(b, pos[:1]),
+        # Sigilo atual não torna uma posição ausente no retrato de fallback
+        # uma venda atual. No código anterior a comparação usava o mês b.
+        d: zip_cda(d, pos[:1], sigilo=("G1 MASTER FIA",)),
+    })
+    with fake.client() as cli:
+        conviccao.backfill(c, GESTORAS, client=cli, agora=INICIO)
+    r = conviccao.medir(c)
+    assert not r["por_raiz"].get("TEST", {}).get("reduziram")
+    assert r["por_raiz"]["BASE"]["gestoras"][0]["comparacao_incerta"]
+
+
+def test_gravar_radar_preserva_item_qualidade_vinculado_a_tese(c):
+    from contextlib import closing
+    from investir.radar import base as rb
+
+    l = _linha("TEST3", roic_medio=0.3, spread_roic_wacc=0.15, fcf_anos_positivos=5)
+    l["qualidade"]["anos"] = 5
+    l.update(nota_qualidade=0.8, quadrante="qualidade a preço que exige pouco", wacc=0.13, hash_pacote="b" * 64)
+    l["expectativa"] = {"retorno_implicito": 0.18, "folga_retorno": 0.05, "crescimento_exigido_5a": 0.02, "percentil_taxa_base": 0.2}
+    r1 = {"data_base": "2026-08-15", "versao": "fixture", "linhas": [l], "falhas": []}
+    with closing(rb.abrir()) as radar:
+        assert triagem.gravar_radar(radar, r1) == 1
+        iid = radar.execute("SELECT id FROM itens WHERE chave='triagem:TEST3:2026-08'").fetchone()[0]
+        rb.triar(radar, iid, "vincular", nota="tese ligada", tese_id=9)
+        antes = tuple(radar.execute("SELECT * FROM itens WHERE id=?", (iid,)).fetchone())
+        # Na nova rodada o papel sai dos destaques; o item vinculado não pode ser apagado.
+        l_fora = dict(l, quadrante="exigente sem qualidade")
+        r2 = {"data_base": "2026-08-15", "versao": "fixture", "linhas": [l_fora], "falhas": []}
+        assert triagem.gravar_radar(radar, r2) == 0
+        assert tuple(radar.execute("SELECT * FROM itens WHERE id=?", (iid,)).fetchone()) == antes

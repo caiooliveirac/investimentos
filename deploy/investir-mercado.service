@@ -1,5 +1,5 @@
 [Unit]
-Description=Investir: coleta de renda variável (COTAHIST B3 + Fundamentus) e indicadores técnicos
+Description=Investir: coleta de renda variável (COTAHIST B3 + Fundamentus), indicadores técnicos e pontuação
 After=network-online.target
 Wants=network-online.target
 
@@ -10,6 +10,7 @@ Group=investir
 Environment=INVESTIR_HOME=/var/lib/investir
 WorkingDirectory=/opt/investir
 ExecStart=/opt/investir/.venv/bin/investir-mercado
+ExecStart=/opt/investir/.venv/bin/investir-pontuar
 TimeoutStartSec=45min
 NoNewPrivileges=true
 ProtectSystem=strict

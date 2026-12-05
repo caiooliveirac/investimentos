@@ -32,7 +32,7 @@ fonte primária ──► artefato (sha256) ──► fato point-in-time ──�
 
 | Módulo | Faz |
 |---|---|
-| `pesquisa/artefatos.py` | Baixa com cache, limite de ritmo (SEC 4 req/s), UA declarado (`INVESTIR_SEC_UA` ou genérico sem dado pessoal), falha fechada; guarda pelo sha256 e detecta adulteração na leitura |
+| `pesquisa/artefatos.py` | Baixa com cache, limite de ritmo (SEC 4 req/s), UA declarado (`INVESTIR_SEC_UA` obrigatório e válido para SEC, sem fallback), falha fechada; guarda pelo sha256 e detecta adulteração na leitura |
 | `pesquisa/cvm.py` | DFP/ITR consolidados: contas de código fixo (3.01, 3.05, 1.01.01, 2.01.04, 6.01, 7.04.01…), capex e dividendos por linha do DFC (cada linha guardada), ações em circulação (composição do capital); data de publicação = `DT_RECEB` |
 | `pesquisa/sec.py` | companyfacts XBRL com tags em ordem de preferência, `filed` como data de publicação, arrendamentos financeiros e capex por arrendamento separados; frames para a taxa-base |
 | `pesquisa/fatos.py` | Consulta "o que se sabia em D" (reapresentação só aparece depois de publicada) e TTM = anual + acumulado − acumulado anterior (nunca soma trimestre solto) |
@@ -118,7 +118,7 @@ Os papéis foram trocados entre os dois dossiês para separar fornecedor de pape
 
 ## Triagem do mercado e convicção de gestoras (v0.4)
 
-`investir-pesquisa conviccao` + `investir-pesquisa triagem` (timer semanal `investir-pesquisa.timer`, sábado 07:30).
+`investir-pesquisa semanal` (executa convicção e triagem com ingestão CVM, nessa ordem, e registra a rodada; timer semanal `investir-pesquisa.timer`, sábado 07:30).
 
 - **Universo**: ações com liquidez ≥ R$ 1 mi/dia, uma classe por companhia (a mais líquida), sem financeiras e holdings
   (FCFF não se aplica). Cada uma recebe o dossiê completo dos pilotos.
@@ -131,9 +131,14 @@ Os papéis foram trocados entre os dois dossiês para separar fornecedor de pape
   controladores / LPA) e marcamos como incerta quando nada bate.
 - **Convicção** (CDA, 24 meses, gestoras do radar): peso, meses seguidos, variação da quantidade em 6 meses ajustada por
   desdobramento, "comprou na fraqueza" (+20% de quantidade com preço −10%). Gestora em sigilo no mês atual usa a última
-  carteira revelada (até 6 meses), marcada. Zip da CDA não é guardado (só hash e extrato).
+  carteira revelada (até 6 competências completas), marcada. Se o mês atual ou uma ponta da comparação estiver
+  sob sigilo, não infere redução, zeragem ou aumento de quantidade. ZIP da CDA não é guardado (só hash e extrato).
+  A [política de republicações](radar-fontes.md#republicações-da-cda-89) é comum ao Radar e à convicção:
+  mês já visto pode mudar mesmo com a mesma lista de gestoras. A consulta e a triagem carregam hashes,
+  versões, datas de extração/revalidação e a ressalva **não point-in-time**: não são backtest de dados conhecidos à época.
 - **Radar**: tipo `qualidade`, um item por papel por mês para os destaques (quadrante bom, ou qualidade com ≥ 2 gestoras
-  convictas ou compra na fraqueza).
+  convictas ou compra na fraqueza). A reavaliação mensal atualiza somente itens ainda não triados; as decisões
+  preservam o sinal e a versão originais.
 
 Primeira rodada (03/12/2026): 151 empresas, 8 falhas declaradas (exercício não calendário, menos de 4 DFPs, holding),
 19 no quadrante "qualidade a preço que exige pouco", 23 destaques.

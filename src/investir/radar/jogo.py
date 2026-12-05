@@ -23,7 +23,7 @@ from . import mercado as mk
 from .base import linha
 
 TZ = ZoneInfo("America/Bahia")
-MEIA_VIDA = {"mercado": 5, "fato": 10, "insider": 20, "carta": 30, "manual": 30, "discussao": 2, "gestora": 45, "guru": 45, "qualidade": 60}
+MEIA_VIDA = {"mercado": 5, "fato": 10, "insider": 20, "carta": 30, "lead": 4, "manual": 30, "discussao": 2, "gestora": 45, "guru": 45, "qualidade": 60, "analise": 15}
 BENCH = "BOVA11"
 
 XP = {"descartar": 1, "guardar": 1, "vincular": 2, "promover": 3, "tese": 5, "contestacao": 5,
@@ -131,13 +131,15 @@ def sinal(it: dict, conv: dict[str, set[str]], por_tk: dict[str, list[Tese]], ho
 
 RESSALVA_TIPO = {
     "gestora": "Carteira da CVM sai com atraso e gestoras pedem sigilo por meses. Este movimento pode ser antigo, e 'zerou' pode ser só sigilo.",
-    "guru": "13F sai até 45 dias após o trimestre, só mostra ações americanas compradas. Aqui só via BDR.",
+    "guru": "13F sai com até 45 dias de defasagem e só mostra posições declaradas. Não prova compra ou venda recente; emendas ficam fora.",
     "fato": "Fato relevante é a empresa falando de si. Leia o documento, não a manchete.",
     "insider": "O formulário não diz no título se foi compra ou venda, nem o motivo. Abra o documento.",
     "carta": "Gestor fala do que já comprou. Carta é argumento, não prova.",
+    "lead": "Notícia ou entrevista de imprensa é apenas pista (lead), não carta oficial nem tese. Confira a fonte primária.",
     "mercado": "Preço e volume dizem o que aconteceu, não por quê. Pode ser rebalanceamento de índice.",
     "discussao": "Rede social amplifica quem já ganhou. Leia o argumento, ignore a convicção, e veja se alguém discorda.",
     "manual": "Dica de rede social tem viés de sobrevivência: você vê quem acertou, não quem errou.",
+    "analise": "Casa de análise vende corretagem e assinatura, e a recomendação pública já está no preço quando sai. Vale pelo argumento e pela mudança de opinião, não pelo 'compra'.",
     "qualidade": "Triagem mecânica: o caso-base projeta o passado. Commodity e concessão enganam o DCF genérico. Abra o dossiê e procure o que o histórico não mostra.",
 }
 
@@ -252,13 +254,20 @@ def placar_fontes(itens: list[dict], m: sqlite3.Connection | None, min_dias: int
     lim = ((hoje or date.today()) - timedelta(days=min_dias)).isoformat()
     agg: dict[str, list[float]] = defaultdict(list)
     for it in itens:
-        if it["data_evento"] > lim or not it["tickers"]:
-            continue
         mov = it["payload"].get("movimento", "")
+        if mov == "revelada" or it["payload"].get("talvez_sigilo"):
+            continue
+        desde = it["data_evento"]
+        if it.get("chave", "").startswith("cda:"):
+            # O movimento pertence à competência, mas a versão só foi
+            # observada depois. Não dá crédito anterior à própria coleta.
+            desde = max(desde, it["coletado_em"][:10])
+        if desde > lim or not it["tickers"]:
+            continue
         lado = -1 if mov in ("zerou", "reducao") else 1
-        rb = mk.retorno_desde(m, BENCH, it["data_evento"])
+        rb = mk.retorno_desde(m, BENCH, desde)
         for tk in it["tickers"][:1]:
-            r = mk.retorno_desde(m, tk, it["data_evento"])
+            r = mk.retorno_desde(m, tk, desde)
             if r is not None and rb is not None:
                 excesso = r - rb
                 agg[f"{it['tipo']}|{it['fonte']}"].append(lado * excesso)
@@ -276,13 +285,31 @@ def placar_fontes(itens: list[dict], m: sqlite3.Connection | None, min_dias: int
 def feed(radar: sqlite3.Connection, mem: sqlite3.Connection | None, m: sqlite3.Connection | None,
          estado: str | None = "novo", tipo: str | None = None, limite: int = 60, hoje: date | None = None) -> dict[str, Any]:
     todos = [linha(r) for r in radar.execute("SELECT * FROM itens ORDER BY data_evento DESC LIMIT 3000")]
+    if tipo in (None, "guru"):
+        # Um documento trimestral pode cair fora dos 3000 sinais mais recentes
+        # de fontes diárias, inclusive logo na primeira coleta. Cota independente
+        # para gestores no filtro atual, sem duplicar IDs.
+        args = (estado,) if estado is not None else ()
+        filtro = " AND estado=?" if estado is not None else ""
+        vistos = {i["id"] for i in todos}
+        todos.extend(linha(r) for r in radar.execute(
+            f"SELECT * FROM itens WHERE tipo='guru'{filtro} ORDER BY data_evento DESC LIMIT 3000", args)
+                     if r["id"] not in vistos)
     lista_teses = teses(mem)
     por_tk = teses_por_ticker(lista_teses)
     conv = convergencia(todos, hoje=hoje)
     sel = [i for i in todos if (estado is None or i["estado"] == estado) and (tipo is None or i["tipo"] == tipo)]
     rep = historico.reputacao(radar)
-    for i in sel:
+    if any(chave.startswith("ranking/") for chave in rep):
+        from .coletor import carregar_config
+
+        if carregar_config().get("reputacao_fonte") == "ranking":
+            ranking = {chave.removeprefix("ranking/"): item for chave, item in rep.items()
+                       if chave.startswith("ranking/")}
+            rep.update(ranking)
+    for i in todos:
         i["reputacao"] = historico.fator_da_fonte(i["fonte"], rep)
+    for i in sel:
         i["sinal"] = sinal(i, conv, por_tk, hoje, i["reputacao"])
         i["fontes_ticker"] = max((len(conv.get(tk, ())) for tk in i["tickers"]), default=0)
         i["teses"] = [t for tk in i["tickers"] for t in por_tk.get(tk, [])]

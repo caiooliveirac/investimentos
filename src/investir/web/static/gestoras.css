@@ -1,0 +1,82 @@
+.gest-painel {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: .75rem;
+  margin-block: 1rem 1.5rem;
+}
+
+.gest-kpi {
+  display: grid;
+  gap: .35rem;
+  padding: .95rem 1rem;
+  margin: 0;
+}
+
+.gest-kpi strong {
+  font-size: 1.65rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.gest-filtros {
+  display: flex;
+  gap: .6rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.gest-filtros select,
+.gest-filtros button {
+  border: 1px solid var(--linha-forte);
+  border-radius: .5rem;
+  padding: .35rem .55rem;
+  background: var(--superficie);
+  color: var(--tinta);
+  font: inherit;
+}
+
+.gest-tabela table {
+  min-width: 42rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.gest-tabela th,
+.gest-tabela td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.gest-tabela th:first-child,
+.gest-tabela td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--superficie, Canvas);
+}
+
+.gest-tabela th:first-child,
+.gest-tabela td:first-child {
+  max-width: 15rem;
+  min-width: 6rem;
+  white-space: normal;
+}
+
+.gest-tabela small {
+  display: block;
+  margin-top: .25rem;
+}
+
+@media (max-width: 600px) {
+  .gest-painel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gest-kpi {
+    align-content: space-between;
+    padding: .7rem;
+  }
+
+  .gest-tabela th:first-child,
+  .gest-tabela td:first-child {
+    max-width: 9rem;
+  }
+}

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <title>Página não encontrada — Genoa Capital</title>
+    <!-- Google Tag Manager -->
+    <script>
+      (function(w, d, s, l, i) {
+        w[l] = w[l] || [];
+        w[l].push({
+          'gtm.start': new Date().getTime(),
+          event: 'gtm.js'
+        });
+        var f = d.getElementsByTagName(s)[0],
+          j = d.createElement(s),
+          dl = l != 'dataLayer' ? '&l=' + l : '';
+        j.async = true;
+        j.src = 'https://www.googletagmanager.com/gtm.js?id=' + i + dl;
+        f.parentNode.insertBefore(j, f);
+      })(window, document, 'script', 'dataLayer', 'GTM-NJXVBQ7');
+    </script>
+    <!-- End Google Tag Manager -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Página não encontrada — Genoa Capital">
+    <meta name="robots" content="noindex">
+
+    <!--
+      IMPORTANTE: todos os caminhos aqui sao ABSOLUTOS (/css/..., /img/...).
+      Esta pagina e servida pelo CloudFront em resposta a 403/404, ou seja em
+      QUALQUER URL que o visitante tenha digitado. Com caminho relativo, um
+      acesso a /algo/inexistente resolveria /algo/css/theme.css e a pagina
+      viria sem estilo.
+    -->
+    <link rel="shortcut icon" type="image/png" href="/img/icon.ico" />
+    <link href="/css/bootstrap.css" rel="stylesheet" type="text/css" media="all" />
+    <link href="/css/stack-interface.css" rel="stylesheet" type="text/css" media="all" />
+    <link href="/css/theme.css" rel="stylesheet" type="text/css" media="all" />
+    <link href="/css/custom.css" rel="stylesheet" type="text/css" media="all" />
+    <link href="https://fonts.googleapis.com/css?family=Open+Sans:200,300,400,400i,500,600,700%7CMerriweather:300,300i" rel="stylesheet">
+
+    <style>
+      .erro-404 {
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 2rem 1rem;
+      }
+      .erro-404 .conteudo { max-width: 34rem; }
+      .erro-404 img { max-width: 220px; margin-bottom: 2.5rem; }
+      .erro-404 h1 { font-size: 2rem; margin-bottom: 0.75rem; }
+      .erro-404 p { margin-bottom: 2rem; }
+      .erro-404 .codigo {
+        display: block;
+        font-size: 0.75rem;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        opacity: 0.5;
+        margin-bottom: 1.25rem;
+      }
+    </style>
+  </head>
+
+  <body>
+    <!-- Google Tag Manager (noscript) -->
+    <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-NJXVBQ7"
+      height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+    <!-- End Google Tag Manager (noscript) -->
+
+    <main class="erro-404">
+      <div class="conteudo">
+        <a href="/"><img src="/img/logo_genoa_green.png" alt="Genoa Capital"></a>
+        <span class="codigo">Erro 404</span>
+        <h1>Página não encontrada</h1>
+        <p>O endereço acessado não existe ou foi movido. Você pode voltar à página inicial ou consultar os documentos e relatórios.</p>
+        <a class="btn btn--primary" href="/"><span class="btn__text">Ir para a página inicial</span></a>
+        <p style="margin-top:1.5rem;">
+          <a href="/relatorios.html">Relatórios</a> &nbsp;·&nbsp;
+          <a href="/cvm175.html">CVM 175</a>
+        </p>
+      </div>
+    </main>
+  </body>
+</html>
