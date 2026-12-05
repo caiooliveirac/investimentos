@@ -1,0 +1,4 @@
+$ uv run pytest -q tests/test_governanca.py tests/test_mercado.py
+......................................                                   [100%]
+38 passed in 4.96s
+exit: 0
