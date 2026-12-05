@@ -290,12 +290,14 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
         "SELECT 1 FROM sqlite_master WHERE name='ajustes'").fetchone() else None
     if feito and feito[0] == fim_ym:
         return {"status": "em dia", "mes": fim_ym}
-    cdas = sorted(cache_dir().glob("cda_fi_*.zip"))
+    cdas = {p.stem.removeprefix("cda_fi_"): p for p in cache_dir().glob("cda_fi_*.zip")}
     if not cdas:
         meses = cda.meses_disponiveis(cli.get(cda.BASE_URL).text)
-        cdas = [_baixar(cli, f"{cda.BASE_URL}cda_fi_{meses[-2]}.zip", cache_dir() / f"cda_fi_{meses[-2]}.zip")]
-    # o mês mais recente da CDA vem incompleto; o penúltimo tem os fundos grandes
-    fundos = historico.fundos_por_gestora(cdas[-2] if len(cdas) > 1 else cdas[-1], cfg.get("gestoras", []))
+        cdas = {meses[-2]: _baixar(cli, f"{cda.BASE_URL}cda_fi_{meses[-2]}.zip", cache_dir() / f"cda_fi_{meses[-2]}.zip")}
+    # A CVM publica os meses recentes aos poucos (vários meses seguidos ficam incompletos, e o fundo some do
+    # arquivo): usa o mês completo mais recente, com o mesmo critério da coleta de carteiras.
+    completos = cda.meses_completos({m: cda.tamanho_blc4(p) for m, p in cdas.items()}) or sorted(cdas)
+    fundos = historico.fundos_por_gestora(cdas[completos[-1]], cfg.get("gestoras", []))
     principal = {g: xs[0] for g, xs in fundos.items() if xs}
     cnpjs = {x[0] for x in principal.values()}
     pontos = {fim_ym: None, **{historico.meses_atras(fim_ym, h): None for h in historico.HORIZONTES}}
@@ -336,7 +338,8 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
             historico.gravar_reputacao(c, g, f[0], "cvm", f"{nome}. {f[1]}")
             fatores[g] = f[0]
     c.execute("CREATE TABLE IF NOT EXISTS ajustes (chave TEXT PRIMARY KEY, valor TEXT)")
-    if fatores:
+    # Só dá o mês por feito se achou o fundo de pelo menos metade das gestoras; senão tenta de novo na próxima coleta.
+    if fatores and 2 * len(principal) >= len(cfg.get("gestoras", [])):
         c.execute("INSERT OR REPLACE INTO ajustes VALUES ('historico_mes', ?)", (fim_ym,))
     c.commit()
     for velho in cache_dir().glob("inf_diario_fi_*.zip"):
