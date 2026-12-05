@@ -137,6 +137,15 @@ def rodar(c, cf, cp, pedido: dict, *, dados=None, exe=None, em: date | None = No
     conclusao = "candidatos_para_estudo"
     cons = None
     parcial: dict = {}
+    teto: dict = {}
+
+    def _sem_modelo(exc: modelos.TetoDiario) -> None:
+        # Teto diário atingido: as etapas com modelo são puladas e a investigação segue pelo caminho determinístico.
+        if not teto:
+            teto["motivo"] = str(exc)
+            lacunas.append(Lacuna(sujeito=sujeito, pergunta=f"Etapas com modelo puladas: {exc}",
+                                  por_que_importa="resultado só com o caminho determinístico (sem modelo) hoje"))
+
     try:
         _estado(c, inv, "triagem")
 
@@ -145,7 +154,10 @@ def rodar(c, cf, cp, pedido: dict, *, dados=None, exe=None, em: date | None = No
             parcial["consulta"] = q
             lado = None
             if exe is not None:
-                lado = interprete.interpretar_llm(pedido["pergunta"], c, conta, inv, exe)
+                try:
+                    lado = interprete.interpretar_llm(pedido["pergunta"], c, conta, inv, exe)
+                except modelos.TetoDiario as exc:
+                    _sem_modelo(exc)
             return {"consulta": q, "filtro_aplicado": scout.regra(q),
                     "llm": lado.model_dump(mode="json") if lado else None}
 
@@ -194,9 +206,15 @@ def rodar(c, cf, cp, pedido: dict, *, dados=None, exe=None, em: date | None = No
 
             ex.etapa("valuation", [x.id for x in profundos], _valuation)
 
-            if exe is not None:
-                ex.etapa("extrator_cadeias", [x.id for x in profundos],
-                         lambda: _extrair(c, cp, profundos, conta, inv, exe, em))
+            if exe is not None and not teto:
+                def _extrair_ou_pular():
+                    try:
+                        return _extrair(c, cp, profundos, conta, inv, exe, em)
+                    except modelos.TetoDiario as exc:
+                        _sem_modelo(exc)
+                        return {"pulado": teto["motivo"]}
+
+                ex.etapa("extrator_cadeias", [x.id for x in profundos], _extrair_ou_pular)
 
             ex.etapa("bull_bear", [x.id for x in profundos], lambda: [
                 afirmacoes.extend(agentes.bull_bear(cand, agentes.risco(c, [cand], em), sujeito)) or cand.ticker

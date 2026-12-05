@@ -126,11 +126,11 @@ Todos os defeitos objetivos encontrados foram corrigidos em commits pequenos na 
 
 ## 7. Pendências não bloqueantes (para próximas entregas)
 
-- **Comandos somente leitura da CLI entrega 2 criam arquivos vazios:** `terminal/cli.py:_executar_entrega2` chama `banco.conectar()` (e `fila.abrir()` para `investigacao`) mesmo em subcomandos de leitura (`universo contagem`, `custos`, `descobrir`, `investigacao status|consultar|listar|voz`), criando `terminal.sqlite` / `fila.sqlite` em `$INVESTIR_HOME` vazio. O painel e o MCP já usam `abrir_leitura()` sem criar arquivo; alinhar a CLI é melhoria recomendada.
+- ✅ **Resolvido na missão #25 (PR #30, conferido na revisão #33):** ~~**Comandos somente leitura da CLI entrega 2 criam arquivos vazios:** `terminal/cli.py:_executar_entrega2` chama `banco.conectar()` (e `fila.abrir()` para `investigacao`) mesmo em subcomandos de leitura (`universo contagem`, `custos`, `descobrir`, `investigacao status|consultar|listar|voz`), criando `terminal.sqlite` / `fila.sqlite` em `$INVESTIR_HOME` vazio. O painel e o MCP já usam `abrir_leitura()` sem criar arquivo; alinhar a CLI é melhoria recomendada.~~ Hoje usam `banco.abrir_leitura()` e não criam `terminal.sqlite`/`fila.sqlite` nem `$INVESTIR_HOME`.
 - **Heurística `SUSPEITO` no leitor isolado (`terminal/leitor.py:55-58`):** a lista regex de marcas de injeção cobre frases comuns em PT/EN, mas não substitui revisão humana para parafraseamentos indiretos (a defesa real continua sendo o isolamento sem ferramentas + restrição a nós-alvo + trecho literal + autor `leitor:<modelo>`).
-- **Consumo de palavras de métrica sem operador em `consulta.py:150`:** se a pergunta contiver `"receita"` sem operador numérico (ex.: `"empresas com receita de nuvem"`), `_filtros_numericos` consome a palavra para evitar laço infinito, impedindo que ela vá para `texto_livre` ou que uma segunda ocorrência com operador na mesma frase seja lida.
+- ✅ **Resolvido na missão #25 (PR #30, conferido na revisão #33):** ~~**Consumo de palavras de métrica sem operador em `consulta.py:150`:** se a pergunta contiver `"receita"` sem operador numérico (ex.: `"empresas com receita de nuvem"`), `_filtros_numericos` consome a palavra para evitar laço infinito, impedindo que ela vá para `texto_livre` ou que uma segunda ocorrência com operador na mesma frase seja lida.~~ A palavra sem operador fica no texto livre e a ocorrência seguinte com operador vira filtro.
 - **Porte EUA não é point-in-time (`universo.py:188-196`):** usa frames XBRL da SEC (sem `filed`), limitação já declarada na documentação da t6.
-- **Divergência de nomes MCP vs arquitetura:** t6 implementou `iniciar_investigacao`, `status_investigacao`, `consultar_investigacao`, `listar_investigacoes`, `cancelar_investigacao`, `resumo_para_voz` (conforme issue #18), enquanto a seção 10.7 de `arquitetura.md` sugeria `investigacao_iniciar` etc. Vale atualizar a seção 10.7 da arquitetura se esses nomes forem considerados definitivos.
+- ✅ **Resolvido na missão #25 (PR #30, conferido na revisão #33):** ~~**Divergência de nomes MCP vs arquitetura:** t6 implementou `iniciar_investigacao`, `status_investigacao`, `consultar_investigacao`, `listar_investigacoes`, `cancelar_investigacao`, `resumo_para_voz` (conforme issue #18), enquanto a seção 10.7 de `arquitetura.md` sugeria `investigacao_iniciar` etc. Vale atualizar a seção 10.7 da arquitetura se esses nomes forem considerados definitivos.~~ A §10.7 traz os nomes e assinaturas de `terminal/ferramentas.py` (registrados no `server.py`).
 - **Coleta sob demanda de fatos SEC na investigação completa:** `agentes.fundamentalista` lê apenas fatos já ingeridos em `pesquisa.sqlite` (não dispara `sec.ingerir` automaticamente, mantendo a execução determinística/offline; se ausente, abre lacuna explícita).
 - **Refinamento de setor BR ("Farmacêutico e Higiene"):** sem `mercado.sqlite` (Fundamentus), empresas de cosméticos/limpeza entram sob `"saude"` com o setor CVM visível no motivo.
 
@@ -138,22 +138,42 @@ Todos os defeitos objetivos encontrados foram corrigidos em commits pequenos na 
 
 ## 8. Bloqueios e decisões que dependem do Caio
 
-Nada foi mesclado nem publicado. Os pontos abaixo exigem decisão explícita antes de qualquer merge em `main` ou deploy no Magalu:
+Situação revista em 2026-12-04 (revisão #33, missão #25). A produção (`/opt/investir`) agora segue a `main` com deploy automático a cada 5 minutos, só trocando de versão se `pytest` passar.
 
-1. **Branch `producao` ausente e SHA em produção desconhecido (BLOQUEIO CRÍTICO DE DEPLOY):**
-   - `git ls-remote --heads origin refs/heads/producao` continua vazio em 2026-12-04.
-   - `deploy/investir-atualizar.sh` faz pull de `${INVESTIR_BRANCH:-producao}` a cada 5 minutos se o timer estiver ativo. Criar a ref `producao` sem antes auditar o VPS pode acionar atualização automática sobre um estado desconhecido.
-   - **Ação necessária no VPS (por quem tem acesso SSH):** rodar somente leitura `git -C /opt/investir rev-parse HEAD`, `git -C /opt/investir log -1`, `systemctl list-timers 'investir*'`, verificar `/etc/investir/*.env` e tirar snapshot consistente de `/var/lib/investir` (incluindo WALs) antes de promover qualquer commit.
-2. **Estratégia de merge de #1–#6 e `mission/7` para `main`:**
-   - Como as partes `t1`–`t7` entraram por squash em `mission/7`, `origin/claude/teses-guiadas` (`9b2ceac`) não é ancestral de `mission/7`.
-   - Para preservar a linhagem auditada (t1/t4): integrar primeiro a PR #6 (`9b2ceac`) em `main` (fast-forward ou merge commit) e só depois integrar `mission/7` por merge commit (sem squash).
-3. **Escrita do painel na fila (`POST /desk/pedir`) e units systemd do trabalhador (`investir-terminal.{service,timer}`):**
-   - Hoje o painel do terminal é 100% leitura e as units do trabalhador não foram criadas nem incluídas em `deploy/investir-atualizar.sh`. Ativar fila pelo painel exige aprovação para `ReadWritePaths=-/var/lib/investir/terminal-fila` em `deploy/investir-web.service`.
-4. **Uso de modelos (`INVESTIR_LLM=claude|codex`):**
-   - Segue desligado por padrão (`nenhum`, custo zero). Ligar via CLIs de assinatura exige aprovação explícita.
+1. ~~**Branch `producao` ausente e SHA em produção desconhecido (BLOQUEIO CRÍTICO DE DEPLOY)**~~ — **não se aplica mais:** a produção segue a `main`. O padrão de `deploy/investir-atualizar.sh` passou a ser `${INVESTIR_BRANCH:-main}` (revisão #33).
+2. **Estratégia de merge de #1–#6 e `mission/7` para `main`:** superado — a entrega 2 entrou na `main` pela PR #24.
+3. ✅ **Resolvido (PRs #31 e #32):** escrita do painel na fila (`POST /desk/pedir`, com `ReadWritePaths=-/var/lib/investir/terminal-fila` no `investir-web.service`, dedupe e limite diário) e units `investir-terminal.{service,timer}` incluídas no deploy.
+4. ✅ **Resolvido (PR #30, corrigido na revisão #33):** uso de modelos com o determinístico como padrão (`INVESTIR_LLM` ausente ou `nenhum`); com `INVESTIR_LLM` ligado valem os tetos diários `INVESTIR_LLM_TETO_USD_DIA` / `INVESTIR_LLM_TETO_CHAMADAS_DIA` e o gasto fica em `chamadas_modelo`. Na unit do trabalhador (`ProtectHome=true`) as CLIs de assinatura não rodam: ligar modelos em produção ainda pede configuração própria.
 5. **Licença do repositório Investir:**
    - Segue sem arquivo `LICENSE` nem campo `license` em `pyproject.toml`. Definir antes de futuras entregas que considerem `edgartools` (MIT) ou código adaptado de terceiros.
 6. **Variáveis externas em produção (`INVESTIR_SEC_UA`, chave FRED e `INVESTIR_X_BEARER`):**
    - Configurar `INVESTIR_SEC_UA` (nome + contato real) fora do Git para coleta ao vivo da SEC; confirmar que `INVESTIR_X_BEARER` (caminho pago do X em `radar/coletor.py`) permanece desligado em produção.
 7. **Termos de Fundamentus, Yahoo e brapi / fontes licenciadas:**
    - Nenhuma dependência nova foi criada nas entregas 1–2; confirmar postura antes de expandir cobertura ou adicionar consenso/calendários comerciais (Nasdaq, Quartr, UP2DATA).
+
+---
+
+## 9. Revisão da missão #25 (issue #33): terminal em produção
+
+Revisão independente das PRs #30 (§7 + teto de custo), #31 (`POST /desk/pedir`) e #32 (units do trabalhador), lendo o código e rodando a verificação.
+
+| Verificação | Resultado |
+| --- | --- |
+| `investir-terminal.service`: `ReadWritePaths` só `terminal/` e `terminal-fila/` (seguido `investigacoes.trabalhar`, `banco.raiz`, `fila.caminho`, `evidencia.abrir_pesquisa`, `teses.evidencia.Dados`, `cadeias.registrar_aresta(offline=True)`); demais bancos em `mode=ro`; mesmo endurecimento do `investir-web.service`; timer `*:0/5` | ok |
+| Script cria `terminal` e `terminal-fila` antes de `daemon-reload`/`enable`/`restart` | ok, mas **corrigido** o bootstrap (abaixo) |
+| `investir-web.service` ganhou só `ReadWritePaths=-/var/lib/investir/terminal-fila` | ok |
+| `/desk/pedir`: mesma origem + Access no middleware, validação de campos, `terminal.sqlite` só em `mode=ro`, dedupe e limite dentro de `BEGIN IMMEDIATE`, HTML escapado | ok (novos testes de concorrência e XSS) |
+| CLI de leitura sem criar `.sqlite`; `consulta.py` sem engolir métrica; §10.7 = `server.py`/`ferramentas.py` | ok |
+| Teto diário: não consultado em `nenhum`; bloqueia com custo `None` pelo teto de chamadas | ok |
+| Teto diário: investigação cai no caminho determinístico | **corrigido** (abaixo) |
+| Nada de dado real, e-mail, token ou conteúdo de `/etc/investir/*.env` no repositório (`git grep`) | ok |
+
+Defeitos corrigidos (cada um com teste):
+
+1. **Bootstrap do deploy:** quem instala uma versão é o script da versão *anterior* (o que está rodando). No deploy que trouxe as units do terminal, o script antigo não instalaria `investir-terminal.*`, não habilitaria o timer nem criaria `terminal/` e `terminal-fila/`, e o painel subiria sem a fila gravável (`/desk/pedir` → 503) até o próximo commit. Agora, sem commit novo, o script compara units/script instalados com o repositório e diretórios esperados e, se algo divergir, instala, cria, habilita e reinicia o painel. Testes executam o script num sandbox com `git`/`systemctl`/`install` falsos.
+2. **Branch padrão do atualizador:** `producao` (ref inexistente) → `main`.
+3. **Teto diário esvaziava a investigação:** com o teto atingido, a primeira chamada (interpretação) levantava `OrcamentoEsgotado` e a investigação completa terminava em `aguardando_dados` sem candidatos. Agora `TetoDiario` pula só as etapas com modelo e o resto segue determinístico, com lacuna explícita. Valor inválido nas variáveis de teto falha fechado (nenhum modelo é chamado) em vez de derrubar a investigação, e `investir-terminal custos` mostra o erro em vez de quebrar.
+
+Não corrigido (registrado): a soma do teto diário não é atômica entre processos (trabalhador e CLI simultâneos podem passar do teto por uma chamada cada); o rodapé do painel ainda diz "Somente leitura" embora radar, teses e fila gravem nos próprios diretórios; `systemd-analyze verify` não existe no container e deve ser rodado no servidor.
+
+Evidências em `docs/evidencias/issue-33/`.

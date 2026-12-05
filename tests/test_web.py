@@ -481,6 +481,324 @@ def test_rotas_novas_exigem_autenticacao(cliente, chave, terminal_demo):
         assert cliente.get(rota, headers=h(token(chave))).status_code == 200, rota
 
 
+# ------------------------------------------------------------------ pedidos pelo painel (POST /desk/pedir)
+MESMA_ORIGEM = {"Sec-Fetch-Site": "same-origin"}
+
+
+def test_desk_pedir_valido_grava_so_na_fila_e_trabalhador_executa(cliente, chave, terminal_demo):
+    from investir.terminal import fila, investigacoes
+
+    db = terminal_demo / "terminal" / "terminal.sqlite"
+    antes = db.read_bytes()
+    headers = h(token(chave)) | MESMA_ORIGEM
+    r = cliente.post(
+        "/desk/pedir",
+        data={"pergunta": "  empresas de  semicondutores nos EUA ", "universo": "eua", "profundidade": "completa"},
+        headers=headers,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    loc = r.headers["location"]
+    assert loc.startswith("/desk?pedido=")
+    pid = int(loc.split("=")[1])
+
+    # terminal.sqlite continua intocado após o POST
+    assert db.read_bytes() == antes
+
+    # fila.sqlite recebeu exatamente o pedido no formato esperado pelo trabalhador
+    with closing_(fila.abrir_leitura()) as cf:
+        assert cf is not None
+        ped = fila.obter(cf, pid)
+    assert ped is not None
+    assert ped["origem"] == "painel"
+    assert ped["autor"] == "caio@exemplo.com"
+    assert ped["pergunta"] == "empresas de semicondutores nos EUA"
+    assert ped["parametros"] == {"universo": "eua", "profundidade": "completa", "limite": 10}
+
+    # página redirecionada mostra confirmação e o pedido aparece na fila e em /desk/{pid}
+    pag = cliente.get(loc, headers=h(token(chave)))
+    assert pag.status_code == 200
+    assert f"#{pid}" in pag.text and "na fila" in pag.text and "5 minutos" in pag.text
+    det = cliente.get(f"/desk/{pid}", headers=h(token(chave)))
+    assert det.status_code == 200 and "Na fila" in det.text and "caio@exemplo.com" in det.text
+
+    # o trabalhador executa o pedido criado pelo painel sem erros
+    assert investigacoes.trabalhar(limite=5) == [pid]
+    det_pos = cliente.get(f"/desk/{pid}", headers=h(token(chave)))
+    assert det_pos.status_code == 200 and "Concluída" in det_pos.text
+
+
+def test_desk_pedir_repetido_nao_duplica(painel, terminal_demo):
+    from datetime import UTC, datetime, timedelta
+    from investir.terminal import banco, fila, investigacoes
+
+    with closing_(fila.abrir_leitura()) as cf:
+        total_inicial = len(fila.listar_recentes(cf, 100))
+
+    r1 = painel.post(
+        "/desk/pedir",
+        data={"pergunta": "fornecedores de energia elétrica no Brasil", "universo": "br", "profundidade": "triagem"},
+        headers=MESMA_ORIGEM,
+        follow_redirects=False,
+    )
+    assert r1.status_code == 303 and r1.headers["location"].startswith("/desk?pedido=")
+    pid1 = int(r1.headers["location"].split("=")[1])
+
+    # mesma pergunta com espaços extras e mesmos parâmetros → não grava de novo e aponta o existente
+    r2 = painel.post(
+        "/desk/pedir",
+        data={"pergunta": "  fornecedores   de energia elétrica no Brasil  ", "universo": "br", "profundidade": "triagem"},
+        headers=MESMA_ORIGEM,
+        follow_redirects=False,
+    )
+    assert r2.status_code == 303 and r2.headers["location"] == f"/desk?repetido={pid1}"
+    aviso = painel.get(r2.headers["location"]).text
+    assert f"#{pid1}" in aviso and "nada novo foi gravado" in aviso
+    with closing_(fila.abrir_leitura()) as cf:
+        assert len(fila.listar_recentes(cf, 100)) == total_inicial + 1
+
+    # parâmetros diferentes (completa em vez de triagem) → grava pedido novo
+    r3 = painel.post(
+        "/desk/pedir",
+        data={"pergunta": "fornecedores de energia elétrica no Brasil", "universo": "br", "profundidade": "completa"},
+        headers=MESMA_ORIGEM,
+        follow_redirects=False,
+    )
+    assert r3.status_code == 303 and r3.headers["location"].startswith("/desk?pedido=")
+    pid2 = int(r3.headers["location"].split("=")[1])
+    assert pid2 != pid1
+
+    # testa janela de 24h vs pendente vs cancelado diretamente em fila.duplicado_recente
+    params_tri = {"universo": "br", "profundidade": "triagem", "limite": 10}
+    params_cmp = {"universo": "br", "profundidade": "completa", "limite": 10}
+    futuro_48h = datetime.now(UTC) + timedelta(hours=48)
+    # antes de rodar o trabalhador, pid1 ainda está pendente mesmo 48h depois
+    with closing_(fila.abrir_leitura()) as cf, closing_(banco.abrir_leitura()) as c:
+        dup_pend = fila.duplicado_recente(cf, "fornecedores de energia elétrica no Brasil", params_tri, c, agora_dt=futuro_48h)
+        assert dup_pend is not None and dup_pend["id"] == pid1 and dup_pend["pendente"]
+
+    # após concluir pid1, bloqueia dentro de 24h e libera após 48h
+    investigacoes.trabalhar(limite=1)
+    with closing_(fila.abrir_leitura()) as cf, closing_(banco.abrir_leitura()) as c:
+        dup_24h = fila.duplicado_recente(cf, "fornecedores de energia elétrica no Brasil", params_tri, c)
+        assert dup_24h is not None and dup_24h["id"] == pid1 and dup_24h["recente"] and not dup_24h["pendente"]
+        assert fila.duplicado_recente(cf, "fornecedores de energia elétrica no Brasil", params_tri, c, agora_dt=futuro_48h) is None
+
+    # pedido cancelado (pid2) não bloqueia novo pedido igual
+    with closing_(fila.abrir()) as cf:
+        fila.cancelar(cf, pid2, "teste")
+        assert fila.duplicado_recente(cf, "fornecedores de energia elétrica no Brasil", params_cmp) is None
+
+
+def test_desk_pedir_limite_diario_devolve_429(painel, home, monkeypatch):
+    from datetime import UTC, datetime
+    from investir.terminal import fila
+
+    monkeypatch.setenv("INVESTIR_DESK_PEDIDOS_DIA", "2")
+
+    for i in (1, 2):
+        r = painel.post(
+            "/desk/pedir",
+            data={"pergunta": f"pergunta distinta numero {i}", "universo": "br_eua", "profundidade": "triagem"},
+            headers=MESMA_ORIGEM,
+            follow_redirects=False,
+        )
+        assert r.status_code == 303
+
+    # pedido vindo da CLI não consome cota do painel; 3º do painel deve dar 429
+    with closing_(fila.abrir()) as cf:
+        fila.pedir(cf, "pedido via cli hoje", {"universo": "br", "profundidade": "triagem", "limite": 10}, "cli", "cli")
+
+    r3 = painel.post(
+        "/desk/pedir",
+        data={"pergunta": "terceira pergunta do painel hoje", "universo": "br_eua", "profundidade": "triagem"},
+        headers=MESMA_ORIGEM,
+        follow_redirects=False,
+    )
+    assert r3.status_code == 429
+    assert "Limite diário atingido" in r3.text and "2 de 2" in r3.text
+
+    with closing_(fila.abrir_leitura()) as cf:
+        assert fila.contar_no_dia(cf, "painel") == 2
+        assert len(fila.listar_recentes(cf, 50)) == 3  # 2 painel + 1 cli
+
+    # confere fuso America/Bahia (UTC-3): 02:30Z é 23:30 do dia anterior em Bahia; 03:30Z já é 00:30 do novo dia
+    with closing_(fila.abrir()) as cf:
+        cf.execute(
+            "INSERT INTO pedidos(ts, origem, autor, pergunta, parametros, hash) VALUES (?,?,?,?,?,?)",
+            ("2026-05-10T02:30:00+00:00", "painel", "t", "noite em bahia", "{}", "h1"),
+        )
+        cf.execute(
+            "INSERT INTO pedidos(ts, origem, autor, pergunta, parametros, hash) VALUES (?,?,?,?,?,?)",
+            ("2026-05-10T03:30:00+00:00", "painel", "t", "madrugada em bahia", "{}", "h2"),
+        )
+        cf.commit()
+        assert fila.contar_no_dia(cf, "painel", agora_dt=datetime(2026, 5, 9, 23, 0, tzinfo=UTC)) == 1
+        assert fila.contar_no_dia(cf, "painel", agora_dt=datetime(2026, 5, 10, 12, 0, tzinfo=UTC)) == 1
+
+
+@pytest.mark.parametrize(
+    "dados,trecho",
+    [
+        ({"pergunta": "ab", "universo": "br", "profundidade": "triagem"}, "3 e 500"),
+        ({"pergunta": "   ", "universo": "br", "profundidade": "triagem"}, "3 e 500"),
+        ({"pergunta": "x" * 501, "universo": "br", "profundidade": "triagem"}, "3 e 500"),
+        ({"pergunta": "empresas de cobre", "universo": "europa", "profundidade": "triagem"}, "Universo inválido"),
+        ({"pergunta": "empresas de cobre", "universo": "", "profundidade": "triagem"}, "Universo inválido"),
+        ({"pergunta": "empresas de cobre", "universo": "eua", "profundidade": "profunda"}, "Profundidade inválida"),
+        ({"pergunta": "empresas de cobre", "universo": "eua", "profundidade": ""}, "Profundidade inválida"),
+    ],
+)
+def test_desk_pedir_validacao_devolve_400(painel, home, dados, trecho):
+    r = painel.post("/desk/pedir", data=dados, headers=MESMA_ORIGEM, follow_redirects=False)
+    assert r.status_code == 400
+    assert trecho in r.text
+    assert not (home / "terminal-fila" / "fila.sqlite").exists()
+
+
+def test_desk_pedir_exige_mesma_origem_e_autenticacao(cliente, chave, home):
+    corpo = {"pergunta": "fornecedores de energia", "universo": "br", "profundidade": "triagem"}
+    t = h(token(chave))
+    # sem header de origem → 405
+    assert cliente.post("/desk/pedir", data=corpo, headers=t).status_code == 405
+    # cross-site → 405
+    assert cliente.post("/desk/pedir", data=corpo, headers=t | {"Sec-Fetch-Site": "cross-site"}).status_code == 405
+    # Origin externo → 405
+    assert cliente.post("/desk/pedir", data=corpo, headers=t | {"Origin": "https://externo.invalid"}).status_code == 405
+    # mesma origem mas sem JWT → 403
+    assert cliente.post("/desk/pedir", data=corpo, headers=MESMA_ORIGEM).status_code == 403
+    assert not (home / "terminal-fila" / "fila.sqlite").exists()
+
+    # Origin igual ao Host + JWT válido → 303
+    ok = cliente.post(
+        "/desk/pedir",
+        data=corpo,
+        headers=t | {"Origin": "http://testserver"},
+        follow_redirects=False,
+    )
+    assert ok.status_code == 303
+
+
+def test_desk_sem_bancos_funciona_e_nao_cria_terminal(painel, home):
+    r = painel.get("/desk")
+    assert r.status_code == 200
+    assert 'action="/desk/pedir"' in r.text and "Pedir investigação" in r.text
+    assert not (home / "terminal" / "terminal.sqlite").exists()
+    assert not (home / "terminal-fila" / "fila.sqlite").exists()
+
+    # POST grava só a fila e continua sem criar terminal.sqlite
+    p = painel.post(
+        "/desk/pedir",
+        data={"pergunta": "empresas de energia solar no Brasil", "universo": "br", "profundidade": "triagem"},
+        headers=MESMA_ORIGEM,
+        follow_redirects=False,
+    )
+    assert p.status_code == 303
+    assert (home / "terminal-fila" / "fila.sqlite").exists()
+    assert not (home / "terminal" / "terminal.sqlite").exists()
+
+    # GET /desk e GET /desk/1 funcionam sem terminal.sqlite
+    assert painel.get(p.headers["location"]).status_code == 200
+    assert painel.get("/desk/1").status_code == 200
+    assert not (home / "terminal" / "terminal.sqlite").exists()
+
+
+@pytest.mark.skipif(hasattr(__import__("os"), "geteuid") and __import__("os").geteuid() == 0,
+                    reason="root ignora permissão de diretório (o deploy roda os testes como root)")
+def test_desk_fila_nao_gravavel_retorna_erro_claro_sem_500(painel, home):
+    import os
+    from investir.terminal import fila
+
+    # 1) diretório terminal-fila somente leitura (fila.sqlite não existe e não pode ser criado)
+    dir_fila = home / "terminal-fila"
+    dir_fila.mkdir(parents=True, exist_ok=True)
+    os.chmod(dir_fila, 0o555)
+    try:
+        r = painel.post(
+            "/desk/pedir",
+            data={"pergunta": "fornecedores de cobre nos EUA", "universo": "eua", "profundidade": "triagem"},
+            headers=MESMA_ORIGEM,
+        )
+        assert r.status_code == 503
+        assert "não está disponível para escrita" in r.text
+        assert painel.get("/desk").status_code == 200
+    finally:
+        os.chmod(dir_fila, 0o755)
+
+    # 2) fila.sqlite já existe, mas está somente leitura
+    with closing_(fila.abrir()):
+        pass
+    arq = dir_fila / "fila.sqlite"
+    os.chmod(arq, 0o444)
+    os.chmod(dir_fila, 0o555)
+    try:
+        r2 = painel.post(
+            "/desk/pedir",
+            data={"pergunta": "fornecedores de cobre nos EUA", "universo": "eua", "profundidade": "triagem"},
+            headers=MESMA_ORIGEM,
+        )
+        assert r2.status_code == 503
+        assert "terminal-fila" in r2.text
+        assert painel.get("/desk").status_code == 200
+    finally:
+        os.chmod(dir_fila, 0o755)
+        os.chmod(arq, 0o644)
+
+
+def test_painel_nao_chama_banco_conectar():
+    import ast
+
+    pasta = Path(__file__).resolve().parents[1] / "src" / "investir" / "web"
+    for arq in pasta.glob("*.py"):
+        arvore = ast.parse(arq.read_text(), filename=str(arq))
+        for no in ast.walk(arvore):
+            if isinstance(no, ast.Call) and isinstance(no.func, ast.Attribute):
+                if isinstance(no.func.value, ast.Name) and no.func.value.id == "banco" and no.func.attr == "conectar":
+                    pytest.fail(f"{arq.name} chama banco.conectar()")
+
+
+def test_desk_pedir_concorrente_nao_duplica_nem_estoura_limite(home, monkeypatch):
+    """Cliques simultâneos (várias abas/conexões): dedupe e limite diário valem sob concorrência real."""
+    from concurrent.futures import ThreadPoolExecutor
+    from investir.terminal import fila
+
+    monkeypatch.delenv("INVESTIR_LLM", raising=False)
+    monkeypatch.setenv("INVESTIR_DESK_PEDIDOS_DIA", "3")
+    app = create_app(require_auth=False)
+
+    def enviar(pergunta):
+        with TestClient(app) as cli:
+            return cli.post("/desk/pedir", data={"pergunta": pergunta, "universo": "br", "profundidade": "triagem"},
+                            headers=MESMA_ORIGEM, follow_redirects=False).status_code
+
+    with ThreadPoolExecutor(8) as pool:
+        iguais = list(pool.map(enviar, ["mesma pergunta repetida em paralelo"] * 8))
+    assert iguais.count(303) == 8  # todos redirecionam: um grava, os outros caem em ?repetido=
+    with closing_(fila.abrir_leitura()) as cf:
+        assert len(fila.listar_recentes(cf)) == 1
+
+    with ThreadPoolExecutor(8) as pool:
+        distintas = list(pool.map(enviar, [f"pergunta distinta em paralelo {i}" for i in range(8)]))
+    assert distintas.count(303) == 2 and distintas.count(429) == 6
+    with closing_(fila.abrir_leitura()) as cf:
+        assert fila.contar_no_dia(cf, "painel") == 3
+
+
+def test_desk_pedir_pergunta_com_html_sai_escapada(painel, home):
+    malicioso = '<script>alert(1)</script>"><img src=x onerror=alert(2)>'
+    r = painel.post("/desk/pedir", data={"pergunta": malicioso, "universo": "br", "profundidade": "triagem"},
+                    headers=MESMA_ORIGEM, follow_redirects=False)
+    assert r.status_code == 303
+    pid = r.headers["location"].split("=")[-1]
+    for pagina in (painel.get("/desk").text, painel.get(f"/desk/{pid}").text):
+        assert "<script>alert" not in pagina and "<img src=x" not in pagina
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in pagina
+    # erro de validação devolve o formulário com o valor escapado no atributo
+    r = painel.post("/desk/pedir", data={"pergunta": malicioso, "universo": "x", "profundidade": "triagem"},
+                    headers=MESMA_ORIGEM)
+    assert r.status_code == 400 and 'value="&lt;script&gt;' in r.text and "<img src=x" not in r.text
+
+
 def _mesmo(t):
     return h(t) | {"sec-fetch-site": "same-origin"}
 

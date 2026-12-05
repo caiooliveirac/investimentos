@@ -1,0 +1,16 @@
+=== Verificação issue #28 (2026-12-04) ===
+
+1. Comandos de leitura da CLI em INVESTIR_HOME vazio (nenhum .sqlite criado)
+- `investir-terminal universo contagem` -> `{}`
+- `investir-terminal custos` -> total zerado, hoje (UTC 2026-12-04) zerado, tetos `{"usd_dia": 2.0, "chamadas_dia": 200, "fuso": "UTC"}`
+- `investir-terminal descobrir "empresas com receita de nuvem" --json` ->
+  `filtro_aplicado = "país ∈ {BR, US} E (setor ∈ {software} OU texto ~ receita (FTS5))"`, `texto_livre = ["receita"]`, `candidatos = []`, `fala = "O terminal ainda não tem dados."`
+- `investir-terminal investigacao listar` -> `[]`
+- `investir-terminal investigacao status 1` -> `{"id": 1, "estado": null, "fala": "Não encontrei a investigação 1."}`
+- `investir-terminal investigacao consultar 1` -> `resultado = null`, `fala = "Não encontrei a investigação 1. Resultado ainda não disponível."`
+- `investir-terminal investigacao voz` -> `{"id": null, "fala": "O terminal ainda não tem dados."}`
+- Arquivos em `$INVESTIR_HOME/vazio`: diretório nem foi criado; 0 arquivos `.sqlite`.
+
+2. Suíte de testes
+- `uv run pytest -q`: 269 passed, 1 warning in 43.78s (baseline anterior: 256 passed; +13 novos testes em `tests/test_terminal_descoberta.py`).
+- `tests/test_terminal_descoberta.py`: 56 passed in 18.88s.

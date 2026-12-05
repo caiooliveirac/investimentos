@@ -36,7 +36,7 @@ Insumos confrontados: auditoria t1 ([auditoria-2026-12.md](../auditoria-2026-12.
   2. A PR final `mission/7` → `main` entra **com merge commit**. Como os arquivos de código nascem iguais dos dois lados, a mescla de três vias resolve sem conflito (verificado com `git merge-tree`). Squash nessa etapa também funcionaria, mas apagaria a autoria por parte (t1…t8). Por isso a recomendação é merge commit.
   - Se o Caio preferir não mexer em #6 antes, basta a PR final com merge commit: ela leva todo o código para `main`. Nesse caso, #1–#6 têm de ser fechadas à mão com o comentário "conteúdo integrado via mission/7 (árvore idêntica a 9b2ceac)".
 - **Dados sem perda:** nenhuma entrega altera tabela existente de `investir.sqlite`, `mercado.sqlite`, `radar/radar.sqlite`, `pesquisa/pesquisa.sqlite` ou `teses/teses.sqlite`. O terminal cria `terminal/terminal.sqlite` e `terminal-fila/fila.sqlite` com `CREATE TABLE IF NOT EXISTS` e só **lê** os bancos antigos (em modo `ro` quando o processo for o painel). Por isso não há migração. O roteiro de snapshot da auditoria (backup consistente de WAL, `verify_chain`, hashes) vale para a promoção do código e não depende do terminal.
-- **Produção:** o SHA do Magalu continua desconhecido. Nenhuma entrega cria `producao` nem roda o atualizador. As units novas (seção 7.3) entram como arquivos no repositório e **não** são acrescentadas à lista de instalação de `deploy/investir-atualizar.sh` sem decisão do Caio.
+- **Produção:** o SHA do Magalu continua desconhecido. Nenhuma entrega cria `producao` nem roda o atualizador. As units novas (seção 7.3) entram como arquivos no repositório e **não** são acrescentadas à lista de instalação de `deploy/investir-atualizar.sh` sem decisão do Caio. *(Atualização de 2026-12-04, missão #25: a produção passou a seguir a `main` e as units `investir-terminal.{service,timer}` foram incluídas no deploy por decisão do Caio; ver `revisao.md` §8–§9.)*
 
 ## 2. Invariantes e as guardas que as protegem
 
@@ -214,8 +214,8 @@ O painel e o MCP **não** disparam ferramentas a partir de texto externo. Ferram
 
 ### 5.5 Observabilidade
 
-- Tabelas `etapas` e `chamadas_modelo` (seção 4.8). `investigacao_status` devolve, por etapa, agente, modo, latência, modelo e custo de lista.
-- `investir-terminal custos --desde AAAA-MM-DD` soma chamadas, tokens e custo de lista por executor e por agente.
+- Tabelas `etapas` e `chamadas_modelo` (seção 4.8). `status_investigacao` devolve, por etapa, agente, modo, latência, modelo e custo de lista.
+- `investir-terminal custos --desde AAAA-MM-DD` soma chamadas, tokens e custo de lista por executor e por agente, além do gasto de hoje (UTC) e dos tetos diários (`INVESTIR_LLM_TETO_USD_DIA` e `INVESTIR_LLM_TETO_CHAMADAS_DIA`).
 - O Research Desk mostra a mesma tabela.
 
 ## 6. MCP
@@ -233,12 +233,12 @@ Todas as ferramentas ficam em `terminal/ferramentas.py`, importado por `server.p
 | `lacunas_abertas(sujeito=None, limite=20)` | 1 | lacunas com fonte candidata | — |
 | `falsificadores_checar(sujeito=None)` | 1 | roda as checagens vencidas e grava o resultado | `terminal.sqlite` |
 | `descobrir_empresas(pergunta, universo="br_eua", limite=10)` | 2 | Intérprete + Scout em linha (sem fila, sem LLM) | — |
-| `investigacao_iniciar(pergunta, universo="br_eua", profundidade="triagem")` | 2 | cria pedido; `triagem` roda em linha e devolve candidatos; `completa` vai para a fila | fila, `terminal.sqlite` |
-| `investigacao_status(investigacao_id)` | 2 | estado, etapas, custo, latência, modelo | — |
-| `investigacao_resultado(investigacao_id)` | 2 | resultado auditado | — |
-| `investigacoes_recentes(limite=10)` | 2 | lista | — |
-| `investigacao_cancelar(investigacao_id)` | 2 | registra cancelamento (estado `cancelada`) | fila |
-| `briefing_research(desde=None)` | 2 | briefing por voz: o que mudou, por que importa, o que investigar, lacunas | — |
+| `iniciar_investigacao(pergunta, universo="br_eua", profundidade="triagem", limite=10)` | 2 | cria pedido; `triagem` roda em linha e devolve candidatos; `completa` vai para a fila | fila, `terminal.sqlite` |
+| `status_investigacao(investigacao_id)` | 2 | estado, etapas, custo, latência, modelo | — |
+| `consultar_investigacao(investigacao_id)` | 2 | resultado auditado | — |
+| `listar_investigacoes(limite=10)` | 2 | lista com estado, custo, latência e `fala` | — |
+| `cancelar_investigacao(investigacao_id)` | 2 | registra cancelamento (estado `cancelada`) | fila |
+| `resumo_para_voz(investigacao_id=None, desde=None)` | 2 | resumo curto para voz da investigação ou briefing do terminal (o que mudou, por que importa, o que investigar, lacunas) | — |
 
 ## 7. Interface (painel Starlette existente)
 
@@ -300,7 +300,7 @@ Cada entrega é uma PR empilhada sobre a anterior, com testes offline (fixtures,
 | 14 | Avaliação prospectiva e calibração | 13 | `store` (`resultado`), probabilidades do debate | Brier e curva de calibração por modelo e agente |
 | 15 | Exposição real e atribuição | 8 | `rv/servico.py` (operações registradas), preços | atribuição por preço, dividendos e câmbio vs benchmark |
 | 16 | Inteligência financeira pessoal | 9, 15 | leitura da proposta da cascata | só lê e explica; a cascata continua a única fonte de alocação |
-| 17 | Briefing por voz ampliado | 5, 14 | `briefing_research` | junta catalisadores, mudanças e calibração em `fala` |
+| 17 | Briefing por voz ampliado | 5, 14 | `resumo_para_voz` | junta catalisadores, mudanças e calibração em `fala` |
 
 ## 9. Especificação da entrega 1: evidência, grafo de cadeias e explorador de teses econômicas
 
@@ -770,7 +770,7 @@ CREATE TABLE IF NOT EXISTS resultados (
 );
 ```
 
-Cada etapa é gravada uma única vez, **ao terminar** (com sucesso ou erro), com início, fim e latência medidos em memória; assim `etapas` fica sob a guarda de só acréscimo sem precisar de UPDATE. A etapa em curso aparece em `investigacao_status` pelo último estado.
+Cada etapa é gravada uma única vez, **ao terminar** (com sucesso ou erro), com início, fim e latência medidos em memória; assim `etapas` fica sob a guarda de só acréscimo sem precisar de UPDATE. A etapa em curso aparece em `status_investigacao` pelo último estado.
 
 ### 10.3 Contratos (acréscimos a `terminal/modelo.py`)
 
@@ -938,18 +938,22 @@ investir-terminal custos [--desde 2026-12-01]
 
 ### 10.7 MCP da entrega 2
 
+Assinaturas definitivas registradas em `src/investir/terminal/ferramentas.py` (importado por `src/investir/server.py`):
+
 ```python
 def descobrir_empresas(pergunta: str, universo: Literal["br", "eua", "br_eua"] = "br_eua", limite: int = 10) -> dict
-def investigacao_iniciar(pergunta: str, universo: Literal["br", "eua", "br_eua"] = "br_eua",
-                         profundidade: Literal["triagem", "completa"] = "triagem") -> dict
-def investigacao_status(investigacao_id: int) -> dict
-def investigacao_resultado(investigacao_id: int) -> dict
-def investigacoes_recentes(limite: int = 10) -> list[dict]
-def investigacao_cancelar(investigacao_id: int) -> dict
-def briefing_research(desde: str | None = None) -> dict
+def iniciar_investigacao(pergunta: str, universo: Literal["br", "eua", "br_eua"] = "br_eua",
+                         profundidade: Literal["triagem", "completa"] = "triagem", limite: int = 10) -> dict
+def status_investigacao(investigacao_id: int) -> dict
+def consultar_investigacao(investigacao_id: int) -> dict
+def listar_investigacoes(limite: int = 10) -> dict
+def cancelar_investigacao(investigacao_id: int) -> dict
+def resumo_para_voz(investigacao_id: int | None = None, desde: str | None = None) -> dict
 ```
 
-Todas devolvem `fala`. `investigacao_iniciar` com `completa` responde em menos de 1 s (só enfileira) e diz quando o trabalhador passa ("o trabalhador roda a cada 5 minutos").
+Todas devolvem `fala`. `iniciar_investigacao` com `completa` responde em menos de 1 s (só enfileira) e diz quando o trabalhador passa ("o trabalhador roda a cada 5 minutos"). `listar_investigacoes` devolve `{"investigacoes": [...], "fala": "..."}`. `resumo_para_voz` resume uma investigação específica quando `investigacao_id` é informado, ou gera o briefing geral do terminal (via `investigacoes.briefing(c, desde)`) quando omitido.
+
+> **Nota de histórico:** os nomes inicialmente propostos no rascunho original desta seção (`investigacao_iniciar`, `investigacao_status`, `investigacao_resultado`, `investigacoes_recentes`, `investigacao_cancelar` e `briefing_research`) foram substituídos na entrega 2 pelos nomes definitivos listados acima.
 
 ### 10.8 Testes da entrega 2 (offline)
 
@@ -994,7 +998,7 @@ t7 (`tests/test_web_desk.py`): `/desk` lista investigações; `/desk/{id}` mostr
 1. Suíte verde; sem alteração em `cascade.py`, `store.py`, `models.py`, `config.py`, `rv/`, `sources/`.
 2. `investir-terminal universo carregar --br --eua` real carrega ≥ 300 ações BR (a partir de `mercado.sqlite` populado) e ≥ 5.000 emissores EUA; contagens e sha do `company_tickers_exchange.json` na evidência.
 3. Três perguntas demonstradas com saída real gravada em `docs/evidencias/issue-<t6>/`: "fornecedores da NVIDIA" (grafo da entrega 1), "saúde no Brasil com pouca dívida e crescendo" (BR, fatos/fundamentos) e "semicondutores nos EUA" (SIC). Cada candidato traz motivos com refs e lacunas; nenhuma saída sugere compra.
-4. `investigacao_iniciar(..., "completa")` + `investir-terminal trabalhar` concluem com etapas, latências e (se LLM configurado no ambiente do desenvolvedor) modelo e custo de lista; sem LLM, conclui do mesmo jeito.
+4. `iniciar_investigacao(..., "completa")` + `investir-terminal trabalhar` concluem com etapas, latências e (se LLM configurado no ambiente do desenvolvedor) modelo e custo de lista; sem LLM, conclui do mesmo jeito.
 5. Testes adversariais de 10.8 verdes.
 6. Research Desk (t7) mostra a lista, o detalhe e o formulário; captura PNG < 500 KB.
 

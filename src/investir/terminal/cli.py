@@ -4,6 +4,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import sqlite3
 from contextlib import ExitStack
 from datetime import date, datetime
 from pathlib import Path
@@ -11,7 +12,7 @@ from pathlib import Path
 from ..pesquisa import artefatos, banco as pesquisa
 from ..teses import oficina
 from . import banco, cadeias, explorador, falsificadores
-from .modelo import Semente
+from .modelo import NAO_E_RECOMENDACAO, Semente
 
 
 def _gravar_fixture(c, manifesto: Path):
@@ -111,15 +112,122 @@ def _parser_entrega2(grupos):
         g.add_argument("--json", action="store_true")
 
 
+def _sem_investigacao(inv_id: int) -> dict:
+    return {"id": inv_id, "estado": None, "fala": f"Não encontrei a investigação {inv_id}."}
+
+
+def _executar_entrega2_leitura(args):
+    from . import consulta, investigacoes, modelos, scout, universo
+
+    with ExitStack() as recursos:
+        c = banco.abrir_leitura()
+        if c is not None:
+            recursos.callback(c.close)
+        if args.grupo == "universo":
+            if c is None:
+                return {}
+            try:
+                return universo.contagem(c)
+            except sqlite3.OperationalError:
+                return {}
+        if args.grupo == "custos":
+            if c is None:
+                return modelos.custos(None, args.desde)
+            try:
+                return modelos.custos(c, args.desde)
+            except sqlite3.OperationalError:
+                return modelos.custos(None, args.desde)
+        if args.grupo == "descobrir":
+            if c is None:
+                q = consulta.restringir(consulta.interpretar(args.pergunta, None), args.universo)
+                return {
+                    "filtro_aplicado": scout.regra(q),
+                    "consulta": q.model_dump(mode="json"),
+                    "candidatos": [],
+                    "excluidos": [],
+                    "fora_do_universo": [],
+                    "lacunas": ["O terminal ainda não tem dados."],
+                    "as_of": (args.data or date.today()).isoformat(),
+                    "fala": "O terminal ainda não tem dados.",
+                    "nao_e_recomendacao": NAO_E_RECOMENDACAO,
+                }
+            cp = investigacoes._abrir_pesquisa()
+            if cp is not None:
+                recursos.callback(cp.close)
+            dados = investigacoes._dados()
+            recursos.callback(investigacoes._fechar_dados, dados)
+            try:
+                q = consulta.restringir(consulta.interpretar(args.pergunta, c), args.universo)
+                r = scout.triar(c, q, args.data, args.limite, cp, dados)
+            except sqlite3.OperationalError:
+                q = consulta.restringir(consulta.interpretar(args.pergunta, None), args.universo)
+                return {
+                    "filtro_aplicado": scout.regra(q),
+                    "consulta": q.model_dump(mode="json"),
+                    "candidatos": [],
+                    "excluidos": [],
+                    "fora_do_universo": [],
+                    "lacunas": ["O terminal ainda não tem dados."],
+                    "as_of": (args.data or date.today()).isoformat(),
+                    "fala": "O terminal ainda não tem dados.",
+                    "nao_e_recomendacao": NAO_E_RECOMENDACAO,
+                }
+            return r | {"consulta": q.model_dump(mode="json"),
+                        "candidatos": [x.model_dump(mode="json") for x in r["candidatos"]]}
+        # investigacao: status | consultar | listar | voz
+        if c is None:
+            if args.comando == "status":
+                return _sem_investigacao(args.investigacao_id)
+            if args.comando == "consultar":
+                st = _sem_investigacao(args.investigacao_id)
+                return {"id": args.investigacao_id, "estado": None, "status": st, "resultado": None,
+                        "fala": st["fala"] + " Resultado ainda não disponível.",
+                        "nao_e_recomendacao": NAO_E_RECOMENDACAO}
+            if args.comando == "listar":
+                return []
+            if args.investigacao_id is not None:
+                return {"id": args.investigacao_id, "fala": f"Não encontrei a investigação {args.investigacao_id}."}
+            return {"id": None, "fala": "O terminal ainda não tem dados."}
+        try:
+            if args.comando == "status":
+                return investigacoes.status(c, args.investigacao_id)
+            if args.comando == "consultar":
+                return investigacoes.consultar(c, args.investigacao_id)
+            if args.comando == "listar":
+                return investigacoes.recentes(c, args.limite)
+            return investigacoes.resumo_para_voz(c, args.investigacao_id, args.desde)
+        except sqlite3.OperationalError:
+            if args.comando == "listar":
+                return []
+            if args.comando == "status":
+                return _sem_investigacao(args.investigacao_id)
+            if args.comando == "consultar":
+                st = _sem_investigacao(args.investigacao_id)
+                return {"id": args.investigacao_id, "estado": None, "status": st, "resultado": None,
+                        "fala": st["fala"] + " Resultado ainda não disponível.",
+                        "nao_e_recomendacao": NAO_E_RECOMENDACAO}
+            if args.investigacao_id is not None:
+                return {"id": args.investigacao_id, "fala": f"Não encontrei a investigação {args.investigacao_id}."}
+            return {"id": None, "fala": "O terminal ainda não tem dados."}
+
+
+def _eh_leitura_entrega2(args) -> bool:
+    if args.grupo in {"custos", "descobrir"}:
+        return True
+    if args.grupo == "universo" and args.comando == "contagem":
+        return True
+    return args.grupo == "investigacao" and args.comando in {"status", "consultar", "listar", "voz"}
+
+
 def _executar_entrega2(args):
-    from . import consulta, fila, investigacoes, modelos, scout, universo
+    if _eh_leitura_entrega2(args):
+        return _executar_entrega2_leitura(args)
+    from . import fila, investigacoes, universo
 
     with ExitStack() as recursos:
         c = banco.conectar()
         recursos.callback(c.close)
         if args.grupo == "universo":
-            if args.comando == "contagem":
-                return universo.contagem(c)
             cp = pesquisa.conectar()
             recursos.callback(cp.close)
             if args.comando == "sic":
@@ -132,20 +240,15 @@ def _executar_entrega2(args):
                 linhas, fonte = universo.linhas_eua(cp, args.ano_receita_eua)
                 saida["US"] = {"n": universo.carregar(c, "US", linhas, fonte), "fonte": fonte}
             return saida | {"contagem": universo.contagem(c)}
-        if args.grupo == "custos":
-            return modelos.custos(c, args.desde)
+        cf = fila.abrir()
+        recursos.callback(cf.close)
+        if args.grupo == "investigacao":
+            return investigacoes.cancelar(cf, c, args.investigacao_id, "cli")
         cp = investigacoes._abrir_pesquisa()
         if cp is not None:
             recursos.callback(cp.close)
         dados = investigacoes._dados()
         recursos.callback(investigacoes._fechar_dados, dados)
-        if args.grupo == "descobrir":
-            q = consulta.restringir(consulta.interpretar(args.pergunta, c), args.universo)
-            r = scout.triar(c, q, args.data, args.limite, cp, dados)
-            return r | {"consulta": q.model_dump(mode="json"),
-                        "candidatos": [x.model_dump(mode="json") for x in r["candidatos"]]}
-        cf = fila.abrir()
-        recursos.callback(cf.close)
         if args.grupo == "investigar":
             r = investigacoes.iniciar(cf, c, cp, args.pergunta, args.universo, args.profundidade, "cli", "cli",
                                       args.limite, dados=dados, em=args.data)
@@ -153,18 +256,8 @@ def _executar_entrega2(args):
                 investigacoes.trabalhar(1, cf=cf, c=c, cp=cp, dados=dados, em=args.data)
                 r = investigacoes.consultar(c, r["id"])
             return r
-        if args.grupo == "trabalhar":
-            feitos = investigacoes.trabalhar(args.limite, cf=cf, c=c, cp=cp, dados=dados)
-            return {"processadas": feitos, "estados": {i: investigacoes.estado_atual(c, i) for i in feitos}}
-        if args.comando == "status":
-            return investigacoes.status(c, args.investigacao_id)
-        if args.comando == "consultar":
-            return investigacoes.consultar(c, args.investigacao_id)
-        if args.comando == "cancelar":
-            return investigacoes.cancelar(cf, c, args.investigacao_id, "cli")
-        if args.comando == "listar":
-            return investigacoes.recentes(c, args.limite)
-        return investigacoes.resumo_para_voz(c, args.investigacao_id, args.desde)
+        feitos = investigacoes.trabalhar(args.limite, cf=cf, c=c, cp=cp, dados=dados)
+        return {"processadas": feitos, "estados": {i: investigacoes.estado_atual(c, i) for i in feitos}}
 
 
 GRUPOS_ENTREGA2 = {"universo", "descobrir", "investigar", "trabalhar", "custos", "investigacao"}
