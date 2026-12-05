@@ -13,3 +13,9 @@ Para evitar duplicação dos PNGs e logs na missão #83, artefatos canônicos:
 
 Todos os dados são artificiais; aceite em produção e integração ficam com
 o operador/orquestrador.
+
+### Revalidação da integração com t4
+
+- [Testes focados do merge](../issue-83/t2/merge-focados.txt)
+- [Suíte completa após conciliar a missão](../issue-83/t2/merge-suite.txt)
+- [Checagens do merge](../issue-83/t2/merge-check.txt)

@@ -1,0 +1,64 @@
+# Termos de uso das fontes de mercado (M3 / #87)
+
+Consulta **2026-12-05 (UTC)** a páginas públicas oficiais, sem chave, conta,
+chamada a API de cotações nem serviço pago. Continuação do levantamento
+[issue #10](../missoes/issue-7/t3.md) e
+[sondas de 04/12](../evidencias/issue-10/sondas.md).
+Disponibilidade pública, HTTP 200 ou ausência de robots não equivalem a
+autorização contratual de coleta, retenção ou redistribuição. O resumo abaixo
+é a decisão conservadora de uso no Investir, não parecer jurídico.
+
+| Fonte | Condição oficial consultada (05/12/2026) | Limite e decisão |
+|---|---|---|
+| Fundamentus | [Página institucional](https://www.fundamentus.com.br/) lida: descreve consulta a indicadores, pesquisa, comparação por setor e exportação de balanços em planilha. Não oferece ali licença para coletor automatizado recorrente. Não localizei link de termos no menu institucional. Tentativas em [termos.php](https://www.fundamentus.com.br/termos.php) e [robots](https://www.fundamentus.com.br/robots.txt) devolveram HTTP 404 também nesta consulta direta; não foi possível ler termos autorizando automação. | Cota e direitos de uso automatizado **não comprovados**. Limite efetivo padrão **zero** chamadas. Aguardar autorização específica do provedor, incluindo frequência/escopo e retenção. Não inferir permissão por uso pessoal ou pelo download de planilha. |
+| Yahoo Finance (Chart) | [Termos gerais em português](https://legal.yahoo.com/br/pt/yahoo/terms/otos/index.html), seção 5 (item sobre acesso/coleta automatizada), lido no texto oficial por GET HTTP 200 após busca: coleta automática em qualquer finalidade requer permissão prévia expressa. [Versão EUA](https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html), mesmo requisito. [Termos de API](https://legal.yahoo.com/us/en/yahoo/terms/product-atos/apitnc/index.html), item 4(A), restringem meios automáticos fora das APIs autorizadas; cláusula conferida na página oficial por GET HTTP 200. Não encontrei contrato que cubra `query1.finance.yahoo.com/v8/finance/chart`. | Limite de uso automatizado autorizado para esse endpoint não demonstrado: **zero** na pesquisa por padrão, até permissão expressa e cota documentada. Sem promessa de que cache de 12 h ou chamada mensal seja permitido. A lacuna legada do Radar (abaixo) precisa ser tratada antes de promover. |
+| brapi | [Termos de uso](https://brapi.dev/legal/terms-of-use) (última atualização indicada: 07/06/2025), seções 2–4, lidos integralmente: licença de API e dados restrita ao plano, revogável e não transferível; vedadas revenda/redistribuição, serviço público concorrente e extrapolação de cota; chave confidencial. [FAQ oficial](https://brapi.dev/faq/) e [cota/concorrência](https://brapi.dev/faq/tem-algum-limite), lidos: plano gratuito, 1.000 req por ciclo mensal, 1 ticker por chamada, até 3 meses de histórico, atraso cerca de 30 min, 1 requisição simultânea. Sandbox sem chave só para quatro ativos, até 20 req/min/IP. | API documentada para uso condicionado, não é licença de redistribuição de dados de bolsa ([FAQ](https://brapi.dev/faq/) afirma não ser distribuidora licenciada B3). **Não há coletor brapi no checkout**, logo zero chamadas. Futuro uso privado no gratuito deve respeitar teto de 1.000/ciclo (reset na renovação), cache, concorrência 1, evitar retries em 429; sem upgrade automático. Nenhum plano pago aprovado. |
+
+## Guardas e degradação no código
+
+- **Fundamentus:** os três acessos (`resultado.php`, `fii_resultado.php`,
+  `detalhes.php`) só podem ir à rede se
+  `INVESTIR_FUNDAMENTUS_AUTORIZADO` for exatamente `1`. Ausente, vazio ou
+  outro valor não habilita. A flag é confirmação do operador de autorização
+  real, não a autorização em si. O coletor não abre cliente nem busca setores
+  mesmo com `--setores`. O guardião em `mercado/fundamentus.py` protege também
+  chamadas diretas. Ações/FIIs/setores ficam com motivo explícito no resultado.
+  O esquema histórico de `coletas` não aceita um estado "desabilitado": esses
+  insumos essenciais indisponíveis são registrados como `erro` com motivo
+  fixo, sem migração. Cotação COTAHIST, técnico, CVM e demais fontes continuam
+  independentes. A coleta global fica parcial se houver dados úteis, erro se
+  não houver; não renova último sucesso integral. Notas antigas permanecem
+  legíveis, mas não ficam aptas por cache, inclusive cache do mesmo pregão.
+  ETFs podem usar só dados técnicos válidos. A [saúde da M1](../saude-operacional.md)
+  e o aviso de coleta incompleta em Mercado refletem a lacuna após a rodada,
+  sem mudar guardas de RV. Até a primeira rodada com o novo código, a saúde
+  continua retratando as execuções registradas anteriormente.
+- **Yahoo da pesquisa:** `pesquisa/mercado.py:preco_yahoo` exige
+  `INVESTIR_YAHOO_AUTORIZADO` exatamente `1` antes até de consultar cache;
+  caso contrário levanta falta explícita de preço para o dossiê, não retorna
+  zero nem um dado antigo como atual. Somente após prova de permissão o
+  mantenedor pode autorizar a flag e conferir retenção/cota do contrato.
+- **Yahoo no Radar (pendência de fronteira):** `radar/historico.py:IBOV_URL`
+  e `radar/coletor.py:rodar_historico` fazem uma chamada distinta (benchmark
+  mensal, com possíveis novas tentativas quando insumo falha). Não passam por
+  `pesquisa/mercado.py`; a flag acima **não protege esse caminho**. Ele não
+  consta dos arquivos permitidos para alteração nesta parte. Na configuração
+  existente, `"gestoras": []` no `$INVESTIR_HOME/radar.json` desativa a
+  rotina histórica antes da rede mas também a coleta de carteiras CDA, portanto
+  não é uma substituição transparente nem foi aplicada. **Aguarda mantenedor**:
+  antes de promoção, desabilitar/limitar especificamente o Yahoo legado e
+  exibir indisponibilidade do Ibovespa, sem perder CDA; ou obter autorização
+  expressa. Até lá, não executar a rotina histórica com gestoras habilitadas
+  sem autorização. A ADR 004 já presente em `origin/main` (#58) usa
+  benchmark oficial importado ou ETF rotulado como proxy no ranking novo;
+  não presumir que isso removeu o caminho legado (conferido na mesma main).
+- **brapi:** o item de cota no [SPEC](../../SPEC.md) é uma meta ainda aberta,
+  não implementação. Não criar credencial, conta, cliente ou coleta simulada
+  contra o serviço; uma futura integração exige guarda de cota testada com
+  fixture, autorização de escopo e revisão dos termos na data de ativação.
+
+As flags são configuração privada externa ao Git, sempre desligadas no
+checkout. Não alterar units nem configuração real da VPS nesta missão.
+Revalidar as condições quando forem alteradas, antes de habilitar fontes ou
+publicar dados. As provas offline de bloqueio e degradação estão em
+`tests/test_mercado.py` e [evidências t4](../evidencias/issue-83/t4/README.md).

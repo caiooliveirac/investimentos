@@ -269,6 +269,8 @@ Calendário futuro:
 
 ## Fontes já referidas no repositório e ainda não liberadas
 
+**Atualização M3 (2026-12-05):** as condições de Fundamentus, Yahoo e brapi foram reavaliadas em [termos-de-fontes.md](governanca/termos-de-fontes.md), com limites efetivos, flags de autorização e a pendência do Yahoo legado no Radar. A tabela abaixo preserva a fotografia da issue #10.
+
 Confirmado em `git ls-remote`: não existe branch `producao`. Os coletores abaixo estão em `origin/claude/teses-guiadas` (9b2ceac), não no `main`.
 
 | Fonte no branch | Situação nesta verificação |

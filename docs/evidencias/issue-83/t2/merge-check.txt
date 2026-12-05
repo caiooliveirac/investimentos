@@ -1,0 +1,12 @@
+Base de integração atualizada: refs/remotes/missao/base (980dadb01e57b587edb040c635ade65f777f89e6)
+$ git diff --check
+exit 0
+$ git diff --cached --check
+exit 0
+$ git diff --check MERGE_HEAD
+exit 0
+Diff da candidata contra a base atualizada: nenhum arquivo reservado alterado.
+$ python3 scripts/checar_pr.py --base refs/remotes/missao/base
+git diff --check: ok
+Segredos/dados locais: 353 arquivos; 0 ocorrências.
+exit 0

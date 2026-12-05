@@ -1,0 +1,6 @@
+Em Git temporário, arquivo fictício staged com valor sintético e espaços no fim:
+git diff --check: reprovado (conteúdo omitido)
+"ficticio.txt":2: token GitHub [valor mascarado]
+Segredos/dados locais: 1 arquivos; 1 ocorrências.
+exit: 1
+Assertiva: marcador não aparece em stdout nem stderr; fixture descartada.

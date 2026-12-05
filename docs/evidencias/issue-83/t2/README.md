@@ -212,3 +212,34 @@ HTTP 200; o script confere o texto do rodapé antes de salvar cada PNG
   memória, rotinas de snapshot/restore, deploy, arquivos de governança ou
   licença. Não é uma auditoria/reforma de cada ferramenta do projeto;
   foco nos caminhos de leitura/worker afetados pela tarefa.
+
+## Revalidação após avanço da missão (2026-12-05)
+
+A revisão original da t2 (`17f8511`) foi conciliada localmente com a
+missão atualizada (`980dadb`, ref recebida `refs/remotes/missao/base`,
+que integra t4 #95). O único conflito de conteúdo foi no final de
+`tests/test_mercado.py`: ambas as partes acrescentaram testes
+independentes. Foram mantidos o teste de consulta em lote do legado
+(t2) e os testes de autorização de Fundamentus/Yahoo (t4), inclusive as
+asserções de coleta parcial e preservação das notas antigas. A conexão
+em memória do teste de Yahoo passou a usar `closing`.
+As fusões automáticas preservam a guarda de fontes desligadas por padrão
+e o fechamento dos recursos em `mercado/coletor.py` e
+`pesquisa/mercado.py`. Nenhum arquivo reservado foi modificado em
+relação à nova base da missão.
+
+| Comando | Resultado |
+|---|---|
+| `uv run pytest -q tests/test_mercado.py tests/test_governanca.py tests/test_store_server.py tests/test_teses.py tests/test_web.py tests/test_saude.py` | 182 passed, 53,03 s; [saída](merge-focados.txt) |
+| `uv run pytest -q` | 452 passed, 361,00 s; [saída](merge-suite.txt) |
+| `git diff --check` e `python3 scripts/checar_pr.py --base refs/remotes/missao/base` | [checagens da candidata ao merge](merge-check.txt) |
+
+As duas rodadas usaram UID 1000, sem skips, com o aviso de depreciação
+anterior do Starlette/TestClient. As medições de desempenho e capturas
+acima continuam sendo as da implementação original de t2; esta rodada
+revalida a conciliação, não repete o benchmark. As pendências de termos do
+Radar, divergências da main e licença registradas na t4 permanecem
+em [DECISIONS.md](../../../../DECISIONS.md). A documentação histórica de
+governança incorporada foi mantida como recebida da t4; o contrato atualizado
+de prontidão e memória está em [saude-operacional.md](../../../saude-operacional.md).
+Revisão independente t5 e aceite operacional aguardam orquestrador/operador.
