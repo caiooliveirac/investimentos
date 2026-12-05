@@ -253,8 +253,12 @@ def conectar(caminho: Path | None = None) -> sqlite3.Connection:
     p = Path(caminho or raiz() / "terminal.sqlite")
     p.parent.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(p, timeout=30)
-    c.row_factory = sqlite3.Row
-    c.executescript("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;" + SCHEMA + GUARDAS + CACHE)
+    try:
+        c.row_factory = sqlite3.Row
+        c.executescript("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;" + SCHEMA + GUARDAS + CACHE)
+    except BaseException:
+        c.close()
+        raise
     return c
 
 

@@ -222,7 +222,7 @@ def pagina(email: str, selo: str, erro: str | None = None) -> str:
     return paginas._layout("Meus dados", "hoje", email, corpo, selo)
 
 
-async def tela(request: Request) -> Response:
+def tela(request: Request) -> Response:
     return HTMLResponse(pagina(request.state.email, paginas.selo(dados.integridade())))
 
 

@@ -1,0 +1,25 @@
+........................................................................ [ 16%]
+........................................................................ [ 32%]
+........................................................................ [ 49%]
+........................................................................ [ 65%]
+........................................................................ [ 81%]
+........................................................................ [ 98%]
+........                                                                 [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:11
+  /work/repo/tests/test_radar.py:11: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================= slowest 10 durations =============================
+21.82s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[banco-eventos-novos]
+17.78s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[sync]
+15.00s call     tests/test_deploy.py::test_memoria_corrompida_com_eventos_novos_recusa_perda
+13.26s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[checkout]
+12.84s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[saude]
+12.52s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[memoria]
+12.44s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[daemon-reload]
+12.07s call     tests/test_deploy.py::test_rollback_instalacao_limpa_remove_units_e_venv_novos
+11.76s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[banco]
+11.11s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[timer-verify]
+440 passed, 1 warning in 336.80s (0:05:36)

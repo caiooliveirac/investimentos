@@ -1,0 +1,18 @@
+Revalidação do merge local de t2 + t4
+Pais da revisão candidata: t2 17f85119db40d86c221e166bdf7e26c9b84cd492; missão/83 atualizada 980dadb01e57b587edb040c635ade65f777f89e6
+UID: 1000
+$ uv run pytest -q
+........................................................................ [ 15%]
+........................................................................ [ 31%]
+........................................................................ [ 47%]
+........................................................................ [ 63%]
+........................................................................ [ 79%]
+........................................................................ [ 95%]
+....................                                                     [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:11
+  /work/repo/tests/test_radar.py:11: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+452 passed, 1 warning in 361.00s (0:06:01)

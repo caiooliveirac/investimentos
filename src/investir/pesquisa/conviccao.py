@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from contextlib import closing
 from collections import defaultdict
 from datetime import date, timedelta
 from pathlib import Path
@@ -104,11 +105,10 @@ def _fatores(mercado: Path | None) -> dict[str, list[tuple[str, float]]]:
     """Eventos de desdobramento/grupamento por ticker (fator multiplica preços anteriores à data)."""
     if not mercado or not Path(mercado).exists():
         return {}
-    m = sqlite3.connect(f"file:{mercado}?mode=ro", uri=True)
-    out: dict[str, list] = defaultdict(list)
-    for t, d, f in m.execute("SELECT ticker, data, fator FROM eventos_preco"):
-        out[t].append((d, f))
-    m.close()
+    with closing(sqlite3.connect(Path(mercado).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as m:
+        out: dict[str, list] = defaultdict(list)
+        for t, d, f in m.execute("SELECT ticker, data, fator FROM eventos_preco"):
+            out[t].append((d, f))
     return out
 
 

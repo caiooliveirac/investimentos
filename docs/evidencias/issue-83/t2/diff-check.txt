@@ -1,0 +1,12 @@
+$ git diff --check
+exit 0
+$ git diff --check c9af600..HEAD
+exit 0
+$ git diff --name-only c9af600..HEAD -- deploy/ tests/test_deploy.py src/investir/copia.py AGENTS.md CLAUDE.md DECISIONS.md README.md SPEC.md .github/ src/investir/store.py
+Nenhum arquivo reservado, nem store.py, alterado.
+$ rg -n "immutable\\s*=" src
+Nenhuma abertura imutável no código.
+$ git diff --cached --check
+exit 0
+$ git diff --check c9af600
+exit 0 (código, testes e evidências)

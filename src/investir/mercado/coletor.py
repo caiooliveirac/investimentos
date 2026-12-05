@@ -200,7 +200,11 @@ def rodar(argv: list[str] | None = None, *, hoje: date | None = None) -> dict:
     c = base.abrir()
     so_tecnico = "--so-tecnico" in argv
     rodada = "tecnico-manual" if so_tecnico else "mercado"
-    tentativa = base.registrar_coleta(c, rodada, "iniciada")
+    try:
+        tentativa = base.registrar_coleta(c, rodada, "iniciada")
+    except BaseException:
+        c.close()
+        raise
     out["tentativa"] = tentativa
 
     def iniciar(fonte: str) -> None:

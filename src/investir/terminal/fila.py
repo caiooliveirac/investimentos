@@ -55,8 +55,12 @@ def abrir(p: Path | None = None) -> sqlite3.Connection:
     p = Path(p or caminho())
     p.parent.mkdir(parents=True, exist_ok=True)
     cf = sqlite3.connect(p, timeout=30)
-    cf.row_factory = sqlite3.Row
-    cf.executescript("PRAGMA foreign_keys=ON;" + SCHEMA + GUARDAS)
+    try:
+        cf.row_factory = sqlite3.Row
+        cf.executescript("PRAGMA foreign_keys=ON;" + SCHEMA + GUARDAS)
+    except BaseException:
+        cf.close()
+        raise
     return cf
 
 

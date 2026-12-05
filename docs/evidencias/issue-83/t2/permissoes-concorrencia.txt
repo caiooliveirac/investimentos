@@ -1,0 +1,22 @@
+desk: UID=1000, criação e alteração negadas por chmod real, GET 200 e POST 503
+.LEITOR UID=1000 Landlock ABI=4; DELETE sem auxiliares legível, WAL sem auxiliares indisponível
+memoria: delete, timeout escritor/leitor 30/5 s, permissão negada, commit visível, contenção exercitada
+mercado: delete, timeout escritor/leitor 30/30 s, permissão negada, commit visível, contenção exercitada
+radar: wal, timeout escritor/leitor 30/30 s, permissão negada, commit visível, contenção exercitada
+teses: wal, timeout escritor/leitor 30/30 s, permissão negada, commit visível, contenção exercitada
+pesquisa: delete, timeout escritor/leitor 5/30 s, permissão negada, commit visível, contenção exercitada
+terminal: delete, timeout escritor/leitor 30/30 s, permissão negada, commit visível, contenção exercitada
+fila: delete, timeout escritor/leitor 30/30 s, permissão negada, commit visível, contenção exercitada
+execucoes: delete, timeout escritor/leitor 5/1 s, permissão negada, commit visível, contenção exercitada
+execucoes: lock persistente respeitou timeout finito de 1 s
+mercado: GET aguardava lock; /saude respondeu antes de liberar escritor
+memoria: append real durante snapshot; leitura seguinte confirmou evento 3
+ESCRITOR UID=1000; cadeia de memória verificada
+...
+=============================== warnings summary ===============================
+tests/test_web.py:9
+  /work/repo/tests/test_web.py:9: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+4 passed, 1 warning in 10.38s

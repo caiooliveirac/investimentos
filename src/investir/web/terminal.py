@@ -316,7 +316,7 @@ def _texto_busca(*partes) -> str:
     return normalizar(" ".join(str(p) for p in partes if p))
 
 
-async def explorador(request: Request) -> Response:
+def explorador(request: Request) -> Response:
     q = (request.query_params.get("q") or "").strip()[:120]
     with _terminal() as c:
         if c is None:
@@ -378,7 +378,7 @@ def _janelas(slug: str, em: date, desde: date, extra: str = "") -> str:
     return f'<nav class="subnav tr-janelas" aria-label="Janela de mudanças">Mudanças em: {"".join(links)}</nav>'
 
 
-async def tema(request: Request) -> Response:
+def tema(request: Request) -> Response:
     slug = request.path_params["slug"]
     if not SLUG.match(slug):
         return PlainTextResponse("Tema inválido.", status_code=400)
@@ -495,7 +495,7 @@ consulta <code title="hash das entradas da consulta">{e(r["hash"][:12])}</code><
     return _pagina(request, ct["titulo"], "explorador", corpo)
 
 
-async def no(request: Request) -> Response:
+def no(request: Request) -> Response:
     no_id = request.path_params["no_id"]
     if not NO_ID.match(no_id):
         return PlainTextResponse("Nó inválido.", status_code=400)
@@ -524,7 +524,7 @@ async def no(request: Request) -> Response:
     return _pagina(request, n["nome"], "explorador", corpo)
 
 
-async def relacao(request: Request) -> Response:
+def relacao(request: Request) -> Response:
     rid = request.path_params["id"]
     if not ID_CURTO.match(rid):
         return PlainTextResponse("Relação inválida.", status_code=400)
@@ -566,7 +566,7 @@ def _citacao(ev) -> str:
             f'publicado {_dia(ev.publicado_em)} · {url}</figcaption></figure>')
 
 
-async def evidencia(request: Request) -> Response:
+def evidencia(request: Request) -> Response:
     eid = request.path_params["id"]
     if not ID_CURTO.match(eid):
         return PlainTextResponse("Evidência inválida.", status_code=400)
@@ -815,7 +815,7 @@ Também é possível pedir pela voz (<code>iniciar_investigacao</code>) ou na CL
     return _pagina(request, "Research Desk", "research", corpo, status=status_code)
 
 
-async def desk(request: Request) -> Response:
+def desk(request: Request) -> Response:
     hoje = date.today()
     try:
         desde = _data(request.query_params.get("desde"), hoje - timedelta(days=30))
@@ -942,7 +942,7 @@ def _candidatos(cands: list[dict]) -> str:
             f'<th class="num">Pontos</th><th>Por que entrou (com a fonte)</th></tr></thead><tbody>{"".join(linhas)}</tbody></table></div>')
 
 
-async def descobrir(request: Request) -> Response:
+def descobrir(request: Request) -> Response:
     q = (request.query_params.get("q") or "").strip()
     universo = request.query_params.get("universo") or "br_eua"
     if universo not in {"br", "eua", "br_eua"}:
@@ -1026,7 +1026,7 @@ def _pagina_pedido_fila(request: Request, pedido: dict, esta_cancelado: bool) ->
     return _pagina(request, f"Investigação #{inv}", "research", corpo)
 
 
-async def investigacao(request: Request) -> Response:
+def investigacao(request: Request) -> Response:
     inv = int(request.path_params["id"])
     st = None
     res = None
@@ -1166,7 +1166,7 @@ def _investigacoes_com(c, ticker: str) -> list[dict]:
     return out
 
 
-async def empresas(request: Request) -> Response:
+def empresas(request: Request) -> Response:
     q = (request.query_params.get("q") or "").strip()[:60]
     with _terminal() as c:
         nos = _nos_empresa(c)
@@ -1220,7 +1220,7 @@ A tabela de mercado da B3 continua em <a href="/mercado">Tabela de mercado</a>.<
     return _pagina(request, "Empresas", "lista_empresas", corpo)
 
 
-async def empresa(request: Request) -> Response:
+def empresa(request: Request) -> Response:
     t = request.path_params["ticker"].upper()
     if not TICKER.match(t):
         return PlainTextResponse("Ticker inválido.", status_code=400)
@@ -1329,7 +1329,7 @@ EM_BREVE = {
 
 
 def _em_breve(chave: str):
-    async def tela(request: Request) -> Response:
+    def tela(request: Request) -> Response:
         titulo, quando_vem, itens = EM_BREVE[chave]
         corpo = f"""<section class="cabeca"><div><p class="data">Em breve · {e(quando_vem)}</p><h1>{e(titulo)}</h1>
 <p class="sub">Esta área ainda não tem dados. Quando chegar, vai mostrar:</p></div></section>

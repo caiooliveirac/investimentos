@@ -25,8 +25,12 @@ class Mercado:
     def __init__(self, caminho: Path | None):
         self.conn = None
         if caminho and Path(caminho).exists():
-            self.conn = sqlite3.connect(f"file:{caminho}?mode=ro", uri=True)
+            self.conn = sqlite3.connect(Path(caminho).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
             self.conn.row_factory = sqlite3.Row
+
+    def close(self) -> None:
+        if self.conn is not None:
+            self.conn.close()
 
     def _q(self, sql: str, args=()) -> list[sqlite3.Row]:
         if not self.conn:
