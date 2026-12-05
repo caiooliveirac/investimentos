@@ -1,14 +1,19 @@
 import io
+import json
+import sqlite3
+import sys
 import zipfile
+from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+import httpx
 from starlette.testclient import TestClient
 
 from investir import server
 from investir.mercado import base as mbase
 from investir.radar import base as rb
-from investir.radar import cda, feeds, jogo, sec13f
+from investir.radar import cda, coletor, discussoes, feeds, jogo, sec13f
 from investir.radar import ferramentas as fx
 from investir.radar import mercado as rk
 from investir.web.app import create_app
@@ -504,6 +509,7 @@ def test_rodar_historico_ponta_a_ponta(tmp_path, monkeypatch):
         (coletor.cache_dir() / f"cda_fi_{ym}.zip").write_bytes(_zip(f"cda_fi_BLC_4_{ym}.csv", cab4))
     cabd = "TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;ID_SUBCLASSE;DT_COMPTC;VL_TOTAL;VL_QUOTA;VL_PATRIM_LIQ\n"
     cotas = {"202611": "2.0", "202511": "1.6", "202311": "1.0"}
+    falhar_cdi = False
 
     def resp(req: httpx.Request) -> httpx.Response:
         u = str(req.url)
@@ -512,11 +518,13 @@ def test_rodar_historico_ponta_a_ponta(tmp_path, monkeypatch):
                 body = _zip(f"inf_diario_fi_{ym}.csv", cabd + f"X;22.222.222/0001-22;;{ym[:4]}-{ym[4:]}-28;1;{q};1")
                 return httpx.Response(200, content=body, headers={"content-length": str(len(body))})
         if "bcdata.sgs.12" in u:
+            if falhar_cdi:
+                return httpx.Response(503)
             return httpx.Response(200, json=[{"data": "01/12/2025", "valor": "0.05"}])
         if "BVSP" in u:
-            ts = {"202511": 1762000000, "202611": 1793500000, "202311": 1699000000}
-            return httpx.Response(200, json={"chart": {"result": [{"timestamp": list(ts.values()),
-                                   "indicators": {"quote": [{"close": [100.0, 120.0, 80.0]}]}}]}})
+            ts = [datetime(y, 11, 15, tzinfo=UTC).timestamp() for y in (2025, 2026, 2023, 2021)]
+            return httpx.Response(200, json={"chart": {"result": [{"timestamp": ts,
+                                   "indicators": {"quote": [{"close": [100.0, 120.0, 80.0, 70.0]}]}}]}})
         return httpx.Response(404)
 
     c = base.abrir()
@@ -524,9 +532,22 @@ def test_rodar_historico_ponta_a_ponta(tmp_path, monkeypatch):
     with httpx.Client(transport=httpx.MockTransport(resp)) as cli:
         r = coletor.rodar_historico(c, cfg, cli, hoje=date(2026, 12, 4))
         assert r["fundos"] == {"Encore": "ENCORE LONG FIA"} and "Encore" in r["fatores"]
-        assert coletor.rodar_historico(c, cfg, cli, hoje=date(2026, 12, 20))["status"] == "em dia"
-    h = {x["horizonte"]: x for x in c.execute("SELECT * FROM historico").fetchall()}
-    assert set(h) == {12, 36} and h[12]["retorno"] == pytest.approx(0.25) and h[12]["ibov"] == pytest.approx(0.2)
+        assert r["status"] == rb.PARCIAL and "202111" in r["detalhe"]
+        h = {x["horizonte"]: x for x in c.execute("SELECT * FROM historico").fetchall()}
+        assert set(h) == {12, 36} and h[12]["retorno"] == pytest.approx(0.25) and h[12]["ibov"] == pytest.approx(0.2)
+        # A tentativa parcial não tranca o mês. Recupera o horizonte que faltava.
+        cotas["202111"] = "0.8"
+        assert coletor.rodar_historico(c, cfg, cli, hoje=date(2026, 12, 20))["status"] == rb.COM_NOVIDADES
+        assert coletor.rodar_historico(c, cfg, cli, hoje=date(2026, 12, 21))["status"] == rb.SEM_NOVIDADES
+        h = c.execute("SELECT * FROM historico ORDER BY horizonte").fetchall()
+        assert {x["horizonte"] for x in h} == {12, 36, 60}
+        # Simula uma nova coleta com benchmark indisponível: não substitui o histórico válido.
+        c.execute("DELETE FROM ajustes WHERE chave='historico_mes_resultado'")
+        c.commit()
+        falhar_cdi = True
+        r = coletor.rodar_historico(c, cfg, cli, hoje=date(2026, 12, 22))
+        assert r["status"] == rb.PARCIAL and "CDI" in r["detalhe"]
+        assert c.execute("SELECT * FROM historico ORDER BY horizonte").fetchall() == h
     rep = {x["chave"]: x["fator"] for x in c.execute("SELECT * FROM reputacao")}
     assert rep["Tiago Reis"] == 0.9 and rep["Encore"] > 1
     assert not list(coletor.cache_dir().glob("inf_diario_fi_*.zip"))
@@ -582,3 +603,279 @@ def test_pautas_priorizam_tese_e_explicam(home):
     assert v.acao_tipo == "estudar" and "Guepardo" in v.por_que and "recompra" in v.por_que and "Gestor com histórico" in v.por_que
     assert any("passa no corte" in x for x in v.muda) and any("+20% em 12 meses" in x for x in v.muda)
     assert dossie.frase(its[1]) == "A empresa anunciou recompra de ações"
+
+
+RSS_VAZIO = b'<rss version="2.0"><channel><title>Fonte artificial</title><link>https://fixture.invalid</link></channel></rss>'
+
+
+@pytest.fixture
+def sem_rede(home, monkeypatch):
+    """Qualquer tentativa de rede inesperada falha o teste, inclusive X e login Bluesky."""
+    cliente_real = httpx.Client
+    cfg = {"feeds": [], "google_news": [], "gurus": [], "gestoras": [],
+           "bluesky": False, "google_news_papeis": False, "youtube": []}
+    respostas = {}
+
+    def responder(req):
+        assert req.url.host == "fixture.invalid" or req.url.host in (
+            "public.api.bsky.app", "news.google.com", "data.sec.gov"
+        ), "host inesperado no teste"
+        chave = str(req.url)
+        if chave not in respostas:
+            pytest.fail(f"requisição inesperada em fixture: {req.url.host}")
+        resp = respostas[chave]
+        if isinstance(resp, Exception):
+            raise resp
+        return resp
+
+    monkeypatch.setattr(coletor, "carregar_config", lambda: cfg)
+    monkeypatch.setattr(httpx, "Client", lambda *a, **kw: cliente_real(
+        *a, **kw, transport=httpx.MockTransport(responder)))
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: pytest.fail("Login inesperado"))
+    for var in ("INVESTIR_SEC_UA", "INVESTIR_X_BEARER", "INVESTIR_X_TETO_USD",
+                "INVESTIR_BSKY_HANDLE", "INVESTIR_BSKY_APP_PASSWORD"):
+        monkeypatch.delenv(var, raising=False)
+    return cfg, respostas
+
+
+def _fontes(**kw):
+    saude = rb.saude_fontes(**kw)
+    assert saude["status"] == "ok"
+    return {f["fonte"]: f for f in saude["fontes"]}
+
+
+def _cli(monkeypatch, capsys, *fontes):
+    monkeypatch.setattr(sys, "argv", ["investir-radar", *fontes])
+    codigo = coletor.main()
+    return codigo, json.loads(capsys.readouterr().out)
+
+
+def test_radar_tentativa_e_sucesso_distintos_e_deduplicacao(sem_rede, monkeypatch):
+    cfg, respostas = sem_rede
+    url = "https://fixture.invalid/feed"
+    cfg["feeds"] = [{"nome": "Carta fictícia", "url": url}]
+    respostas[url] = httpx.Response(200, content=RSS)
+    instante = datetime(2026, 12, 5, 10, tzinfo=UTC)
+    monkeypatch.setattr(rb, "agora", lambda: instante.isoformat())
+    primeiro = instante.isoformat()
+    assert coletor.rodar(["feeds"])["feeds"]["status"] == rb.COM_NOVIDADES
+    instante += timedelta(hours=1)
+    segundo = instante.isoformat()
+    r = coletor.rodar(["feeds"])["feeds"]
+    assert r["status"] == rb.SEM_NOVIDADES and r["novos"] == 0
+    instante += timedelta(hours=1)
+    terceiro = instante.isoformat()
+    respostas[url] = httpx.Response(503)
+    assert coletor.rodar(["feeds"])["feeds"]["status"] == rb.ERRO
+
+    ss = _fontes(agora_em=instante)
+    for f in ("feeds", "feed:Carta fictícia"):
+        assert ss[f]["ultima_tentativa"] == terceiro
+        assert ss[f]["ultimo_sucesso"] == segundo != primeiro
+        assert ss[f]["status"] == rb.ERRO and ss[f]["antigo"]
+    assert ss["mercado"]["status"] == "sem_tentativa" and ss["mercado"]["ultima_tentativa"] is None
+    with closing(rb.abrir_leitura()) as c:
+        assert c.execute("SELECT count(*) FROM itens").fetchone()[0] == 1
+        assert [r[0] for r in c.execute("SELECT status FROM coletas WHERE fonte='feeds' ORDER BY id")] == [
+            rb.COM_NOVIDADES, rb.SEM_NOVIDADES, rb.ERRO]
+
+
+def test_radar_feed_parcial_e_total_cli(sem_rede, monkeypatch, capsys):
+    cfg, respostas = sem_rede
+    bom, ruim = "https://fixture.invalid/bom", "https://fixture.invalid/ruim"
+    cfg["feeds"] = [{"nome": "Bom", "url": bom}, {"nome": "Ruim", "url": ruim}]
+    respostas.update({bom: httpx.Response(200, content=RSS), ruim: httpx.Response(502)})
+    codigo, r = _cli(monkeypatch, capsys, "feeds")
+    assert codigo == 0 and r["status"] == rb.PARCIAL
+    assert r["fontes"]["feeds"]["status"] == rb.PARCIAL
+    assert "feed:Ruim" in r["fontes"]["feeds"]["detalhe"]
+    ss = _fontes()
+    assert ss["feeds"]["ultimo_sucesso"] is None
+    assert ss["feed:Bom"]["ultimo_sucesso"] is not None
+    assert ss["feed:Ruim"]["ultimo_sucesso"] is None
+
+    respostas[bom] = httpx.Response(500)
+    codigo, r = _cli(monkeypatch, capsys, "feeds", "mercado")
+    assert codigo != 0 and r["status"] == rb.ERRO
+    assert all(f["status"] == rb.ERRO for f in r["fontes"].values())
+    assert _fontes()["feed:Bom"]["ultimo_sucesso"] == ss["feed:Bom"]["ultimo_sucesso"]
+    with closing(rb.abrir_leitura()) as c:
+        assert c.execute("SELECT count(*) FROM itens").fetchone()[0] == 1
+
+
+def test_radar_parcial_entre_grupos_com_feed_vazio(sem_rede, monkeypatch, capsys):
+    cfg, respostas = sem_rede
+    cfg["feeds"] = [{"nome": "Vazio, mas válido", "url": "https://fixture.invalid/feed"}]
+    respostas["https://fixture.invalid/feed"] = httpx.Response(200, content=RSS_VAZIO)
+    codigo, r = _cli(monkeypatch, capsys, "mercado", "feeds")
+    assert codigo == 0 and r["status"] == rb.PARCIAL
+    assert r["fontes"]["feeds"]["status"] == rb.SEM_NOVIDADES
+    assert r["fontes"]["mercado"]["status"] == rb.ERRO
+    ss = _fontes()
+    assert ss["feeds"]["ultimo_sucesso"] == ss["feeds"]["ultima_tentativa"]
+    assert ss["mercado"]["ultimo_sucesso"] is None
+
+
+def test_radar_sem_configuracao_13f_e_x(sem_rede, monkeypatch, capsys):
+    cfg, _ = sem_rede
+    cfg["gurus"] = [{"nome": "Gestor artificial", "cik": "1"}]
+    with closing(rb.abrir()) as c:
+        rb.registrar_coleta(c, "13f", rb.SEM_NOVIDADES, ts="2026-11-04T10:00:00+00:00")
+        rb.registrar_coleta(c, "x", rb.SEM_NOVIDADES, ts="2026-12-04T10:00:00+00:00")
+    codigo, r = _cli(monkeypatch, capsys, "13f", "discussoes")
+    assert codigo != 0 and r["status"] == rb.DESABILITADA
+    ss = _fontes()
+    for fonte in ("13f", "13f:Gestor artificial", "discussoes", "x", "bluesky", "google_noticias"):
+        assert ss[fonte]["status"] == rb.DESABILITADA and ss[fonte]["ultima_tentativa"] is not None
+    assert ss["13f"]["ultimo_sucesso"] == "2026-11-04T10:00:00+00:00"
+    assert ss["x"]["ultimo_sucesso"] == "2026-12-04T10:00:00+00:00"
+    assert ss["x"]["antigo"] and ss["13f"]["antigo"]
+    assert "INVESTIR_SEC_UA" in ss["13f"]["detalhe"]
+    assert "INVESTIR_X_BEARER" in ss["x"]["detalhe"]
+    html = TestClient(create_app(require_auth=False)).get("/radar").text
+    for texto in ("Fontes", "Última tentativa", "Último sucesso", "Desabilitada", "Antigo",
+                  "INVESTIR_SEC_UA", "INVESTIR_X_BEARER"):
+        assert texto in html
+    assert "Última coleta " not in html
+
+
+def test_radar_discussoes_parcial_mesmo_sem_itens(sem_rede, monkeypatch):
+    cfg, respostas = sem_rede
+    cfg["bluesky"] = True
+    cfg["google_news_papeis"] = True
+    monkeypatch.setattr(discussoes, "alvos", lambda *a: ["TEST3", "TEST4"])
+    monkeypatch.setattr(discussoes, "bluesky", lambda cli, tk: None if tk == "TEST3" else (
+        (_ for _ in ()).throw(httpx.ReadTimeout("erro de rede"))))
+    for tk in ("TEST3", "TEST4"):
+        respostas[feeds.google_news_url(tk, "3d")] = httpx.Response(200, content=RSS_VAZIO)
+    r = coletor.rodar(["discussoes"])["discussoes"]
+    assert r["status"] == rb.PARCIAL and r["novos"] == 0
+    b = r["subfontes"]["bluesky"]
+    assert b["status"] == rb.PARCIAL and b["consultas_validas"] == 1 and "TEST4" in b["detalhe"]
+    ss = _fontes()
+    assert ss["bluesky"]["ultimo_sucesso"] is None
+    assert ss["google_noticias"]["status"] == rb.SEM_NOVIDADES
+    assert ss["x"]["status"] == rb.DESABILITADA
+
+
+def test_radar_erro_de_login_nao_impede_outras_fontes_nem_vaza_segredo(sem_rede, monkeypatch, caplog, capsys):
+    cfg, respostas = sem_rede
+    cfg["bluesky"] = True
+    cfg["google_news_papeis"] = True
+    segredo = "CREDENCIAL_ARTIFICIAL_NAO_PUBLICAR"
+    monkeypatch.setenv("INVESTIR_BSKY_APP_PASSWORD", segredo)
+    monkeypatch.setattr(discussoes, "alvos", lambda *a: ["TEST3"])
+
+    def login():
+        raise RuntimeError(segredo)
+
+    monkeypatch.setattr(coletor, "_cliente_bluesky", login)
+    respostas[feeds.google_news_url("TEST3", "3d")] = httpx.Response(200, content=RSS_VAZIO)
+    codigo, r = _cli(monkeypatch, capsys, "discussoes")
+    assert codigo == 0 and r["status"] == rb.PARCIAL
+    assert r["fontes"]["discussoes"]["subfontes"]["google_noticias"]["status"] == rb.SEM_NOVIDADES
+    assert segredo not in json.dumps(r) and segredo not in caplog.text
+    with closing(rb.abrir_leitura()) as c:
+        assert segredo not in str([tuple(row) for row in c.execute("SELECT * FROM coletas")])
+    html = TestClient(create_app(require_auth=False)).get("/radar").text
+    assert segredo not in html and "Parcial" in html
+
+
+def test_radar_http_200_com_corpo_invalido_nao_e_sucesso(sem_rede, monkeypatch, capsys):
+    cfg, respostas = sem_rede
+    url = "https://fixture.invalid/feed"
+    cfg["feeds"] = [{"nome": "Feed", "url": url}]
+    respostas[url] = httpx.Response(200, text="<html>Erro de autenticação</html>")
+    codigo, r = _cli(monkeypatch, capsys, "feeds")
+    assert codigo != 0 and r["status"] == rb.ERRO
+
+
+def test_radar_13f_http_erro_nao_e_coleta_vazia(sem_rede, monkeypatch, capsys):
+    cfg, respostas = sem_rede
+    ua = "Contato Artificial usuario@fixture.invalid"
+    monkeypatch.setenv("INVESTIR_SEC_UA", ua)
+    cfg["gurus"] = [{"nome": "Gestor fictício", "cik": "1"}]
+    respostas[sec13f.SUBMISSIONS.format(cik="0000000001")] = httpx.Response(403, json={"erro": ua})
+    codigo, r = _cli(monkeypatch, capsys, "13f")
+    assert codigo != 0 and r["status"] == rb.ERRO
+    assert "HTTP 403" in r["fontes"]["13f"]["subfontes"]["13f:Gestor fictício"]["detalhe"]
+    assert ua not in json.dumps(r)
+
+
+def test_radar_base_ausente_sem_criar_arquivo(home):
+    p = rb.caminho(criar=False)
+    saude = rb.saude_fontes()
+    assert saude["status"] == "base_ausente"
+    assert {f["fonte"] for f in saude["fontes"]} >= set(rb.CADENCIAS)
+    assert all(f["ultima_tentativa"] is None and f["ultimo_sucesso"] is None for f in saude["fontes"])
+    assert not p.parent.exists()
+    html = TestClient(create_app(require_auth=False)).get("/radar").text
+    assert "Base do Radar ausente" in html and "Sem tentativa" in html
+    assert not p.exists()
+
+
+def test_radar_frescor_respeita_cadencia(home):
+    agora = datetime(2026, 12, 5, 12, tzinfo=UTC)
+    with closing(rb.abrir()) as c:
+        for fonte, dias in (("mercado", 2), ("feeds", 2), ("cda", 20), ("13f", 60), ("historico", 40),
+                             ("discussoes", 0), ("x", 0)):
+            rb.registrar_coleta(c, fonte, rb.SEM_NOVIDADES, ts=(agora - timedelta(days=dias)).isoformat())
+    ss = _fontes(agora_em=agora)
+    assert {f for f, r in ss.items() if r["antigo"]} == {"feeds", "historico"}
+    assert ss["13f"]["cadencia_dias"] == 93 and ss["cda"]["cadencia_dias"] == 31
+
+
+def test_radar_le_e_migra_coletas_antigas(home):
+    p = rb.caminho()
+    segredo = "CREDENCIAL_ARTIFICIAL_LEGADA"
+    ts = "2026-12-01T10:00:00+00:00"
+    with closing(sqlite3.connect(p)) as c:
+        c.execute("""CREATE TABLE coletas (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, fonte TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('ok','erro','vazio')), detalhe TEXT)""")
+        c.executemany("INSERT INTO coletas VALUES (?,?,?,?,?)", [
+            (4, ts, "feed:Bom", "ok", '{"novos":2}'),
+            (5, ts, "13f", "vazio", "configure INVESTIR_SEC_UA"),
+            (6, ts, "historico", "vazio", "{}"),
+            (7, ts, "feed:Bom", "erro", segredo),
+            (8, ts, "triagem", "ok", "fora do radar"),
+        ])
+        c.commit()
+    ss = _fontes()
+    assert ss["feed:Bom"]["ultimo_sucesso"] == ts and ss["feed:Bom"]["status"] == rb.ERRO
+    assert ss["13f"]["status"] == rb.DESABILITADA and ss["13f"]["ultimo_sucesso"] is None
+    assert ss["historico"]["status"] == "legado" and ss["historico"]["ultimo_sucesso"] is None
+    assert segredo not in json.dumps(ss) and "triagem" not in ss
+    # Leitura não altera a base; o primeiro escritor migra o CHECK.
+    with closing(sqlite3.connect(p)) as c:
+        assert rb.COM_NOVIDADES not in c.execute("SELECT sql FROM sqlite_master WHERE name='coletas'").fetchone()[0]
+    with closing(rb.abrir()) as c:
+        rb.registrar_coleta(c, "feeds", rb.PARCIAL, {"detalhe": "Coleta incompleta: feed:Bom.", "versao_status": 1})
+        assert [r[0] for r in c.execute("SELECT id FROM coletas ORDER BY id")] == [4, 5, 6, 7, 8, 9]
+    with closing(rb.abrir()) as c:
+        assert c.execute("SELECT count(*) FROM coletas").fetchone()[0] == 6
+        assert c.execute("SELECT detalhe FROM coletas WHERE id=7").fetchone()[0] == segredo
+    assert _fontes()["feeds"]["status"] == rb.PARCIAL
+
+
+def test_radar_cda_falha_preserva_retratos_e_ideias(home, monkeypatch):
+    cfg = {"gestoras": GESTORAS}
+    data = _zip_cda([_l("DYNAMO COUGAR FIA", "PRIO3", 100, 1000)], "202609")
+    with closing(rb.abrir()) as c:
+        cda.gravar_retrato(c, "Dynamo", "202608", {"TEST3": cda.Posicao("TEST3", "", 100, 1000)})
+        rb.gravar(c, [rb.Item("antiga", "gestora", "Dynamo", "Ideia válida", HOJE)])
+
+        def responder(req):
+            if str(req.url) == cda.BASE_URL:
+                return httpx.Response(200, text='<a href="cda_fi_202608.zip">a</a><a href="cda_fi_202609.zip">b</a>')
+            return httpx.Response(200, content=data, headers={"content-length": str(len(data))})
+
+        def falhar(*a, **kw):
+            raise RuntimeError("Falhou depois de substituir retratos")
+
+        monkeypatch.setattr(cda, "comparar", falhar)
+        with httpx.Client(transport=httpx.MockTransport(responder)) as cli:
+            r = coletor._executar(c, "cda", lambda: coletor.rodar_cda(c, cfg, cli))
+        assert r["status"] == rb.ERRO
+        assert c.execute("SELECT ativo FROM carteiras").fetchone()[0] == "TEST3"
+        assert c.execute("SELECT chave FROM itens").fetchone()[0] == "antiga"
