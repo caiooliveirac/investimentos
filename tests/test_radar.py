@@ -496,6 +496,9 @@ def test_rodar_historico_ponta_a_ponta(tmp_path, monkeypatch):
     outros = "".join(f"FI;33.333.333/0001-{i:02d};OUTRO FIA {i};2026-09-30;Ações;Ação;1;100;PETR4;P\n" for i in range(20))
     cda = _zip("cda_fi_BLC_4_202609.csv", cab4 + outros + "FI;22.222.222/0001-22;ENCORE LONG FIA;2026-09-30;Ações;Ação;1;100;VULC3;V")
     (coletor.cache_dir() / "cda_fi_202609.zip").write_bytes(cda)
+    # mês completo mais recente com a Encore sob sigilo (fora do bloco 4): vale o mês anterior, em que ela aparece
+    (coletor.cache_dir() / "cda_fi_202609.zip").rename(coletor.cache_dir() / "cda_fi_202608.zip")
+    (coletor.cache_dir() / "cda_fi_202609.zip").write_bytes(_zip("cda_fi_BLC_4_202609.csv", cab4 + outros + outros[:120]))
     # meses seguintes ainda incompletos na CVM (arquivo pequeno, sem o fundo): não podem ser o retrato usado
     for ym in ("202610", "202611"):
         (coletor.cache_dir() / f"cda_fi_{ym}.zip").write_bytes(_zip(f"cda_fi_BLC_4_{ym}.csv", cab4))

@@ -297,7 +297,14 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
     # A CVM publica os meses recentes aos poucos (vários meses seguidos ficam incompletos, e o fundo some do
     # arquivo): usa o mês completo mais recente, com o mesmo critério da coleta de carteiras.
     completos = cda.meses_completos({m: cda.tamanho_blc4(p) for m, p in cdas.items()}) or sorted(cdas)
-    fundos = historico.fundos_por_gestora(cdas[completos[-1]], cfg.get("gestoras", []))
+    # Carteira sob sigilo some do bloco 4 nos meses recentes e só volta nos antigos quando a CVM republica:
+    # do mais recente para o mais antigo, cada gestora fica com o primeiro mês em que aparece.
+    fundos: dict[str, list] = {}
+    for mes in reversed(completos):
+        faltam = [g for g in cfg.get("gestoras", []) if g["nome"] not in fundos]
+        if not faltam:
+            break
+        fundos.update({g: xs for g, xs in historico.fundos_por_gestora(cdas[mes], faltam).items() if xs})
     principal = {g: xs[0] for g, xs in fundos.items() if xs}
     cnpjs = {x[0] for x in principal.values()}
     pontos = {fim_ym: None, **{historico.meses_atras(fim_ym, h): None for h in historico.HORIZONTES}}
