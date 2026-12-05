@@ -705,6 +705,7 @@ def _carga_universo(s: dict) -> str:
     """Resumo somente leitura do bootstrap, independente da saúde da fila."""
     rotulos = {"ok": "OK", "parcial": "Parcial", "bloqueada": "Bloqueada",
                "erro": "Erro", "em_andamento": "Em andamento ou interrompida"}
+
     def estado(r):
         if not r:
             return "Sem tentativa registrada"
@@ -730,20 +731,26 @@ def _carga_universo(s: dict) -> str:
         nome_fonte = ("CVM/FCA" if pais == "BR" else "SEC · Nasdaq/NYSE") if base else "—"
         linha_sic = (f'{v["com_sic"]}/{v["n"]} · último preenchimento {quando(v["sic_em"], ano=True)}'
                      if pais == "US" else "Não se aplica")
+        incertos = f"{v['setor_incerto']} {'incerto' if v['setor_incerto'] == 1 else 'incertos'}"
         linhas.append(f"""<tr><th scope="row">{nome}</th><td>{v['n']} ativos · {v['ausentes']} ausentes preservados</td>
-<td>{v['com_setor']}/{v['n']} com setor · {v['setor_incerto']} incertos</td><td>{linha_sic}</td>
+<td>{v['com_setor']}/{v['n']} com setor · {incertos}</td><td>{linha_sic}</td>
 <td>{v['com_porte']}/{v['n']} com porte{f" · {v['porte_descritivo']} descritivos (não point-in-time)" if pais == "US" else ""}</td>
 <td>{quando(base['ts'], ano=True) if base else "Não registrada"}<details><summary>Origem: {nome_fonte}</summary>{fonte}</details></td>
 <td>{e(estado(tentativa))} · {quando(tentativa['ts'], ano=True) if tentativa else "—"}</td></tr>""")
     r = s.get("ultima_rodada")
     etapas = " · ".join(f"{e(k)}: {e(estado(v))}" for k, v in (r or {}).get("etapas", {}).items())
+    sic = s.get("ultimo_lote_sic")
+    checagem = s.get("ultima_checagem")
+    resumo_checks = (checagem or {}).get("etapas", {}).get("falsificadores", {})
+    qtd_checks = f' · {resumo_checks["checados"]} checados, {resumo_checks["sem_dado"]} sem dado' if "checados" in resumo_checks else ""
     return f"""<section class="bloco"><header class="bloco-topo"><h2>Carga do universo</h2>
 <p>Rotina diária · última rodada: {rodada(r)}. Cobertura consultada em {quando(s['consultado_em'], ano=True)} (horário da Bahia).</p>
 <p>{etapas}</p></header>
-<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr><th>País</th><th>Emissores</th><th>Setor</th>
+<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela tr-carga"><thead><tr><th>País</th><th>Emissores</th><th>Setor</th>
 <th>SIC</th><th>Porte</th><th>Última base válida (origem)</th><th>Última tentativa</th></tr></thead>
 <tbody>{''.join(linhas)}</tbody></table></div>
-<p>Último lote SIC: {e(estado(s.get('ultimo_lote_sic')))} · Falsificadores: {rodada(s.get('ultima_checagem'))}.</p>
+<p>Último lote SIC: {e(estado(sic))}{' · '+quando(sic['ts'], ano=True) if sic else ""}.</p>
+<p>Falsificadores: {rodada(checagem)}{qtd_checks}.</p>
 <p class="rodape-bloco">Setor só pela CVM é classificação ampla, incerta. Ausências de uma listagem válida não apagam a triagem anterior.
 Porte EUA por frames é descritivo, não histórico seguro. Falhas não substituem a última listagem válida.</p></section>"""
 
@@ -1283,7 +1290,10 @@ async def empresa(request: Request) -> Response:
         uni = None
         if c is not None:
             try:
-                r = c.execute("SELECT * FROM universo WHERE ticker=? OR tickers LIKE ? LIMIT 1", (t, f'%"{t}"%')).fetchone()
+                colunas = {r["name"] for r in c.execute("PRAGMA table_info(universo)")}
+                ordem = " ORDER BY ausente_desde IS NOT NULL, carregado_em DESC" if "ausente_desde" in colunas else ""
+                r = c.execute("SELECT * FROM universo WHERE ticker=? OR tickers LIKE ?" + ordem + " LIMIT 1",
+                              (t, f'%"{t}"%')).fetchone()
                 uni = dict(r) if r else None
             except sqlite3.OperationalError:
                 uni = None

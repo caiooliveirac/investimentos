@@ -293,10 +293,12 @@ def _migrar_universo(c):
             c.execute("""UPDATE universo SET receita_periodo=substr(receita_ref,instr(receita_ref,' CY')+3,4)||'-12-31'
                          WHERE pais='US' AND receita_ref LIKE 'sec:frame % CY____ %'""")
             # A origem antiga podia misturar o setor CVM com o do mercado.
-            c.execute("""UPDATE universo SET setor_fonte='Legado (origem incerta): '||coalesce(setor_fonte,setor)
-                         WHERE setor IS NOT NULL OR setor_fonte IS NOT NULL""")
-            c.execute("""UPDATE universo SET setor_fonte='SEC SIC '||sic||' (legado)'
-                         WHERE pais='US' AND sic GLOB '[0-9][0-9][0-9][0-9]' AND sic<>'0000'""")
+            c.execute("""UPDATE universo SET setor_fonte=CASE
+                         WHEN pais='US' AND sic GLOB '[0-9][0-9][0-9][0-9]' AND sic<>'0000'
+                         THEN 'SEC SIC '||sic||' (legado): '||coalesce(setor_fonte,setor,'')
+                         ELSE 'Legado (origem incerta): '||coalesce(setor_fonte,setor) END
+                         WHERE setor IS NOT NULL OR setor_fonte IS NOT NULL
+                           OR (pais='US' AND sic GLOB '[0-9][0-9][0-9][0-9]' AND sic<>'0000')""")
 
 
 def _home_leitura() -> Path:

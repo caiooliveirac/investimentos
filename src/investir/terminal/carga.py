@@ -8,8 +8,8 @@ rodada em andamento e as etapas já concluídas consultáveis.
 import json
 import re
 import sqlite3
-from zipfile import BadZipFile
 from pathlib import Path
+from zipfile import BadZipFile
 
 from .. import sec_contato
 from ..mercado import base as mercado
@@ -21,13 +21,16 @@ PASTA_SEMENTES = Path("exemplos/cadeias")
 
 def _carregar_pais(c, cp, pais, ano_fca, ano_receita_eua):
     avisos = []
+    if pais == "US":
+        # Não chamar carga agendada "ok" com apenas cache SEC e configuração
+        # ausente, mesmo que a leitura offline isolada seja permitida.
+        sec_contato.contato()
+    if cp is None:
+        return {"status": "erro", "motivo": "Base de pesquisa indisponível; última base válida preservada."}
     if pais == "BR":
         caminho = mercado.caminho()
         linhas, fonte = universo.linhas_br(cp, ano_fca, mercado=caminho if caminho.is_file() else None)
     else:
-        # Não chamar carga agendada "ok" com apenas cache SEC e configuração
-        # ausente, mesmo que a leitura offline isolada seja permitida.
-        sec_contato.contato()
         linhas, fonte = universo.linhas_eua(cp, ano_receita_eua, avisos=avisos)
     n = universo.carregar(c, pais, linhas, fonte)
     return {"status": "parcial" if avisos else "ok", "n": n, "fonte": fonte, "avisos": avisos}
@@ -39,6 +42,8 @@ def _sic(c, cp, limite, etapa_us):
         return {"status": "erro", "motivo": "Lote adiado: listagem EUA indisponível ou anômala nesta rodada."}
     if not universo.contagem(c).get("US", {}).get("n"):
         return {"status": "erro", "motivo": "Sem listagem EUA válida para enriquecer."}
+    if cp is None:
+        return {"status": "erro", "motivo": "Base de pesquisa indisponível."}
     r = universo.lote_sic(c, cp, limite)
     if r["falhas"]:
         status = "parcial" if r["preenchidos"] else "erro"
@@ -51,6 +56,8 @@ def _sic(c, cp, limite, etapa_us):
 
 
 def _sementes(c, cp, pasta):
+    if cp is None:
+        return {"status": "erro", "motivo": "Base de pesquisa indisponível para validar as gravações."}
     arquivos = sorted(pasta.glob("*.json"))
     if not arquivos:
         return {"status": "erro", "motivo": "Nenhum arquivo de semente encontrado."}
@@ -58,8 +65,10 @@ def _sementes(c, cp, pasta):
     for arquivo in arquivos:
         try:
             r = sementes.importar_arquivo(c, cp, arquivo)
-            resultados.append({"arquivo": arquivo.name,
-                               "status": "parcial" if r["erros"] else "ok",
+            status = "ok"
+            if r["erros"]:
+                status = "parcial" if (r["sustentadas"] or r["hipoteses"] or r["preservadas"]) else "erro"
+            resultados.append({"arquivo": arquivo.name, "status": status,
                                "novas_sustentadas": r["sustentadas"], "novas_hipoteses": r["hipoteses"],
                                "preservadas": r["preservadas"], "erros": len(r["erros"])})
         except Exception:
@@ -160,6 +169,16 @@ def situacao(c):
     """
     if c is None:
         return {}
+    if c.in_transaction:
+        return _situacao(c)
+    c.execute("BEGIN")  # mesmo retrato SQLite entre contagens, cargas e etapas
+    try:
+        return _situacao(c)
+    finally:
+        c.rollback()  # leitura, inclusive no mode=ro
+
+
+def _situacao(c):
     ts = banco.agora()
     tabelas = {r["name"] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if "universo" not in tabelas:
@@ -168,7 +187,7 @@ def situacao(c):
     tem_rodadas = "carga_rodadas" in tabelas and "carga_etapas" in tabelas
     out = {"consultado_em": ts}
     for pais in ("BR", "US"):
-        ultima_base = c.execute("SELECT ts,n,fonte FROM universo_cargas WHERE pais=? ORDER BY id DESC LIMIT 1",
+        ultima_base = c.execute("SELECT ts,n,fonte FROM universo_cargas WHERE pais=? AND n>0 ORDER BY id DESC LIMIT 1",
                                 (pais,)).fetchone() if "universo_cargas" in tabelas else None
         out[pais] = contagens.get(pais, dict(n=0, com_setor=0, com_sic=0, com_porte=0, ausentes=0,
                                              setor_incerto=0, porte_descritivo=0, sic_em=None)).copy()

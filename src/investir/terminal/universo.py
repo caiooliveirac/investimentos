@@ -74,7 +74,7 @@ def porte(vocab, receita: float | None, moeda: str | None) -> str | None:
 
 def _setor(linha, vocab):
     mercado, cvm_setor, sic = (linha.get(k) for k in ("mercado_setor", "cvm_setor", "sic"))
-    if linha.get("setor"):
+    if linha.get("setor") in vocab.setores:
         return linha["setor"], linha.get("setor_fonte") or "Classificação informada"
     setor = setor_canonico(vocab, cvm_setor=cvm_setor, mercado=mercado, sic=sic)
     if _mercado_valido(mercado):
@@ -97,6 +97,7 @@ def _validar_listagem(pais, linhas, anteriores):
         raise ErroUniverso("Listagem vazia; última base válida preservada.")
     prefixo = "cvm:" if pais == "BR" else "sec:"
     ids = set()
+    tickers = set()
     for l in linhas:
         if (not isinstance(l, dict) or not all(_texto(l.get(k)) for k in ("id", "ticker", "nome"))
                 or not re.fullmatch(prefixo + r"[0-9]+", l["id"])
@@ -104,6 +105,10 @@ def _validar_listagem(pais, linhas, anteriores):
                 or not isinstance(l.get("tickers") or [l["ticker"]], list)
                 or not all(_texto(t) for t in (l.get("tickers") or [l["ticker"]]))):
             raise ErroUniverso("Listagem com linhas inválidas ou emissores duplicados.")
+        codigos = set(l.get("tickers") or [l["ticker"]]) | {l["ticker"]}
+        if tickers & codigos:
+            raise ErroUniverso("Listagem com o mesmo ticker associado a emissores distintos.")
+        tickers.update(codigos)
         ids.add(l["id"])
     if len(ids & anteriores) < MIN_FRACAO_LISTAGEM * len(anteriores):
         raise ErroUniverso("Listagem anômala: perda ou troca de mais de 20% dos emissores ativos.")
@@ -128,8 +133,7 @@ def carregar(c, pais: str, linhas: list[dict], fonte: str, vocab=None) -> int:
             nivel_anterior = _nivel_setor(velho.get("setor_fonte"))
             if (velho.get("setor") or velho.get("setor_fonte")) and (
                 _nivel_setor(setor_fonte) < nivel_anterior
-                or (velho.get("setor") and not setor and not (
-                    setor_fonte and setor_fonte.startswith("Fundamentus") and nivel_anterior < 2))
+                or (velho.get("setor") and not setor)
                 or not setor_fonte
             ):
                 setor, setor_fonte = velho["setor"], velho["setor_fonte"]
@@ -362,8 +366,12 @@ def lote_sic(c, c_pesq, limite: int = 200, ids: list[str] | None = None) -> dict
             if (not isinstance(sub, dict) or not sic_valido(sub.get("sic"))
                     or ("cik" in sub and str(sub["cik"]).lstrip("0") != cik.lstrip("0"))):
                 raise ErroUniverso("SIC ausente ou resposta inesperada.")
-        except RuntimeError:
+        except RuntimeError as exc:
             falhas += 1
+            # Um emissor sem submissions (404) não torna os demais
+            # indisponíveis. Em 429/403/5xx/transporte, adia o restante.
+            if "Resposta HTTP 404." in str(exc):
+                continue
             break
         except (ValueError, KeyError, OSError, TypeError):
             falhas += 1
@@ -406,6 +414,6 @@ def contagem(c) -> dict:
         v["com_sic"] += sic_valido(r["sic"])
         v["setor_incerto"] += bool(r["setor"] and _nivel_setor(r["setor_fonte"]) < 2)
         v["porte_descritivo"] += bool(r["porte"] and r["pais"] == "US")
-        if r.get("sic_em") and (v["sic_em"] is None or r["sic_em"] > v["sic_em"]):
+        if sic_valido(r["sic"]) and r.get("sic_em") and (v["sic_em"] is None or r["sic_em"] > v["sic_em"]):
             v["sic_em"] = r["sic_em"]
     return out

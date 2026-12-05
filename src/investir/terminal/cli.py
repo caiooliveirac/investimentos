@@ -223,8 +223,12 @@ def _executar_entrega2(args):
         c = banco.conectar()
         recursos.callback(c.close)
         if args.grupo in {"carga", "universo"}:
-            cp = pesquisa.conectar()
-            recursos.callback(cp.close)
+            try:
+                cp = pesquisa.conectar()
+            except (sqlite3.Error, OSError):
+                cp = None  # o terminal ainda pode registrar o erro por etapa
+            if cp is not None:
+                recursos.callback(cp.close)
             if args.grupo == "carga":
                 r = carga.executar(c, cp, ano_fca=args.ano_fca, ano_receita_eua=args.ano_receita_eua,
                                    limite_sic=args.limite_sic, pasta=args.sementes)
@@ -370,10 +374,17 @@ def main():
             return 1
         print(json.dumps(resposta, indent=2, ensure_ascii=False))
         return 1 if registro.status == "falhou" else 0
-    try:
-        resposta = _executar(args)
-    except (OSError, ValueError, KeyError) as exc:
-        parser.exit(1, f"investir-terminal: {exc}\n")
+    if args.grupo == "carga" or (args.grupo == "falsificadores" and args.registrar_rodada):
+        try:
+            resposta = _executar(args)
+        except (sqlite3.Error, OSError):
+            print(json.dumps({"status": "erro", "motivo": "Não foi possível abrir ou registrar a rodada no terminal."}))
+            return 1
+    else:
+        try:
+            resposta = _executar(args)
+        except (OSError, ValueError, KeyError) as exc:
+            parser.exit(1, f"investir-terminal: {exc}\n")
     if args.grupo in {"descobrir", "investigar"} and not (args.json_global or args.json):
         _imprimir_descoberta(resposta)
     elif getattr(args, "comando", None) == "ver" and not (args.json_global or args.json):
@@ -382,5 +393,5 @@ def main():
         print(json.dumps(resposta, indent=2, ensure_ascii=False))
     if getattr(args, "comando", None) == "importar" and resposta["erros"]:
         raise SystemExit(1)
-    if isinstance(resposta, dict) and resposta.get("status") in {"erro", "bloqueada"}:
+    if args.grupo in {"carga", "universo", "falsificadores"} and isinstance(resposta, dict) and resposta.get("status") in ("erro", "bloqueada"):
         return 1

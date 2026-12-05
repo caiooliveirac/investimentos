@@ -1256,3 +1256,46 @@ def test_desk_mostra_ultima_rodada_bloqueada_e_cobertura_sem_escrita(carga_fixtu
     assert UA_FIXTURE not in html.text and not fontes.hits
     assert p.read_bytes() == antes
     assert not fila.caminho().exists()
+
+
+def test_carga_registra_falha_local_por_etapa_sem_rede(carga_fixture, monkeypatch, capsys):
+    fontes, _ = carga_fixture
+
+    def falha():
+        raise sqlite3.OperationalError("caminho interno que não deve vazar")
+
+    monkeypatch.setattr(pesquisa, "conectar", falha)
+    monkeypatch.setattr("sys.argv", ["investir-terminal", "carga"])
+    assert cli.main() == 1
+    bruto = capsys.readouterr().out
+    r = json.loads(bruto)
+    assert r["status"] == "erro"
+    assert set(v["status"] for v in r["etapas"].values()) == {"erro"}
+    assert "caminho interno" not in bruto and not fontes.hits
+    with closing(banco.abrir_leitura()) as c:
+        assert carga.situacao(c)["ultima_rodada"]["status"] == "erro"
+
+
+def test_upsert_rollback_inclui_fts_e_registro_da_base(mundo, monkeypatch):
+    c, *_ = mundo
+    antes = _linhas(c, "BR")
+    ultimo = carga.situacao(c)["BR"]["ultima_base_valida"]
+
+    def falha(*_):
+        raise sqlite3.OperationalError("erro artificial de indexação")
+
+    monkeypatch.setattr(universo, "reindexar_fts", falha)
+    novas = [l | {"nome": "novo"} for l in UNIVERSO if l["pais"] == "BR"]
+    with pytest.raises(sqlite3.OperationalError):
+        universo.carregar(c, "BR", novas, "fixture 2")
+    assert _linhas(c, "BR") == antes
+    assert carga.situacao(c)["BR"]["ultima_base_valida"] == ultimo
+
+
+def test_sic_404_nao_impede_outros_emissores(carga_fixture, capsys):
+    fontes, rodar = carga_fixture
+    fontes.respostas[sec.SUBMISSIONS.format(cik="0000000001")] = 404
+    rodar()
+    r = json.loads(capsys.readouterr().out)["etapas"]["SIC"]
+    assert r["status"] == "parcial" and r["tentados"] == 5
+    assert r["preenchidos"] == 4 and r["pendentes"] == 1 and r["falhas"] == 1

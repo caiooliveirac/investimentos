@@ -145,15 +145,121 @@ emissores EUA (SIC) e companyfacts de MU, NVDA e FN. As sementes da entrega 1 fo
   [resultado](../evidencias/issue-18/memoria-ia-eua-resultado.json),
   [voz](../evidencias/issue-18/memoria-ia-eua-voz.json), [briefing](../evidencias/issue-18/briefing-voz.json).
 
+## Carga automática do universo e das cadeias (#90)
+
+O deploy por pull instala e habilita:
+- `investir-terminal-carga.timer`: diariamente às 08h30 (Bahia), com até 10 min
+  de atraso aleatório e recuperação de disparo perdido. Executa
+  `investir-terminal carga --limite-sic 200 --sementes /opt/investir/exemplos/cadeias`.
+  Sem modelos. Grava só em `pesquisa/` (artefatos) e `terminal/`.
+  Lê a **mesma** configuração SEC privada `/etc/investir/radar.env` que Radar e
+  pesquisa; não copia valores para o terminal.env nem para o repositório.
+- `investir-terminal-falsificadores.timer`: diariamente às 10h (Bahia), também
+  persistente com jitter de 10 min. Executa `falsificadores checar --registrar-rodada`
+  com rede INET bloqueada e escrita apenas em `terminal/`. É separado para
+  checar dados locais mesmo se o acesso às fontes falhar. Checagens são únicas
+  por condição e data; série ausente vira lacuna, não condição verdadeira/falsa.
+- O trabalhador de investigações permanece a cada 5 min, escrevendo só em
+  `terminal/` e `terminal-fila/`; nenhuma alteração nas exceções de escrita do painel.
+
+Não é preciso importar ou carregar à mão. O Research Desk (/desk e /research)
+mostra contagem **dinâmica** por país, cobertura de setor/SIC/porte, setor incerto,
+ausentes preservados, data de consulta, última listagem válida, URL/hash/data
+dos artefatos, última tentativa e etapas da última rodada, inclusive bloqueio
+de configuração SEC. A CLI `investir-terminal universo contagem` retorna o mesmo
+retrato em JSON, somente leitura (inclusive sobre uma base anterior à migração).
+A saúde M1 do trabalhador e da fila permanece independente dessa carga.
+
+### Política de qualidade e atualização
+
+1. **Listagem válida.** Cada país é atualizado em sua própria transação SQLite,
+   com o índice FTS e o registro em `universo_cargas` juntos. Uma listagem vazia,
+   com estrutura/identidades inválidas, ticker duplicado entre emissores, ou que
+   deixa de conter mais de 20% dos emissores ativos do retrato anterior é recusada
+   integralmente; também é recusada uma troca brusca de identidades com contagem
+   similar. É uma barreira de sanidade conservadora, não um número fixo de
+   emissores. Na primeira carga, sem referência anterior, a validação é estrutural
+   e de não-vazio; um subconjunto plausível pode só ser detectado com conferência
+   da fonte. Uma mudança real maior que 20% merece revisão da fonte pelo operador.
+   Nem a ausência do contato SEC nem a indisponibilidade de uma fonte apagam
+   dados do país; falha de um país não impede o outro nem as sementes.
+2. **Ausências e enriquecimento.** Emissores ausentes de um retrato aceito recebem
+   `ausente_desde`, não são apagados nem entram na busca FTS/triagem do universo
+   ativo. Relações do grafo ainda podem citá-los, com aviso de fora da listagem.
+   Reaparecimento reativa a mesma identidade CVM/CIK e preserva SIC, setor e
+   porte. Mantém enriquecimento válido, origem e período quando faltam valores
+   melhores; não troca classificação específica pela ampla e não troca porte
+   conhecido por receita mais antiga ou incompleta. Migração adiciona campos,
+   não recria a tabela. Origem de setor legado ambígua é marcada como incerta
+   (SIC legado válido mantém o código); não recupera registros apagados antes
+   dessa versão.
+3. **Fontes e tempo.** Reusa cache de cadastro CVM de até 30 dias, FCA e índice
+   SEC de até 7 dias; frames SEC de até 30 dias. Se o cache vencer, falha na
+   atualização não vira sucesso. Um replay de artefato ainda válido é aceito,
+   com sua data/hash original, não uma nova comprovação de acesso ao provedor.
+   FCA usa o ano corrente por padrão; se ainda não estiver disponível, preserva
+   a base anterior (sem fingir que o ano anterior é o atual). Frames do ano
+   civil anterior podem faltar: listagem válida com frames indisponíveis ou
+   anômalos é **parcial**, e conserva o porte anterior quando existente.
+   O porte EUA é descritivo (`porte_tipo=descritivo`, referência do frame e
+   período), sem data de arquivamento; não é usado para ordenar nem filtrar por
+   receita em consultas históricas. O próprio universo é um retrato atual, não
+   uma reconstrução point-in-time de listagens/segmentos.
+4. **SIC.** Até 200 pendências por rodada (SIC ausente, inválido ou legado
+   0000; não há expiração automática de SIC válido nesta versão).
+   Nunca consultados primeiro, depois tentativa mais antiga, com receita
+   decrescente como desempate. Resposta inválida não se transforma em código
+   0000 preenchido; falhas permanecem pendentes. Erro de provedor interrompe o
+   lote para não repetir uma indisponibilidade centenas de vezes; 404 de
+   emissor isolado não impede os demais. Usa exclusivamente artefatos e a
+   política existente de contato/ritmo SEC. Se a listagem EUA falhar, o lote
+   naquela rodada é adiado. Um SIC válido fora das faixas do vocabulário conta
+   como SIC, mas não necessariamente como setor canônico.
+5. **Brasil.** A classificação específica do Fundamentus lida de
+   `mercado.sqlite` tem precedência sobre o SETOR_ATIV amplo. Medicamentos e
+   Outros Produtos → saúde; Produtos de Uso Pessoal e de Limpeza → higiene.
+   Sem classificação específica, Farmacêutico e Higiene continua candidato
+   amplo de saúde com **incerteza explícita**, não prova de atividade
+   farmacêutica. Setor sem correspondência canônica não substitui um setor
+   válido anterior. A origem é gravada em `setor_fonte`.
+6. **Sementes.** Os três JSONs em `exemplos/cadeias/` são importados offline,
+   com autor `semente:<arquivo>.json`, conferindo os hashes do manifesto.
+   Só insere nós/temas ausentes e arestas sem estado anterior. Arestas já
+   existentes, inclusive hipóteses, revisadas/refutadas/encerradas, e temas
+   editados não são reescritos. Uma relação que falhou sem criar estado pode
+   ser tentada novamente. Revisar uma aresta existente é ação editorial
+   explícita, não função da carga diária. Recortes offline são excluídos do
+   cache de coletas integrais; o replay usa o hash exato do manifesto mesmo
+   se houver uma versão mais recente do mesmo URL na pesquisa.
+
+### Estado e auditoria
+
+`terminal.sqlite` mantém `carga_rodadas` (tipo, início, fim, situação) e
+`carga_etapas` (rodada, etapa, data, situação e resumo JSON). Cada etapa
+concluída é registrada mesmo que uma posterior falhe; se o processo for
+interrompido, a rodada permanece sem fim e não é classificada como sucesso.
+`ok` = etapa válida, `parcial` = parte válida (inclui pendências SIC após o
+limite), `bloqueada` = falta ou invalidade da configuração do contato SEC,
+`erro` = etapa sem sucesso. Rodada completa só é ok se todas as etapas forem;
+uma rodada parcial retorna código de saída 0, falha total/bloqueio total
+retornam 1. A projeção não imprime valores do contato ou mensagens externas
+brutas. `universo carregar` e `universo sic` manuais reutilizam as mesmas
+guardas e registram suas etapas. A checagem manual sem
+`--registrar-rodada` preserva a saída detalhada por condição.
+
+A instalação e o aceite em produção ficam com o deploy automático e o
+operador. Evidência artificial do contrato não prova êxito de acesso vivo
+nem que dois disparos programados já ocorreram em produção.
+
 ## Limitações conhecidas
 
-- **Setor CVM é o declarado:** "Farmacêutico e Higiene" inclui Natura e Bombril; aparecem em "saúde" com o setor
-  de origem visível no motivo. Refinar exige subsetor do Fundamentus (`mercado.sqlite`) ou lista curada.
+- **Setor CVM é o declarado:** a categoria "Farmacêutico e Higiene" é ampla. A carga agora prioriza
+  a classificação do Fundamentus quando disponível e marca o fallback CVM como incerto.
 - **Dívida líquida/EBITDA** usa empréstimos CP+LP (CVM) ou LongTermDebt+ShortTermBorrowings (SEC), sem arrendamentos,
   com D&A da DVA em módulo. O balanço é o mais recente conhecido e o EBITDA é o TTM mais recente; quando a SEC não
   traz o comparativo trimestral, o TTM cai no último anual (a fórmula fica registrada).
-- **Porte EUA** vem de frames XBRL, que não trazem data de arquivamento: é descritivo, não point-in-time.
-- **SIC** foi preenchido para os 900 maiores por receita; o resto completa com `universo sic` em rodadas.
+- **Porte EUA** vem de frames XBRL, que não trazem data de arquivamento: é explicitamente descritivo, não point-in-time.
+- **SIC** é completado em lotes diários de pendências; consulte cobertura real/datada no Research Desk (sem número fixo).
 - **Setorial e debate bull/bear com modelos** ficam para a entrega 3; aqui o setorial é lacuna explícita e o
   bull/bear é determinístico (casos opostos como inferências a testar).
 - **Extrator de cadeias** só roda com `INVESTIR_LLM` configurado e orçamento; a demonstração rodou sem modelo
