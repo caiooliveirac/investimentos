@@ -90,7 +90,8 @@ def obter(c: sqlite3.Connection, url: str, provedor: str, max_idade: timedelta |
     """sha256 do artefato da URL. Reusa a coleta mais recente se tiver menos de `max_idade`."""
     if max_idade is not None:
         row = c.execute(
-            "SELECT sha256, coletado_em FROM artefatos WHERE url=? ORDER BY coletado_em DESC LIMIT 1", (url,)
+            "SELECT sha256, coletado_em FROM artefatos WHERE url=? AND coalesce(tipo,'') NOT LIKE 'recorte/%' "
+            "ORDER BY coletado_em DESC LIMIT 1", (url,)
         ).fetchone()
         if row and datetime.now(UTC) - datetime.fromisoformat(row["coletado_em"]) < max_idade:
             return row["sha256"]

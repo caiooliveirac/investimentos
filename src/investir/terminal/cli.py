@@ -1,38 +1,25 @@
 """Comandos locais de ingestão, consulta e oficina do terminal."""
 
 import argparse
-import gzip
-import hashlib
 import json
 import sqlite3
 from contextlib import ExitStack
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 from .. import execucoes
-from ..pesquisa import artefatos, banco as pesquisa
+from ..pesquisa import banco as pesquisa
 from ..teses import oficina
-from . import banco, cadeias, explorador, falsificadores
-from .modelo import NAO_E_RECOMENDACAO, Semente
+from . import banco, cadeias, carga, explorador, falsificadores
+from .modelo import NAO_E_RECOMENDACAO
+from .sementes import _gravar_fixture, importar_arquivo
 
 
-def _gravar_fixture(c, manifesto: Path):
-    """Carrega bytes versionados e confere seu manifesto antes de persistir."""
-    for gravacao in json.loads(manifesto.read_text()):
-        caminho = manifesto.parent / gravacao["arquivo"]
-        bruto = caminho.read_bytes()
-        if caminho.suffix == ".gz":
-            bruto = gzip.decompress(bruto)
-        if hashlib.sha256(bruto).hexdigest() != gravacao["sha256"]:
-            raise ValueError(f"gravação adulterada: {caminho.name}")
-        fonte = gravacao["fonte"]
-        termos = artefatos.TERMOS.get(fonte, "")
-        if gravacao.get("nota"):
-            termos = f"{termos} {gravacao['nota']}".strip()
-        artefatos.registrar(
-            c, gravacao["url"], fonte, bruto, gravacao.get("tipo", ""),
-            coletado_em=datetime.fromisoformat(gravacao["coletado_em"]), termos=termos,
-        )
+def _limite_positivo(valor):
+    n = int(valor)
+    if n < 1:
+        raise argparse.ArgumentTypeError("o limite deve ser positivo")
+    return n
 
 
 def _parser():
@@ -67,6 +54,7 @@ def _parser():
     falsificadores_ = grupos.add_parser("falsificadores").add_subparsers(dest="comando", required=True)
     checar = falsificadores_.add_parser("checar")
     checar.add_argument("--sujeito")
+    checar.add_argument("--registrar-rodada", action="store_true", help="registra o resumo operacional da checagem")
 
     _parser_entrega2(grupos)
 
@@ -85,8 +73,14 @@ def _parser_entrega2(grupos):
     carregar.add_argument("--ano-fca", type=int)
     carregar.add_argument("--ano-receita-eua", type=int)
     sic = universo_.add_parser("sic", help="preenche SIC/setor dos emissores EUA pela SEC")
-    sic.add_argument("--limite", type=int, default=200)
+    sic.add_argument("--limite", type=_limite_positivo, default=200)
     universo_.add_parser("contagem")
+    rotina = grupos.add_parser("carga", help="atualiza universo, SIC e sementes; registra cada etapa")
+    rotina.add_argument("--ano-fca", type=int)
+    rotina.add_argument("--ano-receita-eua", type=int)
+    rotina.add_argument("--limite-sic", type=_limite_positivo, default=200)
+    rotina.add_argument("--sementes", type=Path, default=carga.PASTA_SEMENTES)
+    rotina.add_argument("--json", action="store_true")
 
     for nome in ("descobrir", "investigar"):
         p = grupos.add_parser(nome)
@@ -118,7 +112,7 @@ def _sem_investigacao(inv_id: int) -> dict:
 
 
 def _executar_entrega2_leitura(args):
-    from . import consulta, investigacoes, modelos, scout, universo
+    from . import consulta, investigacoes, modelos, scout
 
     with ExitStack() as recursos:
         c = banco.abrir_leitura()
@@ -128,7 +122,7 @@ def _executar_entrega2_leitura(args):
             if c is None:
                 return {}
             try:
-                return universo.contagem(c)
+                return carga.situacao(c)
             except sqlite3.OperationalError:
                 return {}
         if args.grupo == "custos":
@@ -223,24 +217,31 @@ def _eh_leitura_entrega2(args) -> bool:
 def _executar_entrega2(args):
     if _eh_leitura_entrega2(args):
         return _executar_entrega2_leitura(args)
-    from . import fila, investigacoes, universo
+    from . import fila, investigacoes
 
     with ExitStack() as recursos:
         c = banco.conectar()
         recursos.callback(c.close)
-        if args.grupo == "universo":
+        if args.grupo in {"carga", "universo"}:
             cp = pesquisa.conectar()
             recursos.callback(cp.close)
-            if args.comando == "sic":
-                return {"preenchidos": universo.preencher_sic(c, cp, args.limite), "contagem": universo.contagem(c)}
-            saida = {}
-            if args.br or not args.eua:
-                linhas, fonte = universo.linhas_br(cp, args.ano_fca)
-                saida["BR"] = {"n": universo.carregar(c, "BR", linhas, fonte), "fonte": fonte}
-            if args.eua or not args.br:
-                linhas, fonte = universo.linhas_eua(cp, args.ano_receita_eua)
-                saida["US"] = {"n": universo.carregar(c, "US", linhas, fonte), "fonte": fonte}
-            return saida | {"contagem": universo.contagem(c)}
+            if args.grupo == "carga":
+                r = carga.executar(c, cp, ano_fca=args.ano_fca, ano_receita_eua=args.ano_receita_eua,
+                                   limite_sic=args.limite_sic, pasta=args.sementes)
+            elif args.comando == "sic":
+                r = carga.executar(c, cp, tipo="universo", etapas=("SIC",), limite_sic=args.limite)
+            else:
+                paises = tuple(p for p, ativo in (("BR", args.br or not args.eua),
+                                                  ("US", args.eua or not args.br)) if ativo)
+                r = carga.executar(c, cp, tipo="universo", etapas=paises,
+                                   ano_fca=args.ano_fca, ano_receita_eua=args.ano_receita_eua)
+            # Mantém as chaves principais das subrotinas manuais; a rotina
+            # completa usa o resultado uniforme por etapa.
+            legado = {}
+            if args.grupo == "universo":
+                legado = r["etapas"] if args.comando == "carregar" else {
+                    "preenchidos": r["etapas"]["SIC"].get("preenchidos", 0)}
+            return r | legado | {"contagem": carga.situacao(c)}
         cf = fila.abrir()
         recursos.callback(cf.close)
         if args.grupo == "investigacao":
@@ -261,7 +262,7 @@ def _executar_entrega2(args):
         return {"processadas": feitos, "estados": {i: investigacoes.estado_atual(c, i) for i in feitos}}
 
 
-GRUPOS_ENTREGA2 = {"universo", "descobrir", "investigar", "trabalhar", "custos", "investigacao"}
+GRUPOS_ENTREGA2 = {"carga", "universo", "descobrir", "investigar", "trabalhar", "custos", "investigacao"}
 
 
 def _executar(args):
@@ -278,10 +279,7 @@ def _executar(args):
         if args.comando == "importar":
             cp = pesquisa.conectar()
             recursos.callback(cp.close)
-            semente = Semente.model_validate_json(args.arquivo.read_text())
-            if args.offline and semente.gravacoes:
-                _gravar_fixture(cp, args.arquivo.parent / semente.gravacoes)
-            return cadeias.importar_semente(c, semente, c_pesq=cp, offline=args.offline)
+            return importar_arquivo(c, cp, args.arquivo, offline=args.offline)
         if args.comando == "no":
             return {"no": cadeias.obter_no(c, args.no_id),
                     "vizinhos": cadeias.vizinhos(c, args.no_id, args.data)}
@@ -297,6 +295,8 @@ def _executar(args):
             co = oficina.abrir()
             recursos.callback(co.close)
             return {"tese_id": explorador.rascunho_tese_guiada(c, co, args.tema_id, args.ticker, "cli")}
+        if args.registrar_rodada:
+            return carga.executar(c, tipo="falsificadores", etapas=("falsificadores",), sujeito=args.sujeito)
         return falsificadores.checar(c, sujeito=args.sujeito)
 
 
@@ -328,8 +328,11 @@ def _imprimir_descoberta(r):
     print(f"Filtro aplicado: {res['filtro_aplicado']}")
     for x in res["candidatos"]:
         motivos = "; ".join(m["detalhe"] for m in x["motivos"])
+        rotulo_porte = x.get("porte") or "?"
+        if x.get("porte_tipo") == "descritivo" or (x["pais"] == "US" and x.get("porte")):
+            rotulo_porte += " (descritivo; não point-in-time)"
         print(f"- {x['ticker']:<7} {x['nome'][:40]:<40} {x['pais']} {x.get('setor') or '-':<15} "
-              f"{x.get('porte') or '?':<8} {x['pontos']:>3} pts | {motivos}")
+              f"{rotulo_porte:<8} {x['pontos']:>3} pts | {motivos}")
         for l in x["lacunas"]:
             print(f"    lacuna: {l}")
     for e in res.get("excluidos", []):
@@ -379,3 +382,5 @@ def main():
         print(json.dumps(resposta, indent=2, ensure_ascii=False))
     if getattr(args, "comando", None) == "importar" and resposta["erros"]:
         raise SystemExit(1)
+    if isinstance(resposta, dict) and resposta.get("status") in {"erro", "bloqueada"}:
+        return 1
