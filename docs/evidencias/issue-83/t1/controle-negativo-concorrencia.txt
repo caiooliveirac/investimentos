@@ -24,7 +24,7 @@ tmp_path = PosixPath('/tmp/pytest-of-agente/pytest-1/test_store_dois_processos_s
                         p.terminate()
                     p.join()
                     p.close()
-    
+
         with Store(caminho) as s:
             eventos = s.todos()
             assert len(eventos) == 60
