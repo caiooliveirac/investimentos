@@ -71,7 +71,7 @@ def _abrir_ro(p: Path) -> sqlite3.Connection:
     return sqlite3.connect(p.as_uri() + "?mode=ro", uri=True, timeout=5)
 
 
-def _backup(origem: Path, destino: Path) -> None:
+def _backup(origem: Path, destino: Path) -> str:
     # O arquivo de destino nunca é uma cópia do inode principal de um WAL.
     limite = time.monotonic() + 120
 
@@ -80,11 +80,15 @@ def _backup(origem: Path, destino: Path) -> None:
             raise ErroCopia("tempo limite do backup SQLite")
 
     with closing(_abrir_ro(origem)) as src, closing(sqlite3.connect(destino)) as dst:
+        # Só WAL é um modo persistente no arquivo. Os demais modos de
+        # rollback journal são escolhas feitas a cada conexão.
+        journal = "wal" if src.execute("PRAGMA journal_mode").fetchone()[0] == "wal" else "delete"
         src.backup(dst, pages=256, progress=progresso, sleep=0.05)
         # O snapshot tem de abrir por si só, sem WAL/SHM.
         if dst.execute("PRAGMA journal_mode=DELETE").fetchone()[0] != "delete":
             raise ErroCopia("não foi possível fechar o journal da cópia")
     destino.chmod(0o600)
+    return journal
 
 
 def _integridade(p: Path) -> None:
@@ -151,8 +155,8 @@ def snapshot(origem: Path, destino: Path, *, reter: int = 5) -> Path:
             for rel in _bancos(origem):
                 banco = pasta / rel
                 banco.parent.mkdir(parents=True, exist_ok=True)
-                _backup(origem / rel, banco)
-                item = {"caminho": rel.as_posix(), "tamanho": banco.stat().st_size,
+                journal = _backup(origem / rel, banco)
+                item = {"caminho": rel.as_posix(), "tamanho": banco.stat().st_size, "journal": journal,
                         "sha256": _hash(banco), **_metadados(origem / rel)}
                 if rel.as_posix() == MEMORIA:
                     hashes, integra = _memoria(banco)
@@ -205,6 +209,8 @@ def verificar(copia: Path) -> dict:
             raise ErroCopia("hash ou tamanho do snapshot divergente")
         if not all(type(item[k]) is int and item[k] >= 0 for k in ("uid", "gid", "modo")) or item["modo"] > 0o777:
             raise ErroCopia("metadados de arquivo inválidos")
+        if item["journal"] not in ("wal", "delete"):
+            raise ErroCopia("journal de origem inválido")
         _integridade(banco)
         if rel == MEMORIA:
             hashes, integra = _memoria(banco)
@@ -241,7 +247,7 @@ def verificar_dados(origem: Path, *, referencia: Path | None = None) -> None:
         _verificar_banco(origem / rel, rel, anteriores.get(rel, {}).get("memoria"))
 
 
-_FALHAS_BANCO = (ErroCopia, sqlite3.Error, OSError, ValueError, KeyError)
+_FALHAS_BANCO = (ErroCopia, sqlite3.Error, OSError, ValueError, KeyError, TypeError)
 
 
 def restaurar(copia: Path, destino: Path, *, permitir_perda_eventos: bool = False,
@@ -272,15 +278,20 @@ def restaurar(copia: Path, destino: Path, *, permitir_perda_eventos: bool = Fals
                 pass
             else:
                 continue
-        if rel == MEMORIA and p.exists() and not permitir_perda_eventos:
+        if rel == MEMORIA and not permitir_perda_eventos:
             # Faz TODAS as guardas antes de substituir qualquer banco.
-            try:
-                atuais, _ = _memoria(p)
-                salvos, _ = _memoria(copia / rel)
-            except _FALHAS_BANCO as exc:
-                raise ErroCopia("não foi possível garantir a preservação da memória") from exc
-            if len(atuais) > len(salvos) or atuais != salvos[:len(atuais)]:
-                raise ErroCopia("memória mais nova ou divergente: restauração recusada")
+            # Um WAL órfão pode conter eventos mais novos: sem o arquivo
+            # principal não há como demonstrar a contagem/prefixo.
+            if not p.exists() and any(aux.exists() or aux.is_symlink() for aux in _auxiliares(p)):
+                raise ErroCopia("memória ausente com journal auxiliar: restauração recusada")
+            if p.exists():
+                try:
+                    atuais, _ = _memoria(p)
+                    salvos, _ = _memoria(copia / rel)
+                except _FALHAS_BANCO as exc:
+                    raise ErroCopia("não foi possível garantir a preservação da memória") from exc
+                if len(atuais) > len(salvos) or atuais != salvos[:len(atuais)]:
+                    raise ErroCopia("memória mais nova ou divergente: restauração recusada")
         alvos.append((item, p))
 
     # Prepara todos os arquivos antes de trocar qualquer inode. A atomicidade
@@ -301,6 +312,12 @@ def restaurar(copia: Path, destino: Path, *, permitir_perda_eventos: bool = Fals
             temp = Path(nome)
             preparados.append((temp, p))
             shutil.copyfile(copia / item["caminho"], temp)
+            # A cópia armazenada é autocontida em DELETE; o banco restaurado
+            # retorna ao regime persistente de journal da origem.
+            if item["journal"] == "wal":
+                with closing(sqlite3.connect(temp)) as c:
+                    if c.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+                        raise ErroCopia("não foi possível restaurar o modo WAL")
             _registrar_metadados(temp, item)
             with temp.open("rb") as f:
                 os.fsync(f.fileno())
@@ -312,6 +329,8 @@ def restaurar(copia: Path, destino: Path, *, permitir_perda_eventos: bool = Fals
             os.replace(temp, p)
     finally:
         for temp, _ in preparados:
+            for aux in _auxiliares(temp):
+                aux.unlink(missing_ok=True)
             temp.unlink(missing_ok=True)
     verificar_dados(destino, referencia=copia)
 

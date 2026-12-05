@@ -99,15 +99,16 @@ def test_snapshot_wal_com_escritor_e_leitor_abertos(tmp_path):
             leitor.rollback()
         manifesto = verificar(copia)
         item = manifesto["bancos"][0]
-        eventos = _eventos(copia / "investir.sqlite")
-        assert len(eventos) == item["memoria"]["eventos"] >= antes >= 10
-        assert eventos[-1]["hash"] == item["memoria"]["ultimo_hash"]
+        assert item["journal"] == "wal"
         assert not list(copia.rglob("*-wal")) and not list(copia.rglob("*-shm"))
         restaurado = tmp_path / "restaurado"
         restaurado.mkdir()
         restaurar(copia, restaurado)
-        assert _eventos(restaurado / "investir.sqlite") == eventos
+        eventos = _eventos(restaurado / "investir.sqlite")
+        assert len(eventos) == item["memoria"]["eventos"] >= antes >= 10
+        assert eventos[-1]["hash"] == item["memoria"]["ultimo_hash"]
         verificar_dados(restaurado, referencia=copia)
+        verificar(copia)
     finally:
         parar.set()
         processo.join(10)
@@ -115,7 +116,7 @@ def test_snapshot_wal_com_escritor_e_leitor_abertos(tmp_path):
             processo.terminate()
             processo.join(10)
     assert processo.exitcode == 0
-    assert len(_eventos(memoria)) >= len(eventos)
+    assert _eventos(memoria)[:len(eventos)] == eventos
 
 
 def test_snapshot_todos_os_bancos_manifesto_e_retencao(tmp_path, dados):
@@ -172,8 +173,11 @@ def test_restauracao_seletiva_preserva_eventos_novos_e_trata_auxiliares(tmp_path
         verificar_dados(dados, referencia=copia)
     restaurar(copia, dados, somente_invalidos=True)
     assert _eventos(dados / "investir.sqlite") == eventos
-    assert alvo.read_bytes() == (copia / "radar/radar.sqlite").read_bytes()
-    assert not list(alvo.parent.glob("radar.sqlite-*"))
+    with closing(sqlite3.connect(alvo)) as c:
+        assert c.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        assert c.execute("SELECT n FROM teste").fetchall() == [(1,)]
+    for aux in alvo.parent.glob("radar.sqlite-*"):
+        assert aux.read_bytes() != b"auxiliar antigo"
     verificar_dados(dados, referencia=copia)
 
 
@@ -246,3 +250,15 @@ def test_cli_exige_destino_e_offline_e_recusa_links(tmp_path, dados):
     with pytest.raises(ErroCopia, match="link"):
         restaurar(copia, destino)
     assert not (destino / "investir.sqlite").exists()
+
+
+def test_memoria_ausente_com_wal_orfao_recusa_restauracao(tmp_path, dados):
+    copia = snapshot(dados, tmp_path / "copias")
+    memoria = dados / "investir.sqlite"
+    memoria.unlink()
+    wal = dados / "investir.sqlite-wal"
+    wal.write_bytes(b"journal de fixture sem arquivo principal")
+    with pytest.raises(ErroCopia, match="journal auxiliar"):
+        restaurar(copia, dados, somente_invalidos=True)
+    assert wal.read_bytes() == b"journal de fixture sem arquivo principal"
+    assert not memoria.exists()
