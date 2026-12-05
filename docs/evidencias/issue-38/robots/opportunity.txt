@@ -1,0 +1,4 @@
+User-agent: *
+
+Sitemap: https://www.opportunity.com.br/sitemap.xml
+Sitemap: https://www.opportunity.com.br/sitemap-mobile.xml

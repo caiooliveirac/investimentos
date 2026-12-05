@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 from contextlib import closing, nullcontext
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 import json
 import logging
 import os
@@ -17,6 +17,7 @@ import sys
 import tempfile
 from importlib.resources import files
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -27,7 +28,7 @@ from . import mercado as mk
 from . import base
 from .base import (
     COM_NOVIDADES, DESABILITADA, ERRO, PARCIAL, SEM_COMPARAVEIS, SEM_NOVIDADES,
-    abrir, gravar, registrar_coleta,
+    abrir, definir_apelidos, gravar, registrar_coleta,
 )
 
 log = logging.getLogger("investir.radar")
@@ -100,8 +101,49 @@ def _consolidar(res: dict, *, desabilitadas_contam: bool = False) -> dict:
             **({"detalhe": "Coleta incompleta: " + ", ".join(falhas) + "."} if falhas else {})}
 
 
+def _ua_coleta() -> str:
+    from ..gestoras.fontes import permissao
+
+    return permissao.UA
+
+
+def _bloqueio_robots(cli: httpx.Client, cache: dict, url: str) -> dict | None:
+    """None se o robots.txt do host permite a URL; senão, o resultado da coleta sem consultá-la.
+
+    Veto é política da fonte (não consultada: desabilitada); robots.txt ilegível é falha.
+    O detalhe é texto fixo: nunca repassa URL nem mensagem de exceção.
+    """
+    from ..gestoras.fontes import permissao
+
+    p = urlsplit(url)
+    host = f"{p.scheme}://{p.netloc}".lower()
+    if host not in cache:
+        cache[host] = permissao.ler_robots(cli, url)
+    rob = cache[host]
+    if rob.erro:
+        return {"status": ERRO, "bloqueado_robots": True, "detalhe": "robots.txt indisponível; fonte não consultada."}
+    if not permissao.caminho_permitido(rob, url):
+        return {"status": DESABILITADA, "bloqueado_robots": True, "detalhe": "Coleta vetada pelo robots.txt da fonte."}
+    return None
+
+
+def _corte_semana() -> str:
+    return (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
+
+
+def _cota_de_leads(c: sqlite3.Connection, fonte: str, itens: list, corte: str, teto: int = 5) -> list:
+    """Notícias, podcasts e vídeos são pistas: no máximo `teto` novas por fonte por semana.
+    Tira as já gravadas antes de cortar, para a cota não ficar presa nas mesmas manchetes."""
+    ja = c.execute("SELECT COUNT(*) FROM itens WHERE fonte=? AND tipo='lead' AND coletado_em>=?", (fonte, corte)).fetchone()[0] or 0
+    existentes = {r[0] for r in c.execute("SELECT chave FROM itens WHERE fonte=?", (fonte,))}
+    return [it for it in itens if it.chave not in existentes][: max(0, teto - int(ja))]
+
+
 def carregar_config() -> dict:
-    """padrao.json do código, com as chaves de $INVESTIR_HOME/radar.json por cima (fonte nova no código chega sozinha)."""
+    """padrao.json do código, com as chaves de $INVESTIR_HOME/radar.json por cima (fonte nova no código chega sozinha).
+
+    A chave `gestoras_fontes` (ADR 004 §2.3) é lida separadamente por `investir.gestoras.fontes.registro`.
+    """
     cfg = json.loads((files("investir.radar") / "padrao.json").read_text())
     f = config.home() / "radar.json"
     if f.exists():
@@ -160,15 +202,28 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
     with closing(m) if m else nullcontext():
         validos = mk.tickers_validos(m) if m else None
     res = {}
+    robots_cache: dict = {}
+    corte_semana = _corte_semana()
     for fonte in fontes:
         def coletar():
-            r = sec_contato.get(cli, fonte["url"])
+            if sec_contato.eh_sec(urlsplit(fonte["url"]).hostname):
+                # EDGAR segue a política própria de acesso (contato privado e ritmo):
+                # sem contato válido não há requisição alguma, nem ao robots.txt.
+                sec_contato.contato()
+            else:
+                bloqueio = _bloqueio_robots(cli, robots_cache, fonte["url"])
+                if bloqueio:
+                    return bloqueio
+            # Em host SEC o contato privado substitui este cabeçalho; ele não vai a terceiros.
+            r = sec_contato.get(cli, fonte["url"], headers={"User-Agent": _ua_coleta()})
             r.raise_for_status()
             primeira = not c.execute("SELECT 1 FROM itens WHERE fonte=? LIMIT 1", (fonte["nome"],)).fetchone()
             if fonte.get("tipo") == "pagina":
                 itens = feeds.de_pagina(fonte, r.text, validos)
             else:
                 itens = feeds.de_rss(fonte, r.content, validos)
+            if fonte.get("item") == "lead":
+                itens = _cota_de_leads(c, fonte["nome"], itens, corte_semana)
             n = gravar(c, itens, commit=False)
             if primeira and fonte.get("tipo") == "pagina" and n:
                 # acervo antigo não entra no feed como novidade
@@ -469,6 +524,9 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
         # Mantém o gasto efetivo consultável sem publicar o teto vindo do ambiente.
         return {**res, "gasto_mes_usd": round(discussoes.x_gasto_mes(c), 2)}
 
+    robots_cache: dict = {}
+    corte_semana = _corte_semana()
+
     def google():
         if not cfg.get("google_news_papeis", True):
             return {"status": DESABILITADA, "detalhe": "Google Notícias desabilitada em radar.json."}
@@ -477,9 +535,13 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
         papeis = alvos[: int(cfg.get("google_news_max_papeis", 15))]
         if not papeis:
             return sem_alvos
+        # Todas as buscas usam o mesmo caminho: uma consulta ao robots.txt decide o grupo.
+        bloqueio = _bloqueio_robots(cli, robots_cache, feeds.google_news_url(papeis[0], "3d"))
+        if bloqueio:
+            return bloqueio
 
         def buscar(tk):
-            r = cli.get(feeds.google_news_url(tk, "3d"))
+            r = cli.get(feeds.google_news_url(tk, "3d"), headers={"User-Agent": _ua_coleta()})
             r.raise_for_status()
             return feeds.noticias_do_papel(tk, r.content)
         return _por_papel(c, papeis, buscar)
@@ -488,9 +550,16 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
            (("bluesky", bsky), ("x", x), ("google_noticias", google))}
     for canal in cfg.get("youtube", []):
         def youtube():
-            r = cli.get(discussoes.YT_RSS.format(cid=canal["channel_id"]))
+            url = discussoes.YT_RSS.format(cid=canal["channel_id"])
+            bloqueio = _bloqueio_robots(cli, robots_cache, url)
+            if bloqueio:
+                return bloqueio
+            r = cli.get(url, headers={"User-Agent": _ua_coleta()})
             r.raise_for_status()
-            return _sucesso(gravar(c, discussoes.youtube(r.content, canal, validos)))
+            itens = discussoes.youtube(r.content, canal, validos)
+            if canal.get("item") == "lead":
+                itens = _cota_de_leads(c, f"YouTube · {canal['nome']}", itens, corte_semana)
+            return _sucesso(gravar(c, itens))
         chave = f"youtube:{canal['nome']}"
         res[chave] = _executar(c, chave, youtube)
     return {**_consolidar(res), "papeis": len(alvos), "subfontes": res}
@@ -517,6 +586,34 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
     for chave, r in (cfg.get("reputacao_inicial") or {}).items():
         historico.gravar_reputacao(c, chave, float(r["fator"]), "publicado", r.get("motivo", ""))
     c.commit()
+    if cfg.get("reputacao_fonte") == "ranking":
+        from ..gestoras.fontes import backup, registro
+        from ..gestoras.ranking import banco as ranking, score
+
+        cr = ranking.abrir_leitura()
+        if cr is None:
+            return {"status": ERRO, "detalhe": "Ranking de gestoras indisponível."}
+        with closing(cr):
+            ultima = score.ultima_execucao(cr)
+            if ultima is None:
+                return {"status": ERRO, "detalhe": "Ranking de gestoras sem execução."}
+            fatores = score.fatores_reputacao(cr, ultima["id"])
+        por_nome = {
+            nome: fatores.get(g.slug, {"fator": 1.0, "origem": f"ranking:{ultima['id']}", "estrategia": ""})
+            for g in registro.carregar().gestoras for nome in {g.nome, *g.nomes_radar}
+        }
+        rep = historico.reputacao(c)
+        trocados = 0
+        if any(rep.get(f"ranking/{nome}", {}).get("origem") != r["origem"] for nome, r in por_nome.items()):
+            if backup.recente(bancos_obrigatorios=("radar/radar.sqlite",)) is None:
+                return {"status": ERRO, "detalhe": "Falta backup verificado recente de radar/radar.sqlite "
+                                                   "para trocar os fatores pelo ranking."}
+            with c:
+                c.execute("DELETE FROM reputacao WHERE chave LIKE 'ranking/%' AND origem LIKE 'ranking:%'")
+                for nome, r in por_nome.items():
+                    historico.gravar_reputacao(c, f"ranking/{nome}", r["fator"], r["origem"], r["estrategia"])
+            trocados = len(por_nome)
+        return _sucesso(trocados, execucao=ultima["id"], fatores=len(por_nome))
     # O marcador antigo podia ser escrito mesmo quando CDI ou cotas falhavam.
     # Só um resultado mensal do novo contrato permite pular a consulta.
     assinatura = hashlib.sha1(json.dumps(cfg["gestoras"], sort_keys=True).encode()).hexdigest()
@@ -540,19 +637,26 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
         meses = cda.meses_disponiveis(indice.text)
         if len(meses) < 2:
             return {"status": ERRO, "detalhe": "CDA sem histórico suficiente para localizar os fundos."}
-        mes = meses[-2]
-        _, zip_bytes = rev.revalidar(cli, mes, None, rev.assinatura(cfg["gestoras"]), True,
-                                     rev.Politica.de_config(cfg), datetime.now(UTC))
-        _dados_cda(zip_bytes, cfg["gestoras"], mes)  # valida antes de publicar o cache
-        destino = cache_dir() / f"cda_fi_{mes}.zip"
-        with tempfile.TemporaryDirectory(dir=cache_dir()) as temporario:
-            p = Path(temporario) / destino.name
-            p.write_bytes(zip_bytes)
-            p.replace(destino)
-        cdas = {mes: destino}
+        # Baixa uma janela, não só o penúltimo mês: ele pode estar incompleto na CVM.
+        # Cada ZIP passa pela política de revalidação e só entra no cache depois de validado.
+        politica = rev.Politica.de_config(cfg)
+        cdas = {}
+        for mes in meses[-min(len(meses), int(cfg.get("cda_meses", 4))):]:
+            _, zip_bytes = rev.revalidar(cli, mes, None, rev.assinatura(cfg["gestoras"]), True,
+                                         politica, datetime.now(UTC))
+            _dados_cda(zip_bytes, cfg["gestoras"], mes)  # valida antes de publicar o cache
+            destino = cache_dir() / f"cda_fi_{mes}.zip"
+            with tempfile.TemporaryDirectory(dir=cache_dir()) as temporario:
+                p = Path(temporario) / destino.name
+                p.write_bytes(zip_bytes)
+                p.replace(destino)
+            cdas[mes] = destino
     # A CVM publica os meses recentes aos poucos (vários meses seguidos ficam incompletos, e o fundo some do
-    # arquivo): usa o mês completo mais recente, com o mesmo critério da coleta de carteiras.
-    completos = cda.meses_completos({m: cda.tamanho_blc4(p) for m, p in cdas.items()}) or sorted(cdas)
+    # arquivo): usa só meses completos, com o mesmo critério da coleta de carteiras.
+    tamanhos = {m: t for m, p in cdas.items() if (t := cda.tamanho_blc4(p)) > 0}
+    completos = cda.meses_completos(tamanhos)
+    if not completos:
+        return {"status": ERRO, "detalhe": "CDA sem meses completos para localizar os fundos."}
     # Carteira sob sigilo some do bloco 4 nos meses recentes e só volta nos antigos quando a CVM republica:
     # do mais recente para o mais antigo, cada gestora fica com o primeiro mês em que aparece.
     fundos: dict[str, list] = {}
@@ -675,6 +779,10 @@ def rodar(fontes: list[str] | None = None) -> dict:
     # O log INFO de httpx inclui a URL inteira. Não publica URLs de configuração.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
+    m = mbase.abrir_leitura()
+    if m is not None:
+        with closing(m):
+            definir_apelidos(mk.apelidos(m))
     with closing(abrir()) as c:
         def com_http(fn):
             with httpx.Client(timeout=600, headers=UA_PADRAO, follow_redirects=True) as cli:

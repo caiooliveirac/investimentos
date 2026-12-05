@@ -1,0 +1,91 @@
+OK: WAL ativo e bancos fechados, saídas iguais, bytes e mtimes intactos, sentinelas ausentes
+== Checkout (commit, data, pais) ==
+9c0a2648a2219ad5435e77c7c6fd3063df08e306
+9c0a2648a2219ad5435e77c7c6fd3063df08e306 2026-12-04T14:37:58-03:00 6b708a8bb8432833c30d39b82118ed0ff487170d
+6b708a8bb8432833c30d39b82118ed0ff487170d 2026-12-04T14:35:47-03:00 fc27eace14f8f67fbed96940a3b14f235ad5f74a
+fc27eace14f8f67fbed96940a3b14f235ad5f74a 2026-12-04T16:55:46+00:00 59f297e186c492e8fefbb1f6637a10dc83a34f14
+59f297e186c492e8fefbb1f6637a10dc83a34f14 2026-12-04T11:50:02-03:00 e0feb685685832e72c70039ada632397a09ffc97
+e0feb685685832e72c70039ada632397a09ffc97 2026-12-04T10:19:16-03:00 f95063a6cfc9c0767d4a7d8e4076e8228991c021
+== Timers ==
+indisponível (código 125)
+== Estado e ambiente ==
+shell da auditoria INVESTIR_HOME=set INVESTIR_BRANCH=unset INVESTIR_LLM=set INVESTIR_LLM_TETO_USD_DIA=unset INVESTIR_LLM_TETO_CHAMADAS_DIA=unset INVESTIR_SEC_UA=unset INVESTIR_BSKY_HANDLE=unset INVESTIR_BSKY_APP_PASSWORD=unset INVESTIR_X_BEARER=unset INVESTIR_X_TETO_USD=unset INVESTIR_ACCESS_TEAM=unset INVESTIR_ACCESS_AUD=unset INVESTIR_ACCESS_EMAILS=unset
+investir-radar.service
+estado indisponível
+journal indisponível
+investir-teses.service
+estado indisponível
+journal indisponível
+investir-terminal.service
+estado indisponível
+journal indisponível
+investir-pesquisa.service
+estado indisponível
+journal indisponível
+investir-mercado.service
+estado indisponível
+journal indisponível
+investir-atualizar.service
+estado indisponível
+journal indisponível
+investir-web.service
+estado indisponível
+journal indisponível
+investir-ritual.service
+estado indisponível
+journal indisponível
+== Configuração radar ==
+radar.json presente
+padrao.json presente
+_google_news padrão
+_leia padrão
+_reputacao_inicial padrão
+_youtube padrão
+bluesky padrão
+discussoes_max_papeis padrão
+feeds sobrescrito
+gestoras padrão
+google_news padrão
+google_news_max_papeis padrão
+google_news_papeis padrão
+gurus padrão
+reputacao_inicial padrão
+sec_user_agent padrão
+youtube padrão
+chaves adicionais 1
+== SQLite ==
+radar itens por fonte (CDA: fonte é a gestora), tipo e estado
+[{"fonte":"Dynamo","tipo":"carta","estado":"novo","n":3,"inicio":"2024-11-02","fim":"2024-11-02","primeira_coleta":"2024-11-03","ultima_coleta":"2024-11-03","vinculados":0}]
+radar carteiras por origem
+[]
+radar coletas por fonte e estado
+[{"fonte":"feed:Dynamo","status":"erro","n":1,"inicio":"2024-11-03","fim":"2024-11-03"}]
+radar duplicatas e links ausentes
+[{"grupos_url":1,"excedentes_url":1,"excedentes_chave":0,"sem_url":0}]
+teses teses por gestora na versão atual
+[{"gestora":"Guepardo","n":1,"inicio":"2026-12-04T18:07:39+00:00","fim":"2026-12-04T18:07:39+00:00"}]
+teses duplicatas de versões por hash
+[{"grupos":0,"excedentes":0}]
+teses último evento de registro por tese e versão
+[]
+memoria eventos de tese por gestora explícita
+[{"gestora":"Encore","n":1,"inicio":"2026-12-04T18:07:39.276084+00:00","fim":"2026-12-04T18:07:39.276084+00:00"}]
+catalisadores por gestora: sem tabela dedicada no esquema de referência; tabelas correspondentes abaixo
+radar tabelas de catalisadores
+[]
+teses tabelas de catalisadores
+[]
+terminal tabelas de catalisadores
+[]
+terminal evidências por fonte e armazém
+[]
+terminal duplicatas de evidência
+[{"grupos_url":0,"grupos_hash":0,"excedentes_url":0,"excedentes_hash":0}]
+terminal etapas por agente/modo
+[]
+fila pendentes pelo critério do app 1
+fila {"cancelado na fila": 1, "concluida": 1, "sem execução": 1} 2026-12-04T18:07:39.284450+00:00 2026-12-04T18:07:39.307776+00:00
+== Links (sem imprimir URL) ==
+radar 3 URL inválida
+radar 2 sem sondagem
+radar 1 sem sondagem

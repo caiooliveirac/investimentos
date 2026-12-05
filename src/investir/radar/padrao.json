@@ -156,12 +156,13 @@
       "nome": "Dynamo (cartas)",
       "tipo": "pagina",
       "url": "https://www.dynamo.com.br/pt/cartas-dynamo",
-      "padrao_link": "\\.pdf"
+      "padrao_link": "\\.pdf",
+      "_politica": "ADR 004: índice apenas (link e título, sem baixar corpo nem enviar a modelo); robots.txt veta agentes de IA."
     },
     {
       "nome": "Market Makers (podcast)",
       "url": "https://anchor.fm/s/1079b34c8/podcast/rss",
-      "item": "carta",
+      "item": "lead",
       "max": 5,
       "dias": 14,
       "forca": 0.4
@@ -169,15 +170,7 @@
     {
       "nome": "Stock Pickers (podcast)",
       "url": "https://www.spreaker.com/show/3498535/episodes/feed",
-      "item": "carta",
-      "max": 5,
-      "dias": 14,
-      "forca": 0.4
-    },
-    {
-      "nome": "Outliers (podcast)",
-      "url": "https://www.spreaker.com/show/4330197/episodes/feed",
-      "item": "carta",
+      "item": "lead",
       "max": 5,
       "dias": 14,
       "forca": 0.4
@@ -190,34 +183,76 @@
       "dias": 3,
       "exigir_ticker": true,
       "forca": 0.45
+    },
+    {
+      "nome": "Money Times",
+      "url": "https://www.moneytimes.com.br/feed/",
+      "item": "analise",
+      "max": 60,
+      "dias": 3,
+      "exigir_ticker": true,
+      "filtro": "RECOMENDACAO",
+      "detectar_casa": true,
+      "forca": 0.45
+    },
+    {
+      "nome": "InfoMoney",
+      "url": "https://www.infomoney.com.br/feed/",
+      "item": "analise",
+      "max": 60,
+      "dias": 3,
+      "exigir_ticker": true,
+      "filtro": "RECOMENDACAO",
+      "detectar_casa": true,
+      "forca": 0.45
+    },
+    {
+      "nome": "Seu Dinheiro",
+      "url": "https://www.seudinheiro.com/feed/",
+      "item": "analise",
+      "max": 60,
+      "dias": 3,
+      "exigir_ticker": true,
+      "filtro": "RECOMENDACAO",
+      "detectar_casa": true,
+      "forca": 0.45
+    },
+    {
+      "nome": "Genial Analisa",
+      "url": "https://analisa.genialinvestimentos.com.br/feed/",
+      "item": "analise",
+      "max": 20,
+      "dias": 14,
+      "exigir_ticker": true,
+      "forca": 0.45
     }
   ],
   "bluesky": true,
-  "discussoes_max_papeis": 25,
+  "discussoes_max_papeis": 40,
   "youtube": [
     {
       "nome": "Verde Asset",
       "channel_id": "UCaZWIpwNU4bvqXUwaDPzXiA",
       "todos": true,
-      "item": "carta"
+      "item": "lead"
     },
     {
       "nome": "Encore",
       "channel_id": "UCAcNRPxtAGVXTjMZTZaBlUw",
       "todos": true,
-      "item": "carta"
+      "item": "lead"
     },
     {
       "nome": "Kapitalo",
       "channel_id": "UCz056iP9NmSIEhVmDTyCTiA",
       "todos": true,
-      "item": "carta"
+      "item": "lead"
     },
     {
       "nome": "Ibiuna",
       "channel_id": "UCmfq7zAaLlXfp27WQJX31iA",
       "todos": true,
-      "item": "carta"
+      "item": "lead"
     },
     {
       "nome": "XP Asset",
@@ -240,7 +275,7 @@
       "channel_id": "UCM3vJxmuJJkk1r0yzFI9eZg"
     }
   ],
-  "_youtube": "Canais de gestora (todos: true, item carta) entram sempre; canais de opinião só quando o vídeo cita um papel (discussao). Market Makers e Stock Pickers entram pelo RSS do podcast, não pelo YouTube, para não contar a mesma entrevista duas vezes.",
+  "_youtube": "Canais de gestora (todos: true, item lead enquanto não há transcrição autorizada) entram sempre; canais de opinião só quando o vídeo cita um papel (discussao). Market Makers e Stock Pickers entram pelo RSS do podcast, não pelo YouTube, para não contar a mesma entrevista duas vezes.",
   "google_news": [
     {
       "nome": "Verde (Stuhlberger)",
@@ -346,11 +381,110 @@
       "nome": "Absolute",
       "q": "\"Absolute Investimentos\" ações",
       "max": 5
+    },
+    {
+      "nome": "Mudanças de recomendação",
+      "q": "\"eleva recomendação\" OR \"rebaixa recomendação\" OR \"inicia cobertura\" OR \"eleva preço-alvo\" OR \"corta preço-alvo\"",
+      "item": "analise",
+      "max": 15,
+      "dias": 7,
+      "exigir_ticker": true,
+      "filtro": "RECOMENDACAO",
+      "detectar_casa": true,
+      "forca": 0.45
+    },
+    {
+      "nome": "BTG Pactual (análise)",
+      "q": "\"BTG Pactual\" (\"preço-alvo\" OR recomendação OR \"carteira recomendada\")",
+      "item": "analise",
+      "max": 15,
+      "dias": 7,
+      "exigir_ticker": true,
+      "filtro": "RECOMENDACAO",
+      "detectar_casa": true,
+      "forca": 0.45
+    },
+    {
+      "nome": "XP (análise)",
+      "q": "\"XP Investimentos\" (\"preço-alvo\" OR recomendação OR \"carteira recomendada\")",
+      "item": "analise",
+      "max": 15,
+      "dias": 7,
+      "exigir_ticker": true,
+      "filtro": "RECOMENDACAO",
+      "detectar_casa": true,
+      "forca": 0.45
+    },
+    {
+      "nome": "Itaú BBA (análise)",
+      "q": "\"Itaú BBA\" (\"preço-alvo\" OR recomendação)",
+      "item": "analise",
+      "max": 15,
+      "dias": 7,
+      "exigir_ticker": true,
+      "filtro": "RECOMENDACAO",
+      "detectar_casa": true,
+      "forca": 0.45
+    },
+    {
+      "nome": "Bradesco BBI (análise)",
+      "q": "\"Bradesco BBI\" (\"preço-alvo\" OR recomendação)",
+      "item": "analise",
+      "max": 15,
+      "dias": 7,
+      "exigir_ticker": true,
+      "filtro": "RECOMENDACAO",
+      "detectar_casa": true,
+      "forca": 0.45
+    },
+    {
+      "nome": "Safra (análise)",
+      "q": "Safra (\"preço-alvo\" OR \"carteira recomendada\")",
+      "item": "analise",
+      "max": 15,
+      "dias": 7,
+      "exigir_ticker": true,
+      "filtro": "RECOMENDACAO",
+      "detectar_casa": true,
+      "forca": 0.45
+    },
+    {
+      "nome": "Genial (análise)",
+      "q": "\"Genial Investimentos\" (\"preço-alvo\" OR \"carteira recomendada\")",
+      "item": "analise",
+      "max": 15,
+      "dias": 7,
+      "exigir_ticker": true,
+      "filtro": "RECOMENDACAO",
+      "detectar_casa": true,
+      "forca": 0.45
+    },
+    {
+      "nome": "Empiricus (análise)",
+      "q": "Empiricus (ação OR recomendação)",
+      "item": "analise",
+      "max": 15,
+      "dias": 7,
+      "exigir_ticker": true,
+      "filtro": "RECOMENDACAO",
+      "detectar_casa": true,
+      "forca": 0.45
+    },
+    {
+      "nome": "Bancos estrangeiros (análise)",
+      "q": "(Goldman OR \"JPMorgan\" OR \"Morgan Stanley\" OR \"Bank of America\" OR Citi OR UBS) (\"preço-alvo\" OR recomendação) ação brasileira",
+      "item": "analise",
+      "max": 15,
+      "dias": 7,
+      "exigir_ticker": true,
+      "filtro": "RECOMENDACAO",
+      "detectar_casa": true,
+      "forca": 0.45
     }
   ],
-  "_google_news": "O que a imprensa publica sobre cada gestora/gestor (entrevistas, cartas citadas, apostas). Entra como 'carta', força 0.4, até 5 por coleta, últimos 7 dias. Por papel, 'google_news_papeis' traz uma ideia por dia com as manchetes dos papéis vigiados.",
+  "_google_news": "O que a imprensa publica sobre cada gestora/gestor (entrevistas, cartas citadas, apostas). Entra como 'lead' (pista, nunca carta), força 0.35, teto semanal de 5 por fonte, últimos 7 dias. Por papel, 'google_news_papeis' traz uma ideia por dia com as manchetes dos papéis vigiados.",
   "google_news_papeis": true,
-  "google_news_max_papeis": 15,
+  "google_news_max_papeis": 30,
   "reputacao_inicial": {
     "Market Makers": {
       "fator": 1.1,
@@ -389,5 +523,6 @@
       "motivo": "Maior alcance do varejo nos relatórios FInfluence da ANBIMA, mas alcance mede audiência, não acerto."
     }
   },
-  "_reputacao_inicial": "Peso inicial (0,8 a 1,2) que multiplica o sinal das ideias de cada fonte. Gestoras ganham o peso pelo retorno do fundo principal na CVM (investir-radar historico); estes são os canais sem cota para medir. O placar próprio do radar corrige depois."
+  "_reputacao_inicial": "Peso inicial (0,8 a 1,2) que multiplica o sinal das ideias de cada fonte. Gestoras ganham o peso pelo retorno do fundo principal na CVM (investir-radar historico); estes são os canais sem cota para medir. O placar próprio do radar corrige depois.",
+  "_analise": "Casas de análise: recomendações e preços-alvo publicados (Google Notícias por casa e RSS de Money Times, InfoMoney, Seu Dinheiro, Genial Analisa). Só entra com ticker e verbo de recomendação; a fonte vira o nome da casa citada no título. filtro=RECOMENDACAO usa a regex padrão de feeds.py."
 }

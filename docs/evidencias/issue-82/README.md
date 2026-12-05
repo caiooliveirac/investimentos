@@ -67,3 +67,29 @@ Todos os itens abaixo estão **PENDENTE em produção** e devem ser conferidos p
 - [ ] **PENDENTE em produção — Amostra conferida com origem publicada:** conferir amostra de emissores BR e EUA contra a origem publicada (URL + SHA-256 dos artefatos CVM/FCA e SEC, setor Fundamentus/CVM e SIC).
 - [ ] **PENDENTE em produção — Evidência da checagem agendada de falsificadores:** confirmar execução de `investir-terminal-falsificadores.timer` (registro datado em `carga_rodadas`/`falsificadores_checagens` e resumo no Research Desk, sem rede).
 - [ ] **PENDENTE em produção — Deploy automático e units na VPS:** confirmar convergência de `deploy/investir-atualizar.sh`, `systemd-analyze verify` nas units `investir-*.{service,timer,path}` e preservação das permissões de `investir-terminal.service` e `investir-web.service`.
+
+## 6. Integração com a `main` (`a0f47ea`, gestoras/teses/catalisadores #58 e casas de análise #3)
+
+O PR de publicação conflitou com a `main`. O merge foi resolvido preservando as duas linhas
+(saída da suíte completa em [`testes-apos-merge-main.txt`](testes-apos-merge-main.txt): 588 aprovados, 1 pulado):
+
+| Arquivo | Resolução |
+|---|---|
+| `deploy/investir-atualizar.sh` | `UNITS`, `DIRS` e `enable` com as units da carga/falsificadores do terminal (M2) **e** as seis units de gestoras (`main`). |
+| `src/investir/radar/coletor.py` (feeds) | Hosts fora da SEC: robots.txt e User-Agent de coleta da `main`. Hosts SEC: política única de contato da M2 (sem contato válido, zero requisição, nem ao robots.txt). Toda requisição passa por `sec_contato.get`. |
+| `src/investir/radar/coletor.py` (histórico) | Janela de meses da `main` (o penúltimo mês pode estar incompleto), cada ZIP baixado pela revalidação da M2 e só publicado no cache depois de validado. |
+| `src/investir/radar/dossie.py`, `web/radar.py`, `radar.css` | Seção **Gestores · SEC 13F** e texto de defasagem (M2) junto da faixa de vozes, casas de análise e link do ranking (`main`). |
+| `src/investir/terminal/evidencia.py` | `registrar` aceita `gravacoes` (sementes offline, M2) e `cache_oficina` (triagem de teses, `main`). |
+| `docs/radar-fontes.md` | Seção de republicações da CDA mantida antes da seção 5 renumerada pela `main`. |
+
+Cruzamento sem conflito textual corrigido: `investir-gestoras catalisadores coletar --sec` (vindo da `main`) lia
+`INVESTIR_SEC_UA` cru e só checava se era não vazio. Agora usa `sec_contato.contato()`: ausência, formato inválido ou
+valor de exemplo retornam bloqueio com motivo fixo, sem abrir cliente HTTP (teste
+`test_cli_coletar_sec_sem_contato_valido_nao_requisita`).
+
+Pendências adicionais para o operador, **PENDENTE em produção**:
+
+- [ ] `investir-gestoras-catalisadores.service` lê `/etc/investir/gestoras.env`, não `/etc/investir/radar.env`. Enquanto o
+  contato SEC não estiver disponível para essa unit, a etapa SEC dos catalisadores fica bloqueada por configuração
+  (não é sucesso). A unit não foi alterada neste merge.
+- [ ] Conferir que as units de gestoras e as do terminal convivem após a atualização automática (`UNITS` contém as duas famílias).

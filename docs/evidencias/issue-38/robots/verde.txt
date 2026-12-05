@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Verde Asset Management</title>
+  <!-- INI GLOBAL STYLESHEET -->
+  <link rel="apple-touch-icon" sizes="57x57" href="public/favicon/apple-icon-57x57.png">
+  <link rel="apple-touch-icon" sizes="60x60" href="public/favicon/apple-icon-60x60.png">
+  <link rel="apple-touch-icon" sizes="72x72" href="public/favicon/apple-icon-72x72.png">
+  <link rel="apple-touch-icon" sizes="76x76" href="public/favicon/apple-icon-76x76.png">
+  <link rel="apple-touch-icon" sizes="114x114" href="public/favicon/apple-icon-114x114.png">
+  <link rel="apple-touch-icon" sizes="120x120" href="public/favicon/apple-icon-120x120.png">
+  <link rel="apple-touch-icon" sizes="144x144" href="public/favicon/apple-icon-144x144.png">
+  <link rel="apple-touch-icon" sizes="152x152" href="public/favicon/apple-icon-152x152.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="public/favicon/apple-icon-180x180.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="public/favicon/android-icon-192x192.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="public/favicon/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="96x96" href="public/favicon/favicon-96x96.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="public/favicon/favicon-16x16.png">
+  <link rel="manifest" href="public/favicon/manifest.json">
+  <meta name="msapplication-TileColor" content="#ffffff">
+  <meta name="msapplication-TileImage" content="public/favicon/ms-icon-144x144.png">
+  <meta name="theme-color" content="#ffffff">
+
+  <style id="" media="all">
+    * {
+    -webkit-box-sizing: border-box;
+          box-sizing: border-box;
+    }
+
+    body {
+      padding: 0;
+      margin: 0;
+    }
+
+    #notfound {
+      position: relative;
+      height: 100vh;
+    }
+
+    #notfound .notfound {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      -webkit-transform: translate(-50%, -50%);
+          -ms-transform: translate(-50%, -50%);
+              transform: translate(-50%, -50%);
+    }
+
+    .notfound {
+      max-width: 560px;
+      width: 100%;
+      padding-left: 160px;
+      line-height: 1.1;
+    }
+
+    .notfound .notfound-404 {
+      position: absolute;
+      left: 0;
+      top: 0;
+      display: inline-block;
+      width: 140px;
+      height: 140px;
+    }
+
+    .notfound .notfound-404:before {
+      content: '';
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      -webkit-transform: scale(2.4);
+          -ms-transform: scale(2.4);
+              transform: scale(2.4);
+      border-radius: 50%;
+      background-color: #f2f5f8;
+      z-index: -1;
+    }
+
+    .notfound h1 {
+      font-family: 'Nunito', sans-serif;
+      font-size: 65px;
+      font-weight: 700;
+      margin-top: 0px;
+      margin-bottom: 10px;
+      color: #151723;
+      text-transform: uppercase;
+    }
+
+    .notfound h2 {
+      font-family: 'Nunito', sans-serif;
+      font-size: 21px;
+      font-weight: 400;
+      margin: 0;
+      text-transform: uppercase;
+      color: #151723;
+    }
+
+    .notfound p {
+      font-family: 'Nunito', sans-serif;
+      color: #999fa5;
+      font-weight: 400;
+    }
+
+    .notfound a {
+      font-family: 'Nunito', sans-serif;
+      display: inline-block;
+      font-weight: 700;
+      border-radius: 40px;
+      text-decoration: none;
+      color: #224b49;
+    }
+
+    
+
+    .loader-verde {
+      font-size: 100px;
+      position: absolute;
+      top: 75px;
+      left: -15px;
+      z-index: -1;
+    }
+    .loader-verde .triangle {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 1em;
+      height: 0.866em;
+      margin-left: -0.5em;
+      margin-top: -0.5774em;
+      overflow: hidden;
+      transform-origin: 50% 66.666%;
+      color: #224b49;
+      transform: rotate(30deg);
+    }
+    .loader-verde .triangle::before {
+      content: "";
+      display: block;
+      position: absolute;
+      bottom: 0;
+      left: 50%;
+      width: 0.707em;
+      height: 0.707em;
+      background: currentColor;
+      transform: translate(-50%, 50%) scaleY(1.732) rotate(45deg);
+    }
+    .loader-verde .triangle:nth-child(2) {
+      margin-top: -1.1em;
+      margin-left: 0.39em;    
+    }
+    .loader-verde .triangle:nth-child(3) {
+      margin-top: -0.07em;
+      margin-left: 0.39em;    
+    }
+    .loader-verde .triangle:nth-child(4) {
+      color: #6da256;
+      margin-top: -1.1em;
+      margin-left: 1.1em;   
+      transform: rotate(90deg); 
+    }
+
+
+    @media only screen and (max-width: 767px) {
+      .notfound .notfound-404 {
+        width: 110px;
+        height: 110px;
+        position: absolute;
+        left: 126px;
+        top: 0;
+      }
+      .notfound {
+        padding-left: 15px;
+        padding-right: 15px;
+        padding-top: 110px;
+      }
+      .loader-verde {
+        font-size: 75px;
+        position: absolute;
+        top: 55px;
+        left: -10px;
+        z-index: -1;
+      }
+      .notfound h1 {
+        margin-left: 113px;
+      }
+    }
+  
+  </style>
+
+  
+
+  <meta name="robots" content="noindex, follow">
+</head>
+
+
+
+
+<body>
+  <div id="notfound">
+    <div class="notfound">
+      <div class="notfound-404">
+        <div class="loader-verde">
+          <div class="triangle"></div>
+          <div class="triangle"></div>
+          <div class="triangle"></div>
+          <div class="triangle"></div>
+        </div>
+      </div>
+      <h1>404</h1>
+      <h2>OOPS! PÁGINA NÃO ENCONTRADA</h2>
+      <p>Desculpe, mas a página que você está procurando não existe, foi removida. nome alterado ou está temporariamente indisponível</p>
+      <a href="/">Voltar à página inicial</a>
+    </div>
+  </div>
+
+  
+</body>
+
+</html>

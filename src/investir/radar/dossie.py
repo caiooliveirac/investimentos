@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from . import jogo
 
 CORTE_NOTA = 0.70  # nota mínima da metodologia para virar tese sem justificativa extra
-PESO_TIPO = {"gestora": 3, "guru": 3, "insider": 3, "fato": 2, "carta": 2, "qualidade": 2, "mercado": 1, "discussao": 1, "manual": 2}
+PESO_TIPO = {"gestora": 3, "guru": 3, "insider": 3, "fato": 2, "carta": 2, "qualidade": 2, "mercado": 1, "discussao": 1, "manual": 2, "analise": 2}
 
 
 @dataclass
@@ -66,6 +66,9 @@ def _por_que(tk: str, itens: list[dict], teses: list, relacao: str, fontes: set[
         quem = ", ".join(nomes[:3]) + (f" e mais {len(nomes) - 3}" if len(nomes) > 3 else "")
         bom = " Gestor com histórico acima do Ibovespa." if fator > 1.02 else ""
         partes.append(f"Posições divulgadas por quem você segue (com defasagem): {quem}.{bom}")
+    casas = sorted({i["fonte"] for i in itens if i["tipo"] == "analise"})
+    if casas:
+        partes.append(f"Casa de análise mudou de opinião ou citou o papel: {', '.join(casas[:3])}.")
     if any(i["payload"].get("sinal") == "recompra" for i in itens):
         partes.append("A própria empresa acha a ação barata (recompra).")
     saidas = sorted({i["fonte"] for i in itens if i["tipo"] in ("gestora", "guru") and _lado(i) < 0})
@@ -168,8 +171,27 @@ def gestores_13f(itens: list[dict]) -> list[dict]:
 
 def leituras(itens: list[dict], limite: int = 8) -> list[dict]:
     """Cartas, entrevistas e vídeos sem papel citado: leitura de contexto, não ideia de compra."""
-    sem = [i for i in itens if not i["tickers"] and i["tipo"] in ("carta", "discussao", "manual")]
+    sem = [i for i in itens if not i["tickers"] and i["tipo"] in ("carta", "discussao", "manual", "analise")]
     return sorted(sem, key=lambda i: -i["sinal"])[:limite]
+
+
+def vozes(itens: list[dict], hoje: date | None = None, dias: int = 14, por_fonte: int = 3, limite: int = 8) -> list[dict]:
+    """O que gestores, casas de análise e podcasts disseram nos últimos dias, agrupado por quem falou.
+    Inclui o que cita papel (com os tickers) e o que não cita (contexto). Ordena pela fonte mais ativa e mais pesada."""
+    hoje = hoje or date.today()
+    lim = (hoje - timedelta(days=dias)).isoformat()
+    grupos: dict[str, list[dict]] = {}
+    for i in itens:
+        if i["tipo"] in ("carta", "analise") or (i["tipo"] == "discussao" and i["fonte"].startswith("YouTube")):
+            if i["data_evento"] >= lim and i["estado"] != "descartado":
+                grupos.setdefault(i["fonte"], []).append(i)
+    out = []
+    for fonte, its in grupos.items():
+        its.sort(key=lambda i: i["data_evento"], reverse=True)
+        out.append({"fonte": fonte, "tipo": its[0]["tipo"], "n": len(its), "itens": its[:por_fonte],
+                    "reputacao": max(i.get("reputacao", 1.0) for i in its), "ultimo": its[0]["data_evento"]})
+    out.sort(key=lambda g: (-g["reputacao"] * (1 + min(g["n"], 5) / 5), g["fonte"]))
+    return out[:limite]
 
 
 def frase(it: dict) -> str:
