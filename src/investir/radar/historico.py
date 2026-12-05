@@ -27,6 +27,7 @@ CDI_URL = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados?formato=json&d
 IBOV_URL = "https://query1.finance.yahoo.com/v8/finance/chart/%5EBVSP?range=10y&interval=1mo"
 HORIZONTES = (12, 36, 60)
 FATOR_MIN, FATOR_MAX = 0.8, 1.2
+ROTULO = "Retrospecto descritivo do fundo principal identificado pelo extrato CDA consultado, não point-in-time."
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS historico (
@@ -179,12 +180,13 @@ def tabela_gestoras(c: sqlite3.Connection) -> list[dict]:
     """Uma linha por gestora, com retorno anualizado por prazo e o fator, para o painel."""
     por: dict[str, dict] = {}
     for h in historico(c):
-        g = por.setdefault(h["gestora"], {"gestora": h["gestora"], "fundo": h["fundo"], "prazos": {}})
+        g = por.setdefault(h["gestora"], {"gestora": h["gestora"], "fundo": h["fundo"], "prazos": {}, "rotulo": ROTULO})
         if h["retorno"] is not None:
             g["prazos"][h["horizonte"]] = {
                 "fundo": anualizado(h["retorno"], h["horizonte"]),
                 "ibov": anualizado(h["ibov"], h["horizonte"]) if h["ibov"] is not None else None,
                 "cdi": anualizado(h["cdi"], h["horizonte"]) if h["cdi"] is not None else None,
+                "atualizado_em": h["atualizado_em"],
             }
     rep = reputacao(c)
     out = []

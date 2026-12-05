@@ -18,6 +18,7 @@ from starlette.responses import HTMLResponse, PlainTextResponse, RedirectRespons
 from ..mercado import base as mbase
 from ..radar import base as rbase
 from ..radar import dossie, sec13f
+from ..radar import cda_revalidacao as cda_rev
 from ..radar import jogo
 from ..radar import historico as rhist
 from ..radar import mercado as rk
@@ -26,6 +27,7 @@ from .paginas import MESES, e
 
 ICONE = {"gestora": "◆", "guru": "★", "fato": "!", "insider": "◎", "carta": "✉", "mercado": "↯", "manual": "✎", "discussao": "❝", "qualidade": "◇"}
 MOV = {"nova": "Nova posição", "aumento": "Aumentou", "reducao": "Reduziu", "zerou": "Zerou",
+       "revelada": "Posição revelada (incerta)",
        "volume": "Volume", "maxima": "Máxima 52s", "qualidade_em_queda": "Qualidade em queda"}
 ACOES = {"descartar": "Descartar", "guardar": "Guardar", "promover": "Virar tese"}
 
@@ -203,9 +205,26 @@ def _dados_13f(it: dict) -> str:
     return f'<dl class="rd-13f-dados">{dados}</dl>{sem_ticker}'
 
 
+def _dados_cda(it: dict, detalhe: bool) -> str:
+    rotulo = cda_rev.rotulo_item(it)
+    if not rotulo:
+        return ""
+    p = it["payload"]
+    data = it["coletado_em"][:10]
+    congelado = " · Sinal preservado da triagem (pode haver versão posterior)." if it["triado_em"] else ""
+    dados = f'<p class="rd-sub">{e(rotulo)} Coleta: {e(data)}{e(congelado)}</p>'
+    if detalhe:
+        for x in p.get("extratos", []):
+            dados += (f'<p class="rd-sub">{e(x["periodo"])} · v{e(x["versao"])} · extração {e(x["extraido_em"])}'
+                      f' · SHA-256 {e(x["sha256"])}</p>')
+    return dados
+
+
 def _cartao(it: dict, ctx: dict, m, volta: str, detalhe: bool = False) -> str:
     s = it["sinal"]
     mov = MOV.get(it["payload"].get("movimento", ""), "")
+    if it["tipo"] == "gestora" and it["payload"].get("talvez_sigilo"):
+        mov = MOV["revelada"]
     tks = "".join(f'<a class="rd-tk" href="/ativo/{e(t)}">{e(t)}</a>' for t in it["tickers"][:4])
     conv = (f'<span class="rd-combo" title="Fontes diferentes falando do mesmo papel em 90 dias">'
             f'{it["fontes_ticker"]} fontes</span>' if it["fontes_ticker"] >= 2 else "")
@@ -228,6 +247,7 @@ def _cartao(it: dict, ctx: dict, m, volta: str, detalhe: bool = False) -> str:
   <h3><a href="/radar/ideia/{it['id']}">{e(it['titulo'])}</a></h3>
   <p class="rd-meta"><span class="rd-quem">{e(it['fonte'])}</span>{tks}{conv}</p>
   {dados_13f}
+  {_dados_cda(it, detalhe)}
   {resumo}
   <div class="rd-teses">{teses}</div>
   <details class="rd-contra" open><summary>Advogado do diabo</summary><ul>{contra_html}</ul></details>
@@ -247,6 +267,7 @@ def _pauta(p: dossie.Pauta, volta: str, aberta: bool = False) -> str:
         f'<li><span class="rd-quando">{_dia(i["data_evento"])}</span> '
         f'<span class="rd-ico t-{e(i["tipo"])}" aria-hidden="true">{ICONE.get(i["tipo"], "•")}</span> '
         f'<a href="/radar/ideia/{i["id"]}">{e(dossie.frase(i))}</a> <span class="rd-quem">· {e(i["fonte"])}</span>'
+        + (f' <span class="rd-sub">{e(cda_rev.rotulo_item(i))}</span>' if cda_rev.rotulo_item(i) else "")
         + (f' <a class="rd-fonte-link" href="{e(i["url"])}" rel="noopener noreferrer" target="_blank" aria-label="abrir fonte">↗</a>' if i.get("url") else "")
         + "</li>"
         for i in p.itens[:4]
@@ -333,7 +354,7 @@ def _lateral(revisar, convergentes, fontes, gestoras: list[dict] | None = None, 
     <p class="rd-dica">Revise pelo Claude: “revise a tese #N com as ideias novas do radar”. Invalidar uma tese vale mais pontos que reafirmar.</p></section>
   <section><h2>Convergência</h2><ul class="rd-lista">{cv}</ul></section>
   <section><h2>Placar das fontes</h2>{tabela}
-    <p class="rd-dica">Retorno de preço desde o evento, menos o BOVA11. Fonte com placar ruim perde a sua atenção, não importa a fama.</p></section>
+    <p class="rd-dica">Retorno de preço desde o evento (CDA: desde a coleta da versão do sinal), menos o BOVA11. Fonte com placar ruim perde a sua atenção, não importa a fama.</p></section>
   {_historico(gestoras or [])}
 </aside>"""
 
@@ -356,7 +377,7 @@ def _historico(gestoras: list[dict]) -> str:
         linhas.append(f'<tr><td title="{e(g["fundo"] or "")}">{e(g["gestora"])}</td>{cel}<td class="n">×{g["fator"]:.2f}</td></tr>')
     return f"""<section><h2>Histórico das gestoras</h2>
     <table class="rd-tab"><thead><tr><th>Gestora</th><th>1a</th><th>3a</th><th>5a</th><th>Peso</th></tr></thead><tbody>{"".join(linhas)}</tbody></table>
-    <p class="rd-dica">Cota do fundo de ações principal (CVM), ao ano. Em verde, bateu o Ibovespa no prazo; passe o mouse para ver Ibovespa e CDI. O peso multiplica o sinal das ideias da gestora.</p></section>"""
+    <p class="rd-dica">Cota do fundo de ações principal (CVM), ao ano. Fundo identificado pelo extrato CDA consultado, inclusive republicações: retrospecto descritivo, não point-in-time. Em verde, bateu o Ibovespa no prazo; passe o mouse para ver Ibovespa e CDI. O peso multiplica o sinal das ideias da gestora.</p></section>"""
 
 
 # ---------- rotas ----------

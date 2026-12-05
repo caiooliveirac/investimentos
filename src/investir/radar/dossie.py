@@ -34,6 +34,8 @@ class Pauta:
 
 
 def _lado(it: dict) -> int:
+    if it["payload"].get("talvez_sigilo"):
+        return 0
     mov = it["payload"].get("movimento", "")
     if mov in ("zerou", "reducao", "qualidade_em_queda"):
         return -1
@@ -63,12 +65,12 @@ def _por_que(tk: str, itens: list[dict], teses: list, relacao: str, fontes: set[
         nomes = sorted({i["fonte"] for i in gest})
         quem = ", ".join(nomes[:3]) + (f" e mais {len(nomes) - 3}" if len(nomes) > 3 else "")
         bom = " Gestor com histórico acima do Ibovespa." if fator > 1.02 else ""
-        partes.append(f"Dinheiro de quem você segue entrando: {quem}.{bom}")
+        partes.append(f"Posições divulgadas por quem você segue (com defasagem): {quem}.{bom}")
     if any(i["payload"].get("sinal") == "recompra" for i in itens):
         partes.append("A própria empresa acha a ação barata (recompra).")
     saidas = sorted({i["fonte"] for i in itens if i["tipo"] in ("gestora", "guru") and _lado(i) < 0})
     if saidas and not gest:
-        partes.append(f"Quem você segue está saindo: {', '.join(saidas[:3])}. Serve de alerta, não de ideia de compra.")
+        partes.append(f"Quem você segue divulgou reduções/saídas: {', '.join(saidas[:3])}. Serve de alerta, não de ideia de compra.")
     if len(fontes) >= 2 and not partes:
         partes.append(f"{len(fontes)} fontes independentes falando de {tk} ao mesmo tempo.")
     if not partes:

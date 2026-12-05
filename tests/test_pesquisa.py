@@ -529,3 +529,128 @@ def test_sec_ritmo_bloqueia_outro_descritor_do_mesmo_home(c, monkeypatch):
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     finally:
         os.close(fd)
+
+
+def test_cda_pesquisa_migracao_legada_republicada_sem_mudar_gestoras(c):
+    from fixtures_cda import CVMFake, GESTORAS, INICIO, carteira
+    from investir.radar import cda, cda_revalidacao as rev
+    from investir.pesquisa import conviccao
+    from datetime import timedelta
+
+    # Schema exatamente anterior à issue #89, inclusive a assinatura antiga.
+    mes = "202606"
+    c.executescript(conviccao.SCHEMA)
+    anterior = carteira(mes, sigilo=True)
+    data_antiga = INICIO - timedelta(days=20)
+    sha = artefatos.registrar(c, rev.url(mes), "cvm", anterior, "application/zip", guardar=False, coletado_em=data_antiga)
+    c.execute("INSERT INTO cda_meses VALUES (?,?,?,?)", (mes, sha, cda.tamanho_blc4(anterior), conviccao._assinatura(GESTORAS)))
+    c.execute("INSERT INTO carteiras_gestoras VALUES (?,?,?,?,?,?,?)", ("G1", mes, "BASE3", 100, 1000, 1, sha))
+    c.execute("INSERT INTO sigilo_gestoras VALUES (?,?,?,?)", ("G1", mes, 1, sha))
+    c.commit()
+
+    legado = conviccao.medir(c)
+    assert legado["extratos"][mes]["sha256"] == sha and legado["extratos"][mes]["versao"] is None
+    assert "não point-in-time" in legado["rotulo"]
+    assert c.execute("SELECT count(*) FROM sigilo_gestoras").fetchone()[0] == 1
+
+    fake = CVMFake({mes: carteira(mes, q=200, v=1600)})
+    with fake.client() as cli:
+        r = conviccao.backfill(c, GESTORAS, client=cli, agora=INICIO)
+        assert r["novos"] == {mes: {"G1": 2}} and fake.gets() == [mes]
+        atual = conviccao.medir(c)
+    e = atual["extratos"][mes]
+    assert e["versao"] == 2 and e["sha256"] != sha and e["reconstruido"]
+    assert e["primeira_extracao"] == data_antiga.isoformat()
+    assert e["extraido_em"] == e["ultima_revalidacao"] == INICIO.isoformat()
+    assert "reconstruído" in atual["rotulo"]
+    assert atual["por_raiz"]["TEST"]["gestoras"][0]["valor"] == 1600
+    assert c.execute("SELECT count(*) FROM sigilo_gestoras").fetchone()[0] == 0
+    assert c.execute("SELECT count(*) FROM artefatos").fetchone()[0] == 2
+    assert c.execute("SELECT sha256 FROM cda_versoes WHERE periodo=? AND versao=1", (mes,)).fetchone()[0] == sha
+
+
+def test_cda_pesquisa_revalidacao_por_hash_mesmo_tamanho_e_frequencia(c):
+    from fixtures_cda import CVMFake, GESTORAS, INICIO, carteira, snapshot
+    from investir.radar import cda_revalidacao as rev
+    from investir.pesquisa import conviccao
+    from datetime import timedelta
+
+    meses = ["202601", "202602", "202603", "202604", "202605"]
+    a, b, d, e, f = meses
+    fake = CVMFake({m: carteira(m) for m in meses})
+    fake.validadores[a] = {"Last-Modified": "Mon, 01 Jun 2026 00:00:00 GMT"}
+    fake.validadores[f] = {"ETag": '"mesmo"'}  # até um ETag igual não dispensa hash periódico
+    politica = rev.Politica(2, 7)
+    with fake.client() as cli:
+        def rodar(dias):
+            return conviccao.backfill(c, GESTORAS, client=cli, meses=3, politica=politica, agora=INICIO + timedelta(days=dias))
+
+        r = rodar(0)
+        assert fake.gets() == meses
+        base = r["extratos"]
+        # Alterações com o mesmo Content-Length, uma detectável imediatamente,
+        # a outra invisível ao HEAD até o GET incondicional da janela.
+        for m in (a, f):
+            antes = fake.arquivos[m]
+            fake.arquivos[m] = carteira(m, q=200, v=2000)
+            assert len(fake.arquivos[m]) == len(antes) and fake.arquivos[m] != antes
+        fake.validadores[a] = {"Last-Modified": "Tue, 02 Jun 2026 00:00:00 GMT"}
+        fake.arquivos[b] = carteira(b, q=300, v=3000)  # tamanho igual, fora da janela, sem indício
+        fake.limpar()
+        r = rodar(1)
+        assert fake.gets() == [a] and set(r["novos"]) == {a}
+        assert r["extratos"][f] == base[f]
+        fake.limpar()
+        r = rodar(6)
+        assert fake.gets() == [] and not r["novos"]
+        fake.limpar()
+        r = rodar(7)
+        assert fake.gets() == [e, f] and set(r["novos"]) == {f}
+        assert r["extratos"][e]["extraido_em"] == base[e]["extraido_em"]
+        assert r["extratos"][e]["ultima_revalidacao"] == (INICIO + timedelta(days=7)).isoformat()
+        assert r["extratos"][b] == base[b] and r["extratos"][d] == base[d]
+        assert r["extratos"][a]["versao"] == r["extratos"][f]["versao"] == 2
+        assert conviccao.medir(c)["por_raiz"]["TEST"]["gestoras"][0]["valor"] == 2000
+        estado = snapshot(c, ["artefatos", "cda_meses", "carteiras_gestoras", "sigilo_gestoras", "cda_extratos", "cda_versoes"])
+        fake.limpar()
+        r = rodar(7)
+        assert fake.gets() == [] and r["novos"] == {}
+        assert snapshot(c, list(estado)) == estado
+
+
+@pytest.mark.parametrize("falha", ["http", "zip", "competencia", "numero", "sql"])
+def test_cda_pesquisa_revalidacao_invalida_preserva_extrato_e_artefatos(c, monkeypatch, falha):
+    from fixtures_cda import CVMFake, GESTORAS, INICIO, carteira, snapshot
+    from investir.radar import cda_revalidacao as rev
+    from investir.pesquisa import conviccao
+    from datetime import timedelta
+
+    a, b = "202605", "202606"
+    fake = CVMFake({a: carteira(a), b: carteira(b)})
+    with fake.client() as cli:
+        conviccao.backfill(c, GESTORAS, client=cli, agora=INICIO)
+        estado = snapshot(c, ["artefatos", "cda_meses", "carteiras_gestoras", "sigilo_gestoras", "cda_extratos", "cda_versoes"])
+        fake.arquivos[a] = carteira(a, q=200, v=2000)
+        if falha == "http":
+            fake.erros[("GET", b)] = 503
+        elif falha == "zip":
+            fake.arquivos[b] = b"nao e zip"
+        elif falha == "competencia":
+            fake.arquivos[b] = carteira("202607")
+        elif falha == "numero":
+            fake.arquivos[b] = carteira(b, q="NaN")
+        else:
+            fake.arquivos[b] = carteira(b, q=300, v=3000)
+            gravar = rev.gravar
+
+            def interromper(conn, e):
+                if e.periodo == b:
+                    raise RuntimeError("falha fixture após gravar a versão anterior")
+                gravar(conn, e)
+
+            monkeypatch.setattr(rev, "gravar", interromper)
+        with pytest.raises((httpx.HTTPStatusError, zipfile.BadZipFile, ValueError, RuntimeError)):
+            conviccao.backfill(c, GESTORAS, client=cli, agora=INICIO + timedelta(days=7))
+        assert not c.in_transaction
+        assert snapshot(c, list(estado)) == estado
+        assert conviccao.medir(c)["por_raiz"]["TEST"]["gestoras"][0]["valor"] == 1000

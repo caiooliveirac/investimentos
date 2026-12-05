@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 import sqlite3
 import zipfile
@@ -46,12 +47,12 @@ class Posicao:
 
 
 def meses_disponiveis(indice_html: str) -> list[str]:
-    return sorted({m for _, m in ZIP_RE.findall(indice_html)})
+    return sorted({m for _, m in ZIP_RE.findall(indice_html) if 1 <= int(m[4:]) <= 12})
 
 
 def tamanho_blc4(conteudo_zip: bytes | Path) -> int:
-    zf = zipfile.ZipFile(conteudo_zip if isinstance(conteudo_zip, Path) else io.BytesIO(conteudo_zip))
-    return sum(i.file_size for i in zf.infolist() if "BLC_4" in i.filename.upper())
+    with zipfile.ZipFile(conteudo_zip if isinstance(conteudo_zip, Path) else io.BytesIO(conteudo_zip)) as zf:
+        return sum(i.file_size for i in zf.infolist() if "BLC_4" in i.filename.upper())
 
 
 def meses_completos(tamanhos: dict[str, int], fracao: float = 0.5) -> list[str]:
@@ -77,7 +78,36 @@ def _num(s: str) -> float:
         return 0.0
 
 
-def ler_blc4(conteudo_zip: bytes | Path, gestoras: list[dict]) -> tuple[dict[str, dict[str, Posicao]], dict[str, set[str]]]:
+def _linhas(zf, bloco: str, colunas: set[str], periodo: str | None, *, opcional: bool = False):
+    """Na revalidação, não confunde CSV truncado/malformado com carteira vazia."""
+    membros = [n for n in zf.namelist() if bloco in n.upper()]
+    if opcional and not membros:
+        return
+    if not membros:
+        raise ValueError(f"zip da CDA sem {bloco}")
+    if periodo is not None and (len(membros) != 1 or not membros[0].upper().endswith(f"_{periodo}.CSV")):
+        raise ValueError("Membro CDA divergente da competência.")
+    with zf.open(membros[0]) as f:
+        leitor = csv.DictReader(io.TextIOWrapper(f, encoding="latin-1", newline=""), delimiter=";",
+                                strict=periodo is not None)
+        if periodo is not None and not colunas.issubset(leitor.fieldnames or []):
+            raise ValueError("CSV CDA sem colunas esperadas.")
+        n = 0
+        for row in leitor:
+            n += 1
+            if periodo is not None:
+                if None in row or None in row.values():
+                    raise ValueError("Linha CDA truncada ou malformada.")
+                data = row.get("DT_COMPTC")
+                if data and data[:7].replace("-", "") != periodo:
+                    raise ValueError("Linha CDA de outra competência.")
+            yield row
+        if periodo is not None and not opcional and n == 0:
+            raise ValueError("Bloco 4 da CDA vazio.")
+
+
+def ler_blc4(conteudo_zip: bytes | Path, gestoras: list[dict], *,
+             periodo: str | None = None) -> tuple[dict[str, dict[str, Posicao]], dict[str, set[str]]]:
     """Posições em ações por gestora (somando os fundos que casam com os padrões).
 
     Devolve ({gestora: {ticker: Posicao}}, {gestora: {nomes de fundos considerados}}).
@@ -86,22 +116,24 @@ def ler_blc4(conteudo_zip: bytes | Path, gestoras: list[dict]) -> tuple[dict[str
     excluir = re.compile("|".join(EXCLUIR))
     por_gestora: dict[str, dict[str, Posicao]] = defaultdict(dict)
     fundos: dict[str, set[str]] = defaultdict(set)
-    zf = zipfile.ZipFile(conteudo_zip if isinstance(conteudo_zip, Path) else io.BytesIO(conteudo_zip))
-    membro = next((n for n in zf.namelist() if "BLC_4" in n.upper()), None)
-    if membro is None:
-        raise ValueError("zip da CDA sem o bloco 4 (ações)")
-    with zf.open(membro) as f:
-        for row in csv.DictReader(io.TextIOWrapper(f, encoding="latin-1", newline=""), delimiter=";"):
+    with zipfile.ZipFile(conteudo_zip if isinstance(conteudo_zip, Path) else io.BytesIO(conteudo_zip)) as zf:
+        for row in _linhas(zf, "BLC_4", {"DENOM_SOCIAL", "TP_APLIC", "CD_ATIVO", "DS_ATIVO",
+                                         "QT_POS_FINAL", "VL_MERC_POS_FINAL"}, periodo):
             nome_fundo = sem_acento(_col(row, "DENOM_SOCIAL"))
-            if excluir.search(nome_fundo):
-                continue
-            dono = next((g for g, ps in padroes if any(p.search(nome_fundo) for p in ps)), None)
-            if dono is None:
-                continue
             if "ACOES" not in sem_acento(_col(row, "TP_APLIC")):
                 continue
             ticker = (_col(row, "CD_ATIVO") or "").strip().upper()
             if not ticker:
+                continue
+            if periodo is not None:
+                # Não transforma quantidade inválida em zero numa republicação.
+                for campo in ("QT_POS_FINAL", "VL_MERC_POS_FINAL"):
+                    if not math.isfinite(float((row[campo] or "0").replace(",", "."))):
+                        raise ValueError("Número CDA inválido.")
+            if excluir.search(nome_fundo):
+                continue
+            dono = next((g for g, ps in padroes if any(p.search(nome_fundo) for p in ps)), None)
+            if dono is None:
                 continue
             fundos[dono].add(nome_fundo)
             atual = por_gestora[dono].get(ticker)
@@ -115,18 +147,14 @@ def ler_blc4(conteudo_zip: bytes | Path, gestoras: list[dict]) -> tuple[dict[str
     return dict(por_gestora), dict(fundos)
 
 
-def fundos_em_sigilo(conteudo_zip: bytes | Path, gestoras: list[dict]) -> dict[str, set[str]]:
+def fundos_em_sigilo(conteudo_zip: bytes | Path, gestoras: list[dict], *, periodo: str | None = None) -> dict[str, set[str]]:
     """Por gestora, os fundos com ações no arquivo de sigilo (CONFID) do mês. A CVM não diz quais papéis
     estão ali; só que aquele fundo escondeu ações. O sigilo é por fundo, não pela gestora inteira."""
     padroes = [(g["nome"], [re.compile(sem_acento(p)) for p in g["padroes"]]) for g in gestoras]
     excluir = re.compile("|".join(EXCLUIR))
-    zf = zipfile.ZipFile(conteudo_zip if isinstance(conteudo_zip, Path) else io.BytesIO(conteudo_zip))
-    membro = next((n for n in zf.namelist() if "CONFID" in n.upper()), None)
     out: dict[str, set[str]] = defaultdict(set)
-    if membro is None:
-        return {}
-    with zf.open(membro) as f:
-        for row in csv.DictReader(io.TextIOWrapper(f, encoding="latin-1", newline=""), delimiter=";"):
+    with zipfile.ZipFile(conteudo_zip if isinstance(conteudo_zip, Path) else io.BytesIO(conteudo_zip)) as zf:
+        for row in _linhas(zf, "CONFID", {"DENOM_SOCIAL", "TP_APLIC"}, periodo, opcional=True):
             if "ACOES" not in sem_acento(_col(row, "TP_APLIC")):
                 continue
             nome = sem_acento(_col(row, "DENOM_SOCIAL"))
@@ -189,14 +217,14 @@ def comparar(c: sqlite3.Connection, gestora: str, anterior: str, atual: str,
         if t not in a:
             if r["peso"] >= PESO_MIN_NOVA:
                 if saiu_de_sigilo:
-                    item(t, "nova", f"{t} apareceu na carteira da {gestora} ({r['peso']:.1%}; pode ser fim de sigilo)",
+                    item(t, "revelada", f"{t} apareceu na carteira da {gestora} ({r['peso']:.1%}; pode ser fim de sigilo)",
                          min(1.0, 0.3 + r["peso"] * 4), {"peso": r["peso"], "valor": r["valor"], "talvez_sigilo": True})
                 else:
                     item(t, "nova", f"{gestora} abriu posição em {t} ({r['peso']:.1%} da carteira)",
                          min(1.0, 0.45 + r["peso"] * 5), {"peso": r["peso"], "valor": r["valor"]})
             continue
         qa, qb = a[t]["quantidade"] or 0, r["quantidade"] or 0
-        if qa > 0 and qb / qa - 1 >= VARIACAO_MIN and r["peso"] >= PESO_MIN_VARIACAO:
+        if not saiu_de_sigilo and qa > 0 and qb / qa - 1 >= VARIACAO_MIN and r["peso"] >= PESO_MIN_VARIACAO:
             item(t, "aumento", f"{gestora} aumentou {t} em {qb / qa - 1:.0%} (agora {r['peso']:.1%})",
                  min(1.0, 0.35 + r["peso"] * 4), {"peso": r["peso"], "peso_anterior": a[t]["peso"], "variacao_qtd": qb / qa - 1})
         elif t not in protegidos and qa > 0 and qb / qa - 1 <= -VARIACAO_MIN and a[t]["peso"] >= PESO_MIN_VARIACAO:

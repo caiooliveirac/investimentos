@@ -192,6 +192,33 @@ def gravar(c: sqlite3.Connection, itens: list[Item], *, commit: bool = True) -> 
     return n
 
 
+def refazer_novos(c: sqlite3.Connection, itens: list[Item], anteriores: list[sqlite3.Row]) -> tuple[int, int]:
+    """Reconcilia um recorte recalculado, sem mexer no que já recebeu triagem.
+
+    Mantém ID/data de coleta quando nada mudou, inclusive nas revalidações
+    CDA. O chamador delimita o recorte e confirma a transação.
+    """
+    por_chave = {it.chave: it for it in itens}
+    refeitos = 0
+    for r in anteriores:
+        it = por_chave.pop(r["chave"], None)
+        if r["estado"] != "novo" or r["triado_em"] is not None:
+            continue
+        if it is None:
+            refeitos += c.execute("DELETE FROM itens WHERE id=? AND estado='novo' AND triado_em IS NULL",
+                                  (r["id"],)).rowcount
+            continue
+        campos = ("titulo", "resumo", "url", "tickers", "data_evento", "forca", "payload")
+        valores = (it.titulo[:300], it.resumo[:2000], it.url, json.dumps(sorted(set(it.tickers))),
+                   it.data_evento.isoformat() if isinstance(it.data_evento, date) else str(it.data_evento)[:10],
+                   max(0.0, min(1.0, float(it.forca))), json.dumps(it.payload, ensure_ascii=False, default=str))
+        if valores != tuple(r[k] for k in campos):
+            refeitos += c.execute("UPDATE itens SET " + ",".join(f"{k}=?" for k in campos) +
+                                  ", coletado_em=? WHERE id=? AND estado='novo' AND triado_em IS NULL",
+                                  (*valores, agora(), r["id"])).rowcount
+    return gravar(c, list(por_chave.values()), commit=False), refeitos
+
+
 def registrar_coleta(c: sqlite3.Connection, fonte: str, status: str, detalhe: Any = "",
                      *, ts: str | None = None) -> None:
     # O resumo seguro do coletor precisa continuar legível mesmo se o detalhe

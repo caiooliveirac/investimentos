@@ -252,13 +252,20 @@ def placar_fontes(itens: list[dict], m: sqlite3.Connection | None, min_dias: int
     lim = ((hoje or date.today()) - timedelta(days=min_dias)).isoformat()
     agg: dict[str, list[float]] = defaultdict(list)
     for it in itens:
-        if it["data_evento"] > lim or not it["tickers"]:
-            continue
         mov = it["payload"].get("movimento", "")
+        if mov == "revelada" or it["payload"].get("talvez_sigilo"):
+            continue
+        desde = it["data_evento"]
+        if it.get("chave", "").startswith("cda:"):
+            # O movimento pertence à competência, mas a versão só foi
+            # observada depois. Não dá crédito anterior à própria coleta.
+            desde = max(desde, it["coletado_em"][:10])
+        if desde > lim or not it["tickers"]:
+            continue
         lado = -1 if mov in ("zerou", "reducao") else 1
-        rb = mk.retorno_desde(m, BENCH, it["data_evento"])
+        rb = mk.retorno_desde(m, BENCH, desde)
         for tk in it["tickers"][:1]:
-            r = mk.retorno_desde(m, tk, it["data_evento"])
+            r = mk.retorno_desde(m, tk, desde)
             if r is not None and rb is not None:
                 excesso = r - rb
                 agg[f"{it['tipo']}|{it['fonte']}"].append(lado * excesso)

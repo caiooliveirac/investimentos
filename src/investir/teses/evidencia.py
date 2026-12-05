@@ -248,7 +248,10 @@ class Dados:
                                     "ORDER BY periodo DESC LIMIT 1", (f"cda:{m.parametro}", ticker))
                 ult = _q1(self.radar, "SELECT MAX(periodo) p FROM carteiras WHERE fonte=?", (f"cda:{m.parametro}",))
                 if ult and ult["p"] and r and r["periodo"] == ult["p"] and r["peso"] is not None:
-                    return Leitura(float(r["peso"]), r["periodo"], f"CVM CDA ({m.parametro})")
+                    from ..radar.cda_revalidacao import ROTULO, ROTULO_LEGADO, ROTULO_RECONSTRUIDO
+                    e = _q1(self.radar, "SELECT sha256, extraido_em, reconstruido FROM cda_extratos WHERE periodo=?", (r["periodo"],))
+                    detalhe = f"{ROTULO_RECONSTRUIDO if e['reconstruido'] else ROTULO} Extração {e['extraido_em']}, SHA-256 {e['sha256']}." if e else ROTULO_LEGADO
+                    return Leitura(float(r["peso"]), r["periodo"], f"CVM CDA ({m.parametro}). {detalhe}")
                 # Papel ausente no mês mais recente NÃO vira peso zero: pode ser venda ou sigilo (arquivo CONFID,
                 # sem ticker). Sem prova de venda, fica sem dado; o juiz não aceita zero inferido.
         return None

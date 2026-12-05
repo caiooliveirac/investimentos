@@ -73,6 +73,18 @@ def registrar(c: sqlite3.Connection, url: str, provedor: str, conteudo: bytes, t
     return sha
 
 
+def registrar_extrato(c: sqlite3.Connection, url: str, provedor: str, sha256: str, tamanho: int,
+                       tipo: str, coletado_em: str) -> None:
+    """Registra a referência de um extrato já validado/hash conferido, sem ZIP.
+
+    A transação é do chamador. Permite baixar e extrair antes de bloquear o
+    banco, sem guardar todos os ZIPs na memória ou no disco.
+    """
+    c.execute("INSERT OR IGNORE INTO artefatos VALUES (?,?,?,?,?,?,?,?)",
+              (sha256, url, provedor, coletado_em, tamanho, tipo, "",
+               TERMOS.get(provedor, "") + " Bruto não guardado (só o extrato)."))
+
+
 def ler(c: sqlite3.Connection, sha: str) -> bytes:
     row = c.execute("SELECT caminho FROM artefatos WHERE sha256=?", (sha,)).fetchone()
     if not row:

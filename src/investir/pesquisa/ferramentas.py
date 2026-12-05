@@ -102,5 +102,8 @@ def pesquisa_triagem(quadrante: str | None = None, minimo_qualidade: float = 0.0
     ls = [l for l in r["linhas"] if (l.get("nota_qualidade") or 0) >= minimo_qualidade
           and (quadrante is None or l["quadrante"] == quadrante)]
     ls.sort(key=lambda l: -(l.get("nota_qualidade") or 0))
+    from ..radar.cda_revalidacao import ROTULO_LEGADO
     return {"data_base": r["data_base"], "versao": r["versao"], "conviccao_mes": r.get("conviccao_mes"),
+            "conviccao_rotulo": r.get("conviccao_rotulo", ROTULO_LEGADO if r.get("conviccao_mes") else None),
+            "conviccao_extratos": r.get("conviccao_extratos", {}),
             "empresas": len(r["linhas"]), "falhas": len(r["falhas"]), "linhas": ls[:limite]}
