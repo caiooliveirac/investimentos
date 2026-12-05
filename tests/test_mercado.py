@@ -227,3 +227,194 @@ def test_leitura_em_diretorio_somente_leitura(tmp_path, monkeypatch):
     finally:
         os.chmod(base.caminho(), stat.S_IRUSR | stat.S_IWUSR)
         os.chmod(tmp_path, modo)
+
+
+def test_migracao_coletas_preserva_historico(tmp_path):
+    path = tmp_path / "mercado.sqlite"
+    c = sqlite3.connect(path)
+    c.executescript(base.SCHEMA.replace(", 'parcial', 'iniciada'", ""))
+    c.execute("INSERT INTO coletas (ts,fonte,status,detalhe) VALUES ('2026-12-01T12:00:00+00:00','cotahist','ok','legado')")
+    c.commit()
+    c.close()
+    c = base.abrir(path)
+    assert tuple(c.execute("SELECT * FROM coletas").fetchone()) == (
+        1, "2026-12-01T12:00:00+00:00", "cotahist", "ok", "legado")
+    assert base.registrar_coleta(c, "mercado", "iniciada") == 2
+    assert base.registrar_coleta(c, "mercado", "parcial") == 3
+    c.close()
+    c = base.abrir(path)
+    assert c.execute("SELECT COUNT(*) FROM coletas").fetchone()[0] == 3
+    c.close()
+
+
+@pytest.mark.parametrize("codigo,conteudo", [(503, b"fora"), (403, b"bloqueado"), (200, b"<html>erro</html>")])
+def test_cotahist_erro_nao_e_feriado(codigo, conteudo):
+    import httpx
+
+    with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(codigo, content=conteudo))) as cli:
+        with pytest.raises((httpx.HTTPError, ValueError)):
+            cotahist.baixar("COTAHIST_D04122026.ZIP", cli)
+
+
+def test_coleta_pontuacao_e_saude_em_rodadas_offline(tmp_path, monkeypatch, capsys):
+    """Executa os dois comandos da unit, com fontes artificiais (sem HTTP)."""
+    import io
+    import zipfile
+    from investir import cli
+    from investir.mercado import frescor
+    from investir.rv.servico import Mercado
+
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    path = tmp_path / "mercado.sqlite"
+    c = base.abrir(path)
+    hoje = date(2026, 12, 4)  # sexta
+    etapa = "ok"
+
+    def linhas(d, i):
+        return [
+            linha_cotahist(d, "FICT3", 20 + i * .01, vol=1e7),
+            linha_cotahist(d, "OUTR3", 10, vol=1e7),
+            linha_cotahist(d, "FICT11", 100 + i * .02, codbdi="12", especi="CI", vol=1e7),
+            linha_cotahist(d, "INDX11", 50, codbdi="14", especi="CI", vol=1e7),
+        ]
+
+    # Histórico suficiente para os indicadores reais; ainda sem pregão do dia.
+    dias = [hoje - timedelta(days=i) for i in range(390, 0, -1) if (hoje - timedelta(days=i)).weekday() < 5]
+    coletor.importar_pregoes(c, cotahist.parse(l for i, d in enumerate(dias) for l in linhas(d, i)), set())
+    c.execute("UPDATE ativos SET setor='Energia' WHERE classe='acao'")
+    c.commit()
+    (tmp_path / "universo.json").write_text(json.dumps([{"ticker": "SEM3", "classe": "acao"}]))
+
+    class ClienteFalso:
+        def close(self):
+            pass
+
+    def acoes(_):
+        if etapa in ("parcial", "total"):
+            raise ValueError("fundamentos ações indisponíveis")
+        return [{"ticker": "FICT3", "pl": 5, "roe": .2}, {"ticker": "OUTR3", "pl": 15, "roe": .1}]
+
+    def fiis(_):
+        if etapa == "total":
+            raise ValueError("fundamentos FIIs indisponíveis")
+        return [{"ticker": "FICT11", "pvp": .95, "dy": .08, "segmento": "Logística"}]
+
+    def baixar(nome, _):
+        if etapa == "total":
+            raise ValueError("fonte de cotação indisponível")
+        if hoje.weekday() >= 5 or nome != cotahist.nome_diario(hoje):
+            return None
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("COTAHIST.TXT", "\n".join(linhas(hoje, 300)))
+        return buf.getvalue()
+
+    monkeypatch.setattr(fundamentus, "cliente", ClienteFalso)
+    monkeypatch.setattr(fundamentus, "acoes", acoes)
+    monkeypatch.setattr(fundamentus, "fiis", fiis)
+    monkeypatch.setattr(cotahist, "baixar", baixar)
+    monkeypatch.setattr(coletor.cvm_fii, "vencido", lambda _: False)
+    monkeypatch.setattr(frescor, "dia_mercado", lambda *_: hoje)
+    monkeypatch.setattr(base, "agora", lambda: f"{hoje.isoformat()}T23:30:00+00:00")
+
+    def coleta():
+        monkeypatch.setattr("sys.argv", ["investir-mercado", "--sem-noticias"])
+        codigo = coletor.main()
+        return codigo, json.loads(capsys.readouterr().out)
+
+    def pontua():
+        monkeypatch.setattr("sys.argv", ["investir-pontuar"])
+        codigo = cli.pontuar()
+        return codigo, json.loads(capsys.readouterr().out)
+
+    assert coleta()[1]["status"] == "ok"
+    codigo, pont = pontua()
+    assert codigo == 0 and pont["status"] == "parcial" and pont["data"] == "2026-12-04"
+    assert pont["ativos_pontuados"] == 4 and pont["sem_nova_nota"] == {"SEM3": "sem cotações"}
+    saude = frescor.saude_mercado(path, hoje)
+    assert saude["status"] == "ok" and saude["notas_frescas"]
+    assert saude["notas"] == {"frescas": 4, "antigas": 0, "sem_nota": 1}
+    assert saude["data_notas"] == "2026-12-04"
+
+    # Sábado, nada novo no COTAHIST: retrato atual só pode revalidar o pregão da sexta.
+    hoje = date(2026, 12, 5)
+    codigo, out = coleta()
+    assert codigo == 0 and out["status"] == "ok"
+    assert out["fontes"]["cotahist"]["status"] == "vazio"
+    assert pontua()[1]["data"] == "2026-12-04"
+    assert c.execute("SELECT COUNT(*) FROM pontuacao").fetchone()[0] == 4
+    ultima_valida = frescor.saude_mercado(path, hoje)
+    assert ultima_valida["notas_frescas"]
+    antigas = [tuple(r) for r in c.execute("SELECT * FROM pontuacao WHERE ticker IN ('FICT3','OUTR3') ORDER BY ticker")]
+
+    # Segunda: novas cotações, mas ações sem fundamentos novos. FII e ETF podem avançar.
+    hoje = date(2026, 12, 7)
+    etapa = "parcial"
+    codigo, out = coleta()
+    assert codigo == 0 and out["status"] == "parcial" and out["fontes"]["fundamentus-acoes"]["status"] == "erro"
+    codigo, pont = pontua()
+    assert codigo == 0 and pont["status"] == "parcial" and pont["data"] == "2026-12-07"
+    assert pont["ativos_pontuados"] == 2
+    assert "última rodada" in pont["sem_nova_nota"]["FICT3"]
+    assert [tuple(r) for r in c.execute("SELECT * FROM pontuacao WHERE ticker IN ('FICT3','OUTR3') ORDER BY ticker")] == antigas
+    mercado = Mercado(path)
+    notas = mercado.pontuacao_atual(hoje)
+    assert notas["FICT3"]["data"] == "2026-12-04" and not notas["FICT3"]["fresca"]
+    assert notas["FICT11"]["data"] == "2026-12-07" and notas["FICT11"]["fresca"]
+    assert notas["INDX11"]["fresca"]
+    assert notas["SEM3"]["total"] is None and notas["SEM3"]["motivo"] == "sem cotações"
+    saude = frescor.saude_mercado(path, hoje)
+    assert saude["status"] == "parcial" and not saude["notas_frescas"]
+    assert saude["ultimo_sucesso"] == ultima_valida["ultimo_sucesso"]
+    assert saude["ultima_tentativa"] > saude["ultimo_sucesso"]
+    assert saude["datas_notas"] == ["2026-12-04", "2026-12-07"]
+    antes = [tuple(r) for r in c.execute("SELECT * FROM pontuacao ORDER BY ticker,data")]
+
+    # Falha total ainda dentro da tolerância de um dia útil: cache não vira sucesso.
+    hoje = date(2026, 12, 8)
+    etapa = "total"
+    codigo, out = coleta()
+    assert codigo != 0 and out["status"] == "erro"
+    codigo, pont = pontua()  # chamada manual também não contorna o bloqueio
+    assert codigo != 0 and pont["status"] == "erro" and pont["ativos_pontuados"] == 0
+    assert [tuple(r) for r in c.execute("SELECT * FROM pontuacao ORDER BY ticker,data")] == antes
+    saude = frescor.saude_mercado(path, hoje)
+    assert saude["status"] == "erro" and not saude["notas_frescas"] and saude["notas"]["antigas"] == 4
+    assert saude["ultimo_sucesso"] == ultima_valida["ultimo_sucesso"]
+    assert saude["fontes"]["pontuacao"]["status"] == "erro"
+    assert c.execute("SELECT COUNT(*) FROM coletas WHERE fonte='mercado' AND status='iniciada'").fetchone()[0] == 4
+    mercado.conn.close()
+    c.close()
+
+
+def test_saude_e_cli_sem_base_nao_criam_banco(tmp_path, monkeypatch, capsys):
+    from investir import cli
+    from investir.mercado import frescor
+
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    path = tmp_path / "mercado.sqlite"
+    s = frescor.saude_mercado(path)
+    assert s["status"] == "sem-dados" and not s["notas_frescas"]
+    assert s["ultima_tentativa"] is None and s["ultimo_sucesso"] is None
+    monkeypatch.setattr("sys.argv", ["investir-pontuar"])
+    assert cli.pontuar() != 0 and json.loads(capsys.readouterr().out)["status"] == "erro"
+    monkeypatch.setattr("sys.argv", ["investir-pontuar", "2099-01-01"])
+    assert cli.pontuar() != 0
+    assert "insumos" in json.loads(capsys.readouterr().out)["erro"]
+    assert not path.exists()
+
+
+def test_proxima_tentativa_sem_novos_pregoes_vencida(conn, monkeypatch):
+    from investir.mercado import frescor
+
+    conn.execute("INSERT INTO precos VALUES ('FICT3','2026-12-04',1,1,1,1,1,1)")
+    conn.commit()
+    monkeypatch.setattr(cotahist, "baixar", lambda *args: None)
+    monkeypatch.setattr(fundamentus, "acoes", lambda _: [{"ticker": "FICT3", "pl": 5}])
+    monkeypatch.setattr(fundamentus, "fiis", lambda _: [{"ticker": "FICT11", "pvp": 1}])
+    monkeypatch.setattr(coletor.cvm_fii, "vencido", lambda _: False)
+    out = coletor.rodar(["--sem-noticias"], hoje=date(2026, 12, 8))
+    assert out["status"] == "parcial"  # fundamentos chegaram, preços não
+    assert out["fontes"]["cotahist"]["status"] == "erro"
+    assert out["fontes"]["tecnico"]["status"] == "erro"
+    assert not frescor.saude_mercado(base.caminho(), date(2026, 12, 8))["notas_frescas"]

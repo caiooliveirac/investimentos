@@ -85,9 +85,12 @@ def baixar(nome: str, client: httpx.Client | None = None) -> bytes | None:
     """Baixa um ZIP do COTAHIST. Devolve None se o arquivo não existe (feriado, ainda não publicado)."""
     c = client or httpx.Client(timeout=180, headers=UA, follow_redirects=True)
     r = c.get(BASE + nome)
-    if r.status_code == 404 or not r.content.startswith(b"PK"):
+    if r.status_code == 404:
         return None
+    # Um 5xx, 403 ou página HTML de erro não equivale a um feriado.
     r.raise_for_status()
+    if not r.content.startswith(b"PK"):
+        raise ValueError(f"COTAHIST: resposta não é ZIP ({nome})")
     return r.content
 
 

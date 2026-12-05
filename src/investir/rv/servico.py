@@ -8,12 +8,12 @@ Leitura do mercado.sqlite (contrato com o painel):
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+from ..mercado import frescor
 from ..models import CandidatoSatelite, SateliteState
 from ..store import Store
 from .politica import EstadoTese, Gatilho, PoliticaRV, Posicao, carteira, estado_tese, gatilhos
@@ -46,16 +46,17 @@ class Mercado:
         )
         return {r["ticker"]: r["fechamento"] for r in rows}
 
-    def pontuacao_atual(self) -> dict[str, dict]:
-        rows = self._q(
-            """SELECT p.ticker, p.data, p.total, p.justificativa FROM pontuacao p JOIN
-               (SELECT ticker, MAX(data) d FROM pontuacao GROUP BY ticker) u ON u.ticker=p.ticker AND u.d=p.data"""
-        )
-        out = {}
-        for r in rows:
-            j = json.loads(r["justificativa"] or "{}")
-            out[r["ticker"]] = {"total": r["total"], "data": r["data"], "alertas": j.get("alertas", [])}
-        return out
+    def pontuacao_atual(self, hoje: date | None = None) -> dict[str, dict]:
+        if not self.conn:
+            return {}
+        # A nota e os insumos são avaliados no mesmo snapshot SQLite, somente leitura.
+        try:
+            with self.conn:
+                self.conn.execute("BEGIN")
+                notas = frescor.Leitura(self.conn, hoje).notas(self.conn)
+        except sqlite3.Error:
+            return {}  # leitura indisponível: nenhuma tese ganha pontuação
+        return {t: {k: n[k] for k in ("total", "data", "alertas", "fresca", "motivo")} for t, n in notas.items()}
 
     def historico_notas(self, ticker: str | None = None) -> dict[str, list[tuple[str, float | None]]]:
         sql, args = "SELECT ticker, data, total FROM pontuacao", ()
@@ -111,8 +112,10 @@ class RendaVariavel:
     # -------------------------------------------------- visões
     def estados(self, agora: datetime | None = None) -> dict[int, EstadoTese]:
         agora = agora or datetime.now(UTC)
+        return self._estados(agora, self.mercado.pontuacao_atual(frescor.dia_mercado(agora)))
+
+    def _estados(self, agora: datetime, pont: dict[str, dict]) -> dict[int, EstadoTese]:
         teses, rel = self.teses()
-        pont = self.mercado.pontuacao_atual()
         est = {tid: estado_tese(t, rel.get(tid, []), agora, pont, self.pol) for tid, t in teses.items()}
         for velha, nova in substituidas(teses).items():
             est[velha] = EstadoTese(velha, "encerrada", [f"substituída pela tese #{nova}"], est[velha].tickers)
@@ -124,9 +127,10 @@ class RendaVariavel:
         for p in pos.values():
             if p.grupo:
                 valor_grupo[p.grupo] += p.valor
-        pont = self.mercado.pontuacao_atual()
+        agora = agora or datetime.now(UTC)
+        pont = self.mercado.pontuacao_atual(frescor.dia_mercado(agora))
         cands = []
-        for est in self.estados(agora).values():
+        for est in self._estados(agora, pont).values():
             if est.estado != "apta":
                 continue
             for t in est.tickers:
