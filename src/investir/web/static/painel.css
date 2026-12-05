@@ -469,3 +469,40 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
   .divida .nome { grid-column: 1 / -1; }
   .acoes-form button { flex: 1; }
 }
+
+/* Saúde operacional: situações legíveis também sem cor, datas em duas linhas. */
+.aviso-saude {
+  margin: 0 0 18px; padding: 12px 14px; border-radius: 10px;
+  background: var(--ocre-fundo); color: var(--ocre); font-size: 14px;
+}
+.aviso-saude a { font-weight: 600; }
+.saude-cabeca { max-width: 100%; }
+.saude-cabeca .cabeca-meta time small { display: none; }
+.saude-bloco .bloco-topo { align-items: center; }
+.saude-tabela { width: 100%; border-collapse: collapse; font-size: 14px; text-align: left; }
+.saude-tabela th, .saude-tabela td {
+  text-align: left; padding: 14px 8px; border-top: 1px solid var(--linha); vertical-align: top;
+}
+.saude-tabela thead th { border: 0; padding-top: 0; font-weight: 500; color: var(--tinta-3); font-size: 12px; }
+.saude-tabela tbody th { width: 24%; font-weight: 400; }
+.saude-tabela .saude-situacao { width: 40%; }
+.saude-tabela .saude-data { width: 18%; }
+.saude-tabela small { display: block; color: var(--tinta-3); font-weight: 400; font-size: 12.5px; margin-top: 4px; }
+.saude-tabela time { white-space: nowrap; font-size: 13px; }
+.saude-tabela .pilula { display: inline-block; }
+.saude-tabela .saude-subfonte th { padding-left: 22px; }
+.saude-subfonte th strong { font-weight: 500; color: var(--tinta-2); }
+.saude-nota { color: var(--tinta-2); font-size: 13px; max-width: 82ch; padding: 8px; }
+.saude-nota h2 { font-family: var(--serif); font-size: 20px; color: var(--tinta); }
+@media (max-width: 760px) {
+  .saude-tabela thead { display: none; }
+  .saude-tabela tbody tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px 10px; padding: 14px 0; border-top: 1px solid var(--linha);
+  }
+  .saude-tabela tbody th, .saude-tabela td { border: 0; padding: 0; width: auto !important; }
+  .saude-tabela tbody th, .saude-tabela .saude-situacao { grid-column: 1 / -1; }
+  .saude-tabela .saude-subfonte th { padding-left: 12px; }
+  .saude-tabela .saude-data::before { display: block; content: attr(data-rotulo); font-size: 12px; color: var(--tinta-3); }
+  .saude-tabela time { white-space: normal; }
+}

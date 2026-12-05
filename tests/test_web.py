@@ -1089,3 +1089,65 @@ def test_pwa(cliente, chave):
     assert 'apple-touch-icon' in html and "/static/pwa.js" in html
     assert cliente.get("/static/offline.html", headers=t).status_code == 200
     assert cliente.get("/static/manifest.json").status_code == 403  # continua atrás do Access
+
+
+def test_saude_detalhada_exige_access_e_nao_aceita_escrita(cliente, chave):
+    autorizado = h(token(chave))
+    for rota in ("/saude/detalhe", "/api/saude"):
+        assert cliente.get(rota).status_code == 403
+        assert cliente.head(rota).status_code == 403
+        assert cliente.get(rota, headers=h(token(chave, email="outro@exemplo.com"))).status_code == 403
+        assert cliente.get(rota, headers=autorizado).status_code == 200
+        assert cliente.post(rota, headers=autorizado | {"Sec-Fetch-Site": "same-origin"}).status_code == 405
+
+
+def test_saude_publica_nunca_consulta_bases(cliente, monkeypatch):
+    from investir import saude
+
+    def falhar():
+        raise AssertionError("Sinal público não deve consultar a saúde.")
+
+    monkeypatch.setattr(saude, "resumo", falhar)
+    assert cliente.get("/saude").content == b"ok"
+    assert cliente.head("/saude").content == b""
+    assert cliente.get("/saude/detalhe").status_code == 403
+    assert cliente.get("/api/saude").status_code == 403
+
+
+def test_saude_privacidade_e_aviso_no_hoje(cliente, chave, home, monkeypatch):
+    from contextlib import closing
+    from investir import saude
+    from investir.radar import base as rbase
+
+    estado = json.loads((home / "estado.json").read_text())
+    estado["available_cash"] = "987654321.12"
+    estado["monthly_essential_expenses"] = "876543210.34"
+    estado["reserve_balance"] = "765432109.56"
+    estado["debts"][0]["name"] = "CREDOR-SENTINELA"
+    estado["debts"][0]["balance"] = "654321098.76"
+    estado["marcador"] = "SEGREDO-SENTINELA"
+    estado["renda_mensal"] = "543210987.65"
+    estado["faturas_cartao"] = "0"
+    estado["gastos_fixos"] = "0"
+    (home / "estado.json").write_text(json.dumps(estado))
+    server.ritual_diario()
+    with closing(rbase.abrir()) as c:
+        rbase.registrar_coleta(c, "feeds", rbase.PARCIAL, "SEGREDO-SENTINELA")
+        rbase.registrar_coleta(c, "feed:CARTEIRASENTINELA11", rbase.ERRO,
+                              {"versao_status": 1, "detalhe": "SEGREDO-SENTINELA"})
+    credencial = h(token(chave))
+    for rota in ("/saude/detalhe", "/api/saude"):
+        r = cliente.get(rota, headers=credencial)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+        for sentinela in ("987654321", "876543210", "765432109", "654321098", "543210987",
+                         "CREDOR-SENTINELA", "SEGREDO-SENTINELA", "CARTEIRASENTINELA11", "caio@exemplo.com",
+                         "987.654.321", "876.543.210", "765.432.109", "654.321.098", "543.210.987"):
+            assert sentinela not in r.text
+    assert cliente.get("/api/saude", headers=credencial).json()["componentes"]["mercado"]["status"] == "base_ausente"
+    html = cliente.get("/", headers=credencial).text
+    assert 'class="aviso-saude"' in html and "Conferir saúde operacional" in html
+    assert 'href="/saude/detalhe"' in html
+    # O aviso desaparece quando o contrato não pede atenção.
+    monkeypatch.setattr(saude, "resumo", lambda: {"atencao": 0})
+    assert 'class="aviso-saude"' not in cliente.get("/", headers=credencial).text
+    assert cliente.get("/saude").content == b"ok"

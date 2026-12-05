@@ -158,6 +158,7 @@ def _layout(titulo: str, ativo: str, email: str, corpo: str, selo: str = "", scr
 </main>
 <footer class="rodape">
   <p>Somente leitura. O Investir propõe; quem executa é você. Nenhuma ordem sai daqui.</p>
+  <p><a href="/saude/detalhe"{" aria-current=page" if ativo == "saude" else ""}>Saúde operacional</a></p>
 </footer>
 </body>
 </html>"""
@@ -174,13 +175,16 @@ def selo(integ) -> str:
 
 # ---------- Hoje ----------
 
-def hoje(r: Resumo, email: str, salvo: bool = False) -> str:
+def hoje(r: Resumo, email: str, salvo: bool = False, saude_atencao: int = 0) -> str:
     partes = [_cabecalho(r)]
     if salvo:
         aviso = ("Dados salvos como rascunho. Complete o que falta em Meus dados para gerar uma proposta."
                  if r.situacao_ritual.status == "incompleto" else
                  "Dados salvos. O ritual é acionado ao salvar; recarregue a página para conferir a situação.")
         partes.append(f'<p class="aviso-salvo" role="status">{aviso}</p>')
+    if saude_atencao:
+        partes.append('<p class="aviso-saude" role="status">Há rotinas com atraso, falha ou dados não confirmados. '
+                      '<a href="/saude/detalhe">Conferir saúde operacional</a>.</p>')
     partes.append(_cascata(r))
     partes.append('<div class="grade">')
     partes.append(_macro(r))
