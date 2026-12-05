@@ -95,6 +95,8 @@ def tela(s: dict) -> str:
         destaque = f'<span class="pilula pendente">{n} {"rotina pede" if n == 1 else "rotinas pedem"} atenção</span>'
     elif andamento:
         destaque = '<span class="pilula pendente">Há rotinas em andamento</span>'
+    elif any(v["status"] == "desabilitado" for v in componentes.values()):
+        destaque = '<span class="pilula feita">Rotinas habilitadas em dia</span>'
     else:
         destaque = '<span class="pilula feita">Rotinas em dia</span>'
     linhas = "".join(_linha(NOMES[k], r, agora) for k, r in componentes.items() if k != "radar")

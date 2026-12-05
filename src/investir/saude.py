@@ -186,8 +186,6 @@ def _mercado(agora: datetime) -> tuple[dict, dict]:
                                    p.get("ultima_tentativa"), p.get("ultimo_sucesso"), data_notas, agora, hoje)
     if status == "ok" and not m["notas_frescas"]:
         status, detalhe = "parcial", "Há notas sem frescor comprovado."
-    if status == "ok" and mercado["status"] != "ok":
-        status, detalhe = "parcial", "A coleta mais recente não foi integralmente validada."
     contagens = {k: int(m["notas"][k]) for k in ("frescas", "antigas", "sem_nota")}
     notas = _registro(status, cadencia, detalhe, p.get("ultima_tentativa"), p.get("ultimo_sucesso"),
                       data_notas=data_notas, contagens=contagens)
@@ -232,8 +230,11 @@ def _radar(agora: datetime) -> dict:
             if f["antigo"]:
                 status, detalhe = "atrasado", "O último sucesso está fora do prazo da fonte."
             else:
-                status, detalhe = "ok", ("Consulta válida, sem novidades." if st == rbase.SEM_NOVIDADES
-                                         else "Consulta válida, com novidades.")
+                if f["ultima_tentativa"] != f["ultimo_sucesso"]:
+                    status, detalhe = "ok", "Verificação sem novo sucesso; o último válido está no prazo."
+                else:
+                    status, detalhe = "ok", ("Consulta válida, sem novidades." if st == rbase.SEM_NOVIDADES
+                                             else "Consulta válida, com novidades.")
         else:
             status, detalhe = "sem_dados", "Ainda não há sucesso de coleta comprovado."
         fontes[chave] = _registro(status, cadencia, detalhe, f["ultima_tentativa"], f["ultimo_sucesso"],
@@ -263,8 +264,11 @@ def _pesquisa(agora: datetime) -> dict:
     path = _home() / "pesquisa" / "pesquisa.sqlite"
     if not path.exists():
         return r | {"status": "base_ausente", "detalhe": "A base de pesquisa ainda não existe."}
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as c:
-        tem_fatos = c.execute("SELECT 1 FROM fatos LIMIT 1").fetchone() is not None
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as c:
+            tem_fatos = c.execute("SELECT 1 FROM fatos LIMIT 1").fetchone() is not None
+    except (sqlite3.Error, OSError):
+        return r | {"status": "falhou", "detalhe": "Não foi possível consultar a base de pesquisa."}
     if r["status"] == "ok" and not tem_fatos:
         r.update(status="sem_dados", detalhe="A base não contém fatos da pesquisa.")
     return r
@@ -274,33 +278,36 @@ def _terminal(agora: datetime) -> dict:
     cadencia = CADENCIA_TERMINAL
     r = _execucao(execucoes.leitura("terminal"), agora, cadencia,
                   validade=timedelta(minutes=10), duracao_maxima=timedelta(minutes=22))
-    with ExitStack() as pilha:
-        c = tbanco.abrir_leitura(_home() / "terminal" / "terminal.sqlite")
-        if c is not None:
-            pilha.callback(c.close)
-        cf = fila.abrir_leitura(_home() / "terminal-fila" / "fila.sqlite")
-        if cf is not None:
-            pilha.callback(cf.close)
-        faltam = [nome for nome, base in (("terminal", c), ("fila", cf)) if base is None]
-        if faltam:
-            return r | {"status": "base_ausente", "detalhe": f"Base ausente: {' e '.join(faltam)}."}
-        # Usa a mesma seleção de pedidos pendentes que o trabalhador; não conta
-        # cancelados, concluídos, falhos nem aqueles que aguardam novos dados.
-        estados = dict(c.execute(
-            """SELECT estado, COUNT(*) FROM investigacoes_estados
-               WHERE id IN (SELECT MAX(id) FROM investigacoes_estados GROUP BY investigacao)
-               GROUP BY estado"""
-        ))
-        pendentes = fila.pendentes(cf, c)
-        antigas = min((_ts(p["ts"]) for p in pendentes if _ts(p["ts"])), default=None)
-        r["contagens"] = {"pendentes": len(pendentes), "falhas": estados.get("falhou", 0),
-                          "aguardando_dados": estados.get("aguardando_dados", 0)}
-        r["pedido_mais_antigo"] = antigas
-        if r["status"] == "ok" and antigas and not _recente(antigas, agora, timedelta(minutes=25)):
-            r.update(status="atrasado", detalhe="Há pedidos pendentes há mais de 25 minutos.")
-        elif r["status"] == "ok":
-            r["detalhe"] = "Trabalhador ativo; fila vazia." if not pendentes else "Trabalhador ativo; há pedidos na fila."
-        return r
+    try:
+        with ExitStack() as pilha:
+            c = tbanco.abrir_leitura(_home() / "terminal" / "terminal.sqlite")
+            if c is not None:
+                pilha.callback(c.close)
+            cf = fila.abrir_leitura(_home() / "terminal-fila" / "fila.sqlite")
+            if cf is not None:
+                pilha.callback(cf.close)
+            faltam = [nome for nome, base in (("terminal", c), ("fila", cf)) if base is None]
+            if faltam:
+                return r | {"status": "base_ausente", "detalhe": f"Base ausente: {' e '.join(faltam)}."}
+            # Usa a mesma seleção de pedidos pendentes que o trabalhador; não conta
+            # cancelados, concluídos, falhos nem aqueles que aguardam novos dados.
+            estados = dict(c.execute(
+                """SELECT estado, COUNT(*) FROM investigacoes_estados
+                   WHERE id IN (SELECT MAX(id) FROM investigacoes_estados GROUP BY investigacao)
+                   GROUP BY estado"""
+            ))
+            pendentes = fila.pendentes(cf, c)
+            antigas = min((_ts(p["ts"]) for p in pendentes if _ts(p["ts"])), default=None)
+            r["contagens"] = {"pendentes": len(pendentes), "falhas": estados.get("falhou", 0),
+                              "aguardando_dados": estados.get("aguardando_dados", 0)}
+            r["pedido_mais_antigo"] = antigas
+            if r["status"] == "ok" and antigas and not _recente(antigas, agora, timedelta(minutes=25)):
+                r.update(status="atrasado", detalhe="Há pedidos pendentes há mais de 25 minutos.")
+            elif r["status"] == "ok":
+                r["detalhe"] = "Trabalhador ativo; fila vazia." if not pendentes else "Trabalhador ativo; há pedidos na fila."
+            return r
+    except (sqlite3.Error, OSError, ValueError):
+        return r | {"status": "falhou", "detalhe": "Não foi possível consultar o terminal ou a fila."}
 
 
 def resumo(*, agora_em: datetime | None = None) -> dict:

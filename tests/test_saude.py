@@ -65,7 +65,7 @@ def proposta(home, em, *, status="ok", macro=None, as_of=None, alertas=None):
             s.append("proposta", payload, ref=ref)
 
 
-def mercado(home, em, *, pregao=None):
+def mercado(home, em, *, pregao=None, status_coleta="ok"):
     pregao = pregao or em.date()
     dia = pregao.isoformat()
     with patch.object(mbase, "agora", return_value=ts(em)), closing(mbase.abrir(home / "mercado.sqlite")) as c:
@@ -79,7 +79,7 @@ def mercado(home, em, *, pregao=None):
         i = mbase.registrar_coleta(c, "mercado", "iniciada")
         mbase.registrar_coleta(c, "cotahist", "ok", {"tentativa": i, "ultimo_pregao": dia})
         mbase.registrar_coleta(c, "tecnico", "ok", {"tentativa": i, "ultimo_pregao": dia, "tickers": [TICKER]})
-        mbase.registrar_coleta(c, "mercado", "ok", {"tentativa": i})
+        mbase.registrar_coleta(c, "mercado", status_coleta, {"tentativa": i})
         assert adaptador.executar(home / "mercado.sqlite", hoje=em.date())["status"] == "ok"
 
 
@@ -388,6 +388,7 @@ def test_execucao_interrompida_e_banco_corrompido_isolado(home):
     (home / "pesquisa" / "pesquisa.sqlite").write_text(SENTINELA)
     c = componentes()
     assert c["pesquisa"]["status"] == "falhou" and c["ritual"]["status"] == "ok"
+    assert c["pesquisa"]["ultimo_sucesso"] == ts(AGORA - timedelta(days=7, minutes=15))
     assert SENTINELA not in json.dumps(c)
 
 
@@ -433,3 +434,34 @@ def test_cli_macro_isolado_nao_conta_como_ritual(home, monkeypatch, capsys):
     r = saude.resumo()["componentes"]["ritual"]
     assert r["status"] == "sem_dados" and r["ultimo_sucesso"] is None and r["ultima_tentativa"] is None
     assert not execucoes.caminho("ritual").exists()
+
+
+def test_mercado_fonte_complementar_parcial_nao_invalida_notas_validas(home):
+    mercado(home, AGORA - timedelta(hours=1), pregao=date(2026, 12, 4), status_coleta="parcial")
+    c = componentes()
+    assert c["mercado"]["status"] == "parcial" and c["notas"]["status"] == "ok"
+    assert c["notas"]["contagens"]["frescas"] == 1
+
+
+def test_radar_todas_fontes_desabilitadas_sem_renovar_ultimo_sucesso(home):
+    radar(AGORA - timedelta(hours=1))
+    antes = componentes()["radar"]
+    with closing(rbase.abrir()) as c:
+        for fonte in (*rbase.CADENCIAS, "x", f"feed:{SENTINELA}-{TICKER}"):
+            rbase.registrar_coleta(c, fonte, rbase.DESABILITADA, SENTINELA, ts=ts(AGORA))
+    atual = componentes()["radar"]
+    assert atual["status"] == "desabilitado"
+    assert all(f["status"] == "desabilitado" for f in atual["fontes"].values())
+    assert atual["fontes"]["13f"]["ultimo_sucesso"] == antes["fontes"]["13f"]["ultimo_sucesso"]
+
+
+def test_radar_verificacao_sem_nova_consulta_preserva_sucesso(home):
+    radar(AGORA - timedelta(hours=1))
+    antes = componentes()["radar"]["fontes"]["historico"]
+    with closing(rbase.abrir()) as c:
+        rbase.registrar_coleta(c, "historico", rbase.SEM_NOVIDADES,
+                              {"versao_status": 1, "sem_consulta": True}, ts=ts(AGORA))
+    atual = componentes()["radar"]["fontes"]["historico"]
+    assert atual["status"] == "ok"
+    assert atual["ultima_tentativa"] > atual["ultimo_sucesso"] == antes["ultimo_sucesso"]
+    assert "sem novo sucesso" in atual["detalhe"]
