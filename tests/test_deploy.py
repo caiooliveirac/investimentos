@@ -3,6 +3,13 @@
 from __future__ import annotations
 
 import os
+import fcntl
+import json
+import pwd
+import sqlite3
+import sys
+import tempfile
+from contextlib import closing
 import re
 import shlex
 import shutil
@@ -10,8 +17,12 @@ import subprocess
 from collections import defaultdict
 from pathlib import Path
 
+import pytest
+
+from investir.copia import verificar
+from investir.store import Store
 from investir.pesquisa import banco as pesquisa_banco
-from investir.terminal import banco as terminal_banco, fila, investigacoes
+from investir.terminal import fila
 
 RAIZ = Path(__file__).resolve().parent.parent
 DEPLOY = RAIZ / "deploy"
@@ -43,16 +54,6 @@ def _units_no_atualizar(script: str) -> list[str]:
     return shlex.split(m.group(1))
 
 
-def _timers_habilitados(script: str) -> list[str]:
-    habilitados: list[str] = []
-    for linha in script.splitlines():
-        s = linha.strip()
-        if s.startswith("systemctl enable "):
-            tokens = shlex.split(s)
-            habilitados.extend(t for t in tokens[2:] if not t.startswith("-"))
-    return habilitados
-
-
 def test_todas_as_units_estao_na_lista_do_atualizar():
     units_disco = sorted(p.name for p in DEPLOY.iterdir() if p.suffix in {".service", ".timer", ".path"})
     units_script = _units_no_atualizar(ATUALIZAR.read_text(encoding="utf-8"))
@@ -67,42 +68,10 @@ def test_todas_as_units_estao_na_lista_do_atualizar():
 
 
 def test_todos_os_timers_tem_enable_no_atualizar():
-    timers_disco = sorted(p.name for p in DEPLOY.glob("*.timer"))
-    script = ATUALIZAR.read_text(encoding="utf-8")
-    habilitados = _timers_habilitados(script)
-
-    assert timers_disco, "nenhum .timer encontrado em deploy/"
-    faltando = sorted(set(timers_disco) - set(habilitados))
-    assert not faltando, f"timers sem systemctl enable em investir-atualizar.sh: {faltando}"
-    assert "systemctl enable -q --now " in script
-
-
-def test_diretorios_terminal_criados_antes_do_daemon_reload_enable_e_restart():
-    script = ATUALIZAR.read_text(encoding="utf-8")
-    linhas = [l.strip() for l in script.splitlines()]
-
-    idx_dirs = None
-    for i, linha in enumerate(linhas):
-        if linha.startswith("install -d "):
-            tokens = shlex.split(linha)
-            if "/var/lib/investir/terminal" in tokens and "/var/lib/investir/terminal-fila" in tokens:
-                assert "-o" in tokens and tokens[tokens.index("-o") + 1] == "investir"
-                assert "-g" in tokens and tokens[tokens.index("-g") + 1] == "investir"
-                assert "-m" in tokens and tokens[tokens.index("-m") + 1] == "750"
-                idx_dirs = i
-                break
-    assert idx_dirs is not None, (
-        "investir-atualizar.sh deve criar /var/lib/investir/terminal e /var/lib/investir/terminal-fila "
-        "com install -d -o investir -g investir -m 750"
-    )
-
-    idx_reload = next((i for i, l in enumerate(linhas) if l == "systemctl daemon-reload"), None)
-    idx_enable = next((i for i, l in enumerate(linhas) if l.startswith("systemctl enable ")), None)
-    idx_restart = next((i for i, l in enumerate(linhas) if l.startswith("systemctl restart investir-web")), None)
-
-    assert idx_reload is not None and idx_dirs < idx_reload
-    assert idx_enable is not None and idx_dirs < idx_enable
-    assert idx_restart is not None and idx_dirs < idx_restart
+    script = ATUALIZAR.read_text()
+    assert "*.timer|*.path) GATILHOS+=(" in script
+    assert 'systemctl enable -q --now "${GATILHOS[@]}"' in script
+    assert {p.name for p in DEPLOY.glob("*.timer")} <= set(_units_no_atualizar(script))
 
 
 def test_investir_terminal_service_endurecimento_e_caminhos():
@@ -168,146 +137,59 @@ def test_atualizar_sintaxe_bash():
     assert r.returncode == 0, f"bash -n falhou: {r.stderr}"
 
 
-def test_trabalhador_escreve_apenas_em_terminal_e_terminal_fila(tmp_path, monkeypatch):
-    """Confirma na prática que o trabalhador roda com $INVESTIR_HOME e pesquisa/ somente leitura."""
-    home = tmp_path / "investir"
-    home.mkdir()
-    monkeypatch.setenv("INVESTIR_HOME", str(home))
-    monkeypatch.delenv("INVESTIR_LLM", raising=False)
+def test_trabalhador_escreve_apenas_em_terminal_e_terminal_fila(monkeypatch):
+    """Permissões efetivas, inclusive se quem iniciou pytest for root."""
+    with tempfile.TemporaryDirectory(prefix="investir-permissoes-") as tmp:
+        home = Path(tmp) / "investir"
+        home.mkdir()
+        monkeypatch.setenv("INVESTIR_HOME", str(home))
+        monkeypatch.delenv("INVESTIR_LLM", raising=False)
+        pesquisa_banco.conectar().close()
+        cf = fila.abrir()
+        pid = fila.pedir(cf, "pergunta sintética", {"universo": "br", "profundidade": "completa", "limite": 5},
+                         "painel", "teste")
+        cf.close()
+        (home / "terminal").mkdir(exist_ok=True)
 
-    # Prepara pesquisa.sqlite e um pedido na fila antes de travar as permissões.
-    cp = pesquisa_banco.conectar()
-    cp.close()
-    cf = fila.abrir()
-    pid = fila.pedir(cf, "empresas de saúde no Brasil", {"universo": "br", "profundidade": "completa", "limite": 5},
-                     "painel", "teste")
-    cf.close()
-    (home / "terminal").mkdir(exist_ok=True)
-
-    pesq_dir = home / "pesquisa"
-    pesq_db = pesq_dir / "pesquisa.sqlite"
-    try:
-        if os.geteuid() != 0:
+        # Se o runner tem privilégio, execute a verificação em outro UID.
+        # Em produção o próprio atualizador já inicia a suíte como nobody.
+        identidade = {}
+        if os.geteuid() == 0:
+            usuario = pwd.getpwnam("nobody")
+            for p in [Path(tmp), *Path(tmp).rglob("*")]:
+                os.chown(p, usuario.pw_uid, usuario.pw_gid)
+            identidade = {"user": usuario.pw_uid, "group": usuario.pw_gid, "extra_groups": []}
+        pesq_dir = home / "pesquisa"
+        pesq_db = pesq_dir / "pesquisa.sqlite"
+        try:
             pesq_db.chmod(0o444)
             pesq_dir.chmod(0o555)
             home.chmod(0o555)
-
-        feitos = investigacoes.trabalhar(limite=3)
-        assert feitos == [pid]
-
-        c = terminal_banco.abrir_leitura()
-        assert c is not None
-        try:
-            assert investigacoes.estado_atual(c, pid) == "concluida"
-            assert c.execute("SELECT COUNT(*) FROM chamadas_modelo").fetchone()[0] == 0
-        finally:
-            c.close()
-    finally:
-        home.chmod(0o755)
-        pesq_dir.chmod(0o755)
-        pesq_db.chmod(0o644)
-
-
-# ---------------------------------------------------------------- execução do script num sandbox (stubs)
-_STUB = """#!/usr/bin/env bash
-echo "$(basename "$0") $*" >> "$LOG"
-case "$(basename "$0")" in
-  sudo) echo token-falso ;;
-  git)
-    # git -C REPO [-c ...] <cmd> ...
-    args=("$@"); i=0
-    while [ $i -lt ${#args[@]} ]; do
-      case "${args[$i]}" in -C|-c) i=$((i+2));; *) break;; esac
-    done
-    cmd="${args[$i]}"
-    case "$cmd" in
-      worktree) [ "${args[$((i+1))]}" = add ] && mkdir -p "${args[$((i+4))]}" ;;
-      rev-parse) if [ "${args[$((i+1))]}" = HEAD ]; then cat "$ESTADO/head"; else cat "$ESTADO/fetch_head"; fi ;;
-    esac ;;
-  install)
-    # remove -o/-g/-m e copia (ou cria diretórios) sem precisar de root
-    dirs=0; alvos=()
-    while [ $# -gt 0 ]; do
-      case "$1" in -d) dirs=1; shift;; -o|-g|-m) shift 2;; *) alvos+=("$1"); shift;; esac
-    done
-    if [ $dirs = 1 ]; then mkdir -p "${alvos[@]}"; else cp "${alvos[0]}" "${alvos[1]}"; fi ;;
-esac
-exit 0
+            codigo = """
+import os, sys
+from pathlib import Path
+from investir.terminal import banco, investigacoes
+assert os.geteuid() != 0
+h = Path(os.environ["INVESTIR_HOME"])
+assert not os.access(h / "pesquisa/pesquisa.sqlite", os.W_OK)
+assert not os.access(h / "pesquisa", os.W_OK)
+assert not os.access(h, os.W_OK)
+assert investigacoes.trabalhar(limite=3) == [int(sys.argv[1])]
+c = banco.abrir_leitura()
+assert c is not None
+try:
+    assert investigacoes.estado_atual(c, int(sys.argv[1])) == "concluida"
+    assert c.execute("SELECT COUNT(*) FROM chamadas_modelo").fetchone()[0] == 0
+finally:
+    c.close()
 """
-
-
-def _sandbox(tmp_path: Path):
-    raiz = tmp_path / "srv"
-    repo, etc, sbin, var, binp, estado = (raiz / "opt", raiz / "etc", raiz / "sbin", raiz / "var", raiz / "bin",
-                                          raiz / "estado")
-    for d in (repo, etc, sbin, var, binp, estado):
-        d.mkdir(parents=True)
-    shutil.copytree(DEPLOY, repo / "deploy")
-    for nome in ("sudo", "git", "systemctl", "install", "uv"):
-        (binp / nome).write_text(_STUB)
-        (binp / nome).chmod(0o755)
-    script = (ATUALIZAR.read_text(encoding="utf-8")
-              .replace("/opt/investir", str(repo))
-              .replace("/etc/systemd/system", str(etc))
-              .replace("/usr/local/sbin", str(sbin))
-              .replace("/var/lib/investir", str(var))
-              .replace("/usr/local/bin/uv", str(binp / "uv")))
-    (raiz / "atualizar.sh").write_text(script)
-    (estado / "head").write_text("a" * 40 + "\n")
-    (estado / "fetch_head").write_text("a" * 40 + "\n")
-
-    def rodar():
-        log = raiz / "log"
-        log.write_text("")
-        env = {**os.environ, "PATH": f"{binp}:{os.environ['PATH']}", "LOG": str(log), "ESTADO": str(estado)}
-        r = subprocess.run(["bash", str(raiz / "atualizar.sh")], capture_output=True, text=True, env=env, check=False)
-        assert r.returncode == 0, r.stderr
-        return r.stdout, log.read_text()
-
-    def instalar_versao_antiga():
-        """Estado deixado pelo script da versão anterior: units antigas, sem units nem diretórios do terminal."""
-        for u in DEPLOY.iterdir():
-            if u.suffix in {".service", ".timer"} and not u.name.startswith("investir-terminal"):
-                shutil.copy(u, etc / u.name)
-        shutil.copy(ATUALIZAR, sbin / "investir-atualizar")
-        (var / "teses" / "artefatos").mkdir(parents=True)
-
-    return rodar, instalar_versao_antiga, etc, var
-
-
-def test_atualizar_converge_units_novas_sem_commit_novo(tmp_path):
-    """O script em execução no deploy é o da versão anterior; o novo precisa instalar o que faltou na rodada seguinte."""
-    rodar, instalar_versao_antiga, etc, var = _sandbox(tmp_path)
-    instalar_versao_antiga()
-
-    saida, log = rodar()
-    assert "desatualizados" in saida
-    assert (etc / "investir-terminal.service").is_file() and (etc / "investir-terminal.timer").is_file()
-    assert (var / "terminal").is_dir() and (var / "terminal-fila").is_dir()
-    assert (var / "pesquisa").is_dir() and (var / "radar").is_dir()
-    assert "investir-terminal.timer" in next(l for l in log.splitlines() if l.startswith("systemctl enable"))
-    assert "systemctl restart investir-web" in log  # o painel precisa reabrir o namespace com terminal-fila gravável
-    assert "run -q pytest" not in log and " checkout " not in log  # sem commit novo: não testa nem troca versão
-
-    # Rodada seguinte: tudo em dia, não toca em nada.
-    saida, log = rodar()
-    assert saida == ""
-    assert "systemctl" not in log and "install" not in log
-
-
-def test_atualizar_commit_novo_testa_antes_de_instalar(tmp_path):
-    rodar, instalar_versao_antiga, etc, var = _sandbox(tmp_path)
-    instalar_versao_antiga()
-    (tmp_path / "srv" / "estado" / "fetch_head").write_text("b" * 40 + "\n")
-
-    saida, log = rodar()
-    assert "Novo commit" in saida
-    linhas = log.splitlines()
-    i_teste = next(i for i, l in enumerate(linhas) if "run -q pytest" in l)
-    i_checkout = next(i for i, l in enumerate(linhas) if l.startswith("git") and " checkout " in l)
-    i_reload = linhas.index("systemctl daemon-reload")
-    assert i_teste < i_checkout < i_reload
-    assert (etc / "investir-terminal.timer").is_file() and (var / "terminal-fila").is_dir()
+            r = subprocess.run([sys.executable, "-c", codigo, str(pid)],
+                               capture_output=True, text=True, **identidade)
+            assert r.returncode == 0, r.stderr
+        finally:
+            home.chmod(0o755)
+            pesq_dir.chmod(0o755)
+            pesq_db.chmod(0o644)
 
 
 def test_atualizar_segue_main_por_padrao():
@@ -339,8 +221,591 @@ def test_investir_pesquisa_registra_uma_rodada_semanal_sem_ampliar_escrita():
     assert svc["ProtectHome"] == svc["NoNewPrivileges"] == ["true"]
     timer = _parse_unit(DEPLOY / "investir-pesquisa.timer")["Timer"]
     assert timer["OnCalendar"] == ["Sat *-*-* 07:30:00 America/Bahia"]
-    script = ATUALIZAR.read_text()
-    dirs = "install -d -o investir -g investir -m 700 /var/lib/investir/pesquisa /var/lib/investir/radar"
-    assert script.index(dirs) < script.index("systemctl daemon-reload")
-    assert all(d in script.split("DIRS=(", 1)[1].split(")", 1)[0] for d in
-               ("/var/lib/investir/pesquisa", "/var/lib/investir/radar"))
+
+
+# ---------------------------------------------------------------- sandbox descartável
+# Git e SQLite reais, apenas o SO/uv/curl simulados. Cada comando do stub
+# recebe caminhos da raiz descartável; não há fallback para systemctl real.
+_STUB = r'''#!/usr/bin/python3 -S
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+
+raiz = Path(__file__).resolve().parent.parent
+repo = raiz / "opt" / "investir"
+etc = raiz / "etc"
+dados = raiz / "dados"
+arquivo = raiz / "estado"
+nome = Path(sys.argv[0]).name
+args = sys.argv[1:]
+with (raiz / "log").open("a") as f:
+    f.write(f"{nome} {' '.join(args)}\n")
+s = json.loads(arquivo.read_text())
+
+def salvar():
+    arquivo.write_text(json.dumps(s))
+
+def falhar(etapa):
+    if s["falha"] == etapa and not s["falhou"]:
+        s["falhou"] = True
+        salvar()
+        sys.exit(1)
+
+def danificar_banco():
+    # Alterações artificiais, EXCLUSIVAMENTE em arquivos da sandbox.
+    if s["falha"] in ("banco-eventos-novos", "memoria-mais-nova"):
+        sys.path.insert(0, str(repo / "src"))
+        from investir.store import Store
+        store = Store(dados / "investir.sqlite")
+        store.append("decisao", {"novo": True})
+        store.conn.close()
+    if s["falha"] in ("memoria", "memoria-mais-nova"):
+        with sqlite3.connect(dados / "investir.sqlite") as c:
+            c.execute("DROP TRIGGER events_no_update")
+            c.execute("UPDATE events SET payload='{}' WHERE id=1")
+    else:
+        (dados / "radar" / "radar.sqlite").write_bytes(b"danificado")
+    s["falhou"] = True
+    salvar()
+
+def versao():
+    return (repo / "versao").read_text()
+
+def ativo(u):
+    return s["ativos"].get(u, "inactive" if (etc / u).exists() else "unknown")
+
+def habilitado(u):
+    return s["habilitados"].get(u, "disabled" if (etc / u).exists() else "not-found")
+
+if nome == "systemctl":
+    cmd, *resto = args
+    alvos = [x for x in resto if not x.startswith("-")]
+    if cmd in ("is-active", "is-enabled"):
+        u = alvos[0]
+        v = ativo(u) if cmd == "is-active" else habilitado(u)
+        if cmd == "is-enabled" and s["ativou"] and versao() == "B":
+            falhar("timer-verify")
+        if "--quiet" not in resto:
+            print(v)
+        sys.exit(0 if v in ("active", "enabled", "enabled-runtime", "static") else 1)
+    if cmd == "list-jobs":
+        print(s.get("jobs", ""))
+    elif cmd == "daemon-reload":
+        s["carregadas"] = {p.name: p.read_text() for p in etc.iterdir() if p.is_file()}
+        salvar()
+        falhar("daemon-reload")
+    elif cmd == "enable":
+        for u in alvos:
+            s["habilitados"][u] = "enabled-runtime" if "--runtime" in resto else "enabled"
+            if "--now" in resto:
+                s["ativos"][u] = "active"
+                s["ativou"] = True
+            salvar()
+            if "--now" in resto:
+                falhar("enable")
+                if s["falha"] in ("banco-eventos-novos", "memoria-mais-nova") and not s["falhou"]:
+                    danificar_banco()
+    elif cmd == "disable":
+        for u in alvos:
+            s["habilitados"].pop(u, None)
+        salvar()
+    elif cmd in ("start", "stop", "restart"):
+        for u in alvos:
+            s["ativos"][u] = "inactive" if cmd == "stop" else "active"
+            if u == "investir-web.service":
+                s["web_versao"] = None if cmd == "stop" else versao()
+                salvar()
+                if cmd == "restart" and versao() == "B":
+                    falhar("restart")
+            salvar()
+    else:
+        raise AssertionError(args)
+
+elif nome == "install":
+    alvos = []
+    flags = {}
+    dirs = False
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "-d":
+            dirs = True
+        elif a in ("-m", "-o", "-g"):
+            i += 1
+            flags[a] = args[i]
+        else:
+            alvos.append(Path(a))
+        i += 1
+    assert all(p.is_relative_to(raiz) for p in alvos)
+    modo = int(flags["-m"], 8)
+    if dirs:
+        for p in alvos:
+            p.mkdir(parents=True, exist_ok=True)
+            p.chmod(modo)
+            if "-o" in flags:
+                s["donos"][str(p)] = flags["-o"] + ":" + flags["-g"]
+        salvar()
+        if flags.get("-o") == "investir":
+            falhar("diretorios")
+    else:
+        orig, dest = alvos
+        shutil.copyfile(orig, dest)
+        dest.chmod(modo)
+        if dest.parent == etc:
+            falhar("install")
+        else:
+            falhar("script")
+
+elif nome == "stat":
+    assert args[:2] == ["-c", "%U:%G:%a"]
+    p = Path(args[2])
+    print(s["donos"].get(str(p), "outro:outro") + ":" + format(p.stat().st_mode & 0o777, "o"))
+
+elif nome == "curl":
+    assert args[-1] == "http://127.0.0.1:8410/saude"
+    if ativo("investir-web.service") != "active":
+        sys.exit(7)
+    # Simula resposta inválida durante todas as tentativas da versão ruim.
+    print("erro" if s["falha"] == "saude" and versao() == "B" else "ok")
+
+elif nome == "uv":
+    if args[:2] == ["python", "find"]:
+        print(sys.executable)
+    elif args[0] == "sync":
+        cwd = Path.cwd()
+        venv = cwd / ".venv"
+        venv.mkdir(exist_ok=True)
+        (venv / "versao").write_text((cwd / "versao").read_text())
+        if cwd == repo:
+            # Falha após começar a trocar o ambiente: o anterior precisa
+            # voltar sem depender de novo sync.
+            falhar("sync")
+            if s["falha"] in ("banco", "memoria"):
+                danificar_banco()
+        else:
+            assert os.geteuid() != 0
+            assert not Path(os.environ["HOME"]).is_relative_to(dados)
+            assert os.environ["INVESTIR_HOME"] != str(dados)
+            assert "SEGREDO_FICTICIO" not in os.environ
+            if s["falha"] == "sync-teste":
+                sys.exit(1)
+    elif args[0] == "run":
+        assert args[-2:] == ["pytest", "-q"]
+        assert Path.cwd() != repo
+        # Processo real sem privilégio, ambiente e permissões efetivas
+        # (não tenta rodar a suíte recursivamente dentro da suíte).
+        subprocess.run([sys.executable, "-c", """
+import os
+from pathlib import Path
+assert os.geteuid() != 0
+for var in ("HOME", "TMPDIR", "INVESTIR_HOME", "UV_CACHE_DIR"):
+    p = Path(os.environ[var])
+    p.mkdir(parents=True, exist_ok=True)
+    (p / "prova").write_text("fixture")
+p = Path(os.environ["TMPDIR"]) / "somente-leitura"
+p.write_text("fixture")
+p.chmod(0o400)
+try:
+    p.write_text("não pode")
+except PermissionError:
+    pass
+else:
+    raise AssertionError("privilégio indevido")
+finally:
+    p.chmod(0o600)
+"""], check=True)
+        with (raiz / "log").open("a") as f:
+            f.write(f"suíte uid={os.geteuid()} home={os.environ['HOME']} dados={os.environ['INVESTIR_HOME']}\n")
+        if s["falha"] == "teste":
+            sys.exit(1)
+    else:
+        raise AssertionError(args)
+
+elif nome == "runuser":
+    assert args[:3] == ["-u", "nobody", "--"]
+    if os.geteuid() == 0:
+        os.execv("/usr/sbin/runuser", ["runuser", *args])
+    os.execvp(args[3], args[3:])
+
+elif nome == "chown":
+    assert args[:2] == ["-R", "nobody:nogroup"]
+    assert Path(args[2]).is_relative_to(raiz / "scratch")
+    if os.geteuid() == 0:
+        os.execv("/usr/bin/chown", ["chown", *args])
+
+elif nome == "git":
+    # Git de verdade contra origem local, nunca GitHub. Simula falha de
+    # checkout após alteração e fetch com texto sensível fictício.
+    if "fetch" in args and s["falha"] == "fetch":
+        print("SEGREDO_FICTICIO", file=sys.stderr)
+        sys.exit(1)
+    subprocess.run([s["git_real"], *args], check=True)
+    if "checkout" in args and versao() == "B":
+        falhar("checkout")
+
+elif nome == "sleep":
+    pass  # as 15 tentativas de saúde são simuladas, sem demora real
+
+else:
+    raise AssertionError(nome)
+'''
+
+
+def _git(p: Path, *args: str):
+    return subprocess.run(["git", "-C", str(p), *args], check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+class Sandbox:
+    def __init__(self, raiz: Path):
+        self.raiz = raiz
+        raiz.chmod(0o755)
+        self.repo = raiz / "opt" / "investir"
+        self.etc, self.sbin, self.dados, self.bin, self.copias, self.scratch, self.origem = (
+            raiz / d for d in ("etc", "sbin", "dados", "bin", "copias", "scratch", "origem"))
+        for d in (self.repo.parent, self.etc, self.sbin, self.bin, self.scratch, self.origem):
+            d.mkdir(parents=True, mode=0o755)
+        self.log = raiz / "log"
+        self.log.touch()
+        self.log.chmod(0o666)  # o subprocesso nobody registra a prova
+        self.estado = raiz / "estado"
+        self.salvar({"falha": "", "falhou": False, "ativou": False, "donos": {},
+                     "ativos": {}, "habilitados": {}, "carregadas": {},
+                     "web_versao": None, "git_real": shutil.which("git")})
+        self.estado.chmod(0o644)
+        stub = self.bin / "_stub.py"
+        stub.write_text(_STUB)
+        stub.chmod(0o755)
+        for cmd in ("systemctl", "install", "stat", "curl", "uv", "runuser", "chown", "git", "sleep"):
+            (self.bin / cmd).symlink_to(stub.name)
+
+        _git(self.origem, "init", "-b", "main")
+        _git(self.origem, "config", "user.name", "fixture")
+        _git(self.origem, "config", "user.email", "fixture@example.invalid")
+        _git(self.origem, "config", "commit.gpgsign", "false")
+        shutil.copytree(DEPLOY, self.origem / "deploy")
+        src = self.origem / "src" / "investir"
+        src.mkdir(parents=True)
+        for f in ("copia.py", "store.py", "__init__.py"):
+            shutil.copy(RAIZ / "src" / "investir" / f, src)
+        (self.origem / "versao").write_text("A")
+        (self.origem / ".gitignore").write_text(".venv/\n")
+        _git(self.origem, "add", ".")
+        _git(self.origem, "commit", "-m", "A")
+        self.a = _git(self.origem, "rev-parse", "HEAD")
+        _git(self.repo.parent, "clone", str(self.origem), str(self.repo))
+        (self.origem / "versao").write_text("B")
+        for p in (self.origem / "deploy").iterdir():
+            p.write_text(p.read_text() + "\n# versão B\n")
+        _git(self.origem, "add", ".")
+        _git(self.origem, "commit", "-m", "B")
+        self.b = _git(self.origem, "rev-parse", "HEAD")
+
+        script = ATUALIZAR.read_text()
+        for real, fake in (("/opt/investir", self.repo), ("/var/lib/investir", self.dados),
+                           ("/var/backups/investir", self.copias), ("/etc/systemd/system", self.etc),
+                           ("/usr/local/sbin", self.sbin), ("/usr/local/bin/uv", self.bin / "uv")):
+            script = script.replace(real, str(fake))
+        self.script = raiz / "atualizar.sh"
+        self.script.write_text(script)
+
+    def ler(self):
+        return json.loads(self.estado.read_text())
+
+    def salvar(self, estado):
+        self.estado.write_text(json.dumps(estado))
+
+    def falha(self, etapa):
+        s = self.ler()
+        s.update(falha=etapa, falhou=False, ativou=False)
+        self.salvar(s)
+
+    def instalar_anterior(self, *, incompleto=False):
+        s = self.ler()
+        for p in (self.repo / "deploy").iterdir():
+            if p.suffix not in (".service", ".timer", ".path"):
+                continue
+            if incompleto and p.name.startswith("investir-terminal"):
+                continue
+            shutil.copy(p, self.etc / p.name)
+            s["carregadas"][p.name] = p.read_text()
+            if p.suffix in (".timer", ".path") or p.name == "investir-web.service":
+                s["ativos"][p.name] = "active"
+            if p.suffix in (".timer", ".path"):
+                s["habilitados"][p.name] = "enabled"
+        s["web_versao"] = "A"
+        # Permissões efetivas do host são simuladas pelo install/stat;
+        # os modos, arquivos e bancos são reais.
+        for rel, modo in (("", 0o750), ("pesquisa", 0o700), ("radar", 0o700),
+                          ("terminal", 0o750), ("terminal-fila", 0o750), ("teses", 0o750),
+                          ("teses/artefatos", 0o750), ("entrada", 0o750)):
+            p = self.dados / rel
+            if incompleto and rel in ("terminal", "terminal-fila", "entrada", "pesquisa", "radar"):
+                continue
+            p.mkdir(parents=True, exist_ok=True)
+            p.chmod(modo)
+            s["donos"][str(p)] = "investir:investir"
+        shutil.copy(ATUALIZAR, self.sbin / "investir-atualizar")
+        (self.repo / ".venv").mkdir()
+        (self.repo / ".venv" / "versao").write_text("A")
+        (self.repo / ".venv" / "anterior").write_text("ambiente anterior intacto")
+        st = Store(self.dados / "investir.sqlite")
+        try:
+            for n in range(3):
+                st.append("decisao", {"n": n})
+        finally:
+            st.conn.close()
+        if not incompleto:
+            with closing(sqlite3.connect(self.dados / "radar" / "radar.sqlite")) as c:
+                c.execute("PRAGMA journal_mode=WAL")
+                c.execute("CREATE TABLE fixture(n)")
+                c.execute("INSERT INTO fixture VALUES(1)")
+                c.commit()
+        self.salvar(s)
+
+    def mesma_versao(self):
+        _git(self.origem, "reset", "--hard", self.a)
+
+    def rodar(self, sucesso=True):
+        self.log.write_text("")
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}",
+               "TMPDIR": str(self.scratch), "SEGREDO_FICTICIO": "não deve chegar à suíte",
+               "INVESTIR_BRANCH": "main", "INVESTIR_COPIAS_RETER": "3"}
+        r = subprocess.run(["bash", str(self.script)], env=env, text=True, capture_output=True,
+                           timeout=60)
+        log = self.log.read_text()
+        assert (r.returncode == 0) == sucesso, (r.stdout, r.stderr, log)
+        assert "SEGREDO_FICTICIO" not in r.stdout + r.stderr
+        return r.stdout + r.stderr, log
+
+    def unidades(self):
+        return {p.name: p.read_bytes() for p in self.etc.iterdir()}
+
+    def eventos(self):
+        st = Store(self.dados / "investir.sqlite")
+        try:
+            assert st.verify_chain()
+            return st.todos()
+        finally:
+            st.conn.close()
+
+    def checar_limpeza(self):
+        assert _git(self.repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+        assert not list(self.scratch.iterdir())
+        assert not list(self.repo.parent.glob(".investir-deploy.*"))
+        # arquivo de lock persistente sem lock ativo
+        assert subprocess.run(["flock", "-n", str(self.copias / ".atualizar.lock"), "true"]).returncode == 0
+
+    def checar_instalacao(self, sha):
+        assert _git(self.repo, "rev-parse", "HEAD") == sha
+        modo = {"": 0o750, "pesquisa": 0o700, "radar": 0o700, "terminal": 0o750,
+                "terminal-fila": 0o750, "teses": 0o750, "teses/artefatos": 0o750, "entrada": 0o750}
+        s = self.ler()
+        for rel, m in modo.items():
+            p = self.dados / rel
+            assert p.is_dir() and p.stat().st_mode & 0o777 == m
+            assert s["donos"][str(p)] == "investir:investir"
+        for p in (self.repo / "deploy").iterdir():
+            if p.suffix in (".service", ".timer", ".path"):
+                assert (self.etc / p.name).read_bytes() == p.read_bytes()
+                assert s["carregadas"][p.name] == p.read_text()
+            if p.suffix in (".timer", ".path"):
+                assert s["ativos"][p.name] == "active" and s["habilitados"][p.name] == "enabled"
+        assert s["ativos"]["investir-web.service"] == "active"
+        assert s["web_versao"] == (self.repo / "versao").read_text()
+        assert (self.sbin / "investir-atualizar").read_bytes() == (self.repo / "deploy/investir-atualizar.sh").read_bytes()
+        self.checar_limpeza()
+
+
+@pytest.fixture
+def sandbox():
+    # Diretório diretamente sob /tmp, acessível inclusive ao UID de teste
+    # quando iniciado por root. Sem caminhos reais reconfiguráveis por env.
+    with tempfile.TemporaryDirectory(prefix="investir-deploy-sandbox-") as tmp:
+        yield Sandbox(Path(tmp))
+
+
+def test_atualizar_instalacao_limpa_mesmo_sha(sandbox):
+    sandbox.mesma_versao()
+    saida, log = sandbox.rodar()
+    assert "desatualizado" in saida
+    sandbox.checar_instalacao(sandbox.a)
+    assert "runuser -u nobody -- env -i" in log
+    assert re.search(r"suíte uid=[1-9]\d* ", log)
+    assert log.index("suíte uid=") < log.index(" checkout ") < log.index("systemctl daemon-reload")
+    copia = next(sandbox.copias.glob("snapshot-*"))
+    assert verificar(copia)["bancos"] == []
+    assert (copia / "deploy-anterior/sha").read_text().strip() == sandbox.a
+    assert not list((copia / "deploy-anterior/units").iterdir())
+
+
+def test_atualizar_converge_units_novas_sem_commit_novo(sandbox):
+    sandbox.instalar_anterior(incompleto=True)
+    sandbox.mesma_versao()
+    antes = sandbox.eventos()
+    saida, log = sandbox.rodar()
+    assert "desatualizado" in saida
+    sandbox.checar_instalacao(sandbox.a)
+    assert sandbox.eventos() == antes
+    saida, log = sandbox.rodar()
+    assert saida == ""
+    assert " checkout " not in log and "systemctl restart" not in log
+    assert "uv sync" not in log
+    assert len(list(sandbox.copias.glob("snapshot-*"))) == 1
+
+
+def test_atualizar_commit_novo_testa_antes_de_instalar(sandbox):
+    sandbox.instalar_anterior()
+    antes = sandbox.eventos()
+    # Repara ausência de pesquisa e permissões divergentes do radar.
+    (sandbox.dados / "pesquisa").rmdir()
+    (sandbox.dados / "radar").chmod(0o755)
+    saida, log = sandbox.rodar()
+    assert "Novo commit" in saida
+    sandbox.checar_instalacao(sandbox.b)
+    assert sandbox.eventos() == antes
+    assert log.index("suíte uid=") < log.index("systemctl stop") < log.index(" checkout ")
+    assert log.index(" checkout ") < log.index("systemctl daemon-reload") < log.index("systemctl restart")
+    for p in (sandbox.dados / "pesquisa", sandbox.dados / "radar", sandbox.dados / "terminal"):
+        assert log.index(f" {p}\n") < log.index("systemctl daemon-reload")
+    copia = next(sandbox.copias.glob("snapshot-*"))
+    info = verificar(copia)
+    assert next(i["memoria"]["eventos"] for i in info["bancos"] if i["caminho"] == "investir.sqlite") == 3
+    assert (copia / "deploy-anterior/sha").read_text().strip() == sandbox.a
+    assert (copia / "deploy-anterior/units/investir-web.service").read_text() == (DEPLOY / "investir-web.service").read_text()
+
+
+@pytest.mark.parametrize("etapa", ["fetch", "sync-teste", "teste"])
+def test_falha_antes_da_instalacao_nao_troca_nada(sandbox, etapa):
+    sandbox.instalar_anterior()
+    antes, units, estado = sandbox.eventos(), sandbox.unidades(), sandbox.ler()
+    sandbox.falha(etapa)
+    saida, log = sandbox.rodar(sucesso=False)
+    assert " checkout " not in log and "systemctl" not in log
+    assert _git(sandbox.repo, "rev-parse", "HEAD") == sandbox.a
+    assert sandbox.unidades() == units
+    assert sandbox.ler()["ativos"] == estado["ativos"]
+    assert sandbox.ler()["habilitados"] == estado["habilitados"]
+    assert sandbox.eventos() == antes
+    assert not list(sandbox.copias.glob("snapshot-*"))
+    assert (sandbox.repo / ".venv/anterior").is_file()
+    sandbox.checar_limpeza()
+
+
+@pytest.mark.parametrize("etapa", ["checkout", "sync", "install", "script", "daemon-reload",
+                                  "restart", "saude", "enable", "timer-verify",
+                                  "banco", "memoria", "banco-eventos-novos", "diretorios"])
+def test_falha_recupera_versao_units_servicos_e_dados(sandbox, etapa):
+    sandbox.instalar_anterior()
+    # Estado anterior com timer desabilitado/inativo e uma unit ausente;
+    # o rollback precisa preservar a ausência e não habilitar tudo.
+    estado = sandbox.ler()
+    timer = "investir-terminal.timer"
+    estado["ativos"].pop(timer)
+    estado["habilitados"].pop(timer)
+    estado["carregadas"].pop(timer)
+    (sandbox.etc / timer).unlink()
+    estado["ativos"]["investir-radar.timer"] = "inactive"
+    estado["habilitados"].pop("investir-radar.timer")
+    sandbox.salvar(estado)
+    antes, units = sandbox.eventos(), sandbox.unidades()
+    script_anterior = (sandbox.sbin / "investir-atualizar").read_bytes()
+    sandbox.falha(etapa)
+    saida, log = sandbox.rodar(sucesso=False)
+    assert "Recuperação concluída" in saida, saida
+    assert _git(sandbox.repo, "rev-parse", "HEAD") == sandbox.a
+    assert sandbox.unidades() == units
+    assert (sandbox.sbin / "investir-atualizar").read_bytes() == script_anterior
+    assert (sandbox.repo / ".venv/versao").read_text() == "A"
+    assert (sandbox.repo / ".venv/anterior").is_file()
+    atual = sandbox.ler()
+    assert atual["carregadas"] == estado["carregadas"]
+    assert {u for u, v in atual["ativos"].items() if v == "active"} == {u for u, v in estado["ativos"].items() if v == "active"}
+    assert atual["habilitados"] == estado["habilitados"]
+    assert atual["web_versao"] == "A"
+    depois = sandbox.eventos()
+    assert depois[:len(antes)] == antes
+    assert len(depois) == len(antes) + (etapa == "banco-eventos-novos")
+    with closing(sqlite3.connect(sandbox.dados / "radar/radar.sqlite")) as c:
+        assert c.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert c.execute("SELECT n FROM fixture").fetchall() == [(1,)]
+    assert ("Restauração OK" in saida) == (etapa in ("banco", "memoria", "banco-eventos-novos"))
+    sandbox.checar_limpeza()
+
+    # Todos os pontos provam limpeza de worktree, temporários e lock;
+    # repetimos o deploy após uma falha de código e uma de dados.
+    if etapa in ("sync", "banco-eventos-novos"):
+        sandbox.falha("")
+        sandbox.rodar()
+        sandbox.checar_instalacao(sandbox.b)
+        assert sandbox.eventos() == depois
+
+
+def test_memoria_corrompida_com_eventos_novos_recusa_perda(sandbox):
+    sandbox.instalar_anterior()
+    sandbox.falha("memoria-mais-nova")
+    saida, _ = sandbox.rodar(sucesso=False)
+    assert "Recuperação incompleta" in saida
+    assert "memória mais nova" in saida
+    assert _git(sandbox.repo, "rev-parse", "HEAD") == sandbox.a
+    assert sandbox.ler()["web_versao"] == "A"
+    with closing(sqlite3.connect(sandbox.dados / "investir.sqlite")) as c:
+        assert c.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 4
+    # O snapshot e os metadados ficam disponíveis para intervenção.
+    assert list(sandbox.copias.glob("snapshot-*"))
+
+
+def test_rotina_em_andamento_adia_deploy_sem_matar_trabalhador(sandbox):
+    sandbox.instalar_anterior()
+    s = sandbox.ler()
+    s["ativos"]["investir-pesquisa.service"] = "activating"
+    sandbox.salvar(s)
+    saida, log = sandbox.rodar(sucesso=False)
+    assert "Rotina em andamento" in saida
+    assert " checkout " not in log
+    assert "systemctl stop investir-pesquisa.service" not in log
+    assert "systemctl stop investir-web.service" not in log
+    assert sandbox.ler()["ativos"] == s["ativos"]
+    sandbox.checar_limpeza()
+
+
+def test_rollback_instalacao_limpa_remove_units_e_venv_novos(sandbox):
+    sandbox.falha("enable")
+    saida, _ = sandbox.rodar(sucesso=False)
+    assert "Recuperação concluída" in saida
+    assert not sandbox.unidades()
+    assert not (sandbox.sbin / "investir-atualizar").exists()
+    assert not (sandbox.repo / ".venv").exists()
+    assert _git(sandbox.repo, "rev-parse", "HEAD") == sandbox.a
+    assert not any(v == "active" for v in sandbox.ler()["ativos"].values())
+    sandbox.checar_limpeza()
+
+
+def test_snapshot_previo_reprovado_impede_troca(sandbox):
+    sandbox.instalar_anterior()
+    units = sandbox.unidades()
+    (sandbox.dados / "radar/radar.sqlite").write_bytes(b"invalido antes do deploy")
+    saida, log = sandbox.rodar(sucesso=False)
+    assert "Falha em snapshot" in saida and "Recuperação concluída" in saida
+    assert " checkout " not in log
+    assert _git(sandbox.repo, "rev-parse", "HEAD") == sandbox.a
+    assert sandbox.unidades() == units
+    assert sandbox.ler()["web_versao"] == "A"
+    assert not list(sandbox.copias.glob("snapshot-*"))
+    sandbox.checar_limpeza()
+
+
+def test_trava_impede_dois_deploys(sandbox):
+    sandbox.instalar_anterior()
+    sandbox.copias.mkdir()
+    with (sandbox.copias / ".atualizar.lock").open("w") as trava:
+        fcntl.flock(trava, fcntl.LOCK_EX)
+        saida, log = sandbox.rodar(sucesso=False)
+        assert "Já há uma atualização" in saida
+        assert "git " not in log and "systemctl " not in log
+        assert _git(sandbox.repo, "rev-parse", "HEAD") == sandbox.a
+    sandbox.checar_limpeza()
