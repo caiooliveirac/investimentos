@@ -57,6 +57,9 @@ Local: `INVESTIR_WEB_DEV=1 uv run investir-web` e abra http://127.0.0.1:8410.
   Última tentativa e último sucesso são distintos; falhas e parciais não renovam sucesso.
 - Ritual diário (e ao salvar Meus dados), mercado/notas por pregão, Radar por fonte (13F
   trimestral, CDA/histórico mensais), pesquisa semanal e trabalhador da fila a cada 5 minutos.
+  A carga diária do terminal (universo BR/EUA, SIC e sementes) e a checagem diária de falsificadores
+  são instaladas automaticamente pelo deploy. O Research Desk exibe a cobertura datada, as origens e
+  as últimas etapas, inclusive falta de contato SEC. Veja a [política de carga](docs/terminal-research/investigacoes.md#carga-automática-do-universo-e-das-cadeias-90).
   Veja o [contrato de saúde](docs/saude-operacional.md) para datas, tolerâncias e saídas da CLI.
 
 ## Radar (feed de ideias)

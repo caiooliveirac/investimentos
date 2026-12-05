@@ -10,7 +10,7 @@ UV=/usr/local/bin/uv
 TOKEN=$(sudo -u ubuntu gh auth token)
 GIT=(git -C "$REPO" -c "credential.helper=!f(){ echo username=x-access-token; echo password=$TOKEN; }; f")
 
-UNITS=(investir-web.service investir-mercado.service investir-mercado.timer investir-ritual.service investir-ritual.timer investir-ritual.path investir-radar.service investir-radar.timer investir-pesquisa.service investir-pesquisa.timer investir-teses.service investir-teses.timer investir-terminal.service investir-terminal.timer investir-atualizar.service investir-atualizar.timer)
+UNITS=(investir-web.service investir-mercado.service investir-mercado.timer investir-ritual.service investir-ritual.timer investir-ritual.path investir-radar.service investir-radar.timer investir-pesquisa.service investir-pesquisa.timer investir-teses.service investir-teses.timer investir-terminal.service investir-terminal.timer investir-terminal-carga.service investir-terminal-carga.timer investir-terminal-falsificadores.service investir-terminal-falsificadores.timer investir-atualizar.service investir-atualizar.timer)
 DIRS=(/var/lib/investir/pesquisa /var/lib/investir/radar /var/lib/investir/terminal /var/lib/investir/terminal-fila /var/lib/investir/teses /var/lib/investir/teses/artefatos /var/lib/investir/entrada)
 
 # A versão no ar já tem tudo instalado? (units e script iguais aos do repositório e diretórios graváveis criados)
@@ -51,13 +51,13 @@ for u in "${UNITS[@]}"; do
   [ -f "$REPO/deploy/$u" ] && install -m 644 "$REPO/deploy/$u" /etc/systemd/system/
 done
 install -m 755 "$REPO/deploy/investir-atualizar.sh" /usr/local/sbin/investir-atualizar
-# bases de pesquisa e radar: precisam existir para ReadWritePaths antes das units.
+# Bases de pesquisa (inclusive carga do terminal) e radar: ReadWritePaths antes das units.
 install -d -o investir -g investir -m 700 /var/lib/investir/pesquisa /var/lib/investir/radar
 # terminal de research: diretórios graváveis pelo trabalhador e pela fila (precisam existir antes do timer e do painel)
 install -d -o investir -g investir -m 750 /var/lib/investir/terminal /var/lib/investir/terminal-fila
 # oficina de teses: diretório gravável pelo painel (precisa existir antes do painel subir)
 install -d -o investir -g investir -m 750 /var/lib/investir/teses /var/lib/investir/teses/artefatos /var/lib/investir/entrada
 systemctl daemon-reload
-systemctl enable -q --now investir-mercado.timer investir-ritual.timer investir-radar.timer investir-ritual.path investir-pesquisa.timer investir-teses.timer investir-terminal.timer investir-atualizar.timer
+systemctl enable -q --now investir-mercado.timer investir-ritual.timer investir-radar.timer investir-ritual.path investir-pesquisa.timer investir-teses.timer investir-terminal.timer investir-terminal-carga.timer investir-terminal-falsificadores.timer investir-atualizar.timer
 systemctl restart investir-web
 echo "Atualizado para ${NOVO:0:7}"

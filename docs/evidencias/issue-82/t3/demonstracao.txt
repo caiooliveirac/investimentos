@@ -1,0 +1,18 @@
+[
+  {
+    "rodada": 1,
+    "http_simulado": 10,
+    "submissions": 5
+  },
+  {
+    "rodada": 2,
+    "http_simulado": 1,
+    "submissions": 0
+  },
+  {
+    "rodada": "sem contato",
+    "http_simulado": 0,
+    "submissions": 0
+  }
+]
+Falsificador: 1 condição checada e cumprida, sem rede; 1 aresta após três rodadas.

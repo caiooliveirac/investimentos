@@ -1,0 +1,29 @@
+[Unit]
+Description=Investir: checagem diária dos falsificadores do terminal
+After=investir-terminal-carga.service
+
+[Service]
+Type=oneshot
+User=investir
+Group=investir
+Environment=INVESTIR_HOME=/var/lib/investir
+WorkingDirectory=/opt/investir
+ExecStart=/opt/investir/.venv/bin/investir-terminal falsificadores checar --registrar-rodada
+TimeoutStartSec=10min
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+# Só usa dados locais. Não depende da disponibilidade da SEC/CVM nem da fila.
+ReadOnlyPaths=/var/lib/investir
+ReadWritePaths=/var/lib/investir/terminal

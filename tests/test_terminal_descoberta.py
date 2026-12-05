@@ -4,16 +4,22 @@ import asyncio
 import inspect
 import json
 import sqlite3
-from datetime import date
+from contextlib import closing
+from datetime import date, timedelta
 from pathlib import Path
 
 import httpx
 import pytest
+from starlette.testclient import TestClient
+
+from fixtures_terminal_carga import (
+    ANO_FCA, ANO_RECEITA, BR, US, UA_FIXTURE, FontesFixture, mercado_fixture, sementes_fixture,
+)
 
 from investir import config, sec_contato, server
-from investir.pesquisa import artefatos, banco as pesquisa, fatos
+from investir.pesquisa import artefatos, banco as pesquisa, cvm, fatos, sec
 from investir.terminal import (
-    agentes, banco, cadeias, consulta, fila, investigacoes, leitor, modelos, scout, universo,
+    agentes, banco, cadeias, carga, cli, consulta, fila, investigacoes, leitor, modelos, scout, universo,
 )
 from investir.terminal.modelo import ArestaEntrada, EvidenciaEntrada, No, Orcamento
 
@@ -176,8 +182,10 @@ def test_universo_setor_e_porte(mundo):
     assert linhas["cvm:300"]["setor"] == "bancos" and linhas["cvm:300"]["porte"] == "mega"
     assert linhas["sec:0000000001"]["setor"] == "semicondutores" and linhas["sec:0000000002"]["porte"] == "media"
     assert linhas["sec:0000000009"]["setor"] == "hardware"
-    assert universo.contagem(c) == {"BR": {"n": 3, "com_setor": 3, "com_porte": 3},
-                                    "US": {"n": 3, "com_setor": 3, "com_porte": 3}}
+    cont = universo.contagem(c)
+    assert [(cont[p]["n"], cont[p]["com_setor"], cont[p]["com_porte"], cont[p]["com_sic"]) for p in ("BR", "US")] == [
+        (3, 3, 3, 0), (3, 3, 3, 3)]
+    assert cont["US"]["porte_descritivo"] == 3
 
 
 def test_universo_eua_de_company_tickers_offline(tmp_path, monkeypatch):
@@ -920,3 +928,374 @@ def test_universo_eua_e_sic_sem_contato_nao_consultam(tmp_path, monkeypatch, ua,
         assert err.value.motivo == motivo
         assert c.execute("SELECT sic FROM universo").fetchone()[0] is None
     assert hits == []
+
+
+# ------------------------------------------------------------------ carga programada (#90)
+@pytest.fixture
+def carga_fixture(tmp_path, monkeypatch):
+    """Exercita CLI, parsers de fontes e cache reais; apenas transporte HTTP é simulado."""
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_FIXTURE)
+    monkeypatch.delenv("INVESTIR_LLM", raising=False)
+    fontes = FontesFixture()
+    cliente = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda *a, **kw: cliente(
+        *a, **kw, transport=httpx.MockTransport(fontes.responder)))
+    monkeypatch.setattr(sec_contato.time, "sleep", lambda _: None)  # mantém o caminho do ritmo e lock SEC
+    mercado_fixture()
+    pasta = tmp_path / "sementes"
+    sementes_fixture(pasta)
+
+    def rodar(limite=200):
+        argv = ["investir-terminal", "carga", "--limite-sic", str(limite), "--ano-fca", str(ANO_FCA),
+                "--ano-receita-eua", str(ANO_RECEITA), "--sementes", str(pasta)]
+        monkeypatch.setattr("sys.argv", argv)
+        codigo = cli.main()
+        assert codigo in (None, 0), codigo
+
+    return fontes, rodar
+
+
+def _vencer_cache(*urls):
+    # Simula a passagem de tempo sem alterar a política de cache.
+    with closing(pesquisa.conectar()) as cp, cp:
+        cp.executemany("UPDATE artefatos SET coletado_em='2000-01-01T00:00:00+00:00' WHERE url=?",
+                       [(u,) for u in urls])
+
+
+def _linhas(c, pais):
+    return [dict(r) for r in c.execute("SELECT * FROM universo WHERE pais=? ORDER BY id", (pais,))]
+
+
+def test_carga_duas_rodadas_preserva_enriquecimento_e_nao_reconsulta_sic(carga_fixture, capsys, monkeypatch):
+    fontes, rodar = carga_fixture
+    rodar()
+    primeira = json.loads(capsys.readouterr().out)
+    assert primeira["status"] == "ok"
+    assert primeira["etapas"]["SIC"]["tentados"] == primeira["etapas"]["SIC"]["preenchidos"] == 5
+    assert primeira["etapas"]["sementes"]["arquivos"][0]["novas_sustentadas"] == 1
+    assert sum("/submissions/" in u for u in fontes.hits) == 5
+    with closing(banco.abrir_leitura()) as c:
+        antes = _linhas(c, "US")
+        assert all(r["setor"] == "saude" and r["sic"] == "2834" and r["porte_tipo"] == "descritivo" for r in antes)
+    # Força nova resposta de listagem (sem SIC, como no índice real).
+    _vencer_cache(universo.SEC_TICKERS, fontes.fca_url)
+    fontes.us([r if r[0] != 1 else [1, "Emissor Artificial Um", r[2], r[3]] for r in US])
+    fontes.hits.clear()
+    rodar()
+    segunda = json.loads(capsys.readouterr().out)
+    assert segunda["status"] == "ok"
+    assert segunda["etapas"]["SIC"]["tentados"] == segunda["etapas"]["SIC"]["preenchidos"] == 0
+    assert segunda["etapas"]["sementes"]["arquivos"][0]["preservadas"] == 1
+    assert universo.SEC_TICKERS in fontes.hits
+    assert not any("/submissions/" in u for u in fontes.hits)
+    with closing(banco.abrir_leitura()) as c:
+        depois = _linhas(c, "US")
+        campos = ("sic", "setor", "setor_fonte", "porte", "receita", "receita_ref", "sic_em")
+        assert [{k: r[k] for k in campos} for r in antes] == [{k: r[k] for k in campos} for r in depois]
+        assert depois[0]["nome"] == "Emissor Artificial Um"
+        assert c.execute("SELECT COUNT(*) FROM carga_rodadas").fetchone()[0] == 2
+        assert c.execute("SELECT COUNT(*) FROM carga_etapas").fetchone()[0] == 8
+        assert c.execute("SELECT COUNT(*) FROM arestas_estados").fetchone()[0] == 1
+    monkeypatch.setattr("sys.argv", ["investir-terminal", "universo", "contagem"])
+    cli.main()
+    cont = json.loads(capsys.readouterr().out)
+    assert cont["US"]["com_setor"] == cont["US"]["com_sic"] == cont["US"]["n"] == 5
+    assert cont["US"]["ultima_base_valida"]["ts"] and "sha256:" in cont["US"]["ultima_base_valida"]["fonte"]
+    assert cont["ultima_rodada"]["id"] == segunda["id"] and cont["consultado_em"]
+
+
+@pytest.mark.parametrize("anomalia", ["vazia", "queda", "troca", "json", "malformada", "http"])
+def test_carga_eua_invalida_preserva_base_e_br_avanca(carga_fixture, capsys, anomalia):
+    fontes, rodar = carga_fixture
+    rodar()
+    assert json.loads(capsys.readouterr().out)["status"] == "ok"
+    with closing(banco.abrir_leitura()) as c:
+        antes = _linhas(c, "US")
+        base = carga.situacao(c)["US"]["ultima_base_valida"]
+    _vencer_cache(universo.SEC_TICKERS, cvm.CADASTRO, fontes.fca_url)
+    if anomalia == "vazia":
+        fontes.us([])
+    elif anomalia == "queda":
+        fontes.us(US[:2])
+    elif anomalia == "troca":
+        fontes.us([[i+100, nome, ticker, bolsa] for i, nome, ticker, bolsa in US])
+    elif anomalia == "json":
+        fontes.json(universo.SEC_TICKERS, {"data": US})
+    elif anomalia == "malformada":
+        fontes.us([*US[:4], [5, "sem ticker"]])
+    else:
+        fontes.respostas[universo.SEC_TICKERS] = 503
+    fontes.br([(i, nome + " (novo)", ticker, setor) for i, nome, ticker, setor in BR])
+    fontes.hits.clear()
+    rodar()
+    r = json.loads(capsys.readouterr().out)
+    assert r["status"] == "parcial"
+    assert r["etapas"]["BR"]["status"] == "ok"
+    assert r["etapas"]["US"]["status"] == "erro" and r["etapas"]["US"]["motivo"]
+    assert r["etapas"]["SIC"]["status"] == "erro"
+    assert r["etapas"]["sementes"]["status"] == "ok"
+    assert not any("/submissions/" in u for u in fontes.hits)
+    with closing(banco.abrir_leitura()) as c:
+        assert _linhas(c, "US") == antes
+        assert all(l["nome"].endswith("(novo)") for l in _linhas(c, "BR"))
+        assert carga.situacao(c)["US"]["ultima_base_valida"] == base
+
+
+@pytest.mark.parametrize("anomalia", ["vazia", "colunas", "http"])
+def test_carga_br_invalida_preserva_pais_e_eua_avanca(carga_fixture, capsys, anomalia):
+    fontes, rodar = carga_fixture
+    rodar()
+    capsys.readouterr()
+    with closing(banco.abrir_leitura()) as c:
+        antes = _linhas(c, "BR")
+    _vencer_cache(cvm.CADASTRO, fontes.fca_url, universo.SEC_TICKERS)
+    if anomalia == "vazia":
+        fontes.br([])
+    elif anomalia == "colunas":
+        fontes.respostas[cvm.CADASTRO] = b"oops;campo\n1;2"
+    else:
+        fontes.respostas[fontes.fca_url] = 503
+    fontes.us([r[:1] + [r[1]+" (novo)"] + r[2:] for r in US])
+    rodar()
+    r = json.loads(capsys.readouterr().out)
+    assert r["status"] == "parcial" and r["etapas"]["BR"]["status"] == "erro" and r["etapas"]["US"]["status"] == "ok"
+    with closing(banco.abrir_leitura()) as c:
+        assert _linhas(c, "BR") == antes
+        assert all(l["nome"].endswith("(novo)") for l in _linhas(c, "US"))
+
+
+@pytest.mark.parametrize("ua", [None, "invalido", "Projeto contato@exemplo.com.br"])
+def test_carga_sem_contato_bloqueia_eua_e_sic_ate_com_cache(carga_fixture, capsys, monkeypatch, ua):
+    fontes, rodar = carga_fixture
+    rodar()
+    capsys.readouterr()
+    if ua is None:
+        monkeypatch.delenv("INVESTIR_SEC_UA")
+    else:
+        monkeypatch.setenv("INVESTIR_SEC_UA", ua)
+    fontes.hits.clear()
+    rodar()
+    r = json.loads(capsys.readouterr().out)
+    assert r["status"] == "parcial" and r["etapas"]["BR"]["status"] == "ok"
+    assert r["etapas"]["US"]["status"] == r["etapas"]["SIC"]["status"] == "bloqueada"
+    assert r["contagem"]["US"]["n"] == 5
+    assert not any("sec.gov" in u for u in fontes.hits)
+    assert UA_FIXTURE not in json.dumps(r) and (not ua or ua not in r["etapas"]["US"]["motivo"] or ua == "invalido")
+
+
+def test_carga_primeira_sem_contato_nao_declara_base_eua(carga_fixture, capsys, monkeypatch):
+    fontes, rodar = carga_fixture
+    monkeypatch.delenv("INVESTIR_SEC_UA")
+    rodar()
+    r = json.loads(capsys.readouterr().out)
+    assert r["etapas"]["US"]["status"] == "bloqueada"
+    assert r["contagem"]["US"]["n"] == 0 and r["contagem"]["US"]["ultima_base_valida"] is None
+    assert r["etapas"]["sementes"]["status"] == "ok"
+    assert all("sec.gov" not in u for u in fontes.hits)
+
+
+def test_lote_sic_pendencias_limite_rotacao_e_valor_invalido(carga_fixture, capsys):
+    fontes, rodar = carga_fixture
+    url1 = sec.SUBMISSIONS.format(cik="0000000001")
+    fontes.json(url1, {"sic": "0000"})
+    rodar(limite=2)
+    r = json.loads(capsys.readouterr().out)["etapas"]["SIC"]
+    assert (r["tentados"], r["preenchidos"], r["pendentes"], r["falhas"]) == (2, 1, 4, 1)
+    fontes.hits.clear()
+    rodar(limite=2)
+    r = json.loads(capsys.readouterr().out)["etapas"]["SIC"]
+    assert (r["tentados"], r["preenchidos"], r["pendentes"]) == (2, 2, 2)
+    # Nem o SIC válido nem o primeiro inválido (há pendências nunca tentadas) foram reconsultados.
+    assert set(u for u in fontes.hits if "/submissions/" in u) == {
+        sec.SUBMISSIONS.format(cik="0000000003"), sec.SUBMISSIONS.format(cik="0000000004")}
+    _vencer_cache(url1)
+    fontes.json(url1, {"sic": "7372"})
+    rodar(limite=2)
+    r = json.loads(capsys.readouterr().out)["etapas"]["SIC"]
+    assert r["status"] == "ok" and r["preenchidos"] == 2
+    with closing(banco.abrir_leitura()) as c:
+        linhas = _linhas(c, "US")
+        assert linhas[0]["sic"] == "7372" and linhas[0]["setor"] == "software"
+        assert all(universo.sic_valido(l["sic"]) for l in linhas)
+
+
+def test_porte_frames_parcial_sem_regressao_e_rotulo_consumo(carga_fixture, capsys):
+    fontes, rodar = carga_fixture
+    rodar()
+    capsys.readouterr()
+    urls = [sec.FRAMES.format(tag=t, periodo=f"CY{ANO_RECEITA}")
+            for t in ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax")]
+    _vencer_cache(*urls)
+    fontes.frames(valor=1)
+    fontes.respostas[urls[1]] = 503
+    rodar()
+    r = json.loads(capsys.readouterr().out)
+    assert r["etapas"]["US"]["status"] == "parcial" and r["etapas"]["US"]["avisos"]
+    with closing(banco.abrir_leitura()) as c:
+        linha = _linhas(c, "US")[0]
+        assert linha["receita"] == 1e9 and linha["porte_tipo"] == "descritivo" and linha["porte"] == "media"
+        hoje = date.today()
+        assert scout.medir("universo:receita", linha, hoje)["point_in_time"] is False
+        assert "indisponivel" in scout.medir("universo:receita", linha, hoje - timedelta(days=1))
+        q = consulta.interpretar("empresas de saúde nos EUA")
+        [cand, *_] = scout.triar(c, q, hoje)["candidatos"]
+        assert cand.porte_tipo == "descritivo" and any("não point-in-time" in l for l in cand.lacunas)
+
+
+def test_carga_br_mercado_prevalece_e_cvm_incerta(carga_fixture, capsys, tmp_path):
+    fontes, rodar = carga_fixture
+    rodar()
+    capsys.readouterr()
+    with closing(banco.abrir_leitura()) as c:
+        rows = _linhas(c, "BR")
+        assert [(r["ticker"], r["setor"]) for r in rows] == [("FARM3", "saude"), ("HIGE3", "higiene"), ("INCE3", "saude")]
+        assert all(r["setor_fonte"].startswith("Fundamentus") for r in rows[:2])
+        assert "CVM SETOR_ATIV (incerto" in rows[2]["setor_fonte"]
+        q = consulta.interpretar("empresas de saúde no Brasil")
+        achou = scout.triar(c, q)["candidatos"]
+        assert {x.ticker for x in achou} == {"FARM3", "INCE3"}
+        assert any("incerto" in m.detalhe for x in achou if x.ticker == "INCE3" for m in x.motivos)
+    # Se mercado.sqlite desaparecer, não reclassifica a higiene como saúde nem perde fonte melhor.
+    (tmp_path / "mercado.sqlite").unlink()
+    rodar()
+    capsys.readouterr()
+    with closing(banco.abrir_leitura()) as c:
+        assert [(r["setor"], r["setor_fonte"]) for r in _linhas(c, "BR")] == [(r["setor"], r["setor_fonte"]) for r in rows]
+
+
+def test_emissor_ausente_marcado_e_reativado_sem_perda(carga_fixture, capsys):
+    fontes, rodar = carga_fixture
+    rodar()
+    capsys.readouterr()
+    _vencer_cache(universo.SEC_TICKERS)
+    fontes.us(US[:-1])  # ausência de 20%, limite aceito
+    rodar()
+    r = json.loads(capsys.readouterr().out)
+    assert r["contagem"]["US"]["n"] == 4 and r["contagem"]["US"]["ausentes"] == 1
+    with closing(banco.abrir_leitura()) as c:
+        assert _linhas(c, "US")[-1]["ausente_desde"]
+        assert _linhas(c, "US")[-1]["sic"] == "2834"
+        assert c.execute("SELECT COUNT(*) FROM universo_fts WHERE id='sec:0000000005'").fetchone()[0] == 0
+        assert "FAKE5" not in {x.ticker for x in scout.triar(c, consulta.interpretar("empresas nos EUA"))["candidatos"]}
+    _vencer_cache(universo.SEC_TICKERS)
+    fontes.us()
+    rodar()
+    r = json.loads(capsys.readouterr().out)
+    assert r["contagem"]["US"]["n"] == r["contagem"]["US"]["com_sic"] == 5
+    assert r["etapas"]["SIC"]["tentados"] == 0
+
+
+def test_recorte_submissions_nao_contamina_sic(carga_fixture, capsys):
+    fontes, rodar = carga_fixture
+    url = sec.SUBMISSIONS.format(cik="0000000001")
+    with closing(pesquisa.conectar()) as cp:
+        artefatos.registrar(cp, url, "sec", b'{"filings": {}}', "recorte/edgar-indice")
+    rodar()
+    r = json.loads(capsys.readouterr().out)
+    assert r["etapas"]["SIC"]["preenchidos"] == 5 and url in fontes.hits
+
+
+def test_upsert_preserva_porte_setor_sic_e_periodo_melhor(mundo):
+    c, *_ = mundo
+    linhas = [l for l in UNIVERSO if l["pais"] == "BR"]
+    universo.carregar(c, "BR", [l | {"receita_periodo": "2025-12-31", "receita_ref": "fato artificial"}
+                                for l in linhas], "fixture")
+    antes = _linhas(c, "BR")
+    universo.carregar(c, "BR", [{k: l[k] for k in ("id", "ticker", "nome")} for l in linhas], "fixture 2")
+    universo.carregar(c, "BR", [l | {"receita": 5, "receita_periodo": "2024-12-31"} for l in linhas], "fixture 3")
+    depois = _linhas(c, "BR")
+    campos = ("porte", "receita", "receita_periodo", "receita_ref", "setor", "setor_fonte", "liquidez_brl")
+    assert [{k: l[k] for k in campos} for l in antes] == [{k: l[k] for k in campos} for l in depois]
+
+
+def test_migracao_universo_legado_preserva_enriquecimento(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    p = banco.raiz() / "terminal.sqlite"
+    p.parent.mkdir()
+    c = sqlite3.connect(p)
+    schema_legado = banco.CACHE.split("    ausente_desde TEXT,", 1)[0].rstrip().removesuffix(",") + ");"
+    c.executescript(schema_legado)
+    c.execute("""INSERT INTO universo(id,ticker,nome,pais,setor,setor_fonte,sic,receita,moeda,receita_ref,porte,fonte,carregado_em)
+                 VALUES ('sec:0000000001','FICT','Fictícia','US','saude','Drugs','2834',1000000000,'USD',
+                         'sec:frame Revenues CY2025 1234 x','media','fixture','2026-01-01T00:00:00+00:00')""")
+    c.commit()
+    c.close()
+    bruto = p.read_bytes()
+    with closing(banco.abrir_leitura()) as cro:
+        assert carga.situacao(cro)["US"]["com_sic"] == 1
+        assert carga.situacao(cro)["US"]["porte_descritivo"] == 1
+    assert p.read_bytes() == bruto  # leitura legada não migra
+    with closing(banco.conectar()) as c:
+        universo.carregar(c, "US", [{"id": "sec:0000000001", "nome": "Fictícia", "ticker": "FICT"}], "fixture 2")
+        [r] = _linhas(c, "US")
+        assert r["sic"] == "2834" and r["setor"] == "saude" and r["porte"] == "media"
+        assert r["porte_tipo"] == "descritivo" and r["receita_periodo"] == "2025-12-31"
+        assert "SEC SIC" in r["setor_fonte"]
+    with closing(banco.conectar()) as c:
+        assert _linhas(c, "US") == [r]
+
+
+def test_desk_mostra_ultima_rodada_bloqueada_e_cobertura_sem_escrita(carga_fixture, capsys, monkeypatch):
+    from investir.web.app import create_app
+    fontes, rodar = carga_fixture
+    rodar()
+    capsys.readouterr()
+    monkeypatch.delenv("INVESTIR_SEC_UA")
+    rodar()
+    r = json.loads(capsys.readouterr().out)
+    fontes.hits.clear()
+    p = banco.raiz() / "terminal.sqlite"
+    antes = p.read_bytes()
+    with TestClient(create_app(require_auth=False)) as painel:
+        html = painel.get("/desk")
+    assert html.status_code == 200
+    assert all(txt in html.text for txt in ("Carga do universo", "5 ativos", "5/5 com setor", "5/5",
+                                           "Bloqueada: Falta contato SEC", "Última base válida", "Cobertura consultada em",
+                                           "CVM/FCA", "SEC · Nasdaq/NYSE", "não point-in-time"))
+    assert UA_FIXTURE not in html.text and not fontes.hits
+    assert p.read_bytes() == antes
+    assert not fila.caminho().exists()
+
+
+def test_carga_registra_falha_local_por_etapa_sem_rede(carga_fixture, monkeypatch, capsys):
+    fontes, _ = carga_fixture
+
+    def falha():
+        raise sqlite3.OperationalError("caminho interno que não deve vazar")
+
+    monkeypatch.setattr(pesquisa, "conectar", falha)
+    monkeypatch.setattr("sys.argv", ["investir-terminal", "carga"])
+    assert cli.main() == 1
+    bruto = capsys.readouterr().out
+    r = json.loads(bruto)
+    assert r["status"] == "erro"
+    assert set(v["status"] for v in r["etapas"].values()) == {"erro"}
+    assert "caminho interno" not in bruto and not fontes.hits
+    with closing(banco.abrir_leitura()) as c:
+        assert carga.situacao(c)["ultima_rodada"]["status"] == "erro"
+
+
+def test_upsert_rollback_inclui_fts_e_registro_da_base(mundo, monkeypatch):
+    c, *_ = mundo
+    antes = _linhas(c, "BR")
+    ultimo = carga.situacao(c)["BR"]["ultima_base_valida"]
+
+    def falha(*_):
+        raise sqlite3.OperationalError("erro artificial de indexação")
+
+    monkeypatch.setattr(universo, "reindexar_fts", falha)
+    novas = [l | {"nome": "novo"} for l in UNIVERSO if l["pais"] == "BR"]
+    with pytest.raises(sqlite3.OperationalError):
+        universo.carregar(c, "BR", novas, "fixture 2")
+    assert _linhas(c, "BR") == antes
+    assert carga.situacao(c)["BR"]["ultima_base_valida"] == ultimo
+
+
+def test_sic_404_nao_impede_outros_emissores(carga_fixture, capsys):
+    fontes, rodar = carga_fixture
+    fontes.respostas[sec.SUBMISSIONS.format(cik="0000000001")] = 404
+    rodar()
+    r = json.loads(capsys.readouterr().out)["etapas"]["SIC"]
+    assert r["status"] == "parcial" and r["tentados"] == 5
+    assert r["preenchidos"] == 4 and r["pendentes"] == 1 and r["falhas"] == 1

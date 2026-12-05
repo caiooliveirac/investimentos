@@ -1,0 +1,10 @@
+[Unit]
+Description=Investir: carga diária do terminal (Brasil, EUA, lote SIC, sementes)
+
+[Timer]
+OnCalendar=*-*-* 08:30:00 America/Bahia
+Persistent=true
+RandomizedDelaySec=600
+
+[Install]
+WantedBy=timers.target

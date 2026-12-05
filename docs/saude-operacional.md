@@ -83,3 +83,11 @@ auxiliares WAL/SHM no diretório gravável existente para triagem. Não se usa
 `immutable=1` (ignoraria atualizações de um coletor concorrente). As novas
 bases de execução usam journal DELETE. Nenhuma permissividade nova de
 autenticação, POST ou serviço foi adicionada.
+
+## Carga e falsificadores do terminal (M2)
+
+O componente `terminal` acima continua avaliando o trabalhador/fila a cada
+5 min. A carga tem agenda e estado próprios, visíveis em **Research Desk →
+Carga do universo** e no JSON de `investir-terminal universo contagem`. Não
+confundir trabalhador em dia com listagens/integrações SEC em dia.
+Veja [cadência, guardas e etapas](terminal-research/investigacoes.md#carga-automática-do-universo-e-das-cadeias-90).
