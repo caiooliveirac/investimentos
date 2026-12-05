@@ -1,0 +1,248 @@
+$ git log -1 --format="%H%n%P%n%s"
+823a00457d2c45fbff669fca022894d728d18361
+cbff85e445245510d7eecef2f76b51d23aedb5e9 463bd6165af568a133216d34a3f8839f59b1c3d2
+Mescla a main e concilia a coleta de histórico das gestoras
+
+$ git merge-base --is-ancestor origin/main HEAD
+Código de saída 0.
+
+$ git merge-tree --write-tree HEAD origin/main
+826677027795ec427ced3054b0da2bee5e52fd4f
+
+$ git grep -nE '^(<<<<<<<|>>>>>>>)'
+Saída vazia.
+
+$ git diff --name-only --diff-filter=D HEAD^1 HEAD
+Saída vazia.
+
+$ git diff origin/main...HEAD --stat
+ README.md                                          |    13 +
+ deploy/investir-atualizar.sh                       |    15 +-
+ deploy/investir-gestoras-backfill.service          |    33 +
+ deploy/investir-gestoras-backfill.timer            |     9 +
+ deploy/investir-gestoras-catalisadores.service     |    34 +
+ deploy/investir-gestoras-catalisadores.timer       |     9 +
+ deploy/investir-gestoras-cobertura.service         |    30 +
+ deploy/investir-gestoras-cobertura.timer           |     9 +
+ deploy/investir-gestoras-ingestao.service          |    33 +
+ deploy/investir-gestoras-ingestao.timer            |     9 +
+ deploy/investir-gestoras-ranking.service           |    33 +
+ deploy/investir-gestoras-ranking.timer             |     9 +
+ deploy/investir-gestoras-teses.service             |    33 +
+ deploy/investir-gestoras-teses.timer               |     9 +
+ docs/evidencias/issue-38/amostra-teses.json        |   363 +
+ docs/evidencias/issue-38/auditoria-producao.sh     |   425 +
+ docs/evidencias/issue-38/benchmarks-bcb.txt        |    10 +
+ docs/evidencias/issue-38/cda-smoke.txt             |    17 +
+ docs/evidencias/issue-38/cobertura.json            | 14222 +++++++++++++++++++
+ docs/evidencias/issue-38/cobertura.md              |   141 +
+ .../issue-38/cvm-classes-selecionadas.json         |  1200 ++
+ docs/evidencias/issue-38/cvm.txt                   |    57 +
+ docs/evidencias/issue-38/cvm_sel.py                |    48 +
+ docs/evidencias/issue-38/fontes-candidatas.json    |  4915 +++++++
+ docs/evidencias/issue-38/http-producao.txt         |    27 +
+ docs/evidencias/issue-38/indices-cvm.txt           |     4 +
+ docs/evidencias/issue-38/inspecionar-cache-cda.py  |    33 +
+ docs/evidencias/issue-38/montar.py                 |    64 +
+ docs/evidencias/issue-38/reverificacao-urls.json   |  1068 ++
+ docs/evidencias/issue-38/reverificar.py            |    13 +
+ docs/evidencias/issue-38/robots/absoluto.txt       |     5 +
+ docs/evidencias/issue-38/robots/agregadores.txt    |   141 +
+ docs/evidencias/issue-38/robots/alaska.txt         |     6 +
+ docs/evidencias/issue-38/robots/arx.txt            |   528 +
+ docs/evidencias/issue-38/robots/atmos.txt          |     9 +
+ docs/evidencias/issue-38/robots/az-quest.txt       |     1 +
+ docs/evidencias/issue-38/robots/bogari.txt         |     4 +
+ docs/evidencias/issue-38/robots/brasil-capital.txt |     8 +
+ docs/evidencias/issue-38/robots/charles-river.txt  |     5 +
+ docs/evidencias/issue-38/robots/constellation.txt  |     5 +
+ docs/evidencias/issue-38/robots/dynamo.txt         |    82 +
+ docs/evidencias/issue-38/robots/encore.txt         |    20 +
+ docs/evidencias/issue-38/robots/genoa.txt          |    85 +
+ docs/evidencias/issue-38/robots/guepardo.txt       |     5 +
+ docs/evidencias/issue-38/robots/hix.txt            |     5 +
+ docs/evidencias/issue-38/robots/ip-capital.txt     |     3 +
+ docs/evidencias/issue-38/robots/kinea.txt          |    20 +
+ docs/evidencias/issue-38/robots/moat.txt           |     5 +
+ docs/evidencias/issue-38/robots/navi.txt           |     5 +
+ docs/evidencias/issue-38/robots/oceana.txt         |    32 +
+ docs/evidencias/issue-38/robots/opportunity.txt    |     4 +
+ docs/evidencias/issue-38/robots/organon.txt        |     5 +
+ docs/evidencias/issue-38/robots/perfin.txt         |     5 +
+ docs/evidencias/issue-38/robots/real-investor.txt  |     9 +
+ docs/evidencias/issue-38/robots/sharp.txt          |     8 +
+ docs/evidencias/issue-38/robots/spx.txt            |     8 +
+ docs/evidencias/issue-38/robots/squadra.txt        |     4 +
+ docs/evidencias/issue-38/robots/tarpon.txt         |     8 +
+ docs/evidencias/issue-38/robots/tempo.txt          |    46 +
+ docs/evidencias/issue-38/robots/trigono.txt        |     9 +
+ docs/evidencias/issue-38/robots/truxt.txt          |     5 +
+ docs/evidencias/issue-38/robots/velt.txt           |     5 +
+ docs/evidencias/issue-38/robots/verde.txt          |   221 +
+ docs/evidencias/issue-38/smoke-radar.py            |    72 +
+ docs/evidencias/issue-38/smoke-radar.txt           |    25 +
+ docs/evidencias/issue-38/t4-coleta.md              |   144 +
+ docs/evidencias/issue-38/t5-ranking.md             |   627 +
+ .../issue-38/t6-catalisadores-desktop.png          |   Bin 0 -> 225363 bytes
+ .../issue-38/t6-catalisadores-detalhe.png          |   Bin 0 -> 109911 bytes
+ .../issue-38/t6-evidencia-gestora-desktop.png      |   Bin 0 -> 130181 bytes
+ .../issue-38/t6-tese-evidencia-desktop.png         |   Bin 0 -> 204376 bytes
+ docs/evidencias/issue-38/testar-auditoria.py       |    76 +
+ docs/evidencias/issue-38/validar-cvm.py            |    94 +
+ docs/evidencias/issue-39/README.md                 |    10 +
+ docs/evidencias/issue-39/auditoria-fixture.txt     |    91 +
+ docs/evidencias/issue-39/pytest.txt                |     3 +
+ docs/evidencias/issue-40/LEIA.md                   |     8 +
+ docs/evidencias/issue-44/README.md                 |    13 +
+ docs/evidencias/issue-44/prototipo-registro.py     |   235 +
+ docs/evidencias/issue-44/prototipo-registro.txt    |    11 +
+ docs/evidencias/issue-44/pytest.txt                |     2 +
+ docs/evidencias/issue-44/registro-exemplo.json     |   183 +
+ docs/evidencias/issue-48/coleta-resumo.json        |   374 +
+ docs/evidencias/issue-49/execucao-resumo.json      |   464 +
+ docs/evidencias/issue-51/catalisadores-celular.png |   Bin 0 -> 86460 bytes
+ docs/evidencias/issue-51/catalisadores-desktop.png |   Bin 0 -> 225363 bytes
+ docs/evidencias/issue-51/catalisadores-detalhe.png |   Bin 0 -> 109911 bytes
+ .../issue-51/evidencia-gestora-desktop.png         |   Bin 0 -> 130181 bytes
+ .../evidencias/issue-51/tese-evidencia-desktop.png |   Bin 0 -> 204376 bytes
+ docs/evidencias/issue-54/catalisador-ri.png        |   Bin 0 -> 100001 bytes
+ docs/evidencias/issue-54/cobertura-celular.png     |   Bin 0 -> 59755 bytes
+ docs/evidencias/issue-54/cobertura-desktop.png     |   Bin 0 -> 111968 bytes
+ docs/evidencias/issue-54/ranking-desktop.png       |   Bin 0 -> 125631 bytes
+ docs/evidencias/issue-54/ranking.md                |   625 +
+ docs/evidencias/issue-54/resumo-smoke.json         |   317 +
+ docs/evidencias/issue-54/smoke.md                  |    90 +
+ docs/evidencias/issue-56/catalisador-detalhe.png   |   Bin 0 -> 141839 bytes
+ docs/evidencias/issue-56/catalisadores-desktop.png |   Bin 0 -> 213839 bytes
+ docs/evidencias/issue-56/cobertura-desktop.png     |   Bin 0 -> 101934 bytes
+ docs/evidencias/issue-56/gestora-detalhe.png       |   Bin 0 -> 117824 bytes
+ docs/evidencias/issue-56/ranking-desktop.png       |   Bin 0 -> 148542 bytes
+ docs/evidencias/issue-56/tese-detalhe.png          |   Bin 0 -> 182812 bytes
+ docs/missoes/issue-38/revisao.md                   |   209 +
+ docs/missoes/issue-38/t1-auditoria.md              |     3 +
+ docs/missoes/issue-38/t1.md                        |   146 +
+ docs/missoes/issue-38/t2-fontes.md                 |   655 +
+ docs/missoes/issue-38/t2.md                        |    46 +
+ docs/missoes/issue-38/t3-arquitetura.md            |     3 +
+ docs/missoes/issue-38/t3.md                        |   141 +
+ docs/missoes/issue-38/t4.md                        |    58 +
+ docs/missoes/issue-38/t5.md                        |    84 +
+ docs/missoes/issue-38/t6.md                        |    64 +
+ docs/missoes/issue-38/t7.md                        |    50 +
+ docs/radar-fontes.md                               |   131 +-
+ .../adr/004-inteligencia-de-gestoras.md            |  1114 ++
+ docs/terminal-research/painel.md                   |     5 +-
+ pyproject.toml                                     |     2 +
+ src/investir/gestoras/__init__.py                  |    12 +
+ src/investir/gestoras/catalisadores/__init__.py    |    45 +
+ src/investir/gestoras/catalisadores/banco.py       |   338 +
+ src/investir/gestoras/catalisadores/comandos.py    |   196 +
+ src/investir/gestoras/catalisadores/fontes.py      |   922 ++
+ src/investir/gestoras/catalisadores/modelo.py      |   269 +
+ src/investir/gestoras/cli.py                       |    46 +
+ src/investir/gestoras/cobertura/__init__.py        |     1 +
+ src/investir/gestoras/cobertura/comandos.py        |    35 +
+ src/investir/gestoras/cobertura/metricas.py        |   359 +
+ src/investir/gestoras/cobertura/relatorio.py       |   314 +
+ src/investir/gestoras/fontes/__init__.py           |     1 +
+ src/investir/gestoras/fontes/adaptadores.py        |   686 +
+ src/investir/gestoras/fontes/backup.py             |   283 +
+ src/investir/gestoras/fontes/banco.py              |   248 +
+ src/investir/gestoras/fontes/comandos.py           |   415 +
+ src/investir/gestoras/fontes/datas.py              |   390 +
+ src/investir/gestoras/fontes/descoberta.py         |   470 +
+ src/investir/gestoras/fontes/empresas.py           |   400 +
+ src/investir/gestoras/fontes/ingestao.py           |  1604 +++
+ src/investir/gestoras/fontes/modelo.py             |   165 +
+ src/investir/gestoras/fontes/permissao.py          |   302 +
+ src/investir/gestoras/fontes/registro.json         |  1804 +++
+ src/investir/gestoras/fontes/registro.py           |   236 +
+ src/investir/gestoras/fontes/saude.py              |   184 +
+ src/investir/gestoras/ranking/__init__.py          |    28 +
+ src/investir/gestoras/ranking/banco.py             |   199 +
+ src/investir/gestoras/ranking/benchmarks.py        |   417 +
+ src/investir/gestoras/ranking/comandos.py          |   193 +
+ src/investir/gestoras/ranking/cvm.py               |   854 ++
+ src/investir/gestoras/ranking/metricas.py          |   426 +
+ src/investir/gestoras/ranking/relatorio.py         |   456 +
+ src/investir/gestoras/ranking/score.py             |  1150 ++
+ src/investir/gestoras/ranking/series.py            |   252 +
+ src/investir/gestoras/ranking/veiculos.json        |   975 ++
+ src/investir/gestoras/ranking/veiculos.py          |   263 +
+ src/investir/gestoras/teses/__init__.py            |    44 +
+ src/investir/gestoras/teses/analista.py            |   261 +
+ src/investir/gestoras/teses/apelidos.json          |    91 +
+ src/investir/gestoras/teses/banco.py               |   526 +
+ src/investir/gestoras/teses/comandos.py            |   175 +
+ src/investir/gestoras/teses/contraditorio.py       |   568 +
+ src/investir/gestoras/teses/entidades.py           |   587 +
+ src/investir/gestoras/teses/historico.py           |   482 +
+ src/investir/gestoras/teses/leitor.py              |   359 +
+ src/investir/gestoras/teses/modelo.py              |   200 +
+ src/investir/gestoras/teses/modelos.py             |   175 +
+ src/investir/gestoras/teses/pipeline.py            |   892 ++
+ src/investir/gestoras/teses/triagem.py             |   183 +
+ src/investir/gestoras/teses/verificador.py         |  1107 ++
+ src/investir/radar/base.py                         |     1 +
+ src/investir/radar/coletor.py                      |   143 +-
+ src/investir/radar/feeds.py                        |     6 +-
+ src/investir/radar/historico.py                    |    14 +-
+ src/investir/radar/jogo.py                         |    10 +-
+ src/investir/radar/padrao.json                     |    21 +-
+ src/investir/terminal/banco.py                     |     4 +
+ src/investir/terminal/evidencia.py                 |    39 +-
+ src/investir/terminal/modelo.py                    |     2 +-
+ src/investir/terminal/modelos.py                   |     8 +
+ src/investir/web/app.py                            |    11 +-
+ src/investir/web/catalisadores.py                  |   491 +
+ src/investir/web/dados.py                          |     5 +-
+ src/investir/web/gestoras.py                       |   371 +
+ src/investir/web/paginas.py                        |     6 +-
+ src/investir/web/radar.py                          |     4 +-
+ src/investir/web/static/gestoras.css               |    82 +
+ src/investir/web/terminal.py                       |    38 +-
+ tests/fixtures/gestoras/fontes/ajax_alm.json       |     1 +
+ tests/fixtures/gestoras/fontes/carta_com_senha.pdf |    92 +
+ .../gestoras/fontes/carta_criptografada_aes.pdf    |   Bin 0 -> 1582 bytes
+ .../fixtures/gestoras/fontes/carta_multipagina.pdf |   147 +
+ .../fontes/carta_multipagina_reenviada.pdf         |   148 +
+ tests/fixtures/gestoras/fontes/encore_indice.json  |     1 +
+ tests/fixtures/gestoras/fontes/graphql_p1.json     |     1 +
+ tests/fixtures/gestoras/fontes/graphql_p2.json     |     1 +
+ tests/fixtures/gestoras/fontes/lista_html_p1.html  |    10 +
+ tests/fixtures/gestoras/fontes/lista_html_p2.html  |     6 +
+ .../fixtures/gestoras/fontes/relatorio_imagem.pdf  |    56 +
+ .../fixtures/gestoras/fontes/robots_bloqueado.txt  |     2 +
+ tests/fixtures/gestoras/fontes/robots_kinea.txt    |     5 +
+ tests/fixtures/gestoras/fontes/robots_veta_ia.txt  |     8 +
+ tests/fixtures/gestoras/fontes/rss_p1.xml          |    15 +
+ tests/fixtures/gestoras/fontes/verde_indice.json   |     1 +
+ tests/fixtures/gestoras/fontes/wp_media_p1.json    |     1 +
+ tests/fixtures/gestoras/fontes/wp_posts_p1.json    |     1 +
+ tests/fixtures/gestoras/ranking/IBOV_manual.csv    |     4 +
+ tests/fixtures/gestoras/ranking/cad_fi_amostra.csv |     3 +
+ .../gestoras/ranking/cda_fi_202608_amostra.zip     |   Bin 0 -> 629 bytes
+ .../ranking/inf_diario_fi_2019_hist_amostra.zip    |   Bin 0 -> 520 bytes
+ .../ranking/inf_diario_fi_202411_amostra.zip       |   Bin 0 -> 459 bytes
+ .../ranking/registro_fundo_classe_amostra.zip      |   Bin 0 -> 954 bytes
+ tests/fixtures/gestoras/teses/carta_marketing.pdf  |    72 +
+ .../fixtures/gestoras/teses/carta_sem_empresa.pdf  |    71 +
+ .../gestoras/teses/carta_tese_completa_e_mista.pdf |   204 +
+ .../gestoras/teses/carta_tese_v0_localiza.pdf      |    75 +
+ .../gestoras/teses/carta_tese_v2_localiza.pdf      |    82 +
+ .../gestoras/teses/ipe_cia_aberta_2026.zip         |   Bin 0 -> 809 bytes
+ .../fixtures/gestoras/teses/ri_calendario_weg.html |     1 +
+ .../gestoras/teses/sec_submissions_0001045810.json |    55 +
+ .../fixtures/gestoras/teses/setorial_anp_2026.html |     1 +
+ tests/test_catalisadores.py                        |   523 +
+ tests/test_deploy.py                               |    28 +
+ tests/test_gestoras_cobertura.py                   |   136 +
+ tests/test_gestoras_fontes.py                      |   959 ++
+ tests/test_gestoras_ranking.py                     |   963 ++
+ tests/test_gestoras_smoke.py                       |    30 +
+ tests/test_gestoras_teses.py                       |  1007 ++
+ tests/test_radar.py                                |    87 +-
+ tests/test_revisao_issue_38.py                     |   649 +
+ tests/test_web.py                                  |     4 +-
+ uv.lock                                            |     6 +-
+ 229 files changed, 57550 insertions(+), 121 deletions(-)
