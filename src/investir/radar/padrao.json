@@ -174,14 +174,6 @@
       "forca": 0.4
     },
     {
-      "nome": "Outliers (podcast)",
-      "url": "https://www.spreaker.com/show/4330197/episodes/feed",
-      "item": "carta",
-      "max": 5,
-      "dias": 14,
-      "forca": 0.4
-    },
-    {
       "nome": "Brazil Journal",
       "url": "https://braziljournal.com/feed/",
       "item": "mercado",

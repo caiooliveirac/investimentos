@@ -163,8 +163,27 @@ def pautas(itens: list[dict], teses_por_tk: dict, ctx: dict[str, dict], m: sqlit
 
 def leituras(itens: list[dict], limite: int = 8) -> list[dict]:
     """Cartas, entrevistas e vídeos sem papel citado: leitura de contexto, não ideia de compra."""
-    sem = [i for i in itens if not i["tickers"] and i["tipo"] in ("carta", "discussao", "manual")]
+    sem = [i for i in itens if not i["tickers"] and i["tipo"] in ("carta", "discussao", "manual", "analise")]
     return sorted(sem, key=lambda i: -i["sinal"])[:limite]
+
+
+def vozes(itens: list[dict], hoje: date | None = None, dias: int = 14, por_fonte: int = 3, limite: int = 8) -> list[dict]:
+    """O que gestores, casas de análise e podcasts disseram nos últimos dias, agrupado por quem falou.
+    Inclui o que cita papel (com os tickers) e o que não cita (contexto). Ordena pela fonte mais ativa e mais pesada."""
+    hoje = hoje or date.today()
+    lim = (hoje - timedelta(days=dias)).isoformat()
+    grupos: dict[str, list[dict]] = {}
+    for i in itens:
+        if i["tipo"] in ("carta", "analise") or (i["tipo"] == "discussao" and i["fonte"].startswith("YouTube")):
+            if i["data_evento"] >= lim and i["estado"] != "descartado":
+                grupos.setdefault(i["fonte"], []).append(i)
+    out = []
+    for fonte, its in grupos.items():
+        its.sort(key=lambda i: i["data_evento"], reverse=True)
+        out.append({"fonte": fonte, "tipo": its[0]["tipo"], "n": len(its), "itens": its[:por_fonte],
+                    "reputacao": max(i.get("reputacao", 1.0) for i in its), "ultimo": its[0]["data_evento"]})
+    out.sort(key=lambda g: (-g["reputacao"] * (1 + min(g["n"], 5) / 5), g["fonte"]))
+    return out[:limite]
 
 
 def frase(it: dict) -> str:

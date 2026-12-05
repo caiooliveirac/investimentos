@@ -282,8 +282,9 @@ def feed(radar: sqlite3.Connection, mem: sqlite3.Connection | None, m: sqlite3.C
     conv = convergencia(todos, hoje=hoje)
     sel = [i for i in todos if (estado is None or i["estado"] == estado) and (tipo is None or i["tipo"] == tipo)]
     rep = historico.reputacao(radar)
-    for i in sel:
+    for i in todos:
         i["reputacao"] = historico.fator_da_fonte(i["fonte"], rep)
+    for i in sel:
         i["sinal"] = sinal(i, conv, por_tk, hoje, i["reputacao"])
         i["fontes_ticker"] = max((len(conv.get(tk, ())) for tk in i["tickers"]), default=0)
         i["teses"] = [t for tk in i["tickers"] for t in por_tk.get(tk, [])]

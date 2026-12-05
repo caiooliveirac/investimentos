@@ -8,7 +8,7 @@ import re
 import sqlite3
 from datetime import date, timedelta
 
-from .base import Item
+from .base import NOMES_AMBIGUOS, Item, sem_acento
 
 LIQ_MIN = 2_000_000  # R$/dia de volume médio para um sinal de mercado valer a pena
 
@@ -31,6 +31,24 @@ def liquidos(m: sqlite3.Connection, minimo: float = LIQ_MIN) -> set[str]:
     if _tem(m, "ativos"):
         out |= {r[0] for r in m.execute("SELECT ticker FROM ativos WHERE no_universo=1")}
     return out
+
+
+def apelidos(m: sqlite3.Connection) -> dict[str, str]:
+    """Nome de pregão das ações líquidas -> ticker mais negociado com esse nome (ex.: 'SMART FIT' -> SMFT3)."""
+    if not (_tem(m, "ativos") and _tem(m, "tecnico")):
+        return {}
+    vol = {r[0]: r[1] or 0 for r in m.execute(
+        "SELECT ticker, volume_fin_med_60d FROM tecnico t WHERE data=(SELECT MAX(data) FROM tecnico WHERE ticker=t.ticker)")}
+    out: dict[str, tuple[str, float]] = {}
+    for tk, nome in m.execute("SELECT ticker, nome FROM ativos WHERE classe='acao' AND nome IS NOT NULL"):
+        if vol.get(tk, 0) < LIQ_MIN:
+            continue
+        n = sem_acento(nome).strip()
+        if len(n) < 4 or n in NOMES_AMBIGUOS:
+            continue
+        if n not in out or vol[tk] > out[n][1]:
+            out[n] = (tk, vol[tk])
+    return {n: tk for n, (tk, _) in out.items()}
 
 
 # Assuntos de documentos da CVM que contam como sinal de quem tem informação: a própria empresa recomprando

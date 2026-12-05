@@ -23,7 +23,7 @@ from .. import config
 from ..mercado import base as mbase
 from . import cda, discussoes, feeds, historico, sec13f
 from . import mercado as mk
-from .base import abrir, gravar, registrar_coleta
+from .base import abrir, definir_apelidos, gravar, registrar_coleta
 
 log = logging.getLogger("investir.radar")
 UA_PADRAO = {"User-Agent": "Mozilla/5.0 (Investir radar pessoal; leitura de dados publicos)"}
@@ -360,6 +360,10 @@ def rodar(fontes: list[str] | None = None) -> dict:
     fontes = fontes or ["mercado", "feeds", "cda", "13f", "discussoes", "historico"]
     cfg = carregar_config()
     c = abrir()
+    m = mbase.abrir_leitura()
+    if m is not None:
+        with m:
+            definir_apelidos(mk.apelidos(m))
     out: dict = {}
     with httpx.Client(timeout=600, headers=UA_PADRAO, follow_redirects=True) as cli:
         for f in fontes:
