@@ -125,6 +125,19 @@ def test_novo_arquivo_nao_ignorado_e_inspecionado(repo):
 
 def test_exemplos_do_investir_e_referencias_de_ambiente(repo):
     checagem = runpy.run_path(str(SCRIPT))
+    # Exemplos de shell e identificador público de User-Agent que aparecem
+    # na main divergente; sentinelas históricas só são aceitas no arquivo
+    # conhecido. Uma senha com o mesmo texto não ganha exceção geral.
+    tipos = checagem["tipos_linha"]
+    assert not tipos("TOKEN" + "=" + "$(printf demo)", "coletor.sh")
+    nome_publico = "investir" + "-pessoal"
+    assert not tipos('UA_TOKEN = "' + nome_publico + '"', "permissao.py")
+    assert tipos('password = "' + nome_publico + '"', "config.py")
+    for nome, valores in checagem["FICTICIOS"].items():
+        for valor in valores:
+            linha = 'segredo = "' + valor + '"'
+            assert not tipos(linha, nome)
+            assert tipos(linha, "config.py") == {"segredo em atribuição"}
     for p in (RAIZ / "exemplos").rglob("*"):
         if p.is_file():
             assert not checagem["examinar"](p.relative_to(RAIZ).as_posix(), p.read_bytes(), RAIZ)

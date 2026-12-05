@@ -45,7 +45,8 @@ Rotas vigentes na base da M3:
 - Hoje (`/`), Meus dados (`/dados`), Política (`/politica`), Memória (`/memoria`),
   Mercado (`/mercado`, `/ativo/{ticker}`), APIs de leitura `/api/resumo` e `/api/serie/{ticker}`.
 - Radar (`/radar`, `/radar/ideia/{id}`); oficina (`/teses`, `/teses/{id}`, `/teses/{id}/editar`).
-- Explorador (`/explorador`, temas, nós, relações e `/evidencia/{id}`), Research Desk
+- Explorador (`/explorador`, `/explorador/tema/{slug}`, `/explorador/no/{no_id}`,
+  `/explorador/relacao/{id}`, `/evidencia/{id}`), Research Desk
   (`/desk`, `/desk/descobrir`, `/desk/{id}`), empresas (`/empresas`, `/empresas/{ticker}`).
   `/research` e `/patrimonio` redirecionam; `/catalisadores` e `/laboratorio` são áreas
   anunciadas na base desta missão. `/sw.js` serve o service worker; saúde abaixo.
@@ -53,7 +54,6 @@ Rotas vigentes na base da M3:
   `/dados` (entrada local), `/radar/{id}/triagem`, `/teses/nova`,
   `/teses/{id}/salvar`, `/teses/{id}/comentar`, `/teses/{id}/registrar` (pedido ao
   trabalhador) e `/desk/pedir` (fila do terminal). Nada opera no mercado.
-
 
 Em produção fica atrás do Cloudflare Tunnel (sem porta aberta no servidor) e do Cloudflare
 Access (login por código no e-mail, só o dono). O painel também confere o JWT do Access em

@@ -49,8 +49,9 @@ Renda variável (ver `docs/politica-renda-variavel.md`): `registrar_operacao`, `
 Consultas GET/HEAD, com autenticação Access e memória/terminal em somente leitura:
 `/`, `/dados`, `/memoria`, `/politica`, `/mercado`, `/ativo/{ticker}`, `/api/resumo`,
 `/api/serie/{ticker}`, `/radar` e detalhe, `/teses` e detalhe/edição,
-`/explorador` (tema, nó, relação e evidência), `/desk` (descoberta e investigação),
-`/empresas` e detalhe. `/research` e `/patrimonio` redirecionam;
+`/explorador`, `/explorador/tema/{slug}`, `/explorador/no/{no_id}`,
+`/explorador/relacao/{id}`, `/evidencia/{id}`, `/desk`, `/desk/descobrir`,
+`/desk/{id}`, `/empresas`, `/empresas/{ticker}`. `/research` e `/patrimonio` redirecionam;
 `/catalisadores` e `/laboratorio` são áreas anunciadas na base desta missão.
 `/sw.js` serve o service worker.
 

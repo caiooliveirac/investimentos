@@ -25,8 +25,8 @@ PADROES = {
 }
 COMPILADOS = {tipo: re.compile(padrao) for tipo, padrao in PADROES.items()}
 
-CHAVE = (r"(?<![\w-])(?:[\w-]+[_-])?"
-         r"(?:password|passwd|pwd|senha|token|secret|segredo|bearer|api[_-]?key|chave[_-]?api|secret[_-]?key)"
+CHAVE = (r"(?<![\w-])(?P<chave>(?:[\w-]+[_-])?"
+         r"(?:password|passwd|pwd|senha|token|secret|segredo|bearer|api[_-]?key|chave[_-]?api|secret[_-]?key))"
          r"(?![\w-])[\"']?\s*[:=]\s*")
 LITERAL = re.compile(CHAVE + r"""(?P<aspas>["'])(?P<valor>[^"'\r\n]+)(?P=aspas)""", re.I)
 # Sem aspas, um identificador em código Python pode ser uma variável, não um
@@ -34,13 +34,18 @@ LITERAL = re.compile(CHAVE + r"""(?P<aspas>["'])(?P<valor>[^"'\r\n]+)(?P=aspas)"
 SIMPLES = re.compile(r"^\s*(?:export\s+)?" + CHAVE + r"(?P<valor>[^\s\"'#,;]+)", re.I)
 QUERY = re.compile(r"[?&](?:token|access_token|api[_-]?key|password|senha)=(?P<valor>[^\s&\"'<>]+)", re.I)
 
-# Placeholders convencionais e as três sentinelas explícitas das fixtures de
-# não vazamento já versionadas em tests/test_radar.py. Não há exclusão por pasta.
+# Placeholders convencionais. Sentinelas das fixtures históricas de não
+# vazamento (incluindo a main divergente) são restritas ao valor E arquivo
+# verificados; não há exclusão de pastas nem prefixos de credenciais.
 EXEMPLOS = {
     "none", "null", "true", "false", "example", "exemplo", "changeme",
     "your-token", "your-api-key", "placeholder", "masked", "mascarado",
-    "credencial_artificial_nao_publicar", "credencial_artificial_legada",
-    "segredo_artificial_em_url",
+}
+FICTICIOS = {
+    "tests/test_radar.py": {"credencial_artificial_nao_publicar", "credencial_artificial_legada",
+                           "segredo_artificial_em_url"},
+    "docs/evidencias/issue-38/testar-auditoria.py": {"auditoria_sentinela_nao_ecoar"},
+    "tests/test_gestoras_fontes.py": {"nao_copiar"},
 }
 
 
@@ -50,13 +55,21 @@ def valor_literal(valor: str) -> bool:
                 and not re.fullmatch(r"\*+|x{3,}|<[^>]+>|\$\{[^}]+\}|\$[A-Za-z_]\w*", valor, re.I))
 
 
-def tipos_linha(linha: str, sufixo: str = "") -> set[str]:
+def tipos_linha(linha: str, nome: str = "") -> set[str]:
     tipos = {tipo for tipo, p in COMPILADOS.items() if p.search(linha)}
     padroes = [LITERAL, QUERY]
-    if sufixo not in (".py", ".js", ".ts"):
+    if Path(nome).suffix.lower() not in (".py", ".js", ".ts"):
         padroes.append(SIMPLES)
-    if any(valor_literal(m["valor"]) for p in padroes for m in p.finditer(linha)):
-        tipos.add("segredo em atribuição")
+    for p in padroes:
+        for m in p.finditer(linha):
+            valor = m["valor"].casefold()
+            if not valor_literal(m["valor"]) or valor in FICTICIOS.get(nome, ()):
+                continue
+            if p is SIMPLES and valor.startswith("$("):
+                continue  # substituição de comando do shell, não credencial literal
+            if m.groupdict().get("chave", "").lower() == "ua_token" and valor == "investir-pessoal":
+                continue  # identificador público de User-Agent no parser de robots
+            tipos.add("segredo em atribuição")
     return tipos
 
 
@@ -102,7 +115,7 @@ def examinar(nome: str, dados: bytes, raiz: Path) -> set[tuple[str, int, str]]:
     else:
         texto = dados.decode("utf-8", errors="replace")
     for n, linha in enumerate(texto.splitlines(), 1):
-        achados.update((nome, n, tipo) for tipo in tipos_linha(linha, Path(nome).suffix.lower()))
+        achados.update((nome, n, tipo) for tipo in tipos_linha(linha, nome))
     return achados
 
 
