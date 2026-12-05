@@ -60,7 +60,8 @@ def _detalhe(r: dict) -> str:
     if "frescas" in cont:
         partes.append(f"{cont['frescas']} atuais · {cont['antigas']} antigas · {cont['sem_nota']} sem nota.")
     if "pendentes" in cont:
-        partes.append(f"{cont['pendentes']} pendentes · {cont['falhas']} falhas · {cont['aguardando_dados']} aguardando dados.")
+        partes.append(f"Fila: {cont['pendentes']} pendentes · {cont['falhas']} investigações falhas · "
+                      f"{cont['aguardando_dados']} aguardando dados.")
     return " ".join(partes)
 
 

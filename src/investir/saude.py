@@ -129,14 +129,20 @@ def _ritual(agora: datetime, hoje: date) -> dict:
     # Uma tentativa da CLI que não chegou à gravação da proposta (ou falhou
     # depois dela) não pode ser escondida pela última proposta válida.
     if cli_mais_recente:
-        if registro["status"] == "falhou":
-            status, detalhe = "falhou", "A última execução do ritual falhou."
+        if registro["status"] in ("falhou", "alerta"):
+            status, detalhe = "falhou", "A última execução do ritual não foi válida."
+        elif registro["status"] == "macro_vencido":
+            status, detalhe = "atrasado", "A última execução usou macro vencido ou inválido."
+        elif registro["status"] == "incompleto" and status == "ok":
+            status, detalhe = "parcial", "A última execução recebeu dados incompletos."
         elif registro["status"] == "iniciada" and (not proposta or inicio >= proposta):
             status, detalhe = (
                 ("em_andamento", "Ritual em andamento; ainda sem conclusão.")
                 if _recente(inicio, agora, timedelta(hours=1)) else
                 ("falhou", "Ritual iniciado sem conclusão registrada.")
             )
+    if status == "ok" and not _recente(sucesso, agora, timedelta(days=2)):
+        status, detalhe = "atrasado", "Não há data de sucesso recente comprovada."
     return _registro(status, cadencia, detalhe, tentativa, sucesso,
                      data_proposta=_dia(situacao.proposta_data), data_macro=_dia(situacao.macro_da_proposta))
 
@@ -157,7 +163,9 @@ def _etapa_mercado(status: str, tentativa, sucesso, data_referencia, agora: date
         return "falhou", "Rodada sem conclusão no prazo esperado."
     if status != "ok" or not sucesso or not data_referencia:
         return "sem_dados", "Ainda não há rodada válida comprovada."
-    if not (frescor.data_fresca(data_referencia, hoje) and frescor.data_fresca(_dia_da_execucao(sucesso), hoje)):
+    dt = _instante(sucesso)
+    if not (dt and dt <= agora and frescor.data_fresca(data_referencia, hoje)
+            and frescor.data_fresca(_dia_da_execucao(sucesso), hoje)):
         return "atrasado", "Último resultado fora da tolerância por pregão."
     return "ok", "Última rodada válida dentro do prazo por pregão."
 
@@ -166,7 +174,8 @@ def _mercado(agora: datetime) -> tuple[dict, dict]:
     cadencia = CADENCIA_MERCADO
     path = _home() / "mercado.sqlite"
     if not path.exists():
-        return tuple(_registro("base_ausente", cadencia, "A base de mercado ainda não existe.") for _ in range(2))
+        ausente = _registro("base_ausente", cadencia, "A base de mercado ainda não existe.")
+        return ausente, ausente.copy()
     hoje = frescor.dia_mercado(agora)
     m = frescor.saude_mercado(path, hoje)
     pregao, data_notas = _dia(m["ultimo_pregao"]), _dia(m["data_notas"])
@@ -278,8 +287,8 @@ def _terminal(agora: datetime) -> dict:
         # Usa a mesma seleção de pedidos pendentes que o trabalhador; não conta
         # cancelados, concluídos, falhos nem aqueles que aguardam novos dados.
         estados = dict(c.execute(
-            """SELECT estado, COUNT(*) FROM investigacoes_estados s
-               WHERE id=(SELECT MAX(id) FROM investigacoes_estados WHERE investigacao=s.investigacao)
+            """SELECT estado, COUNT(*) FROM investigacoes_estados
+               WHERE id IN (SELECT MAX(id) FROM investigacoes_estados GROUP BY investigacao)
                GROUP BY estado"""
         ))
         pendentes = fila.pendentes(cf, c)

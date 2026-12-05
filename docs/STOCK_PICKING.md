@@ -118,7 +118,7 @@ Os papéis foram trocados entre os dois dossiês para separar fornecedor de pape
 
 ## Triagem do mercado e convicção de gestoras (v0.4)
 
-`investir-pesquisa conviccao` + `investir-pesquisa triagem` (timer semanal `investir-pesquisa.timer`, sábado 07:30).
+`investir-pesquisa semanal` (executa convicção e triagem com ingestão CVM, nessa ordem, e registra a rodada; timer semanal `investir-pesquisa.timer`, sábado 07:30).
 
 - **Universo**: ações com liquidez ≥ R$ 1 mi/dia, uma classe por companhia (a mais líquida), sem financeiras e holdings
   (FCFF não se aplica). Cada uma recebe o dossiê completo dos pilotos.

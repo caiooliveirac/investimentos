@@ -39,7 +39,7 @@ def main() -> int:
         try:
             out = server.macro_atual()
             idade = (date.today() - date.fromisoformat(out["reference_date"])).days
-            out["status"] = "ok" if 0 <= idade <= config.load_policy().max_data_age_days else "macro_vencido"
+            out["status"] = "ok" if 0 <= idade <= config.load_policy({}).max_data_age_days else "macro_vencido"
         except Exception:
             out = {"status": "falhou", "erro": "Não foi possível atualizar o macro."}
         codigo = {"ok": 0, "macro_vencido": 4, "falhou": 1}[out["status"]]
