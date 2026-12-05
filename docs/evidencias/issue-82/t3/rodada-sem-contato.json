@@ -1,0 +1,252 @@
+{
+  "id": 4,
+  "tipo": "carga",
+  "inicio": "2026-12-05T09:20:21.363357+00:00",
+  "fim": "2026-12-05T09:20:21.435842+00:00",
+  "status": "parcial",
+  "etapas": {
+    "BR": {
+      "status": "ok",
+      "n": 3,
+      "fonte": "https://dados.cvm.gov.br/dados/CIA_ABERTA/CAD/DADOS/cad_cia_aberta.csv sha256:bdc4be350ec22d21941e570086617d61bf07689369def9d70af390894ad7eea5 (coletado em 2026-12-05T09:20:20+00:00) + https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/FCA/DADOS/fca_cia_aberta_2026.zip sha256:61212a05673cf042346ed4dc318fd25654b1cd7732b921f070187d7b8e2161c3 (coletado em 2026-12-05T09:20:20+00:00)",
+      "avisos": [],
+      "cobertura": {
+        "n": 3,
+        "com_setor": 3,
+        "com_porte": 0,
+        "com_sic": 0,
+        "ausentes": 0,
+        "setor_incerto": 1,
+        "porte_descritivo": 0,
+        "sic_em": null
+      },
+      "ts": "2026-12-05T09:20:21.386483+00:00"
+    },
+    "US": {
+      "status": "bloqueada",
+      "motivo": "Falta configurar INVESTIR_SEC_UA (ausente).",
+      "configuracao": "ausente",
+      "cobertura": {
+        "n": 5,
+        "com_setor": 5,
+        "com_porte": 5,
+        "com_sic": 5,
+        "ausentes": 0,
+        "setor_incerto": 0,
+        "porte_descritivo": 5,
+        "sic_em": "2026-12-05T09:20:20.898292+00:00"
+      },
+      "ts": "2026-12-05T09:20:21.398672+00:00"
+    },
+    "SIC": {
+      "status": "bloqueada",
+      "motivo": "Falta configurar INVESTIR_SEC_UA (ausente).",
+      "configuracao": "ausente",
+      "cobertura": {
+        "n": 5,
+        "com_setor": 5,
+        "com_porte": 5,
+        "com_sic": 5,
+        "ausentes": 0,
+        "setor_incerto": 0,
+        "porte_descritivo": 5,
+        "sic_em": "2026-12-05T09:20:20.898292+00:00"
+      },
+      "ts": "2026-12-05T09:20:21.407367+00:00"
+    },
+    "sementes": {
+      "status": "ok",
+      "arquivos": [
+        {
+          "arquivo": "fixture.json",
+          "status": "ok",
+          "novas_sustentadas": 0,
+          "novas_hipoteses": 0,
+          "preservadas": 1,
+          "erros": 0
+        }
+      ],
+      "origem": "sementes versionadas; importação offline, apenas novas relações",
+      "ts": "2026-12-05T09:20:21.427230+00:00"
+    }
+  },
+  "contagem": {
+    "consultado_em": "2026-12-05T09:20:21.442963+00:00",
+    "BR": {
+      "n": 3,
+      "com_setor": 3,
+      "com_porte": 0,
+      "com_sic": 0,
+      "ausentes": 0,
+      "setor_incerto": 1,
+      "porte_descritivo": 0,
+      "sic_em": null,
+      "ultima_base_valida": {
+        "ts": "2026-12-05T09:20:21.370797+00:00",
+        "n": 3,
+        "fonte": "https://dados.cvm.gov.br/dados/CIA_ABERTA/CAD/DADOS/cad_cia_aberta.csv sha256:bdc4be350ec22d21941e570086617d61bf07689369def9d70af390894ad7eea5 (coletado em 2026-12-05T09:20:20+00:00) + https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/FCA/DADOS/fca_cia_aberta_2026.zip sha256:61212a05673cf042346ed4dc318fd25654b1cd7732b921f070187d7b8e2161c3 (coletado em 2026-12-05T09:20:20+00:00)"
+      },
+      "ultima_tentativa": {
+        "status": "ok",
+        "n": 3,
+        "fonte": "https://dados.cvm.gov.br/dados/CIA_ABERTA/CAD/DADOS/cad_cia_aberta.csv sha256:bdc4be350ec22d21941e570086617d61bf07689369def9d70af390894ad7eea5 (coletado em 2026-12-05T09:20:20+00:00) + https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/FCA/DADOS/fca_cia_aberta_2026.zip sha256:61212a05673cf042346ed4dc318fd25654b1cd7732b921f070187d7b8e2161c3 (coletado em 2026-12-05T09:20:20+00:00)",
+        "avisos": [],
+        "cobertura": {
+          "n": 3,
+          "com_setor": 3,
+          "com_porte": 0,
+          "com_sic": 0,
+          "ausentes": 0,
+          "setor_incerto": 1,
+          "porte_descritivo": 0,
+          "sic_em": null
+        },
+        "ts": "2026-12-05T09:20:21.386483+00:00",
+        "rodada": 4
+      }
+    },
+    "US": {
+      "n": 5,
+      "com_setor": 5,
+      "com_porte": 5,
+      "com_sic": 5,
+      "ausentes": 0,
+      "setor_incerto": 0,
+      "porte_descritivo": 5,
+      "sic_em": "2026-12-05T09:20:20.898292+00:00",
+      "ultima_base_valida": {
+        "ts": "2026-12-05T09:20:21.145054+00:00",
+        "n": 5,
+        "fonte": "https://www.sec.gov/files/company_tickers_exchange.json sha256:ffb586e8e8a04543f13123c02caad42adccf4a06e5d270c182b2f76da2220250 (coletado em 2026-12-05T09:20:21+00:00)"
+      },
+      "ultima_tentativa": {
+        "status": "bloqueada",
+        "motivo": "Falta configurar INVESTIR_SEC_UA (ausente).",
+        "configuracao": "ausente",
+        "cobertura": {
+          "n": 5,
+          "com_setor": 5,
+          "com_porte": 5,
+          "com_sic": 5,
+          "ausentes": 0,
+          "setor_incerto": 0,
+          "porte_descritivo": 5,
+          "sic_em": "2026-12-05T09:20:20.898292+00:00"
+        },
+        "ts": "2026-12-05T09:20:21.398672+00:00",
+        "rodada": 4
+      }
+    },
+    "ultima_rodada": {
+      "id": 4,
+      "tipo": "carga",
+      "inicio": "2026-12-05T09:20:21.363357+00:00",
+      "fim": "2026-12-05T09:20:21.435842+00:00",
+      "status": "parcial",
+      "etapas": {
+        "BR": {
+          "status": "ok",
+          "n": 3,
+          "fonte": "https://dados.cvm.gov.br/dados/CIA_ABERTA/CAD/DADOS/cad_cia_aberta.csv sha256:bdc4be350ec22d21941e570086617d61bf07689369def9d70af390894ad7eea5 (coletado em 2026-12-05T09:20:20+00:00) + https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/FCA/DADOS/fca_cia_aberta_2026.zip sha256:61212a05673cf042346ed4dc318fd25654b1cd7732b921f070187d7b8e2161c3 (coletado em 2026-12-05T09:20:20+00:00)",
+          "avisos": [],
+          "cobertura": {
+            "n": 3,
+            "com_setor": 3,
+            "com_porte": 0,
+            "com_sic": 0,
+            "ausentes": 0,
+            "setor_incerto": 1,
+            "porte_descritivo": 0,
+            "sic_em": null
+          },
+          "ts": "2026-12-05T09:20:21.386483+00:00",
+          "rodada": 4
+        },
+        "SIC": {
+          "status": "bloqueada",
+          "motivo": "Falta configurar INVESTIR_SEC_UA (ausente).",
+          "configuracao": "ausente",
+          "cobertura": {
+            "n": 5,
+            "com_setor": 5,
+            "com_porte": 5,
+            "com_sic": 5,
+            "ausentes": 0,
+            "setor_incerto": 0,
+            "porte_descritivo": 5,
+            "sic_em": "2026-12-05T09:20:20.898292+00:00"
+          },
+          "ts": "2026-12-05T09:20:21.407367+00:00",
+          "rodada": 4
+        },
+        "US": {
+          "status": "bloqueada",
+          "motivo": "Falta configurar INVESTIR_SEC_UA (ausente).",
+          "configuracao": "ausente",
+          "cobertura": {
+            "n": 5,
+            "com_setor": 5,
+            "com_porte": 5,
+            "com_sic": 5,
+            "ausentes": 0,
+            "setor_incerto": 0,
+            "porte_descritivo": 5,
+            "sic_em": "2026-12-05T09:20:20.898292+00:00"
+          },
+          "ts": "2026-12-05T09:20:21.398672+00:00",
+          "rodada": 4
+        },
+        "sementes": {
+          "status": "ok",
+          "arquivos": [
+            {
+              "arquivo": "fixture.json",
+              "status": "ok",
+              "novas_sustentadas": 0,
+              "novas_hipoteses": 0,
+              "preservadas": 1,
+              "erros": 0
+            }
+          ],
+          "origem": "sementes versionadas; importação offline, apenas novas relações",
+          "ts": "2026-12-05T09:20:21.427230+00:00",
+          "rodada": 4
+        }
+      }
+    },
+    "ultima_checagem": {
+      "id": 3,
+      "tipo": "falsificadores",
+      "inicio": "2026-12-05T09:20:21.230609+00:00",
+      "fim": "2026-12-05T09:20:21.259187+00:00",
+      "status": "ok",
+      "etapas": {
+        "falsificadores": {
+          "status": "ok",
+          "checados": 1,
+          "sem_dado": 0,
+          "cumpriram": 1,
+          "ts": "2026-12-05T09:20:21.251310+00:00",
+          "rodada": 3
+        }
+      }
+    },
+    "ultimo_lote_sic": {
+      "status": "bloqueada",
+      "motivo": "Falta configurar INVESTIR_SEC_UA (ausente).",
+      "configuracao": "ausente",
+      "cobertura": {
+        "n": 5,
+        "com_setor": 5,
+        "com_porte": 5,
+        "com_sic": 5,
+        "ausentes": 0,
+        "setor_incerto": 0,
+        "porte_descritivo": 5,
+        "sic_em": "2026-12-05T09:20:20.898292+00:00"
+      },
+      "ts": "2026-12-05T09:20:21.407367+00:00",
+      "rodada": 4
+    }
+  }
+}

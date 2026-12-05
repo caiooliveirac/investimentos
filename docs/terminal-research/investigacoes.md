@@ -197,6 +197,10 @@ A saúde M1 do trabalhador e da fila permanece independente dessa carga.
    SEC de até 7 dias; frames SEC de até 30 dias. Se o cache vencer, falha na
    atualização não vira sucesso. Um replay de artefato ainda válido é aceito,
    com sua data/hash original, não uma nova comprovação de acesso ao provedor.
+   O cache de artefatos guarda bytes antes da validação de domínio: uma resposta
+   HTTP 200 rejeitada pela carga pode continuar sendo reavaliada até vencer
+   esse prazo, sem renovar a base válida. Bytes idênticos mantêm a primeira
+   data de coleta registrada pelo armazém.
    FCA usa o ano corrente por padrão; se ainda não estiver disponível, preserva
    a base anterior (sem fingir que o ano anterior é o atual). Frames do ano
    civil anterior podem faltar: listagem válida com frames indisponíveis ou
