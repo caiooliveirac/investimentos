@@ -1,0 +1,28 @@
+$ git diff --check
+exit: 0
+
+$ git diff --check origin/mission/83..HEAD
+exit: 0
+
+$ bash -n deploy/investir-atualizar.sh
+exit: 0
+
+$ python3 scripts/checar_pr.py --base origin/mission/83
+git diff --check: ok
+Segredos/dados locais: 367 arquivos; 0 ocorrências.
+
+$ pre-checagem origin/main
+origin/main: 513 arquivos inspecionados; 0 ocorrências.
+
+$ git branch -r --format="%(refname:short) %(objectname:short)" | sort
+origin a0f47ea
+origin/claude/analise-renda-variavel 06eb38c
+origin/claude/project-thread-3l6wso b94ef6d
+origin/claude/project-thread-9cuvz9 ce5e583
+origin/claude/project-thread-nmz7su d1c1592
+origin/claude/teses-guiadas 9b2ceac
+origin/main a0f47ea
+origin/mission/82 21314fb
+origin/mission/83 ab1f7d2
+origin/radar/qualidade-conviccao 8ce94eb
+origin/research/evidence-based-stock-picking 18fdbd0

@@ -12,33 +12,34 @@ from pathlib import Path
 from .models import FinancialState, Policy
 
 
-def home() -> Path:
+def home(*, criar: bool = True) -> Path:
     p = Path(os.environ.get("INVESTIR_HOME", Path.home() / ".investir"))
-    p.mkdir(parents=True, exist_ok=True)
+    if criar:
+        p.mkdir(parents=True, exist_ok=True)
     return p
 
 
-def db_path() -> Path:
-    return home() / "investir.sqlite"
+def db_path(*, criar: bool = True) -> Path:
+    return home(criar=criar) / "investir.sqlite"
 
 
-def entrada_dir() -> Path:
+def entrada_dir(*, criar: bool = True) -> Path:
     """Onde o painel grava o que o usuário preenche (o único diretório que o painel escreve, além do radar)."""
-    return home() / "entrada"
+    return home(criar=criar) / "entrada"
 
 
 def state_file() -> Path:
     """Estado preenchido pelo painel vence o arquivo editado à mão."""
-    f = entrada_dir() / "estado.json"
-    return f if f.exists() else home() / "estado.json"
+    f = entrada_dir(criar=False) / "estado.json"
+    return f if f.exists() else home(criar=False) / "estado.json"
 
 
 def load_policy(estado: dict | None = None) -> Policy:
-    f = home() / "politica.json"
+    f = home(criar=False) / "politica.json"
     pol = Policy.model_validate_json(f.read_text()) if f.exists() else Policy()
     # Valor atual de cada classe do núcleo, se o usuário informou pelo painel.
     if estado is None:
-        e = entrada_dir() / "estado.json"
+        e = entrada_dir(criar=False) / "estado.json"
         estado = json.loads(e.read_text()) if e.exists() else {}
     atual = estado.get("nucleo_atual") or {}
     if atual:

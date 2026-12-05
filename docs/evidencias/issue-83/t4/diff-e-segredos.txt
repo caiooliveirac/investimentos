@@ -1,0 +1,16 @@
+$ git diff --check
+exit: 0 (sem saída)
+$ git diff --cached --check
+exit: 0 (sem saída)
+$ git diff --check c9af600..HEAD
+exit: 0 (sem saída)
+$ git diff --check origin/main...HEAD
+exit: 0 (sem saída)
+$ python3 scripts/checar_pr.py --base origin/mission/83
+git diff --check: ok
+Segredos/dados locais: 333 arquivos; 0 ocorrências.
+exit: 0
+$ python3 scripts/checar_pr.py --base origin/main
+git diff --check: ok
+Segredos/dados locais: 333 arquivos; 0 ocorrências.
+exit: 0

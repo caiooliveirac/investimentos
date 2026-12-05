@@ -146,7 +146,11 @@ def executar(caminho: Path, *, hoje: date | None = None) -> dict:
     if not caminho.exists():
         return {"status": "erro", "erro": "sem banco de mercado", "ativos_pontuados": 0}
     conn = base.abrir(caminho)
-    tentativa = base.registrar_coleta(conn, "pontuacao", "iniciada")
+    try:
+        tentativa = base.registrar_coleta(conn, "pontuacao", "iniciada")
+    except BaseException:
+        conn.close()
+        raise
     out = None
     try:
         # Uma única visão da base até a gravação; a unit executa as duas etapas em série.

@@ -265,6 +265,7 @@ def test_coleta_pontuacao_e_saude_em_rodadas_offline(tmp_path, monkeypatch, caps
     from investir.rv.servico import Mercado
 
     monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    monkeypatch.setenv("INVESTIR_FUNDAMENTUS_AUTORIZADO", "1")  # somente fontes simuladas
     path = tmp_path / "mercado.sqlite"
     c = base.abrir(path)
     hoje = date(2026, 12, 4)  # sexta
@@ -383,6 +384,37 @@ def test_coleta_pontuacao_e_saude_em_rodadas_offline(tmp_path, monkeypatch, caps
     assert saude["ultimo_sucesso"] == ultima_valida["ultimo_sucesso"]
     assert saude["fontes"]["pontuacao"]["status"] == "erro"
     assert c.execute("SELECT COUNT(*) FROM coletas WHERE fonte='mercado' AND status='iniciada'").fetchone()[0] == 4
+    # Termos sem autorização: mesmo com preço fresco e fundamentos em cache,
+    # a rodada padrão não consulta Fundamentus, não renova sucesso e não libera RV.
+    monkeypatch.delenv("INVESTIR_FUNDAMENTUS_AUTORIZADO")
+    etapa = "ok"
+
+    def proibido(*args, **kwargs):
+        pytest.fail("Fundamentus não pode ser consultado sem autorização")
+
+    monkeypatch.setattr(fundamentus, "cliente", proibido)
+    monkeypatch.setattr(fundamentus, "acoes", proibido)
+    monkeypatch.setattr(fundamentus, "fiis", proibido)
+    monkeypatch.setattr(fundamentus, "setores", proibido)
+    antes_fund = [tuple(r) for r in c.execute("SELECT * FROM fundamentos ORDER BY ticker,data")]
+    out = coletor.rodar(["--sem-noticias", "--setores"], hoje=hoje)
+    assert out["status"] == "parcial"
+    for fonte in ("fundamentus", "fundamentus-acoes", "fundamentus-fiis", "fundamentus-setores"):
+        assert out["fontes"][fonte] == {"status": "erro", "detalhe": {"motivo": fundamentus.DESATIVADO}}
+    assert out["fontes"]["cotahist"]["status"] == "ok"
+    assert [tuple(r) for r in c.execute("SELECT * FROM fundamentos ORDER BY ticker,data")] == antes_fund
+    codigo, pont = pontua()
+    assert codigo == 0 and pont["status"] == "parcial" and pont["ativos_pontuados"] == 1
+    notas = mercado.pontuacao_atual(hoje)
+    assert notas["INDX11"]["fresca"] and not notas["FICT3"]["fresca"] and not notas["FICT11"]["fresca"]
+    assert "última rodada" in notas["FICT11"]["motivo"]
+    saude = frescor.saude_mercado(path, hoje)
+    assert saude["status"] == "parcial" and not saude["notas_frescas"]
+    assert saude["ultimo_sucesso"] == ultima_valida["ultimo_sucesso"]
+    assert saude["notas"] == {"frescas": 1, "antigas": 3, "sem_nota": 1}
+    assert saude["fontes"]["fundamentus-fiis"]["status"] == "erro"
+    from investir import saude as operacional
+    assert operacional.resumo()["componentes"]["mercado"]["status"] == "parcial"
     mercado.conn.close()
     c.close()
 
@@ -406,6 +438,8 @@ def test_saude_e_cli_sem_base_nao_criam_banco(tmp_path, monkeypatch, capsys):
 
 def test_proxima_tentativa_sem_novos_pregoes_vencida(conn, monkeypatch):
     from investir.mercado import frescor
+
+    monkeypatch.setenv("INVESTIR_FUNDAMENTUS_AUTORIZADO", "1")
 
     conn.execute("INSERT INTO precos VALUES ('FICT3','2026-12-04',1,1,1,1,1,1)")
     conn.commit()
@@ -484,3 +518,88 @@ def test_saude_mercado_legado_sem_iniciada_preenche_ultima_tentativa(tmp_path):
     sm = frescor.saude_mercado(path, date(2026, 12, 4))
     assert sm["ultima_tentativa"] == "2026-12-04T22:00:00+00:00"
     assert sm["ultimo_sucesso"] == "2026-12-04T22:00:00+00:00"
+
+
+def test_ultimas_notas_legadas_consulta_em_lote_preserva_escolha(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from investir.analise.adaptador import SCHEMA_PONTUACAO
+    from investir.mercado.frescor import ultimas_notas
+
+    # PK histórica, sem índice novo. Empates, JSON inválido, nota nula e
+    # histórico sem proveniência exercitam a compatibilidade da consulta.
+    with closing(sqlite3.connect(tmp_path / "legado.sqlite")) as c:
+        c.row_factory = sqlite3.Row
+        c.executescript(SCHEMA_PONTUACAO)
+        registros = [
+            ("FIC1", "2026-12-05", "z", .9, "{"),
+            ("FIC1", "2026-12-04", "a", .3, '{"coletas":{"tecnico":1}}'),
+            ("FIC1", "2026-12-04", "b", .4, '{"coletas":{"tecnico":2}}'),
+            ("FIC1", "2026-12-04", "c", None, '{"coletas":{"tecnico":3}}'),
+            ("FIC1", "2026-12-04", "d", .8, '{}'),
+            ("FIC2", "2026-12-05", "z", .5, '{}'),
+            ("FIC2", "2026-12-04", "z", .2, '{"coletas":[]}'),
+            ("FIC3", "2026-12-05", "z", .7, '{"coletas":{"tecnico":9}}'),
+            ("FIC3", "2026-12-04", "z", .1, '{"coletas":{"tecnico":2}}'),
+            ("FIC4", "2026-12-05", "z", .6, '{"coletas":{}}'),
+        ]
+        with c:
+            c.executemany("INSERT INTO pontuacao(ticker,data,metodologia_versao,total,justificativa) VALUES (?,?,?,?,?)",
+                          registros)
+        comandos = []
+        c.set_trace_callback(comandos.append)
+        notas = ultimas_notas(c)
+        assert {t: (n["data"], n["metodologia_versao"], n["total"]) for t, n in notas.items()} == {
+            "FIC1": ("2026-12-04", "b", .4), "FIC2": ("2026-12-05", "z", .5),
+            "FIC3": ("2026-12-05", "z", .7), "FIC4": ("2026-12-05", "z", .6),
+        }
+        # Uma consulta de notas recentes e UMA alternativa para todos os
+        # tickers sem proveniência, não uma varredura da tabela por ticker.
+        assert sum("FROM pontuacao p JOIN" in sql for sql in comandos) == 2
+
+
+@pytest.mark.parametrize("opcao", [None, "", "0", "sim"])
+def test_fundamentus_guardado_inclusive_chamada_direta(monkeypatch, opcao):
+    import httpx
+
+    if opcao is None:
+        monkeypatch.delenv("INVESTIR_FUNDAMENTUS_AUTORIZADO", raising=False)
+    else:
+        monkeypatch.setenv("INVESTIR_FUNDAMENTUS_AUTORIZADO", opcao)
+    chamadas = []
+
+    def resposta(req):
+        chamadas.append(req.url.path)
+        return httpx.Response(200, content=HTML_ACOES.encode("latin-1"))
+
+    with httpx.Client(transport=httpx.MockTransport(resposta)) as cliente:
+        for obter in (fundamentus.acoes, fundamentus.fiis, lambda cli: fundamentus.setores(["FICT3"], cli)):
+            with pytest.raises(PermissionError, match="desativado"):
+                obter(cliente)
+        assert chamadas == []
+        # Autorização simulada não faz requisições reais.
+        monkeypatch.setenv("INVESTIR_FUNDAMENTUS_AUTORIZADO", "1")
+        assert fundamentus.acoes(cliente)
+        assert chamadas == ["/resultado.php"]
+
+
+def test_yahoo_pesquisa_desativado_por_padrao(monkeypatch):
+    from contextlib import closing
+    from investir.pesquisa import mercado
+
+    monkeypatch.delenv("INVESTIR_YAHOO_AUTORIZADO", raising=False)
+    chamadas = []
+
+    def obter(*args, **kwargs):
+        chamadas.append(args[2])
+        raise LookupError("fonte simulada sem dados")
+
+    monkeypatch.setattr(mercado.artefatos, "obter", obter)
+    with closing(sqlite3.connect(":memory:")) as c:
+        with pytest.raises(LookupError, match="Yahoo desativado"):
+            mercado.preco_yahoo(c, "FICT", date(2026, 12, 4))
+        assert chamadas == []
+        monkeypatch.setenv("INVESTIR_YAHOO_AUTORIZADO", "1")
+        with pytest.raises(LookupError, match="fonte simulada sem dados"):
+            mercado.preco_yahoo(c, "FICT", date(2026, 12, 4))
+        assert chamadas == ["yahoo"]

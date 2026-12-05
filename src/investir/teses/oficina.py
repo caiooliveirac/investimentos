@@ -87,8 +87,21 @@ def raiz() -> Path:
 
 def abrir(caminho: Path | None = None) -> sqlite3.Connection:
     c = sqlite3.connect(str(caminho or raiz() / "teses.sqlite"), timeout=30)
+    try:
+        c.row_factory = sqlite3.Row
+        c.executescript(SCHEMA + GUARDAS)
+    except BaseException:
+        c.close()
+        raise
+    return c
+
+
+def abrir_leitura(caminho: Path | None = None) -> sqlite3.Connection | None:
+    p = Path(caminho or config.home(criar=False) / "teses" / "teses.sqlite")
+    if not p.exists():
+        return None
+    c = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
     c.row_factory = sqlite3.Row
-    c.executescript(SCHEMA + GUARDAS)
     return c
 
 

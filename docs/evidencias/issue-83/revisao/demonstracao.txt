@@ -1,0 +1,37 @@
+=== Demonstração Integrada M3 (revisão t5 / issue #99) ===
+UID=1000 GID=1000 (sem privilégio)
+
+[1] Memória ausente:
+  /saude=200 ok · /saude/pronto=503 não pronto · estado=ausente
+  captura memoria-ausente.png: HTTP 200 · Memória ausente · 64.3 KB
+
+[2] Memória vazia + bases essenciais:
+  /saude/pronto=200 pronto · estado=vazia · integra=false
+  captura memoria-vazia.png: HTTP 200 · Memória vazia · 64.7 KB
+
+[3] Dois processos escritores (30 eventos cada = 60) + painel lendo em paralelo:
+  eventos=60 prev_hashes_distintos=60 verify_chain=True ultimo_hash=31619fbc01f7 · leituras_http_concorrentes_200=32
+  captura memoria-integra.png: HTTP 200 · Memória íntegra · 88.3 KB
+
+[4] Snapshot consistente via investir-copia (com WAL pendente no Radar):
+  snapshot criado: snapshot-20261205T112924837174Z-8e83974016b0 · Verificação OK
+
+[5] Adulteração simulada na memória — detecção na tela e nas sondas:
+  /saude=200 ok · /saude/pronto=503 não pronto · /api/saude memoria=adulterada ritual=falhou · /dados,/politica,/radar=200
+  captura memoria-adulterada.png: HTTP 200 · Memória adulterada · 66.7 KB
+  captura hoje-adulterada.png: HTTP 200 · Memória adulterada · 104.7 KB
+
+[6] Recuperação offline (memória adulterada + radar corrompido -> restaurar --offline --somente-invalidos):
+  verificar antes da recuperação falhou como esperado (exit 1): Cópia: cadeia da memória reprovada
+  Restauração OK · Verificação OK · eventos=60 verify_chain=True triggers=intactos ultimo_hash=31619fbc01f7 radar_wal_itens=1
+  captura memoria-recuperada.png: HTTP 200 · Memória íntegra · 88.3 KB
+
+[7] Evento #61 mais novo que o snapshot: restauração seletiva preserva memória e restauração total recusa perda:
+  seletiva: Restauração OK · eventos=61 verify_chain=True
+  total sem autorização de perda recusada (exit 1): Cópia: memória mais nova ou divergente: restauração recusada
+
+[8] Memória ilegível — selo explícito e degradação sem 500:
+  /saude/pronto=503 · /api/saude memoria=ilegivel · /dados,/politica,/radar=200
+  captura memoria-ilegivel.png: HTTP 200 · Memória ilegível · 66.2 KB
+
+=== Demonstração integrada concluída com sucesso (ambiente descartável) ===

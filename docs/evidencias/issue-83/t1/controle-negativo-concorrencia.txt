@@ -1,0 +1,44 @@
+Controle negativo: somente Store.append temporariamente restaurado de 5963ae2.
+$ uv run pytest -q tests/test_store_server.py::test_store_dois_processos_sem_perda_nem_bifurcacao
+F                                                                        [100%]
+=================================== FAILURES ===================================
+______________ test_store_dois_processos_sem_perda_nem_bifurcacao ______________
+
+tmp_path = PosixPath('/tmp/pytest-of-agente/pytest-1/test_store_dois_processos_sem_0')
+
+    def test_store_dois_processos_sem_perda_nem_bifurcacao(tmp_path):
+        caminho = tmp_path / "concorrente.sqlite"
+        ctx = multiprocessing.get_context("spawn")
+        barreira = ctx.Barrier(2)
+        processos = [ctx.Process(target=_escritor, args=(caminho, barreira, autor)) for autor in ("a", "b")]
+        try:
+            for p in processos:
+                p.start()
+            for p in processos:
+                p.join(timeout=45)
+            assert [p.exitcode for p in processos] == [0, 0]
+        finally:
+            for p in processos:
+                if p.pid is not None:
+                    if p.is_alive():
+                        p.terminate()
+                    p.join()
+                    p.close()
+
+        with Store(caminho) as s:
+            eventos = s.todos()
+            assert len(eventos) == 60
+            assert {(e["author"], e["payload"]["n"]) for e in eventos} == {
+                (autor, n) for autor in ("a", "b") for n in range(30)
+            }
+>           assert len({e["prev_hash"] for e in eventos}) == 60
+E           AssertionError: assert 30 == 60
+E            +  where 30 = len({'010ad384c05852825ffa290ab825f1b6ff2396fba2dc3e2c7ac88ed886340be8', '0f2f077ad1cc2254b3204fea4466b6aa62ca81ae1d298785...2912e937046921b2560e601dfb562919449b6ea300b0', '351a73fd568bd31e36e5f7b0f36e03fc1334f2ef37f96f8aa50d9920358bc0dc', ...})
+
+tests/test_store_server.py:96: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_store_server.py::test_store_dois_processos_sem_perda_nem_bifurcacao - AssertionError: assert 30 == 60
+ +  where 30 = len({'010ad384c05852825ffa290ab825f1b6ff2396fba2dc3e2c7ac88ed886340be8', '0f2f077ad1cc2254b3204fea4466b6aa62ca81ae1d298785...2912e937046921b2560e601dfb562919449b6ea300b0', '351a73fd568bd31e36e5f7b0f36e03fc1334f2ef37f96f8aa50d9920358bc0dc', ...})
+1 failed in 2.73s
+
+Código de saída: 1

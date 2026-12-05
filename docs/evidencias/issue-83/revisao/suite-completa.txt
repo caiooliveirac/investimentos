@@ -1,0 +1,28 @@
+$ id
+uid=1000(agente) gid=1000(agente) groups=1000(agente)
+$ uv run pytest --durations=10 -q
+........................................................................ [ 15%]
+........................................................................ [ 31%]
+........................................................................ [ 46%]
+........................................................................ [ 62%]
+........................................................................ [ 78%]
+........................................................................ [ 93%]
+.............................                                            [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:11
+  /work/repo/tests/test_radar.py:11: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================= slowest 10 durations =============================
+17.37s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[banco-eventos-novos]
+12.22s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[sync]
+10.92s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[saude]
+10.80s call     tests/test_deploy.py::test_memoria_corrompida_com_eventos_novos_recusa_perda
+9.88s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[enable]
+9.86s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[timer-verify]
+9.77s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[script]
+9.40s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[memoria]
+9.20s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[restart]
+9.04s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[daemon-reload]
+461 passed, 1 warning in 274.12s (0:04:34)

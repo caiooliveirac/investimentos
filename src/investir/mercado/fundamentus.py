@@ -9,6 +9,7 @@ O parser lê o cabeçalho da tabela e mapeia por nome de coluna, então tolera r
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from html.parser import HTMLParser
@@ -121,7 +122,17 @@ def parse_detalhes(html: str) -> dict[str, str]:
     return out
 
 
+DESATIVADO = "Fundamentus desativado: autorização de coleta automatizada não comprovada."
+
+
+def habilitado() -> bool:
+    """O operador só pode habilitar após comprovar autorização (docs/governanca/termos-de-fontes.md)."""
+    return os.environ.get("INVESTIR_FUNDAMENTUS_AUTORIZADO") == "1"
+
+
 def _get(path: str, client: httpx.Client) -> str:
+    if not habilitado():
+        raise PermissionError(DESATIVADO)
     r = client.get(BASE + path)
     r.raise_for_status()
     return r.content.decode("latin-1")

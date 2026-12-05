@@ -1,5 +1,9 @@
 import json
+import multiprocessing
 import sqlite3
+import time
+from contextlib import closing
+from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -184,12 +188,12 @@ def test_placar_por_premissa(home):
     assert r["descartados"] == {"otimista": 0, "cetico": 1}
 
 
-def _executor(nome, ordem):
+def _executor(nome, ordem, ambos=False):
     def f(prompt, esquema, modelo=None):
         r2 = "Rodada 2" in prompt
         ordem.append((nome, "r2" if r2 else "r1"))
         if r2:
-            resp = {"contestacoes": [arg("p2", "fragil", refs=("d:triagem:wacc",))] if nome == "codex" else [],
+            resp = {"contestacoes": [arg("p2", "fragil", refs=("d:triagem:wacc",))] if ambos or nome == "codex" else [],
                     "concessoes": [], "veredito_final": "fragil", "nota": ""}
         else:
             resp = {"veredito": "de_pe", "resumo": nome, "argumentos": [arg()], "premissa_mais_fragil": "p2",
@@ -199,11 +203,16 @@ def _executor(nome, ordem):
     return f
 
 
-def test_debate_grava_compromisso_antes_da_rodada2_e_registro_vai_para_memoria(home):
+@pytest.fixture
+def oficina_memoria(home):
+    with closing(O.abrir()) as c, Store(home / "memoria.sqlite") as store:
+        yield c, store
+
+
+def test_debate_grava_compromisso_antes_da_rodada2_e_registro_vai_para_memoria(home, oficina_memoria):
     sha = _doc(home)
-    c = O.abrir()
+    c, store = oficina_memoria
     tid = O.criar(c, TeseGuiada.model_validate(base()), "caio")
-    store = Store(home / "memoria.sqlite")
 
     r = servico.registrar(c, store, tid)
     assert not r["registrado"] and any("debate" in f for f in r["faltas"])  # falta trecho conferido e debate
@@ -246,6 +255,292 @@ def test_debate_grava_compromisso_antes_da_rodada2_e_registro_vai_para_memoria(h
     est = rv.estados(datetime.now(UTC) + timedelta(days=2))
     assert est[ev["id"]].estado == "encerrada" and "substituída" in est[ev["id"]].motivos[0]
     assert est[r2["evento_id"]].estado != "encerrada"
+    # Repetir a antiga versão não a reativa, nem duplica seu aceite.
+    registros = O.registros(c, tid)
+    assert servico.registrar(c, store, tid, ev["payload"]["versao_hash"]) == {
+        "registrado": True, "evento_id": ev["id"], "contestacoes": out[0]["contestacoes"], "substitui": None,
+    }
+    assert O.registros(c, tid) == registros
+    assert O.evento_registrado(c, tid) == r2["evento_id"]
+
+
+def _preparar_registro(home, c, pedir=True):
+    d = base()
+    d["citacoes"][0]["artefato_sha256"] = _doc(home)
+    tid = O.criar(c, TeseGuiada.model_validate(d), "fixture")
+    resultado = servico.debater(c, tid, {
+        "claude": _executor("claude", [], ambos=True),
+        "codex": _executor("codex", [], ambos=True),
+    })
+    if pedir:
+        O.pedir_registro(c, tid, "fixture")
+    return tid, O.ultima(c, tid)["hash"], resultado
+
+
+def _confere_registro_recuperado(c, store, tid, vhash, deb, r, antes):
+    assert r["registrado"]
+    tese, = store.todos("tese")
+    assert r["evento_id"] == tese["id"] == antes[0]["id"]
+    assert tese["payload"]["versao_hash"] == vhash
+    assert tese["payload"]["origem"]["oficina_tese_id"] == tid
+    contestacoes = store.todos("contestacao")
+    assert len(contestacoes) == 2
+    assert {e["id"] for e in contestacoes} == set(r["contestacoes"])
+    assert {e["payload"]["papel"] for e in contestacoes} == {"otimista", "cetico"}
+    for e in contestacoes:
+        p = e["payload"]
+        assert e["ref"] == tese["id"] and p["hash_pacote"] == deb["hash_pacote"]
+        assert p["compromisso"] == deb["compromissos"][p["papel"]]
+        assert p["argumentos"] == [
+            a for a in deb["juiz"]["argumentos"][p["papel"]]
+            if a["juiz"]["aceito"] and a["posicao"] in ("fragil", "falsa")
+        ]
+    assert store.todos()[:len(antes)] == antes and store.verify_chain()
+    assert O.pedidos_pendentes(c) == []
+    assert O.evento_registrado(c, tid) == tese["id"]
+    assert [a["tipo"] for a in O.registros(c, tid)] == ["pedido", "registrado"]
+
+
+@pytest.mark.parametrize("gravadas", [0, 1, 2], ids=["so-tese", "parcial", "antes-do-aceite"])
+@pytest.mark.parametrize("via_pendentes", [False, True], ids=["registrar", "pendentes"])
+def test_registro_reprocessa_interrupcao_sem_duplicar(home, monkeypatch, gravadas, via_pendentes):
+    caminho = home / "memoria.sqlite"
+    with closing(O.abrir()) as c, Store(caminho) as store:
+        tid, vhash, deb = _preparar_registro(home, c)
+        append = store.append
+
+        def interromper_append(tipo, *args, **kwargs):
+            if tipo == "contestacao" and len(store.todos("contestacao")) == gravadas:
+                raise RuntimeError("interrupção artificial")
+            return append(tipo, *args, **kwargs)
+
+        def interromper_aceite(*args):
+            raise RuntimeError("interrupção artificial")
+
+        with monkeypatch.context() as m:
+            if gravadas < 2:
+                m.setattr(store, "append", interromper_append)
+            else:
+                m.setattr(O, "anotar_registro", interromper_aceite)
+            with pytest.raises(RuntimeError, match="interrupção artificial"):
+                servico.registrar_pendentes(c, store)
+        assert not c.in_transaction and not store.conn.in_transaction
+        assert [p["versao_hash"] for p in O.pedidos_pendentes(c)] == [vhash]
+        antes = store.todos()
+        assert [e["type"] for e in antes] == ["tese"] + ["contestacao"] * gravadas
+        assert store.verify_chain()
+
+        # Outro debate da mesma versão/pacote pode ter resultado diferente.
+        # A recuperação precisa concluir o original, não este novo resultado.
+        novo = deepcopy(deb)
+        novo["juiz"]["argumentos"]["cetico"] = []
+        O.gravar_debate(c, tid, vhash, "resultado", novo)
+
+    # Novo processo/conexões poderiam já ter outros dados disponíveis.
+    # Não refazer a verificação de uma tese que já foi registrada na memória.
+    def nao_revalidar(*args):
+        pytest.fail("a tese já registrada deve usar a verificação congelada")
+
+    monkeypatch.setattr(servico, "verificar", nao_revalidar)
+    with closing(O.abrir()) as c, Store(caminho) as store:
+        if via_pendentes:
+            r, = servico.registrar_pendentes(c, store)
+            assert r.pop("tese_id") == tid
+        else:
+            r = servico.registrar(c, store, tid, vhash)
+        _confere_registro_recuperado(c, store, tid, vhash, deb, r, antes)
+        eventos = store.todos()
+        registros = O.registros(c, tid)
+        assert servico.registrar(c, store, tid, vhash) == r
+        assert servico.registrar_pendentes(c, store) == []
+        assert store.todos() == eventos and O.registros(c, tid) == registros
+        # Um novo pedido para a mesma versão também se resolve sem nova escrita
+        # na memória, mas recebe seu próprio aceite.
+        O.pedir_registro(c, tid, "fixture")
+        assert servico.registrar_pendentes(c, store) == [{"tese_id": tid} | r]
+        assert store.todos() == eventos and O.pedidos_pendentes(c) == []
+
+
+def test_registro_recupera_tese_legada_sem_id_do_debate(home, oficina_memoria):
+    c, store = oficina_memoria
+    tid, vhash, deb = _preparar_registro(home, c)
+    t = O.ultima(c, tid)["tese"]
+    with closing(Dados()) as dados:
+        payload = servico._payload(t, tid, vhash, verificar(t, dados), deb, None)
+    assert "oficina_debate_id" not in payload
+    store.append("tese", payload, author="caio/oficina")
+    antes = store.todos()
+    r = servico.registrar(c, store, tid, vhash)
+    _confere_registro_recuperado(c, store, tid, vhash, deb, r, antes)
+
+
+@pytest.mark.parametrize("parcial", [False, True])
+def test_registro_legado_nao_mistura_debates_do_mesmo_pacote(home, oficina_memoria, monkeypatch, parcial):
+    c, store = oficina_memoria
+    tid, vhash, deb = _preparar_registro(home, c)
+    t = O.ultima(c, tid)["tese"]
+    with closing(Dados()) as dados:
+        payload = servico._payload(t, tid, vhash, verificar(t, dados), deb, None)
+    eid = store.append("tese", payload, author="caio/oficina")
+    if parcial:
+        p, autor = servico._contestacoes_aceitas(deb)["otimista"]
+        store.append("contestacao", p, author=autor, ref=eid)
+    antes = store.todos()
+    # Os registros legados não guardavam o id do debate; dois resultados do
+    # mesmo pacote no segundo da tese podem ser indistinguíveis sem objeções.
+    monkeypatch.setattr(O, "_agora", lambda: antes[0]["ts"][:19] + "+00:00")
+    novo = deepcopy(deb)
+    novo["juiz"]["argumentos"]["otimista"] = []
+    O.gravar_debate(c, tid, vhash, "resultado", novo)
+    if parcial:
+        r = servico.registrar(c, store, tid, vhash)
+        _confere_registro_recuperado(c, store, tid, vhash, deb, r, antes)
+    else:
+        with pytest.raises(ValueError, match="debate original ambíguo"):
+            servico.registrar(c, store, tid, vhash)
+        assert store.todos() == antes and store.verify_chain()
+        assert [p["versao_hash"] for p in O.pedidos_pendentes(c)] == [vhash]
+        assert not c.in_transaction
+
+
+@pytest.mark.parametrize("inexistente", ["hash-inexistente", ""])
+def test_registro_recusa_hash_inexistente_sem_registrar_ultima(home, oficina_memoria, inexistente):
+    c, store = oficina_memoria
+    tid, vhash, _ = _preparar_registro(home, c, pedir=False)
+    r = servico.registrar(c, store, tid, inexistente)
+    assert not r["registrado"] and "não existe" in r["faltas"][0]
+    assert store.todos() == []
+    recusa = O.ultimo_registro(c, tid)
+    assert recusa["tipo"] == "recusado" and recusa["versao_hash"] == inexistente and recusa["evento_id"] is None
+    # A última versão estava pronta; a recusa foi só pelo hash incorreto.
+    r = servico.registrar(c, store, tid)
+    assert r["registrado"] and store.get(r["evento_id"])["payload"]["versao_hash"] == vhash
+
+
+def test_registro_hash_inexistente_nao_consome_pedido_valido(home, oficina_memoria):
+    c, store = oficina_memoria
+    tid, vhash, _ = _preparar_registro(home, c)
+    assert not servico.registrar(c, store, tid, "hash-inexistente")["registrado"]
+    assert store.todos() == [] and [p["versao_hash"] for p in O.pedidos_pendentes(c)] == [vhash]
+
+
+def test_registro_recusado_por_faltas_nao_consome_pedido_valido_de_outra_versao(home, oficina_memoria):
+    c, store = oficina_memoria
+    tid, vhash, _ = _preparar_registro(home, c)
+    t = O.ultima(c, tid)["tese"]
+    # Nova versão sem debate: tentar registrar a versão mais recente (ou explícita)
+    # deve recusar sem apagar o pedido pendente válido da versão anterior.
+    O.salvar(c, tid, t.model_copy(update={"resumo": "Versão posterior sem debate"}), "fixture")
+    v2_hash = O.ultima(c, tid)["hash"]
+    for alvo in (None, v2_hash):
+        r = servico.registrar(c, store, tid, alvo)
+        assert not r["registrado"] and any("debate" in f for f in r["faltas"])
+        assert [p["versao_hash"] for p in O.pedidos_pendentes(c)] == [vhash]
+        assert store.todos() == []
+    # O pedido pendente da versão anterior continua atendível por registrar_pendentes.
+    out = servico.registrar_pendentes(c, store)
+    assert len(out) == 1 and out[0]["registrado"]
+    assert store.get(out[0]["evento_id"])["payload"]["versao_hash"] == vhash
+    assert O.pedidos_pendentes(c) == []
+
+
+def test_registro_recusa_pedido_com_hash_inexistente(home, oficina_memoria):
+    c, store = oficina_memoria
+    tid, _, _ = _preparar_registro(home, c, pedir=False)
+    # Pedido inconsistente artificial, nunca produzido pela UI normal.
+    O.anotar_registro(c, tid, "hash-inexistente", "pedido", None, "fixture")
+    r, = servico.registrar_pendentes(c, store)
+    assert not r["registrado"] and "não existe" in r["faltas"][0]
+    assert O.ultimo_registro(c, tid)["tipo"] == "recusado"
+    assert O.pedidos_pendentes(c) == [] and store.todos() == []
+
+
+def test_registro_pendente_usa_versao_pedida_mesmo_com_edicao_posterior(home, oficina_memoria):
+    c, store = oficina_memoria
+    tid, vhash, _ = _preparar_registro(home, c)
+    t = O.ultima(c, tid)["tese"]
+    O.salvar(c, tid, t.model_copy(update={"resumo": "Versão posterior sem debate"}), "fixture")
+    r, = servico.registrar_pendentes(c, store)
+    assert r["registrado"] and store.get(r["evento_id"])["payload"]["versao_hash"] == vhash
+    assert O.pedidos_pendentes(c) == []
+
+
+def test_registro_pendentes_nao_consome_pedido_mais_novo(home, oficina_memoria, monkeypatch):
+    c, store = oficina_memoria
+    tid, _, _ = _preparar_registro(home, c)
+    pendentes = O.pedidos_pendentes(c)
+    t = O.ultima(c, tid)["tese"]
+    O.salvar(c, tid, t.model_copy(update={"resumo": "Versão posterior"}), "fixture")
+    O.pedir_registro(c, tid, "fixture")
+    atual = O.pedidos_pendentes(c)
+    with monkeypatch.context() as m:
+        m.setattr(O, "pedidos_pendentes", lambda _: pendentes)
+        assert servico.registrar_pendentes(c, store) == []
+    assert store.todos() == [] and O.pedidos_pendentes(c) == atual
+
+
+def test_registro_distingue_tese_ref_e_pacote(home, oficina_memoria):
+    c, store = oficina_memoria
+    tid, vhash, deb = _preparar_registro(home, c)
+    r1 = servico.registrar(c, store, tid, vhash)
+    # Outro rascunho com conteúdo idêntico (mesmo hash e pacote), mas outro id.
+    t = O.ultima(c, tid)["tese"]
+    tid2 = O.criar(c, t, "fixture")
+    assert O.ultima(c, tid2)["hash"] == vhash
+    O.gravar_debate(c, tid2, vhash, "resultado", deb)
+    O.pedir_registro(c, tid2, "fixture")
+    with closing(Dados()) as dados:
+        payload = servico._payload(t, tid2, vhash, verificar(t, dados), deb, None)
+    eid = store.append("tese", payload, author="caio/oficina")
+    outra = store.append("contestacao", {"papel": "cetico", "hash_pacote": "outro-pacote"}, ref=eid)
+    r2 = servico.registrar(c, store, tid2, vhash)
+    assert r2["evento_id"] == eid != r1["evento_id"]
+    assert len(store.todos("tese")) == 2 and len(store.todos("contestacao")) == 5
+    assert outra not in r2["contestacoes"] and not set(r1["contestacoes"]) & set(r2["contestacoes"])
+    assert {store.get(i)["ref"] for i in r2["contestacoes"]} == {eid}
+    assert {store.get(i)["payload"]["hash_pacote"] for i in r2["contestacoes"]} == {deb["hash_pacote"]}
+    assert store.verify_chain() and O.pedidos_pendentes(c) == []
+
+
+def _registrador(home, tid, vhash, barreira):
+    with closing(O.abrir()) as c, Store(home / "memoria.sqlite") as store:
+        todos = store.todos
+
+        def leitura(*tipos):
+            eventos = todos(*tipos)
+            # A busca seguida de append também precisa ser serializada.
+            time.sleep(0.05)
+            return eventos
+
+        store.todos = leitura
+        barreira.wait(timeout=30)
+        assert servico.registrar(c, store, tid, vhash)["registrado"]
+
+
+def test_dois_processos_registram_mesma_versao_sem_duplicar(home):
+    with closing(O.abrir()) as c:
+        tid, vhash, deb = _preparar_registro(home, c)
+    ctx = multiprocessing.get_context("spawn")
+    barreira = ctx.Barrier(2)
+    processos = [ctx.Process(target=_registrador, args=(home, tid, vhash, barreira)) for _ in range(2)]
+    try:
+        for p in processos:
+            p.start()
+        for p in processos:
+            p.join(timeout=45)
+        assert [p.exitcode for p in processos] == [0, 0]
+    finally:
+        for p in processos:
+            if p.pid is not None:
+                if p.is_alive():
+                    p.terminate()
+                p.join()
+                p.close()
+    with closing(O.abrir()) as c, Store(home / "memoria.sqlite") as store:
+        antes = store.todos()
+        r = servico.registrar(c, store, tid, vhash)
+        _confere_registro_recuperado(c, store, tid, vhash, deb, r, antes)
+        assert store.todos() == antes
 
 
 def test_oficina_so_de_acrescimo_e_conflito_de_versao(home):

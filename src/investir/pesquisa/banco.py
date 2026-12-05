@@ -76,7 +76,11 @@ def raiz() -> Path:
 
 
 def conectar(caminho: Path | None = None) -> sqlite3.Connection:
-    c = sqlite3.connect(str(caminho or raiz() / "pesquisa.sqlite"))
-    c.row_factory = sqlite3.Row
-    c.executescript(SCHEMA)
+    c = sqlite3.connect(str(caminho or raiz() / "pesquisa.sqlite"), timeout=5)
+    try:
+        c.row_factory = sqlite3.Row
+        c.executescript(SCHEMA)
+    except BaseException:
+        c.close()
+        raise
     return c

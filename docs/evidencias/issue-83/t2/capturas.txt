@@ -1,0 +1,4 @@
+ausente: HTTP 200 · Memória ausente
+vazia: HTTP 200 · Memória vazia
+integra: HTTP 200 · Memória íntegra
+adulterada: HTTP 200 · Memória adulterada

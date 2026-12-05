@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 import traceback
 from bisect import bisect_right
 from dataclasses import asdict
@@ -81,13 +82,12 @@ def _cnpj(s: str | None) -> str:
 
 def universo(c: sqlite3.Connection, mercado: Path, liquidez_min: float = LIQUIDEZ_MIN) -> tuple[list[dict], list[dict]]:
     """Uma ação por companhia (a mais líquida). Devolve (dentro, fora com motivo)."""
-    m = sqlite3.connect(f"file:{mercado}?mode=ro", uri=True)
-    m.row_factory = sqlite3.Row
-    rows = m.execute(
-        "SELECT a.ticker, a.nome, a.setor, a.subsetor, t.volume_fin_med_60d AS liq, e.cnpj "
-        "FROM ativos a JOIN tecnico t USING(ticker) LEFT JOIN emissores e USING(ticker) "
-        "WHERE a.classe='acao' AND t.volume_fin_med_60d >= ?", (liquidez_min,)).fetchall()
-    m.close()
+    with closing(sqlite3.connect(Path(mercado).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as m:
+        m.row_factory = sqlite3.Row
+        rows = m.execute(
+            "SELECT a.ticker, a.nome, a.setor, a.subsetor, t.volume_fin_med_60d AS liq, e.cnpj "
+            "FROM ativos a JOIN tecnico t USING(ticker) LEFT JOIN emissores e USING(ticker) "
+            "WHERE a.classe='acao' AND t.volume_fin_med_60d >= ?", (liquidez_min,)).fetchall()
     cad = cvm.cadastro(c)
     por_cnpj = {_cnpj(d["cnpj"]): cd for cd, d in cad.items() if d.get("cnpj")}
     melhor: dict[str, dict] = {}
