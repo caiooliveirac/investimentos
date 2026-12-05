@@ -1,0 +1,9 @@
+[Unit]
+Description=Investir: agenda de relatório local de cobertura
+
+[Timer]
+OnCalendar=*-*-* 07:40:00 America/Bahia
+Persistent=true
+
+[Install]
+WantedBy=timers.target

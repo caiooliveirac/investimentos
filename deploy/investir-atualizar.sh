@@ -14,9 +14,16 @@ SBIN=/usr/local/sbin
 BRANCH=${INVESTIR_BRANCH:-main}  # produção segue a main
 UV=/usr/local/bin/uv
 RETER=${INVESTIR_COPIAS_RETER:-5}
-UNITS=(investir-web.service investir-mercado.service investir-mercado.timer investir-ritual.service investir-ritual.timer investir-ritual.path investir-radar.service investir-radar.timer investir-pesquisa.service investir-pesquisa.timer investir-teses.service investir-teses.timer investir-terminal.service investir-terminal.timer investir-atualizar.service investir-atualizar.timer)
+UNITS=(investir-web.service investir-mercado.service investir-mercado.timer investir-ritual.service investir-ritual.timer investir-ritual.path investir-radar.service investir-radar.timer investir-pesquisa.service investir-pesquisa.timer investir-teses.service investir-teses.timer investir-terminal.service investir-terminal.timer investir-terminal-carga.service investir-terminal-carga.timer investir-terminal-falsificadores.service investir-terminal-falsificadores.timer investir-laboratorio.service investir-laboratorio.timer investir-atualizar.service investir-atualizar.timer
+  investir-gestoras-ingestao.service investir-gestoras-ingestao.timer
+  investir-gestoras-backfill.service investir-gestoras-backfill.timer
+  investir-gestoras-ranking.service investir-gestoras-ranking.timer
+  investir-gestoras-teses.service investir-gestoras-teses.timer
+  investir-gestoras-catalisadores.service investir-gestoras-catalisadores.timer
+  investir-gestoras-cobertura.service investir-gestoras-cobertura.timer)
 # Uma fonte para os diretórios e seus modos, com os pais antes dos filhos.
-DIRS=("750:$DADOS" "700:$DADOS/pesquisa" "700:$DADOS/radar" "750:$DADOS/terminal" "750:$DADOS/terminal-fila" "750:$DADOS/teses" "750:$DADOS/teses/artefatos" "750:$DADOS/entrada")
+DIRS=("750:$DADOS" "700:$DADOS/pesquisa" "750:$DADOS/pesquisa/brutos" "700:$DADOS/radar" "750:$DADOS/terminal" "750:$DADOS/terminal-fila" "750:$DADOS/teses" "750:$DADOS/teses/artefatos" "750:$DADOS/entrada" "750:$DADOS/laboratorio"
+  "750:$DADOS/gestoras" "750:$DADOS/gestoras/benchmarks" "750:$DADOS/backups")
 GATILHOS=()
 TRABALHADORES=()
 for u in "${UNITS[@]}"; do

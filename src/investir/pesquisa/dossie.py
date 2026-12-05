@@ -43,6 +43,12 @@ PILOTOS = {
     "WEGE3": Empresa("WEGE3", "cvm:5410", "WEG S.A.", "Brazil", "BRL", "Electrical Equipment", "b3", 10e9),
     "MSFT": Empresa("MSFT", "sec:0000789019", "Microsoft Corp.", "United States", "USD",
                     "Software (System & Application)", "yahoo", 50e9),
+    # As cinco empresas das teses (radar e oficina). Códigos CVM conferidos no universo do terminal.
+    "UGPA3": Empresa("UGPA3", "cvm:18465", "Ultrapar Participações S.A.", "Brazil", "BRL", "Oil/Gas Distribution", "b3", 30e9),
+    "CPLE3": Empresa("CPLE3", "cvm:14311", "Copel", "Brazil", "BRL", "Power", "b3", 10e9),
+    "ALOS3": Empresa("ALOS3", "cvm:22357", "Allos S.A.", "Brazil", "BRL", "Real Estate (Operations & Services)", "b3", 1e9),
+    "SMFT3": Empresa("SMFT3", "cvm:24260", "Smartfit Escola de Ginástica e Dança S.A.", "Brazil", "BRL", "Recreation", "b3", 1e9),
+    "VULC3": Empresa("VULC3", "cvm:11762", "Vulcabras S.A.", "Brazil", "BRL", "Shoe", "b3", 1e9),
 }
 
 CONCEITOS_FLUXO = ["receita", "lucro_bruto", "ebit", "lair", "ir", "lucro_liquido", "fco", "capex",

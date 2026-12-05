@@ -46,6 +46,7 @@ class Conta:
     tokens: int = 0
     custo_lista_usd: float = 0.0
     modelos: list[str] = field(default_factory=list)
+    documento: tuple[str, str, str] | None = None
 
     def segundos(self) -> float:
         return time.monotonic() - self.inicio
@@ -198,6 +199,7 @@ def chamar(c, investigacao: int | None, agente: str, prompt: str, esquema: dict,
             "tokens_entrada": None, "tokens_saida": None, "custo_lista_usd": None,
             "cobranca": "assinatura", "prompt_sha": sha(prompt), "resposta_sha": None,
             "valida": 0, "erro": motivo_teto,
+            "documento": conta.documento,
         }
         gravar_chamada(c, registro, False)
         raise TetoDiario(motivo_teto)
@@ -223,6 +225,7 @@ def chamar(c, investigacao: int | None, agente: str, prompt: str, esquema: dict,
         "cobranca": saida.get("cobranca") or "assinatura", "prompt_sha": sha(prompt),
         "resposta_sha": sha(json.dumps(resposta, sort_keys=True)) if resposta is not None else None,
         "valida": 0, "erro": erro,
+        "documento": conta.documento,
     }
     conta.tokens += (ent or 0) + (sai or 0)
     conta.custo_lista_usd += registro["custo_lista_usd"] or 0.0
@@ -241,6 +244,11 @@ def gravar_chamada(c, registro: dict, valida: bool) -> int:
                :custo_lista_usd,:cobranca,:prompt_sha,:resposta_sha,:valida,:erro)""",
             registro | {"valida": int(bool(valida) and registro.get("erro") is None)},
         )
+        if registro.get("documento") is not None:
+            c.execute(
+                "INSERT INTO chamadas_modelo_documentos (chamada, documento, gestora, fonte) VALUES (?, ?, ?, ?)",
+                (cur.lastrowid, *registro["documento"]),
+            )
     return cur.lastrowid
 
 

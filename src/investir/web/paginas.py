@@ -96,20 +96,22 @@ def e(x: Any) -> str:
 
 # ---------- moldura ----------
 
-# As oito áreas do painel. As telas antigas continuam nas mesmas rotas e acendem a área a que pertencem.
+# Áreas do painel. As telas antigas continuam nas mesmas rotas e acendem a área a que pertencem.
 AREAS = (
     ("radar", "/radar", "Radar"),
     ("explorador", "/explorador", "Explorador"),
     ("empresas", "/empresas", "Empresas"),
     ("teses", "/teses", "Teses"),
+    ("gestoras", "/gestoras", "Gestoras"),
     ("catalisadores", "/catalisadores", "Catalisadores"),
     ("laboratorio", "/laboratorio", "Laboratório"),
     ("patrimonio", "/", "Patrimônio"),
     ("research", "/research", "Research Desk"),
 )
-AREA_DE = {"hoje": "patrimonio", "memoria": "patrimonio", "politica": "patrimonio",
+AREA_DE = {"ranking_gestoras": "gestoras", "hoje": "patrimonio", "memoria": "patrimonio", "politica": "patrimonio",
            "mercado": "empresas", "empresa": "empresas", "lista_empresas": "empresas"}
 SUBNAV = {
+    "gestoras": (("gestoras", "/gestoras", "Cobertura"), ("ranking_gestoras", "/gestoras/ranking", "Ranking")),
     "patrimonio": (("hoje", "/", "Hoje"), ("memoria", "/memoria", "Memória"), ("politica", "/politica", "Política")),
     "empresas": (("lista_empresas", "/empresas", "Empresas acompanhadas"), ("mercado", "/mercado", "Tabela de mercado")),
 }

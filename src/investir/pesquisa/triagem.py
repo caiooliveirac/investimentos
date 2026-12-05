@@ -261,14 +261,18 @@ def rodar(c: sqlite3.Connection, mercado: Path, em: date, limite: int | None = N
 # ------------------------------------------------------------------ convicção e radar
 def juntar_conviccao(resultado: dict, conv: dict) -> None:
     from .conviccao import raiz
+    from ..radar.cda_revalidacao import ROTULO_LEGADO
     por = conv.get("por_raiz", {})
     resultado["conviccao_mes"] = conv.get("mes")
+    resultado["conviccao_extratos"] = conv.get("extratos", {})
+    resultado["conviccao_rotulo"] = conv.get("rotulo", ROTULO_LEGADO) if conv else None
     for l in resultado["linhas"]:
         x = por.get(raiz(l["ticker"]))
         l["conviccao"] = None if not x else {
             "n_gestoras": x["n_gestoras"], "n_convictas": x["n_convictas"], "soma_pesos": x["soma_pesos"],
             "compraram_na_fraqueza": x["compraram_na_fraqueza"], "aumentaram": x["aumentaram"],
-            "reduziram": x["reduziram"], "gestoras": x["gestoras"][:6]}
+            "reduziram": x["reduziram"], "gestoras": x["gestoras"][:6],
+            "rotulo": resultado["conviccao_rotulo"]}
 
 
 def destaques(resultado: dict) -> list[dict]:
@@ -305,10 +309,27 @@ def itens_radar(resultado: dict) -> list:
                   + (f"; preço exige {e['crescimento_exigido_5a']:.0%} a.a. de receita (percentil {e['percentil_taxa_base']:.0%} da taxa-base)"
                      if e.get("crescimento_exigido_5a") is not None else "")
                   + (f". ⚠ {l['ressalva_setor']}" if l.get("ressalva_setor") else "") + f". Pacote {l['hash_pacote'][:12]}.")
+        if cv.get("rotulo"):
+            resumo += " " + cv["rotulo"]
         forca = max(0.3, min(1.0, 0.4 + 0.4 * (l["nota_qualidade"] - 0.5) * 2 + 0.1 * cv.get("n_convictas", 0)))
+        extratos = [{k: v for k, v in x.items() if k != "ultima_revalidacao"}
+                    for x in resultado.get("conviccao_extratos", {}).values()] if cv else []
         itens.append(Item(chave=f"triagem:{l['ticker']}:{mes}", tipo="qualidade", fonte="Triagem CVM",
                           titulo=f"{l['ticker']}: " + " · ".join(partes), data_evento=resultado["data_base"],
                           resumo=resumo, tickers=[l["ticker"]], forca=forca,
                           payload={"quadrante": l["quadrante"], "expectativa": e, "qualidade": q, "conviccao": cv,
-                                   "versao": resultado["versao"], "hash_pacote": l["hash_pacote"]}))
+                                   "extratos": extratos, "versao": resultado["versao"], "hash_pacote": l["hash_pacote"]}))
     return itens
+
+
+def gravar_radar(c: sqlite3.Connection, resultado: dict) -> int:
+    """Versão atual da triagem mensal; só ideias ainda sem triagem são refeitas."""
+    from ..radar.base import refazer_novos
+
+    mes = resultado["data_base"][:7]
+    chaves = {f"triagem:{l['ticker']}:{mes}" for l in resultado["linhas"]}
+    with c:
+        c.execute("BEGIN IMMEDIATE")
+        anteriores = [r for r in c.execute("SELECT * FROM itens WHERE tipo='qualidade'") if r["chave"] in chaves]
+        novos, _ = refazer_novos(c, itens_radar(resultado), anteriores)
+    return novos

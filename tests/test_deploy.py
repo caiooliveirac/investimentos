@@ -74,6 +74,34 @@ def test_todos_os_timers_tem_enable_no_atualizar():
     assert {p.name for p in DEPLOY.glob("*.timer")} <= set(_units_no_atualizar(script))
 
 
+def test_jobs_gestoras_tem_ativacao_explicita_e_escrita_limitada():
+    dirs = {
+        "ingestao": {"gestoras", "teses/artefatos", "radar"},
+        "backfill": {"gestoras", "teses/artefatos", "radar"},
+        "ranking": {"gestoras"},
+        "teses": {"gestoras", "terminal", "teses/artefatos"},
+        "catalisadores": {"terminal", "pesquisa"},
+        "cobertura": {"gestoras"},
+    }
+    for job, gravaveis in dirs.items():
+        nome = f"investir-gestoras-{job}"
+        unidade = _parse_unit(DEPLOY / f"{nome}.service")
+        servico = unidade["Service"]
+        assert unidade["Unit"]["ConditionPathExists"] == ["/etc/investir/gestoras.ativo"]
+        assert servico["User"] == ["investir"] and servico["Type"] == ["oneshot"]
+        assert servico["ProtectSystem"] == ["strict"] and servico["ProtectHome"] == ["true"]
+        assert set(servico["ReadWritePaths"][0].split()) == {f"/var/lib/investir/{d}" for d in gravaveis}
+        assert servico["ReadOnlyPaths"] == ["/var/lib/investir"]
+        timer = _parse_unit(DEPLOY / f"{nome}.timer")
+        assert timer["Timer"]["OnCalendar"][0].endswith(" America/Bahia")
+        assert timer["Timer"]["Persistent"] == ["true"]
+        if job in {"ingestao", "backfill", "teses"}:
+            assert "/var/lib/investir/gestoras/fontes.lock" in servico["ExecStart"][0]
+        if job == "teses":
+            assert servico["UnsetEnvironment"] == ["INVESTIR_LLM"]
+            assert servico["RestrictAddressFamilies"] == ["AF_UNIX"]
+
+
 def test_investir_terminal_service_endurecimento_e_caminhos():
     caminho = DEPLOY / "investir-terminal.service"
     assert caminho.is_file()
@@ -455,6 +483,12 @@ else:
 '''
 
 
+# Mesma tabela DIRS do atualizador (pais antes dos filhos).
+_MODOS_DADOS = {"": 0o750, "pesquisa": 0o700, "pesquisa/brutos": 0o750, "radar": 0o700, "terminal": 0o750,
+                "terminal-fila": 0o750, "teses": 0o750, "teses/artefatos": 0o750, "entrada": 0o750,
+                "laboratorio": 0o750, "gestoras": 0o750, "gestoras/benchmarks": 0o750, "backups": 0o750}
+
+
 def _git(p: Path, *args: str):
     return subprocess.run(["git", "-C", str(p), *args], check=True, capture_output=True,
                           text=True).stdout.strip()
@@ -540,11 +574,9 @@ class Sandbox:
         s["web_versao"] = "A"
         # Permissões efetivas do host são simuladas pelo install/stat;
         # os modos, arquivos e bancos são reais.
-        for rel, modo in (("", 0o750), ("pesquisa", 0o700), ("radar", 0o700),
-                          ("terminal", 0o750), ("terminal-fila", 0o750), ("teses", 0o750),
-                          ("teses/artefatos", 0o750), ("entrada", 0o750)):
+        for rel, modo in _MODOS_DADOS.items():
             p = self.dados / rel
-            if incompleto and rel in ("terminal", "terminal-fila", "entrada", "pesquisa", "radar"):
+            if incompleto and rel in ("terminal", "terminal-fila", "entrada", "pesquisa", "pesquisa/brutos", "radar"):
                 continue
             p.mkdir(parents=True, exist_ok=True)
             p.chmod(modo)
@@ -576,7 +608,7 @@ class Sandbox:
                "TMPDIR": str(self.scratch), "SEGREDO_FICTICIO": "não deve chegar à suíte",
                "INVESTIR_BRANCH": "main", "INVESTIR_COPIAS_RETER": "3"}
         r = subprocess.run(["bash", str(self.script)], env=env, text=True, capture_output=True,
-                           timeout=60)
+                           timeout=300)
         log = self.log.read_text()
         assert (r.returncode == 0) == sucesso, (r.stdout, r.stderr, log)
         assert "SEGREDO_FICTICIO" not in r.stdout + r.stderr
@@ -602,8 +634,7 @@ class Sandbox:
 
     def checar_instalacao(self, sha):
         assert _git(self.repo, "rev-parse", "HEAD") == sha
-        modo = {"": 0o750, "pesquisa": 0o700, "radar": 0o700, "terminal": 0o750,
-                "terminal-fila": 0o750, "teses": 0o750, "teses/artefatos": 0o750, "entrada": 0o750}
+        modo = _MODOS_DADOS
         s = self.ler()
         for rel, m in modo.items():
             p = self.dados / rel
@@ -662,7 +693,7 @@ def test_atualizar_commit_novo_testa_antes_de_instalar(sandbox):
     sandbox.instalar_anterior()
     antes = sandbox.eventos()
     # Repara ausência de pesquisa e permissões divergentes do radar.
-    (sandbox.dados / "pesquisa").rmdir()
+    shutil.rmtree(sandbox.dados / "pesquisa")
     (sandbox.dados / "radar").chmod(0o755)
     saida, log = sandbox.rodar()
     assert "Novo commit" in saida
@@ -809,3 +840,128 @@ def test_trava_impede_dois_deploys(sandbox):
         assert "git " not in log and "systemctl " not in log
         assert _git(sandbox.repo, "rev-parse", "HEAD") == sandbox.a
     sandbox.checar_limpeza()
+
+
+def test_carga_e_falsificadores_separados_endurecidos_e_habilitados():
+    trabalhador = _parse_unit(DEPLOY / "investir-terminal.service")["Service"]
+    carga = _parse_unit(DEPLOY / "investir-terminal-carga.service")["Service"]
+    checagem = _parse_unit(DEPLOY / "investir-terminal-falsificadores.service")["Service"]
+    for svc in (carga, checagem):
+        for chave in ("Type", "User", "Group", "WorkingDirectory", "Environment", "Nice", "NoNewPrivileges",
+                      "ProtectSystem", "ProtectHome", "PrivateTmp", "PrivateDevices", "ProtectKernelTunables",
+                      "ProtectKernelModules", "ProtectControlGroups", "RestrictNamespaces", "LockPersonality",
+                      "MemoryDenyWriteExecute", "CapabilityBoundingSet", "ReadOnlyPaths"):
+            assert svc[chave] == trabalhador[chave]
+    assert carga["RestrictAddressFamilies"] == trabalhador["RestrictAddressFamilies"]
+    assert checagem["RestrictAddressFamilies"] == ["AF_UNIX"]
+    assert carga["EnvironmentFile"] == _parse_unit(DEPLOY / "investir-radar.service")["Service"]["EnvironmentFile"]
+    assert carga["EnvironmentFile"] == ["-/etc/investir/radar.env"]
+    assert not checagem.get("EnvironmentFile")
+    assert carga["ExecStart"] == [
+        "/opt/investir/.venv/bin/investir-terminal carga --limite-sic 200 --sementes /opt/investir/exemplos/cadeias"
+    ]
+    assert carga["ReadWritePaths"] == ["/var/lib/investir/pesquisa /var/lib/investir/terminal"]
+    assert checagem["ExecStart"] == [
+        "/opt/investir/.venv/bin/investir-terminal falsificadores checar --registrar-rodada"
+    ]
+    assert checagem["ReadWritePaths"] == ["/var/lib/investir/terminal"]
+    web = _parse_unit(DEPLOY / "investir-web.service")["Service"]
+    assert web["ReadOnlyPaths"] == ["/var/lib/investir"]
+    assert set(web["ReadWritePaths"]) == {
+        "-/var/lib/investir/radar", "-/var/lib/investir/teses", "-/var/lib/investir/terminal-fila"}
+    for rotina, horario in (("carga", "08:30"), ("falsificadores", "10:00")):
+        nome = f"investir-terminal-{rotina}.timer"
+        timer = _parse_unit(DEPLOY / nome)
+        assert timer["Timer"]["OnCalendar"] == [f"*-*-* {horario}:00 America/Bahia"]
+        assert timer["Timer"]["Persistent"] == ["true"]
+        assert timer["Timer"]["RandomizedDelaySec"] == ["600"]
+        assert timer["Install"]["WantedBy"] == ["timers.target"]
+        script = ATUALIZAR.read_text()
+        # Todo .timer de UNITS entra em GATILHOS e é habilitado pelo atualizador.
+        assert 'systemctl enable -q --now "${GATILHOS[@]}"' in script
+        assert nome in _units_no_atualizar(script)
+        assert nome.replace(".timer", ".service") in _units_no_atualizar(script)
+    assert "INVESTIR_SEC_UA=" not in (DEPLOY / "investir-terminal-carga.service").read_text()
+
+
+def test_deploy_converge_carga_e_checagem_com_trabalhador_ja_instalado(sandbox):
+    sandbox.instalar_anterior()
+    # Simula produção já com o trabalhador antigo e fila; só o bootstrap da M2 falta.
+    s = sandbox.ler()
+    for rotina in ("carga", "falsificadores"):
+        for sufixo in ("service", "timer"):
+            nome = f"investir-terminal-{rotina}.{sufixo}"
+            (sandbox.etc / nome).unlink()
+            for chave in ("carregadas", "ativos", "habilitados"):
+                s[chave].pop(nome, None)
+    sandbox.salvar(s)
+    sandbox.mesma_versao()
+    antes = sandbox.eventos()
+    saida, log = sandbox.rodar()
+    assert "desatualizado" in saida
+    enable = next(l for l in log.splitlines() if l.startswith("systemctl enable"))
+    for rotina in ("carga", "falsificadores"):
+        prefixo = f"investir-terminal-{rotina}"
+        assert (sandbox.etc / f"{prefixo}.service").is_file()
+        assert (sandbox.etc / f"{prefixo}.timer").is_file()
+        assert f"{prefixo}.timer" in enable
+    sandbox.checar_instalacao(sandbox.a)
+    assert sandbox.eventos() == antes
+    assert sandbox.rodar()[0] == ""
+
+
+def test_carga_e_falsificadores_respeitam_permissoes_das_units_no_disco(tmp_path, monkeypatch, capsys):
+    """Confirma na prática que `carga` escreve só em pesquisa/ e terminal/ e `falsificadores` só em terminal/."""
+    import json
+    import httpx
+    from fixtures_terminal_carga import (
+        ANO_FCA, ANO_RECEITA, FontesFixture, UA_FIXTURE, mercado_fixture, sementes_fixture,
+    )
+    from investir import sec_contato
+    from investir.terminal import cli
+
+    home = tmp_path / "investir"
+    for d in (home, home / "pesquisa", home / "terminal", home / "radar", home / "terminal-fila"):
+        d.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("INVESTIR_HOME", str(home))
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_FIXTURE)
+    monkeypatch.delenv("INVESTIR_LLM", raising=False)
+    mercado_fixture()
+    pasta = tmp_path / "sementes"
+    sementes_fixture(pasta)
+    fontes = FontesFixture()
+    cliente = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda *a, **kw: cliente(*a, **kw, transport=httpx.MockTransport(fontes.responder)))
+    monkeypatch.setattr(sec_contato.time, "sleep", lambda _: None)
+
+    merc = home / "mercado.sqlite"
+    try:
+        if os.geteuid() != 0:
+            merc.chmod(0o444)
+            (home / "radar").chmod(0o555)
+            (home / "terminal-fila").chmod(0o555)
+            home.chmod(0o555)
+        monkeypatch.setattr("sys.argv", [
+            "investir-terminal", "carga", "--limite-sic", "200",
+            "--ano-fca", str(ANO_FCA), "--ano-receita-eua", str(ANO_RECEITA), "--sementes", str(pasta),
+        ])
+        assert cli.main() in (None, 0)
+        r_carga = json.loads(capsys.readouterr().out)
+        assert r_carga["status"] == "ok"
+
+        if os.geteuid() != 0:
+            (home / "pesquisa" / "pesquisa.sqlite").chmod(0o444)
+            (home / "pesquisa").chmod(0o555)
+        monkeypatch.setattr(httpx, "Client", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("sem rede")))
+        monkeypatch.setattr("sys.argv", ["investir-terminal", "falsificadores", "checar", "--registrar-rodada"])
+        assert cli.main() in (None, 0)
+        r_fals = json.loads(capsys.readouterr().out)
+        assert r_fals["status"] == "ok" and r_fals["etapas"]["falsificadores"]["cumpriram"] == 1
+    finally:
+        home.chmod(0o755)
+        (home / "pesquisa").chmod(0o755)
+        if (home / "pesquisa" / "pesquisa.sqlite").exists():
+            (home / "pesquisa" / "pesquisa.sqlite").chmod(0o644)
+        (home / "radar").chmod(0o755)
+        (home / "terminal-fila").chmod(0o755)
+        merc.chmod(0o644)

@@ -1,0 +1,25 @@
+mercado {"status": "vazio", "detalhe": "sem mercado.sqlite"}
+feeds {"Howard Marks (Oaktree)": 37, "Berkshire (cartas anuais)": 21, "Dynamo (cartas)": 10, "Market Makers (podcast)": "erro: robots.txt indisponível (302) em https://anchor.fm", "Stock Pickers (podcast)": 3, "Outliers (podcast)": "erro: robots.txt indisponível (302) em https://anchor.fm", "Brazil Journal": 0, "Notícias · Verde (Stuhlberger)": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · SPX (Rogério Xavier)": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Dynamo": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Squadra": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Alaska (Bredda)": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Genoa": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Guepardo": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Encore": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Atmos": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Real Investor": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · IP Capital": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Bogari": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Truxt": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Velt": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Moat": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Charles River": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Organon": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Kapitalo": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Ibiuna": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Legacy": "erro: robots.txt veda caminho em https://news.google.com", "Notícias · Absolute": "erro: robots.txt veda caminho em https://news.google.com"}
+cda {"refeitos": 0, "meses": ["202604", "202605", "202606", "202607", "202608"], "ignorados_incompletos": ["202609", "202610", "202611"], "novos": 109, "gestoras_sem_posicao_aberta": []}
+13f {"status": "vazio", "detalhe": "sec_user_agent não configurado"}
+discussoes {"papeis": 0, "youtube:Verde Asset": "erro: robots.txt veda caminho em https://www.youtube.com", "youtube:Encore": "erro: robots.txt veda caminho em https://www.youtube.com", "youtube:Kapitalo": "erro: robots.txt veda caminho em https://www.youtube.com", "youtube:Ibiuna": "erro: robots.txt veda caminho em https://www.youtube.com", "youtube:XP Asset": "erro: robots.txt veda caminho em https://www.youtube.com", "youtube:Clube do Valor": "erro: robots.txt veda caminho em https://www.youtube.com", "youtube:Fundamentei": "erro: robots.txt veda caminho em https://www.youtube.com", "youtube:Tiago Reis": "erro: robots.txt veda caminho em https://www.youtube.com", "youtube:Investidor Sardinha": "erro: robots.txt veda caminho em https://www.youtube.com"}
+historico {"sem_fundo": ["Alaska", "Atmos", "Bogari", "Charles River", "Dynamo", "Encore", "Genoa", "Guepardo", "IP Capital", "Moat", "Organon", "Real Investor", "Squadra", "Truxt", "Velt", "Verde"], "fatores": {}}
+fontes configuradas 17 21 7
+carta | Howard Marks (Oaktree) | descartado | 37 | 2026-12-04 | 2026-12-04 | 0
+carta | Berkshire (cartas anuais) | descartado | 21 | 2026-12-04 | 2026-12-04 | 0
+carta | Dynamo (cartas) | descartado | 10 | 2026-12-04 | 2026-12-04 | 0
+carta | Stock Pickers (podcast) | novo | 3 | 2026-11-26 | 2026-12-03 | 0
+gestora | Genoa | novo | 20 | 2026-05-28 | 2026-08-28 | 20
+gestora | Truxt | novo | 18 | 2026-05-28 | 2026-08-28 | 18
+gestora | Verde | novo | 16 | 2026-05-28 | 2026-08-28 | 16
+gestora | SPX | novo | 15 | 2026-05-28 | 2026-08-28 | 15
+gestora | Encore | novo | 9 | 2026-05-28 | 2026-08-28 | 9
+gestora | Guepardo | novo | 8 | 2026-05-28 | 2026-07-28 | 8
+gestora | Moat | novo | 5 | 2026-05-28 | 2026-05-28 | 5
+gestora | Squadra | novo | 5 | 2026-05-28 | 2026-05-28 | 5
+gestora | IP Capital | novo | 4 | 2026-05-28 | 2026-05-28 | 4
+gestora | Dynamo | novo | 3 | 2026-05-28 | 2026-05-28 | 3
+gestora | Charles River | novo | 2 | 2026-05-28 | 2026-05-28 | 2
+gestora | Velt | novo | 2 | 2026-05-28 | 2026-05-28 | 2
+gestora | Alaska | novo | 1 | 2026-05-28 | 2026-05-28 | 1
+gestora | Organon | novo | 1 | 2026-05-28 | 2026-05-28 | 1

@@ -1,0 +1,9 @@
+[Unit]
+Description=Investir: agenda de atualização do ranking por mandato
+
+[Timer]
+OnCalendar=Sun *-*-* 03:30:00 America/Bahia
+Persistent=true
+
+[Install]
+WantedBy=timers.target

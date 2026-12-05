@@ -1,0 +1,10 @@
+[Unit]
+Description=Investir: checagem diária dos falsificadores (independente da coleta)
+
+[Timer]
+OnCalendar=*-*-* 10:00:00 America/Bahia
+Persistent=true
+RandomizedDelaySec=600
+
+[Install]
+WantedBy=timers.target

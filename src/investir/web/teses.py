@@ -72,23 +72,103 @@ def _ctx(request: Request) -> tuple[str, str]:
 
 
 # ------------------------------------------------------------------ lista
+def _proximo_passo(v: dict, registro: dict | None) -> tuple[str, str]:
+    """(tom, texto) do próximo passo de uma tese da oficina, por regra."""
+    ver, t = v["verificacao"], v["tese"]
+    disparou = [i for i in t.invalidacoes if ver["invalidacoes"].get(i.id, {}).get("estado") == "disparou"]
+    if disparou:
+        return "alerta", f"A invalidação {disparou[0].id} disparou ({disparou[0].medida.texto()}). Decida se a tese caiu."
+    violadas = [p for p in t.premissas if ver["premissas"].get(p.id, {}).get("estado") == "violada"]
+    if violadas:
+        p = violadas[0]
+        return "pendente", (f"A premissa {p.id} está violada pelos dados ({p.medida.texto() if p.medida else p.texto[:60]}). "
+                            "Ela é essencial? Se for, a tese enfraqueceu; se não, reescreva a premissa.")
+    falta = [nome for k, nome in v["nomes_etapas"].items() if not v["etapas"][k]["ok"]]
+    if falta:
+        return "pendente", f"Falta completar: {', '.join(falta).lower()}."
+    if not registro or registro["tipo"] != "registrado":
+        return "neutra", "Tudo conferido: registre na memória para o placar começar a contar."
+    return "feita", f"Em dia. Próxima revisão: {t.revisar_em.strftime('%d/%m/%Y') if t.revisar_em else 'sem data'}."
+
+
+def _cartao_oficina(t: dict, v: dict, ret: dict | None) -> str:
+    g, ver = v["tese"], v["verificacao"]
+    est = [ver["premissas"].get(p.id, {}).get("estado") for p in g.premissas]
+    de_pe, violadas = est.count("de_pe"), est.count("violada")
+    outras = len(est) - de_pe - violadas
+    etapas_ok = sum(1 for x in v["etapas"].values() if x["ok"])
+    literais = sum(1 for c in g.citacoes if not c.parafrase)
+    tom, passo = _proximo_passo(v, t["registro"])
+    premissas = "".join(
+        f'<li><span class="pilula {"feita" if ver["premissas"].get(p.id, {}).get("estado") == "de_pe" else "alerta" if ver["premissas"].get(p.id, {}).get("estado") == "violada" else "neutra"}">{e(p.id)}</span> {e(p.texto[:140])}</li>'
+        for p in g.premissas)
+    retorno = ""
+    if ret and ret.get("retorno") is not None:
+        retorno = (f' · desde a criação: {pct(ret["retorno"])} contra {pct(ret["retorno_ref"] or 0)} do BOVA11')
+    return f"""<article class="bloco tese-cartao"><div class="bloco-topo"><h2><a href="/teses/{t["id"]}">{e(g.ticker)}</a> · {e(g.titulo)}</h2>
+<p>{e(g.gestora)} · v{t["versao"]} · {_registro_curto(t["registro"])}</p></div>
+<p class="es-leitura">{e(g.resumo)}</p>
+<p class="es-nota">Etapas {etapas_ok}/5 · {literais} de {len(g.citacoes)} citações literais conferidas · premissas: {de_pe} de pé, {violadas} violadas, {outras} sem dado ou qualitativas{e(retorno)}</p>
+<ul class="es-lista">{premissas}</ul>
+<p class="es-muda"><strong>Próximo passo:</strong> {e(passo)}</p></article>"""
+
+
+def _br(d: str | None) -> str:
+    return f"{d[8:10]}/{d[5:7]}/{d[:4]}" if d else "—"
+
+
+def _cartao_memoria(t: dict, ret: dict | None, na_oficina: bool) -> str:
+    prob = f"probabilidade {t['probabilidade'] * 100:.0f}%" if t.get("probabilidade") is not None else "sem probabilidade"
+    retorno = ""
+    if ret and ret.get("retorno") is not None:
+        retorno = f" · desde o registro: {pct(ret['retorno'])} contra {pct(ret['retorno_ref'] or 0)} do BOVA11"
+    passo = ("Já tem tese guiada na oficina: use a oficina para conferir premissas com dados." if na_oficina else
+             "Transforme numa tese guiada: trecho literal da gestora, premissas com número e invalidação com prazo.")
+    if t["contestacoes"] and not t["revisoes"]:
+        passo = f"Há {t['contestacoes']} contestação(ões) do cético sem resposta. " + passo
+    return f"""<article class="bloco tese-cartao"><div class="bloco-topo"><h2><a href="/empresas/{e(t["ticker"])}">{e(t["ticker"])}</a> · tese #{t["id"]} na memória</h2>
+<p>{e(prob)} · revisar até {e(_br(t["revisar_em"]))} · {t["revisoes"]} revisões, {t["contestacoes"]} contestações</p></div>
+<p class="es-leitura">{e(t["titulo"][:400])}</p>
+<p class="es-nota">Cai se: {e(t["invalidacao"][:300] or "sem critério escrito")}{e(retorno)}</p>
+<p class="es-muda"><strong>Próximo passo:</strong> {e(passo)}</p></article>"""
+
+
 def lista(request: Request) -> Response:
+    from .. import estudo
+    from ..laboratorio import acompanhamento
+    from ..mercado import base as mbase
     email, sel = _ctx(request)
     with closing(O.abrir_leitura() or O.abrir(":memory:")) as c:
         c.execute("BEGIN")
         ts = O.listar(c)
-    linhas = "".join(
-        f'<tr><td><a href="/teses/{t["id"]}"><b>{e(t["ticker"])}</b></a></td><td>{e(t["tese"].titulo)}</td>'
-        f'<td>{e(t["tese"].gestora)}</td><td>v{t["versao"]} · {quando(t["atualizada_em"])}</td>'
-        f'<td>{_registro_curto(t["registro"])}</td></tr>' for t in ts)
-    tabela = (f'<div class="tabela-rolagem"><table class="triagem estreita"><thead><tr><th>Ativo</th><th>Tese</th>'
-              f'<th>Gestora</th><th>Versão</th><th>Memória</th></tr></thead><tbody>{linhas}</tbody></table></div>'
-              if ts else '<p class="vazio">Nenhuma tese ainda.</p>')
-    corpo = f"""<section class="bloco">
+        with closing(_dados()) as fonte:
+            visoes = {t["id"]: servico.visao(c, t["id"], fonte) for t in ts}
+    todas = estudo.todas()
+    memoria = [t for t in todas if t["origem"] == "memoria" and t["viva"]]
+    m = mbase.abrir_leitura()
+    try:
+        rets = {(x["origem"], x["id"], x["ticker"]): x for x in acompanhamento.carteira_teses(todas, m)["linhas"]}
+    finally:
+        if m is not None:
+            m.close()
+    na_oficina = {t["ticker"] for t in ts}
+    cartoes = "".join(_cartao_oficina(t, visoes[t["id"]], rets.get(("oficina", t["id"], t["ticker"]))) for t in ts if visoes.get(t["id"]))
+    mem_html = "".join(_cartao_memoria(t, rets.get(("memoria", t["id"], t["ticker"])), t["ticker"] in na_oficina) for t in memoria)
+    n_viol = sum(1 for v in visoes.values() if v for x in v["verificacao"]["premissas"].values() if x.get("estado") == "violada")
+    n_pe = sum(1 for v in visoes.values() if v for x in v["verificacao"]["premissas"].values() if x.get("estado") == "de_pe")
+    resumo = (f"{len(ts)} teses guiadas na oficina e {len(memoria)} registradas na memória. "
+              f"Nas guiadas, {n_pe} premissas estão de pé pelos dados de hoje e {n_viol} estão violadas.")
+    corpo = f"""<link rel="stylesheet" href="/static/estudo.css">
+<section class="cabeca"><div><p class="data">Teses</p><h1>Do que a gestora escreveu ao número que derruba a ideia</h1>
+<p class="sub">{e(resumo)}</p></div></section>
+<p class="es-modo" role="note"><strong>Modo estudo.</strong> Sua prioridade agora é a reserva e o carro. Uma tese bem escrita hoje
+é o que vai permitir comprar com calma depois, sem depender de dica.</p>
+<section class="bloco">
 <div class="bloco-topo"><h2>Teses guiadas</h2><p>Partem do que a gestora escreveu, viram premissas que os dados conferem,
 passam por debate e só então vão para a memória.</p></div>
-{tabela}
-</section>
+{"" if ts else '<p class="vazio">Nenhuma tese ainda.</p>'}</section>
+{cartoes}
+{f'<section class="bloco"><div class="bloco-topo"><h2>Registradas na memória</h2><p>Teses que vieram do radar. O placar do Laboratório acompanha cada uma.</p></div></section>{mem_html}' if memoria else ""}
 <section class="bloco">
 <div class="bloco-topo"><h2>Nova tese</h2><p>Depois você completa fonte, premissas e invalidação na edição.</p></div>
 <form method="post" action="/teses/nova" class="form-tese">

@@ -1,0 +1,183 @@
+{
+  "schema_version": "gestoras-1",
+  "gestoras": [
+    {
+      "slug": "guepardo",
+      "nome": "Guepardo Investimentos",
+      "site": "https://www.guepardoinvest.com.br",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [
+        {
+          "id": "guepardo/cartas",
+          "gestora": "guepardo",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://www.guepardoinvest.com.br/cartas-da-gestora/",
+          "parametros": {},
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.guepardoinvest.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://www.guepardoinvest.com.br/politica-de-privacidade/",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": null,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.guepardoinvest.com.br",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": ""
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "dynamo",
+      "nome": "Dynamo Administração de Recursos Ltda",
+      "site": "https://www.dynamo.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [
+        {
+          "id": "dynamo/cartas",
+          "gestora": "dynamo",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://www.dynamo.com.br/pt/cartas-dynamo",
+          "parametros": {},
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.dynamo.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": true,
+            "termos_url": "https://www.dynamo.com.br/privacidade/",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "metadados",
+          "llm": false,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": null,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://www.dynamo.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": ""
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "sharp",
+      "nome": "Sharp Capital",
+      "site": "https://sharpcapital.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [
+        {
+          "id": "sharp/cartas",
+          "gestora": "sharp",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://sharpcapital.com.br/relatorios-de-gestao/",
+          "parametros": {},
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://sharpcapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://sharpcapital.com.br/",
+            "termos_restricao": "sem_redistribuicao",
+            "exige_login": false,
+            "verificado_em": "2026-12-04",
+            "verificado_por": "humano:t2 (#40)",
+            "autorizacao": null
+          },
+          "retencao": "efemera",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": null,
+          "backfill_desde": "2021-12",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "humano:t2 (#40)",
+            "url_origem": "https://sharpcapital.com.br/",
+            "regra": "mapa_t2",
+            "data": "2026-12-04"
+          },
+          "nota": ""
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "tempo",
+      "nome": "Tempo Capital Gestão de Recursos",
+      "site": "https://tempocapital.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_only",
+      "nomes_radar": [],
+      "fontes": [],
+      "sem_arquivo": "Site estático antigo (PHP) com cotas, regulamentos e lâmina; não há cartas nem relatórios de gestão publicados. Cadastro no site só oferece 'informações de cotas diárias'."
+    }
+  ]
+}

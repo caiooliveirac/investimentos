@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "cryptography>=44",
     "feedparser>=6.0.11",
     "httpx>=0.29.0",
     "mcp>=1.20,<2",
@@ -39,6 +40,8 @@ investir-pesquisa = "investir.pesquisa.cli:main"
 investir-teses = "investir.teses.cli:main"
 investir-terminal = "investir.terminal.cli:main"
 investir-copia = "investir.copia:main"
+investir-laboratorio = "investir.laboratorio.cli:main"
+investir-gestoras = "investir.gestoras.cli:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

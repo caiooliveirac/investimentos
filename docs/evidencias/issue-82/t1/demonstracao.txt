@@ -1,0 +1,4 @@
+radar-com-13f.html: sucesso_com_novidades; 5 requisições simuladas; contato não publicado
+radar-sem-contato.html: desabilitada; 0 requisições simuladas; contato não publicado
+radar-sem-comparaveis.html: sem_comparaveis; 1 requisições simuladas; contato não publicado
+radar-sem-movimento.html: sucesso_sem_novidades; 5 requisições simuladas; contato não publicado

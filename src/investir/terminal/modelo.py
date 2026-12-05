@@ -8,7 +8,7 @@ from pydantic import Field, model_validator
 from ..teses.modelo import Medida, Registro
 
 Fonte = Literal["sec", "cvm", "bcb", "fred", "ibge", "anp", "aneel", "comex", "ctgov",
-                "openfda", "usaspending", "b3", "ri", "imprensa", "manual"]
+                "openfda", "usaspending", "b3", "ri", "gestora", "imprensa", "manual"]
 TipoNo = Literal["empresa", "produto", "insumo", "tema"]
 TipoAresta = Literal["fornecedor", "cliente", "concorrente", "gargalo", "insumo", "exposto_a"]
 Sha = r"^[a-f0-9]{64}$"
@@ -231,6 +231,7 @@ class Candidato(Registro):
     pais: str
     setor: str | None = None
     porte: str | None = None
+    porte_tipo: str | None = None
     pontos: int
     motivos: list[Motivo]
     metricas: dict[str, dict] = Field(default_factory=dict)

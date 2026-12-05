@@ -1,0 +1,11 @@
+gestoras: 32 · fontes: 28 · sem arquivo: ['arx', 'tarpon', 'tempo', 'truxt']
+estado: {'ativa': 27, 'pausada': 1}
+retencao: {'integral': 23, 'metadados': 2, 'efemera': 3}
+llm=false: ['dynamo', 'opportunity']
+adaptador: {'lista_html': 16, 'json_indice': 3, 'url_fixa': 3, 'wp_media': 6}
+mandato: {'long_only': 22, 'long_bias': 5, 'macro': 5}
+recusado como esperado: Dynamo com leitura por LLM -> Value error, robots veta agentes de IA: llm=false e retencao=metadados até haver autorização [type=value_error, input_value={'id': 'dynamo/cartas', '.
+recusado como esperado: Sharp com cópia integral -> Value error, termos vedam reprodução: retencao efemera ou metadados [type=value_error, input_value={'id': 'sharp/cartas', 'g..., 'data': '2026-12-04'}
+recusado como esperado: Fonte ativa sem permissão verificada -> Value error, fonte ativa exige permissão verificada [type=value_error, input_value={'id': 'guepardo/cartas',..., 'data': '2026-12-04'}}, input_type=di
+recusado como esperado: URL fixa com backfill -> Value error, URL fixa não tem backfill: o histórico é o snapshot do próprio coletor [type=value_error, input_value={'id': 'constellation/car..., 'data
+exemplo gravado: registro-exemplo.json · guepardo/cartas

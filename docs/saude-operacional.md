@@ -44,7 +44,7 @@ as demais continuam legíveis. A resposta pública `/saude` nem chama essa funç
 |---|---|
 | Ritual (07h Bahia e ao salvar) | Usa `web.dados.situacao_ritual()` e `rodada_valida()`. Último sucesso vem de uma proposta registrada com estado completo, status ok, sem alerta e macro válido no dia da rodada, inclusive aguardar. Antes das 07h, a rodada válida anterior ainda está no prazo (Hoje continua exigindo proposta do dia). Estado novo, incompleto ou macro vencido impedem saúde ok. Sem estado: sem dados; estado informado mas memória inexistente: base ausente. |
 | Mercado / notas (06h15 e 21h30 nos dias úteis para a segunda rodada) | Reusa `mercado.frescor.saude_mercado()` e o limite de um dia útil de atraso (sem inventar feriados). Coleta e pontuação têm datas de sucesso independentes. Nota exige frescor comprovado pela última coleta; não basta uma nota registrada. Falha ou parcial permanece explícita mesmo dentro da janela. Tentativa iniciada sem concluir por mais de 45 min é falha. |
-| Radar (06h40 e 22h15 nos dias úteis para a segunda rodada) | Reusa `radar.base.saude_fontes()`: sinais de mercado toleram três dias corridos, feeds e discussões um, CDA/histórico 31 e 13F 93. Uma consulta válida sem novidades conta; verificação sem consulta não renova sucesso. |
+| Radar (06h40 e 22h15 nos dias úteis para a segunda rodada) | Reusa `radar.base.saude_fontes()`: sinais de mercado toleram três dias corridos, feeds e discussões um, CDA/histórico 31 e 13F 93. Uma consulta válida sem novidades conta; verificação sem consulta não renova sucesso. Para 13F, isso exige dois relatórios originais comparados; menos de dois (`sem_comparaveis`) projeta `sem_dados`. Bloqueio SEC mostra apenas o motivo fixo de ausência/formato/exemplo de `INVESTIR_SEC_UA`, sem valor de contato. |
 | Pesquisa (sábado, 07h30 Bahia) | A rodada semanal executa convicção (CDA), ingestão CVM e triagem com publicação no Radar, na ordem anterior. Sucesso integral requer CDA com mês completo, triagem com resultados e sem falhas registradas. Lacuna em uma parte com resultado aproveitável na outra é parcial; nenhuma parte aproveitável é falha. Tolerância de 7 dias + 2 horas desde o último sucesso (jitter de 10 min e duração de até 90 min). |
 | Terminal/fila (a cada 5 min) | Sucesso no processamento inclusive fila vazia e cancelamentos; falta de dados ou falha em parte dos pedidos é parcial, todos os pedidos falhos é falha. Último sucesso deve ter até 10 min. Rodada em andamento tem até 22 min de tolerância (timeout de 20 min + margem do timer); pedido pendente há mais de 25 min sinaliza atraso. |
 
@@ -119,3 +119,11 @@ unit. Um leitor estritamente ro só abre WAL quando os auxiliares necessários
 estão disponíveis; caso contrário informa indisponibilidade, sem servir um
 retrato antigo do arquivo principal. Os testes de concorrência e a decisão
 de timeouts por banco estão em [evidências da M3/t2](evidencias/issue-83/t2/README.md).
+
+## Carga e falsificadores do terminal (M2)
+
+O componente `terminal` acima continua avaliando o trabalhador/fila a cada
+5 min. A carga tem agenda e estado próprios, visíveis em **Research Desk →
+Carga do universo** e no JSON de `investir-terminal universo contagem`. Não
+confundir trabalhador em dia com listagens/integrações SEC em dia.
+Veja [cadência, guardas e etapas](terminal-research/investigacoes.md#carga-automática-do-universo-e-das-cadeias-90).

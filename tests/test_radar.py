@@ -10,7 +10,7 @@ import pytest
 import httpx
 from starlette.testclient import TestClient
 
-from investir import server
+from investir import sec_contato, server
 from investir.mercado import base as mbase
 from investir.radar import base as rb
 from investir.radar import cda, coletor, discussoes, feeds, jogo, sec13f
@@ -92,11 +92,11 @@ def test_13f_infotable_soma_e_ignora_opcoes():
 def test_13f_ultimos_ignora_emendas_e_repetidos():
     sub = {"filings": {"recent": {
         "form": ["13F-HR", "13F-HR/A", "13F-HR", "4", "13F-HR"],
-        "accessionNumber": ["a3", "a2b", "a2", "x", "a1"],
+        "accessionNumber": ["0000000001-26-000003", "0000000001-26-000004", "0000000001-26-000002", "x", "0000000001-26-000001"],
         "filingDate": ["2026-11-14", "2026-09-01", "2026-08-14", "2026-08-01", "2026-05-15"],
         "reportDate": ["2026-09-30", "2026-06-30", "2026-06-30", "", "2026-03-31"],
     }}}
-    assert [f["acc"] for f in sec13f.ultimos_13f(sub)] == ["a3", "a2"]
+    assert [f["acc"] for f in sec13f.ultimos_13f(sub)] == ["0000000001-26-000003", "0000000001-26-000002"]
 
 
 def test_13f_compara(home):
@@ -367,7 +367,20 @@ def test_google_news_url_e_fontes():
     u = feeds.google_news_url('"Guepardo Investimentos"')
     assert u.startswith("https://news.google.com/rss/search?q=%22Guepardo+Investimentos%22+when%3A7d")
     fs = feeds.fontes_google_news({"google_news": [{"nome": "Guepardo", "q": '"Guepardo Investimentos"'}]})
-    assert fs[0]["nome"] == "Notícias · Guepardo" and fs[0]["item"] == "carta" and fs[0]["dias"] == 7
+    assert fs[0]["nome"] == "Notícias · Guepardo" and fs[0]["item"] == "lead" and fs[0]["dias"] == 7
+
+
+def test_padrao_json_podcasts_e_youtube_sao_lead():
+    import json
+    from importlib.resources import files
+
+    cfg = json.loads((files("investir.radar") / "padrao.json").read_text())
+    podcasts = [f for f in cfg["feeds"] if "podcast" in f["nome"].lower()]
+    assert podcasts and all(f["item"] == "lead" for f in podcasts)
+    canais_gestora = [y for y in cfg["youtube"] if y.get("todos")]
+    assert canais_gestora and all(y["item"] == "lead" for y in canais_gestora)
+    dynamo = next(f for f in cfg["feeds"] if "Dynamo" in f["nome"])
+    assert "_politica" in dynamo and "ADR 004" in dynamo["_politica"]
 
 
 def test_de_rss_dias_exigir_ticker_e_resumo_repetido():
@@ -443,6 +456,48 @@ def test_cotas_do_mes_pega_ultima_cota_e_prefere_a_classe():
     ]
     z = _zip("inf_diario_fi_202611.csv", cab + "\n".join(linhas))
     assert historico.cotas_do_mes(z, {"22222222000122"}, "202611") == {"22222222000122": ("2026-11-30", 11.0)}
+
+
+def test_cotas_do_mes_nunca_troca_classe_por_subclasse_amostras_t1():
+    """Regressão das três amostras reais da t1: subclasse em data posterior não substitui a classe,
+    e CNPJ só com subclasses no mês sai do resultado."""
+    from investir.radar import historico
+
+    cab = "TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;ID_SUBCLASSE;DT_COMPTC;VL_TOTAL;VL_QUOTA;VL_PATRIM_LIQ\n"
+    # Amostra 1 (202410): 55.372.147/0001-02 só tem subclasses no mês
+    z1 = _zip("inf_diario_fi_202410.csv", cab + "\n".join([
+        "CLASSES - FIF;55.372.147/0001-02;SG3VT1727814030;2024-10-31;1;1.042202000000;1",
+        "CLASSES - FIF;55.372.147/0001-02;KUZSC1727788883;2024-10-31;1;1.018260000000;1",
+        "CLASSES - FIF;55.372.147/0001-02;U1HOC1729862067;2024-10-31;1;1.042214300000;1",
+    ]))
+    assert historico.cotas_do_mes(z1, {"55372147000102"}, "202410") == {}
+
+    # Amostra 2 (202411): 53.154.459/0001-06 tem classe em 05/11 e subclasses em 29/11
+    z2 = _zip("inf_diario_fi_202411.csv", cab + "\n".join([
+        "CLASSES - FIF;53.154.459/0001-06;;2024-11-05;1;1358.866951790000;1",
+        "CLASSES - FIF;53.154.459/0001-06;MP4BG1731078734;2024-11-29;1;1508.959705910000;1",
+        "CLASSES - FIF;53.154.459/0001-06;P7DV31731087455;2024-11-29;1;1508.959705770000;1",
+        "CLASSES - FIF;53.154.459/0001-06;ONOHE1731087555;2024-11-29;1;1508.959705780000;1",
+    ]))
+    assert historico.cotas_do_mes(z2, {"53154459000106"}, "202411") == {
+        "53154459000106": ("2024-11-05", pytest.approx(1358.86695179)),
+    }
+
+    # Amostra 3 (202610): 06.964.937/0001-63 (Opportunity Lógica G) tem classe em 09/10 e subclasse em 30/10
+    z3 = _zip("inf_diario_fi_202610.csv", cab + "\n".join([
+        "CLASSES - FIF;06.964.937/0001-63;;2026-10-09;1;25.090006920000;1",
+        "CLASSES - FIF;06.964.937/0001-63;11MPD1791322789;2026-10-30;1;20.263680230000;1",
+    ]))
+    assert historico.cotas_do_mes(z3, {"06964937000163"}, "202610") == {
+        "06964937000163": ("2026-10-09", pytest.approx(25.09000692)),
+    }
+
+    # Layout legado (sem ID_SUBCLASSE, HIST 2016) continua funcionando
+    cab_leg = "CNPJ_FUNDO;DT_COMPTC;VL_TOTAL;VL_QUOTA;VL_PATRIM_LIQ\n"
+    z4 = _zip("inf_diario_fi_201610.csv", cab_leg + "06.964.937/0001-63;2016-10-31;1;12.345;1")
+    assert historico.cotas_do_mes(z4, {"06964937000163"}, "201610") == {
+        "06964937000163": ("2016-10-31", pytest.approx(12.345)),
+    }
 
 
 def test_cdi_ibov_e_fator():
@@ -596,6 +651,36 @@ def test_rodar_historico_desativa_yahoo_por_padrao_preservando_cotas_e_cdi(tmp_p
         assert not c.execute("SELECT 1 FROM ajustes WHERE chave='historico_mes_resultado'").fetchone()
 
 
+def test_rodar_historico_usa_cda_aceita_por_meses_completos(tmp_path, monkeypatch):
+    """Regressão da t1: não escolhe cdas[-2] quando esse mês está incompleto pelo critério de tamanho do BLC_4."""
+    import httpx
+
+    from investir.radar import base, coletor
+
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    cab4 = "TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;DENOM_SOCIAL;DT_COMPTC;TP_APLIC;TP_ATIVO;QT_POS_FINAL;VL_MERC_POS_FINAL;CD_ATIVO;DS_ATIVO\n"
+    linhas_cheias = [
+        "FI;11.111.111/0001-11;ENCORE LONG FIA;2026-08-31;Ações;Ação;1;100;VULC3;V",
+        "FI;22.222.222/0001-22;GUEPARDO MASTER FIA;2026-08-31;Ações;Ação;1;100;VULC3;V",
+    ] + [f"FI;99.999.999/0001-99;OUTRO FUNDO {i:03d} FIA;2026-08-31;Ações;Ação;1;10;VALE3;VALE" for i in range(40)]
+    (coletor.cache_dir() / "cda_fi_202608.zip").write_bytes(_zip("cda_fi_BLC_4_202608.csv", cab4 + "\n".join(linhas_cheias)))
+    # penúltimo e último incompletos (< 50% do tamanho de 202608), só com SPX
+    incomp = "FI;33.333.333/0001-33;SPX FALCON FIA;2026-10-31;Ações;Ação;1;100;VULC3;V"
+    (coletor.cache_dir() / "cda_fi_202610.zip").write_bytes(_zip("cda_fi_BLC_4_202610.csv", cab4 + incomp))
+    (coletor.cache_dir() / "cda_fi_202611.zip").write_bytes(_zip("cda_fi_BLC_4_202611.csv", cab4 + incomp))
+
+    c = base.abrir()
+    cfg = {"gestoras": [
+        {"nome": "Encore", "padroes": ["^ENCORE"]},
+        {"nome": "Guepardo", "padroes": ["^GUEPARDO"]},
+        {"nome": "SPX", "padroes": ["^SPX"]},
+    ]}
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(404))) as cli:
+        r = coletor.rodar_historico(c, cfg, cli, hoje=date(2026, 12, 4))
+    assert set(r["fundos"]) == {"Encore", "Guepardo"}
+    assert "SPX" in r["sem_fundo"]
+
+
 def test_recompra_e_participacao_relevante_viram_sinal(home):
     m = _mercado(home)
     d, agora = (HOJE - timedelta(days=1)).isoformat(), mbase.agora()
@@ -648,6 +733,40 @@ def test_pautas_priorizam_tese_e_explicam(home):
     assert dossie.frase(its[1]) == "A empresa anunciou recompra de ações"
 
 
+def test_casas_de_analise_detecta_casa_e_filtra_recomendacao():
+    xml = """<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
+<item><title>BTG eleva preço-alvo de VULC3 e reitera compra</title><link>https://mt/1</link><pubDate>Thu, 03 Dec 2026 12:00:00 GMT</pubDate></item>
+<item><title>Itaú BBA rebaixa PRIO3 para neutro</title><link>https://mt/2</link><pubDate>Thu, 03 Dec 2026 12:00:00 GMT</pubDate></item>
+<item><title>VULC3 divulga resultado do 3T</title><link>https://mt/3</link><pubDate>Thu, 03 Dec 2026 12:00:00 GMT</pubDate></item>
+<item><title>Analista recomenda cautela com a bolsa</title><link>https://mt/4</link><pubDate>Thu, 03 Dec 2026 12:00:00 GMT</pubDate></item>
+</channel></rss>""".encode()
+    f = {"nome": "Money Times", "url": "u", "item": "analise", "dias": 3, "exigir_ticker": True, "filtro": "RECOMENDACAO", "detectar_casa": True}
+    its = feeds.de_rss(f, xml, {"VULC3", "PRIO3"}, hoje=date(2026, 12, 4))
+    assert [(i.fonte, i.tickers, i.tipo) for i in its] == [("BTG Pactual", ["VULC3"], "analise"), ("Itaú BBA", ["PRIO3"], "analise")]
+    assert feeds.casa_citada("XP Asset lança fundo") is None and feeds.casa_citada("Itaú corta alvo") == "Itaú"
+    gn = feeds.fontes_google_news({"google_news": [{"nome": "BTG", "q": "BTG", "item": "analise", "filtro": "RECOMENDACAO", "detectar_casa": True}]})
+    assert gn[0]["detectar_casa"] and gn[0]["filtro"] == "RECOMENDACAO"
+
+
+def test_nome_de_pregao_vira_ticker_e_vozes_agrupam():
+    from investir.radar import base as b, dossie
+
+    b.definir_apelidos({"SMART FIT": "SMFT3", "VULCABRAS": "VULC3"})
+    try:
+        assert b.achar_tickers("Encore aposta na Smart Fit e na Vulcabrás", {"SMFT3", "VULC3"}) == ["SMFT3", "VULC3"]
+        assert b.achar_tickers("Smartfitness cresce", None) == []
+    finally:
+        b.definir_apelidos({})
+    base = {"payload": {}, "url": "u", "estado": "novo", "tickers": []}
+    its = [{**base, "id": 1, "tipo": "carta", "fonte": "Stock Pickers (podcast)", "titulo": "a", "data_evento": "2026-12-03", "reputacao": 1.1},
+           {**base, "id": 2, "tipo": "carta", "fonte": "Stock Pickers (podcast)", "titulo": "b", "data_evento": "2026-12-01", "reputacao": 1.1},
+           {**base, "id": 3, "tipo": "analise", "fonte": "BTG Pactual", "titulo": "c", "data_evento": "2026-12-02", "tickers": ["VULC3"]},
+           {**base, "id": 4, "tipo": "carta", "fonte": "Velha", "titulo": "d", "data_evento": "2026-10-01"},
+           {**base, "id": 5, "tipo": "fato", "fonte": "CVM", "titulo": "e", "data_evento": "2026-12-03"}]
+    v = dossie.vozes(its, hoje=date(2026, 12, 4))
+    assert [g["fonte"] for g in v] == ["Stock Pickers (podcast)", "BTG Pactual"] and v[0]["n"] == 2 and [i["id"] for i in v[0]["itens"]] == [1, 2]
+
+
 RSS_VAZIO = b'<rss version="2.0"><channel><title>Fonte artificial</title><link>https://fixture.invalid</link></channel></rss>'
 
 
@@ -660,9 +779,11 @@ def sem_rede(home, monkeypatch):
     respostas = {}
 
     def responder(req):
-        if req.url.host not in ("fixture.invalid", "public.api.bsky.app", "news.google.com", "data.sec.gov"):
+        if req.url.host not in ("fixture.invalid", "public.api.bsky.app", "news.google.com", "data.sec.gov", "www.sec.gov"):
             pytest.fail("Host inesperado no teste")
         chave = str(req.url)
+        if req.url.path == "/robots.txt" and chave not in respostas:
+            return httpx.Response(404)  # sem robots.txt: coleta permitida (RFC 9309)
         if chave not in respostas:
             pytest.fail(f"requisição inesperada em fixture: {req.url.host}")
         resp = respostas[chave]
@@ -762,7 +883,8 @@ def test_radar_sem_configuracao_13f_e_x(sem_rede, monkeypatch, capsys):
     cfg, _ = sem_rede
     cfg["gurus"] = [{"nome": "Gestor artificial", "cik": "1"}]
     with closing(rb.abrir()) as c:
-        rb.registrar_coleta(c, "13f", rb.SEM_NOVIDADES, ts="2026-11-04T10:00:00+00:00")
+        rb.registrar_coleta(c, "13f", rb.SEM_NOVIDADES,
+                            {"comparacao_validada": True, "versao_status": 1}, ts="2026-11-04T10:00:00+00:00")
         rb.registrar_coleta(c, "x", rb.SEM_NOVIDADES, ts="2026-12-04T10:00:00+00:00")
     codigo, r = _cli(monkeypatch, capsys, "13f", "discussoes")
     assert codigo != 0 and r["status"] == rb.DESABILITADA
@@ -836,7 +958,7 @@ def test_radar_http_200_com_corpo_invalido_nao_e_sucesso(sem_rede, monkeypatch, 
     assert codigo != 0 and r["status"] == rb.ERRO
 
 
-def test_radar_13f_http_erro_nao_e_coleta_vazia(sem_rede, monkeypatch, capsys):
+def test_radar_13f_http_erro_nao_e_coleta_vazia(sem_rede, monkeypatch, capsys, caplog):
     cfg, respostas = sem_rede
     ua = "Contato Artificial usuario@fixture.invalid"
     monkeypatch.setenv("INVESTIR_SEC_UA", ua)
@@ -845,7 +967,11 @@ def test_radar_13f_http_erro_nao_e_coleta_vazia(sem_rede, monkeypatch, capsys):
     codigo, r = _cli(monkeypatch, capsys, "13f")
     assert codigo != 0 and r["status"] == rb.ERRO
     assert "HTTP 403" in r["fontes"]["13f"]["subfontes"]["13f:Gestor fictício"]["detalhe"]
-    assert ua not in json.dumps(r)
+    assert ua not in json.dumps(r) + caplog.text
+    with closing(rb.abrir()) as c:
+        assert ua not in str([tuple(x) for x in c.execute("SELECT * FROM coletas")])
+    html = TestClient(create_app(require_auth=False)).get("/radar").text
+    assert "Resposta HTTP 403" in html and "sem novidades" not in html and ua not in html
 
 
 def test_radar_base_ausente_sem_criar_arquivo(home):
@@ -865,7 +991,8 @@ def test_radar_frescor_respeita_cadencia(home):
     with closing(rb.abrir()) as c:
         for fonte, dias in (("mercado", 2), ("feeds", 2), ("cda", 20), ("13f", 60), ("historico", 40),
                              ("discussoes", 0), ("x", 0)):
-            rb.registrar_coleta(c, fonte, rb.SEM_NOVIDADES, ts=(agora - timedelta(days=dias)).isoformat())
+            rb.registrar_coleta(c, fonte, rb.SEM_NOVIDADES, {"comparacao_validada": True, "versao_status": 1},
+                                ts=(agora - timedelta(days=dias)).isoformat())
     ss = _fontes(agora_em=agora)
     assert {f for f, r in ss.items() if r["antigo"]} == {"feeds", "historico"}
     assert ss["13f"]["cadencia_dias"] == 93 and ss["cda"]["cadencia_dias"] == 31
@@ -906,7 +1033,6 @@ def test_radar_le_e_migra_coletas_antigas(home):
 
 def test_radar_cda_falha_preserva_retratos_e_ideias(home, monkeypatch):
     cfg = {"gestoras": GESTORAS}
-    data = _zip_cda([_l("DYNAMO COUGAR FIA", "PRIO3", 100, 1000)], "202609")
     with closing(rb.abrir()) as c:
         cda.gravar_retrato(c, "Dynamo", "202608", {"TEST3": cda.Posicao("TEST3", "", 100, 1000)})
         rb.gravar(c, [rb.Item("antiga", "gestora", "Dynamo", "Ideia válida", HOJE)])
@@ -914,6 +1040,8 @@ def test_radar_cda_falha_preserva_retratos_e_ideias(home, monkeypatch):
         def responder(req):
             if str(req.url) == cda.BASE_URL:
                 return httpx.Response(200, text='<a href="cda_fi_202608.zip">a</a><a href="cda_fi_202609.zip">b</a>')
+            mes = req.url.path[-10:-4]
+            data = _zip_cda([_l("DYNAMO COUGAR FIA", "PRIO3", 100, 1000)], mes)
             return httpx.Response(200, content=data, headers={"content-length": str(len(data))})
 
         atingiu_comparacao = False
@@ -1012,3 +1140,525 @@ def test_radar_tela_com_banco_corrompido_exibe_alerta_sem_alterar_arquivo(home):
     assert r.status_code == 200
     assert "Não foi possível ler os registros de coleta." in r.text
     assert arq.read_bytes() == b"corrompido-fixture"
+
+
+# ---------- issue #84: SEC fechada sem contato e comparação 13F explícita ----------
+UA_13F_FIXTURE = "Projeto Ficticio contato-13f@fixture.invalid"
+GURU_13F_FIXTURE = {"nome": "Gestor Fictício", "cik": "1"}
+CUSIP_13F_FIXTURE = "FICT00001"
+ACC_13F_FIXTURE = ("0000000001-26-000002", "0000000001-26-000001")
+
+
+def _13f_xml(qtd: int, valor: int = 100) -> bytes:
+    return f"""<informationTable xmlns="http://www.sec.gov/edgar/document/thirteenf/informationtable">
+    <infoTable><nameOfIssuer>EMISSOR FICTICIO</nameOfIssuer><titleOfClass>COM</titleOfClass>
+    <cusip>{CUSIP_13F_FIXTURE}</cusip><value>{valor}</value>
+    <shrsOrPrnAmt><sshPrnamt>{qtd}</sshPrnamt><sshPrnamtType>SH</sshPrnamtType></shrsOrPrnAmt>
+    </infoTable></informationTable>""".encode()
+
+
+def _13f_respostas(*, qtd_atual: int = 20, n: int = 2, emenda: bool = False):
+    recent = {"form": ["13F-HR"] * n, "accessionNumber": list(ACC_13F_FIXTURE[:n]),
+              "filingDate": ["2026-11-14", "2026-08-14"][:n],
+              "reportDate": ["2026-09-30", "2026-06-30"][:n]}
+    if emenda:
+        for k, v in zip(recent, ("13F-HR/A", "0000000001-26-000003", "2026-11-20", "2026-09-30")):
+            recent[k].insert(0, v)
+    out = {sec13f.SUBMISSIONS.format(cik="0000000001"): httpx.Response(200, json={"filings": {"recent": recent}})}
+    if n == 2:
+        for acc, qtd in zip(ACC_13F_FIXTURE, (qtd_atual, 10), strict=True):
+            pasta = sec13f.ARQUIVO.format(cik_int=1, acc=acc.replace("-", ""))
+            out[pasta + "index.json"] = httpx.Response(200, json={"directory": {"item": [{"name": "table.xml"}]}})
+            out[pasta + "table.xml"] = httpx.Response(200, content=_13f_xml(qtd))
+    return out
+
+
+@pytest.mark.parametrize(("ua", "motivo"), [
+    (None, "ausente"), ("contato-nao-vazio", "invalido"),
+    ("Projeto Contato@EXEMPLO.com.br", "exemplo"),
+])
+def test_13f_bloqueio_sem_http_e_motivo_visivel(sem_rede, monkeypatch, caplog, ua, motivo):
+    cfg, _ = sem_rede  # qualquer HTTP é falha do teste
+    cfg["gurus"] = [GURU_13F_FIXTURE, {"nome": "Segundo gestor", "cik": "2"}]
+    cfg["sec_user_agent"] = UA_13F_FIXTURE  # radar.json não contorna a política
+    if ua is not None:
+        monkeypatch.setenv("INVESTIR_SEC_UA", ua)
+    resultado = coletor.rodar(["13f"])["13f"]
+    assert (resultado["status"], resultado["motivo_configuracao"]) == (rb.DESABILITADA, motivo)
+    with closing(rb.abrir()) as c, httpx.Client() as cliente:
+        with pytest.raises(sec_contato.ErroConfiguracaoSEC) as err:
+            sec13f.coletar(c, GURU_13F_FIXTURE, cliente)
+        assert err.value.motivo == motivo
+        coletas = c.execute("SELECT * FROM coletas ORDER BY id").fetchall()
+        assert len(coletas) == 3
+        for r in coletas:
+            assert r["status"] == rb.DESABILITADA
+            assert json.loads(r["detalhe"])["motivo_configuracao"] == motivo
+        assert c.execute("SELECT COUNT(*) FROM carteiras").fetchone()[0] == 0
+    web = TestClient(create_app(require_auth=False))
+    html = web.get("/radar").text
+    saude = web.get("/api/saude").text
+    for texto in (sec_contato.MOTIVOS[motivo], "Gestores · SEC 13F", "13F-HR/A"):
+        assert texto in html
+    assert sec_contato.MOTIVOS[motivo] in web.get("/saude/detalhe").text
+    assert "sem novidades" not in html
+    if ua:
+        assert all(ua not in s for s in (html, saude, caplog.text, str(err.value),
+                                         json.dumps(resultado), str([tuple(r) for r in coletas])))
+
+
+@pytest.mark.parametrize("n", [0, 1])
+def test_13f_menos_de_dois_distintos_nao_e_sucesso(sem_rede, monkeypatch, capsys, n):
+    cfg, respostas = sem_rede
+    cfg["gurus"] = [GURU_13F_FIXTURE]
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_13F_FIXTURE)
+    respostas.update(_13f_respostas(n=n, emenda=True))
+    codigo, cli = _cli(monkeypatch, capsys, "13f")
+    assert codigo != 0 and cli["status"] == rb.SEM_COMPARAVEIS
+    fontes = _fontes()
+    assert fontes["13f"]["status"] == rb.SEM_COMPARAVEIS
+    assert fontes["13f:Gestor Fictício"]["ultimo_sucesso"] is None
+    html = TestClient(create_app(require_auth=False)).get("/radar").text
+    assert "Menos de dois relatórios comparáveis" in html
+    assert "sem novidades" not in html
+
+
+@pytest.mark.parametrize("dado_anomalo", ["json", "arrays", "indice", "xml", "valor", "linha", "vazio"])
+def test_13f_resposta_anomala_nao_e_ausencia_de_movimento(sem_rede, monkeypatch, dado_anomalo):
+    cfg, respostas = sem_rede
+    cfg["gurus"] = [GURU_13F_FIXTURE]
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_13F_FIXTURE)
+    respostas.update(_13f_respostas())
+    sub = sec13f.SUBMISSIONS.format(cik="0000000001")
+    pasta = sec13f.ARQUIVO.format(cik_int=1, acc=ACC_13F_FIXTURE[1].replace("-", ""))
+    if dado_anomalo == "json":
+        respostas[sub] = httpx.Response(200, json={"mensagem": UA_13F_FIXTURE})
+    elif dado_anomalo == "arrays":
+        respostas[sub] = httpx.Response(200, json={"filings": {"recent": {
+            "form": ["13F-HR"], "accessionNumber": [], "filingDate": [], "reportDate": []}}})
+    elif dado_anomalo == "indice":
+        respostas[pasta + "index.json"] = httpx.Response(200, json={"directory": {"item": {}}})
+    else:
+        xml = {"xml": b"<xml", "valor": _13f_xml(10).replace(b"<value>100</value>", b"<value>nan</value>"),
+               "linha": _13f_xml(10).replace(b"<cusip>FICT00001</cusip>", b""),
+               "vazio": b"<informationTable/>"}[dado_anomalo]
+        respostas[pasta + "table.xml"] = httpx.Response(200, content=xml)
+    r = coletor.rodar(["13f"])["13f"]
+    assert r["status"] == rb.ERRO
+    assert r["subfontes"]["13f:Gestor Fictício"]["status"] == rb.ERRO
+    with closing(rb.abrir()) as c:
+        assert c.execute("SELECT COUNT(*) FROM carteiras").fetchone()[0] == 0
+        assert c.execute("SELECT COUNT(*) FROM itens").fetchone()[0] == 0
+    html = TestClient(create_app(require_auth=False)).get("/radar").text
+    assert "Erro" in html and "sem novidades" not in html
+    assert UA_13F_FIXTURE not in html
+
+
+@pytest.mark.parametrize("qtd_atual", [10, 20])
+def test_13f_comparacao_validada_na_tela_padrao_e_idempotencia(sem_rede, monkeypatch, caplog, qtd_atual):
+    cfg, respostas = sem_rede
+    cfg["gurus"] = [GURU_13F_FIXTURE]
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_13F_FIXTURE)
+    respostas.update(_13f_respostas(qtd_atual=qtd_atual, emenda=True))
+    movimento = qtd_atual != 10
+    fonte = "13f:Gestor Fictício"
+    r = coletor.rodar(["13f"])["13f"]["subfontes"][fonte]
+    assert r["status"] == (rb.COM_NOVIDADES if movimento else rb.SEM_NOVIDADES)
+    assert r["novos"] == r["movimentos"] == int(movimento)
+    assert [(f["periodo"], f["data"]) for f in r["relatorios"]] == [
+        ("2026-09-30", "2026-11-14"), ("2026-06-30", "2026-08-14")]
+    with closing(rb.abrir()) as c:
+        itens = c.execute("SELECT * FROM itens").fetchall()
+        assert len(itens) == int(movimento)
+        if movimento:
+            it = rb.linha(itens[0])
+            assert it["tickers"] == [] and it["payload"]["cusip"] == CUSIP_13F_FIXTURE
+            assert it["payload"]["data_entrega_anterior"] == "2026-08-14"
+            assert it["payload"]["peso"] == 1
+        assert json.loads(c.execute("SELECT detalhe FROM coletas WHERE fonte=?", (fonte,)).fetchone()[0])["relatorios"] == r["relatorios"]
+    web = TestClient(create_app(require_auth=False))
+    html = web.get("/radar").text
+    assert all(t in html for t in ("Gestores · SEC 13F", "Dois relatórios válidos", "2026-09-30",
+                                   "2026-11-14", "2026-06-30", "2026-08-14", "13F-HR/A"))
+    if movimento:
+        secao = html.split('id="rd-gestores-titulo"', 1)[1]
+        assert all(t in secao for t in ("Emissor Ficticio", "CUSIP", CUSIP_13F_FIXTURE, "Aumentou",
+                                       "100.0%", "arquivo na SEC", "table.xml", "Sem associação comprovada a ticker"))
+        assert f"/ativo/{CUSIP_13F_FIXTURE}" not in secao
+        assert "sem novidades" not in secao
+    else:
+        assert "Nenhum movimento atingiu os critérios de sinal" in html
+        assert "sem novidades" in html
+    respostas.update(_13f_respostas(qtd_atual=qtd_atual, emenda=True))
+    repetida = coletor.rodar(["13f"])["13f"]["subfontes"][fonte]
+    assert repetida["status"] == rb.SEM_NOVIDADES and repetida["novos"] == 0
+    if movimento:
+        assert "já registrado" in repetida["detalhe"]
+    with closing(rb.abrir()) as c:
+        assert c.execute("SELECT COUNT(*) FROM itens").fetchone()[0] == int(movimento)
+        assert UA_13F_FIXTURE not in str([tuple(v) for v in c.execute("SELECT * FROM coletas")])
+    assert UA_13F_FIXTURE not in caplog.text + html + json.dumps(repetida)
+
+
+def test_13f_estado_antigo_sem_prova_nao_vira_sem_novidades(home):
+    with closing(rb.abrir()) as c:
+        rb.registrar_coleta(c, "13f:Gestor antigo", rb.SEM_NOVIDADES, {"versao_status": 1, "novos": 0})
+    f = _fontes()["13f:Gestor antigo"]
+    assert f["status"] == "legado" and f["ultimo_sucesso"] is None
+    assert "sem novidades" not in TestClient(create_app(require_auth=False)).get("/radar").text
+
+
+def test_13f_falha_posterior_preserva_par_valido_e_ideias(sem_rede, monkeypatch):
+    cfg, respostas = sem_rede
+    cfg["gurus"] = [GURU_13F_FIXTURE]
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_13F_FIXTURE)
+    respostas.update(_13f_respostas())
+    assert coletor.rodar(["13f"])["13f"]["status"] == rb.COM_NOVIDADES
+    fonte = "13f:Gestor Fictício"
+    sucesso = _fontes()[fonte]["ultimo_sucesso"]
+    with closing(rb.abrir()) as c:
+        antes = [tuple(r) for r in c.execute("SELECT * FROM carteiras ORDER BY periodo, ativo")]
+        itens = [tuple(r) for r in c.execute("SELECT * FROM itens")]
+    respostas.update(_13f_respostas(qtd_atual=50))
+    pasta = sec13f.ARQUIVO.format(cik_int=1, acc=ACC_13F_FIXTURE[1].replace("-", ""))
+    respostas[pasta + "table.xml"] = httpx.Response(503)
+    assert coletor.rodar(["13f"])["13f"]["status"] == rb.ERRO
+    with closing(rb.abrir()) as c:
+        assert [tuple(r) for r in c.execute("SELECT * FROM carteiras ORDER BY periodo, ativo")] == antes
+        assert [tuple(r) for r in c.execute("SELECT * FROM itens")] == itens
+    f = _fontes()[fonte]
+    assert f["antigo"] and f["ultimo_sucesso"] == sucesso and f["status"] == rb.ERRO
+
+
+def test_13f_misto_nao_renova_sucesso_do_grupo(sem_rede, monkeypatch):
+    cfg, respostas = sem_rede
+    cfg["gurus"] = [GURU_13F_FIXTURE, {"nome": "Gestor sem par", "cik": "2"}]
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_13F_FIXTURE)
+    respostas.update(_13f_respostas(qtd_atual=10))
+    respostas[sec13f.SUBMISSIONS.format(cik="0000000002")] = httpx.Response(200, json={"filings": {"recent": {
+        "form": [], "accessionNumber": [], "filingDate": [], "reportDate": []}}})
+    assert coletor.rodar(["13f"])["13f"]["status"] == rb.PARCIAL
+    f = _fontes()
+    assert f["13f"]["ultimo_sucesso"] is None
+    assert f["13f:Gestor Fictício"]["status"] == rb.SEM_NOVIDADES
+    assert f["13f:Gestor sem par"]["status"] == rb.SEM_COMPARAVEIS
+
+
+def test_13f_migracao_check_m1_preserva_coletas(home):
+    with closing(sqlite3.connect(rb.caminho())) as c:
+        c.execute(rb._COLETAS.replace(", 'sem_comparaveis'", ""))
+        c.execute("INSERT INTO coletas VALUES (42, ?, '13f', ?, ?)",
+                  ("2026-11-15T00:00:00+00:00", rb.SEM_NOVIDADES, '{"versao_status":1,"novos":0}'))
+        c.commit()
+    assert _fontes()["13f"]["status"] == "legado"
+    with closing(rb.abrir()) as c:
+        rb.registrar_coleta(c, "13f", rb.SEM_COMPARAVEIS)
+        assert [tuple(r) for r in c.execute("SELECT id,status FROM coletas ORDER BY id")] == [
+            (42, rb.SEM_NOVIDADES), (43, rb.SEM_COMPARAVEIS)]
+    assert _fontes()["13f"]["status"] == rb.SEM_COMPARAVEIS
+
+
+def test_feed_configuravel_para_sec_tambem_falha_fechado(sem_rede):
+    cfg, _ = sem_rede
+    cfg["feeds"] = [{"nome": "Feed SEC artificial", "url": "https://www.sec.gov/fixture"}]
+    r = coletor.rodar(["feeds"])["feeds"]
+    assert r["status"] == rb.DESABILITADA
+    assert r["subfontes"]["feed:Feed SEC artificial"]["motivo_configuracao"] == "ausente"
+
+
+def test_13f_visivel_mesmo_fora_dos_3000_sinais_diarios(sem_rede, monkeypatch):
+    cfg, respostas = sem_rede
+    cfg["gurus"] = [GURU_13F_FIXTURE]
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_13F_FIXTURE)
+    respostas.update(_13f_respostas())
+    coletor.rodar(["13f"])
+    with closing(rb.abrir()) as c:
+        rb.gravar(c, [rb.Item(chave=f"manual:{i}", tipo="manual", fonte="Fixture",
+                             titulo="Sinal diário artificial", data_evento="2026-12-01") for i in range(3000)])
+        f = jogo.feed(c, None, None, limite=100000)
+        assert len([i for i in f["itens"] if i["tipo"] == "guru"]) == 1
+    html = TestClient(create_app(require_auth=False)).get("/radar").text
+    assert CUSIP_13F_FIXTURE in html
+
+
+# CDA republicada: índice, HEAD e ZIP sempre simulados.
+def test_cda_parcial_completa_refaz_pares_sem_perder_triagem(home):
+    from fixtures_cda import CVMFake, GESTORAS, INICIO, snapshot, zip_cda
+    a, b, d = "202604", "202605", "202606"
+    pos = [("G1 ABERTO FIA", "BASE3", 100, 1000), ("G1 ABERTO FIA", "TRIA3", 100, 1000)]
+    pos_nova = [pos[0], ("G1 ABERTO FIA", "TRIA3", 200, 2000), ("G1 ABERTO FIA", "NOVO3", 100, 1000)]
+    fake = CVMFake({a: zip_cda(a, pos), b: zip_cda(b, pos[:1], cobertura=0), d: zip_cda(d, pos_nova)})
+    cfg = {"gestoras": GESTORAS}
+    with closing(rb.abrir()) as c, fake.client() as cli:
+        r = coletor.rodar_cda(c, cfg, cli, agora=INICIO)
+        assert r["meses"] == [a, d] and r["ignorados_incompletos"] == [b]
+        assert c.execute("SELECT count(*) FROM carteiras WHERE periodo=?", (b,)).fetchone()[0] == 0
+        comprovar = lambda mes, ticker: c.execute("SELECT * FROM itens WHERE chave LIKE ?", (f"cda:G1:{mes}:{ticker}:%",)).fetchone()
+        rb.triar(c, comprovar(d, "TRIA3")["id"], "guardar", nota="fixture")
+        preservada = tuple(comprovar(d, "TRIA3"))
+        assert comprovar(d, "NOVO3")
+        primeira = r["extratos"][b]
+
+        fake.arquivos[b] = zip_cda(b, pos_nova)
+        # Mudou o tamanho/validador antes da cadência, então reavalia.
+        fake.validadores[b] = {"ETag": '"completo"'}
+        depois = INICIO + timedelta(days=1)
+        r = coletor.rodar_cda(c, cfg, cli, agora=depois)
+        assert r["meses"] == [a, b, d] and r["alterados"] == [b]
+        assert comprovar(d, "NOVO3") is None  # o par correto passou a ser b -> d
+        assert comprovar(b, "NOVO3") is not None
+        assert tuple(comprovar(d, "TRIA3")) == preservada
+        assert c.execute("SELECT valor FROM carteiras WHERE periodo=? AND ativo='NOVO3'", (b,)).fetchone()[0] == 1000
+        e = r["extratos"][b]
+        assert e["versao"] == 2 and e["sha256"] != primeira["sha256"] and e["reconstruido"]
+        assert e["primeira_extracao"] == primeira["primeira_extracao"] == INICIO.isoformat()
+        assert e["extraido_em"] == e["ultima_revalidacao"] == depois.isoformat()
+        assert "reconstruído" in rb.linha(comprovar(b, "NOVO3"))["payload"]["extratos"][1]["rotulo"]
+        with TestClient(create_app(require_auth=False)) as painel:
+            assert "reconstruído posteriormente" in painel.get("/radar").text
+            detalhe = painel.get(f"/radar/ideia/{comprovar(b, 'NOVO3')['id']}").text
+            assert e["sha256"] in detalhe and "não point-in-time" in detalhe
+        assert "reconstruído" in fx.radar_ideia(comprovar(b, "NOVO3")["id"])["rotulo_cda"]
+        assert c.execute("SELECT count(*) FROM cda_versoes WHERE periodo=?", (b,)).fetchone()[0] == 2
+        antes = snapshot(c, ["carteiras", "itens", "acoes", "cda_extratos", "cda_versoes", "cda_dados", "ajustes"])
+        fake.limpar()
+        r = coletor.rodar_cda(c, cfg, cli, agora=depois)
+        assert fake.gets() == [] and not r["novos"] and not r["refeitos"]
+        assert snapshot(c, list(antes)) == antes
+
+
+def test_cda_revelacao_neutra_e_republicacao_remove_sinal_obsoleto(home):
+    from fixtures_cda import CVMFake, GESTORAS, INICIO, carteira
+    from investir.radar import dossie
+
+    a, b, d = "202604", "202605", "202606"
+    fake = CVMFake({a: carteira(a), b: carteira(b, sigilo=True), d: carteira(d)})
+    cfg = {"gestoras": GESTORAS}
+    with closing(rb.abrir()) as c, fake.client() as cli:
+        coletor.rodar_cda(c, cfg, cli, agora=INICIO)
+        itens = [rb.linha(r) for r in c.execute("SELECT * FROM itens")]
+        assert len(itens) == 1 and itens[0]["payload"]["movimento"] == "revelada"
+        assert itens[0]["payload"]["talvez_sigilo"] and dossie._lado(itens[0]) == 0
+        assert "pode ser fim de sigilo" in itens[0]["titulo"]
+        fake.arquivos[b] = carteira(b)
+        r = coletor.rodar_cda(c, cfg, cli, agora=INICIO + timedelta(days=7))
+        assert r["alterados"] == [b]
+        assert c.execute("SELECT count(*) FROM itens").fetchone()[0] == 0
+        assert c.execute("SELECT valor FROM carteiras WHERE periodo=? AND ativo='TEST3'", (b,)).fetchone()[0] == 1000
+        # A divulgação pode também ser retificada para ocultar uma posição.
+        fake.arquivos[d] = carteira(d, sigilo=True)
+        coletor.rodar_cda(c, cfg, cli, agora=INICIO + timedelta(days=8))
+        assert c.execute("SELECT count(*) FROM itens").fetchone()[0] == 0
+        assert c.execute("SELECT count(*) FROM carteiras WHERE periodo=? AND ativo='TEST3'", (d,)).fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("validador", ["ETag", "Last-Modified"])
+def test_cda_revalidacao_mes_antigo_mesmo_tamanho_e_janela(home, validador):
+    from fixtures_cda import CVMFake, GESTORAS, INICIO, carteira, snapshot
+    meses = ["202601", "202602", "202603", "202604", "202605"]
+    a, b, d, e, f = meses
+    fake = CVMFake({m: carteira(m) for m in meses})
+    fake.validadores[a] = {validador: '"v1"' if validador == "ETag" else "Mon, 01 Jun 2026 00:00:00 GMT"}
+    cfg = {"gestoras": GESTORAS, "cda_meses": 5, "cda_revalidacao_meses": 2, "cda_revalidacao_dias": 7}
+    with closing(rb.abrir()) as c, fake.client() as cli:
+        coletor.rodar_cda(c, cfg, cli, agora=INICIO)
+        # Encolhe o cache, mas mantém o extrato antigo e o vizinho para recomparar.
+        cfg["cda_meses"] = 3
+        antigo = fake.arquivos[a]
+        fake.arquivos[a] = carteira(a, q=200, v=2000)
+        assert len(antigo) == len(fake.arquivos[a]) and antigo != fake.arquivos[a]
+        fake.validadores[a] = {validador: '"v2"' if validador == "ETag" else "Tue, 02 Jun 2026 00:00:00 GMT"}
+        # Sem validador de mudança: também mudou no mês recente, só será
+        # descoberto no GET incondicional da cadência.
+        fake.arquivos[f] = carteira(f, q=200, v=2000)
+        fake.arquivos[b] = carteira(b, q=300, v=3000)  # fora da janela, sem indício HTTP
+        fake.limpar()
+        r = coletor.rodar_cda(c, cfg, cli, agora=INICIO + timedelta(days=1))
+        assert fake.gets() == [a] and r["alterados"] == [a]
+        assert not (coletor.cache_dir() / f"cda_fi_{a}.zip").exists()
+        assert c.execute("SELECT quantidade FROM carteiras WHERE periodo=? AND ativo='TEST3'", (a,)).fetchone()[0] == 200
+        assert c.execute("SELECT quantidade FROM carteiras WHERE periodo=? AND ativo='TEST3'", (f,)).fetchone()[0] == 100
+        assert c.execute("SELECT chave FROM itens WHERE chave=?", (f"cda:G1:{b}:TEST3:reducao",)).fetchone()
+        fake.limpar()
+        r = coletor.rodar_cda(c, cfg, cli, agora=INICIO + timedelta(days=7))
+        assert fake.gets() == [e, f] and r["alterados"] == [f]
+        assert r["extratos"][e]["versao"] == 1 and r["extratos"][e]["ultima_revalidacao"] == (INICIO + timedelta(days=7)).isoformat()
+        assert r["extratos"][e]["extraido_em"] == INICIO.isoformat()
+        assert c.execute("SELECT quantidade FROM carteiras WHERE periodo=? AND ativo='TEST3'", (b,)).fetchone()[0] == 100
+        estado = snapshot(c, ["cda_extratos", "cda_versoes", "itens", "carteiras"])
+        fake.limpar()
+        r = coletor.rodar_cda(c, cfg, cli, agora=INICIO + timedelta(days=7))
+        assert fake.gets() == [] and not r["novos"] and not r["refeitos"]
+        assert snapshot(c, list(estado)) == estado
+
+
+@pytest.mark.parametrize("falha", ["http", "zip", "csv", "contracao"])
+def test_cda_revalidacao_atomica_preserva_tambem_cache(home, falha):
+    from fixtures_cda import CVMFake, GESTORAS, INICIO, carteira, snapshot, zip_membros
+
+    a, b = "202605", "202606"
+    fake = CVMFake({a: carteira(a), b: carteira(b)})
+    cfg = {"gestoras": GESTORAS}
+    with closing(rb.abrir()) as c, fake.client() as cli:
+        coletor.rodar_cda(c, cfg, cli, agora=INICIO)
+        estado = snapshot(c, ["cda_extratos", "cda_versoes", "cda_dados", "itens", "carteiras", "ajustes"])
+        cache = {p.name: p.read_bytes() for p in coletor.cache_dir().glob("*.zip")}
+        fake.arquivos[a] = carteira(a, q=200, v=2000)
+        if falha == "http":
+            fake.erros[("GET", b)] = 503
+        elif falha == "zip":
+            fake.arquivos[b] = b"nao e zip"
+        elif falha == "csv":
+            fake.arquivos[b] = zip_membros({f"cda_fi_BLC_4_{b}.csv": "COLUNA_ERRADA\n" + "x" * 5000})
+        else:
+            fake.arquivos[b] = carteira(b, cobertura=0)
+        r = coletor._executar(c, "cda", lambda: coletor.rodar_cda(c, cfg, cli, agora=INICIO + timedelta(days=7)))
+        assert r["status"] == rb.ERRO
+        assert snapshot(c, list(estado)) == estado
+        assert {p.name: p.read_bytes() for p in coletor.cache_dir().glob("*.zip")} == cache
+
+
+def test_cda_primeira_rodada_parcial_guarda_versao_sem_fingir_comparacao(home):
+    from fixtures_cda import CVMFake, GESTORAS, INICIO, carteira
+
+    a, b = "202605", "202606"
+    fake = CVMFake({a: carteira(a), b: carteira(b, cobertura=0)})
+    with closing(rb.abrir()) as c, fake.client() as cli:
+        r = coletor.rodar_cda(c, {"gestoras": GESTORAS}, cli, agora=INICIO)
+        assert r["status"] == rb.ERRO and r["meses"] == [a]
+        assert r["extratos"][b]["versao"] == 1 and r["extratos"][b]["primeira_extracao"] == INICIO.isoformat()
+        assert c.execute("SELECT count(*) FROM itens").fetchone()[0] == 0
+        fake.arquivos[b] = carteira(b)
+        r = coletor.rodar_cda(c, {"gestoras": GESTORAS}, cli, agora=INICIO + timedelta(days=1))
+        assert r["meses"] == [a, b] and r["status"] == rb.SEM_NOVIDADES
+        assert r["extratos"][b]["versao"] == 2 and r["extratos"][b]["primeira_extracao"] == INICIO.isoformat()
+
+
+def test_cda_radar_migra_legado_sem_inventar_data_ou_apagar_arquivo_historico(home):
+    from fixtures_cda import CVMFake, GESTORAS, INICIO, carteira
+
+    a, b, fora_indice = "202605", "202606", "202501"
+    fake = CVMFake({a: carteira(a), b: carteira(b)})
+    with closing(rb.abrir()) as c, fake.client() as cli:
+        for m in (a, fora_indice):
+            cda.gravar_retrato(c, "G1", m, {"TEST3": cda.Posicao("TEST3", "", 100, 1000)})
+        rb.gravar(c, [rb.Item(f"cda:G1:{b}:TEST3:nova", "gestora", "G1", "Sinal legado", "2026-06-28", tickers=["TEST3"])])
+        rb.triar(c, c.execute("SELECT id FROM itens").fetchone()[0], "guardar")
+        antes = tuple(c.execute("SELECT * FROM itens").fetchone())
+        r = coletor.rodar_cda(c, {"gestoras": GESTORAS}, cli, agora=INICIO)
+        assert r["extratos"][a]["primeira_extracao"] is None
+        assert r["extratos"][a]["reconstruido"] and r["extratos"][a]["extraido_em"] == INICIO.isoformat()
+        assert tuple(c.execute("SELECT * FROM itens").fetchone()) == antes
+        assert c.execute("SELECT valor FROM carteiras WHERE periodo=?", (fora_indice,)).fetchone()[0] == 1000
+        assert "legado" in fx.radar_ideia(antes[0])["rotulo_cda"]
+
+
+def test_cda_hash_igual_nao_cria_versao_so_por_etag_e_head_opcional(home):
+    from fixtures_cda import CVMFake, GESTORAS, INICIO, carteira, snapshot
+    from investir.radar import cda_revalidacao as rev
+
+    a, b = "202605", "202606"
+    # Janela padrão cobre seis meses e as margens de publicação/cadência.
+    calendario = [f"2026{m:02d}" for m in range(1, 11)]
+    assert rev.Politica().recentes(calendario) == set(calendario[1:])
+    fake = CVMFake({a: carteira(a), b: carteira(b, q=200, v=2000)})
+    fake.validadores[a] = {"ETag": '"v1"'}
+    with closing(rb.abrir()) as c, fake.client() as cli:
+        coletor.rodar_cda(c, {"gestoras": GESTORAS}, cli, agora=INICIO)
+        estado = snapshot(c, ["cda_versoes", "carteiras", "itens"])
+        fake.validadores[a] = {"ETag": '"v2"'}  # conteúdo exatamente igual
+        fake.erros[("HEAD", b)] = 405
+        fake.limpar()
+        r = coletor.rodar_cda(c, {"gestoras": GESTORAS}, cli, agora=INICIO + timedelta(days=1))
+        assert fake.gets() == [a] and r["alterados"] == []
+        assert r["extratos"][a]["ultima_revalidacao"] == (INICIO + timedelta(days=1)).isoformat()
+        assert r["extratos"][a]["versao"] == 1 and not r["extratos"][a]["reconstruido"]
+        assert snapshot(c, list(estado)) == estado
+        fake.arquivos[b] = carteira(b, q=300, v=3000)
+        fake.limpar()
+        r = coletor.rodar_cda(c, {"gestoras": GESTORAS}, cli, agora=INICIO + timedelta(days=7))
+        assert fake.gets() == [b] and r["alterados"] == [b]
+        assert snapshot(c, ["itens"]) != {"itens": estado["itens"]}
+
+
+def test_placar_cda_nao_da_credito_antes_da_coleta(home, monkeypatch):
+    # Nem o rótulo histórico nem o placar são um backtest da republicação.
+    with closing(rb.abrir()) as c:
+        rb.gravar(c, [rb.Item("cda:G1:202605:TEST3:nova", "gestora", "G1", "fixture", "2026-05-28",
+                            tickers=["TEST3"], payload={"movimento": "nova"})])
+        c.execute("UPDATE itens SET coletado_em='2026-08-15T10:00:00+00:00'")
+        c.commit()
+        itens = [rb.linha(r) for r in c.execute("SELECT * FROM itens")]
+        datas = []
+        def retorno(m, tk, d):
+            datas.append(d)
+            return 0.2 if tk == "TEST3" else 0.1
+        monkeypatch.setattr(rk, "retorno_desde", retorno)
+        assert jogo.placar_fontes(itens, object(), hoje=date(2026, 8, 20)) == []
+        assert datas == []
+        assert jogo.placar_fontes(itens, object(), hoje=date(2026, 10, 1))[0]["media"] == pytest.approx(0.1)
+        assert datas == ["2026-08-15", "2026-08-15"]
+
+
+def test_cda_republicada_preserva_item_vinculado_a_tese(home):
+    """Item ligado a tese via radar_vincular (estado='novo', triado_em=NULL, tese_id!=NULL)
+    não pode ser apagado nem receber segundo sinal contraditório numa republicação CDA."""
+    from fixtures_cda import CVMFake, GESTORAS, INICIO, zip_cda
+
+    a, b, d = "202604", "202605", "202606"
+    pos = [("G1 ABERTO FIA", "BASE3", 100, 1000)]
+    pos_nova = [*pos, ("G1 ABERTO FIA", "VINC3", 100, 1000)]
+    fake = CVMFake({a: zip_cda(a, pos), b: zip_cda(b, pos, cobertura=0), d: zip_cda(d, pos_nova)})
+    cfg = {"gestoras": GESTORAS}
+    with closing(rb.abrir()) as c, fake.client() as cli:
+        coletor.rodar_cda(c, cfg, cli, agora=INICIO)
+        vinc = c.execute("SELECT * FROM itens WHERE chave='cda:G1:202606:VINC3:nova'").fetchone()
+        assert vinc is not None
+        rb.triar(c, vinc["id"], "vincular", nota="evidência ligada", tese_id=7)
+        antes = tuple(c.execute("SELECT * FROM itens WHERE id=?", (vinc["id"],)).fetchone())
+        assert antes is not None
+
+        # Republicação completa de b faz a entrada em VINC3 acontecer em b (não mais em d).
+        fake.arquivos[b] = zip_cda(b, pos_nova)
+        fake.validadores[b] = {"ETag": '"v2"'}
+        coletor.rodar_cda(c, cfg, cli, agora=INICIO + timedelta(days=1))
+        depois = c.execute("SELECT * FROM itens WHERE id=?", (vinc["id"],)).fetchone()
+        assert depois is not None and tuple(depois) == antes
+        # Também preserva se o movimento do mesmo mês mudar para outra direção.
+        fake.arquivos[d] = zip_cda(d, [pos[0], ("G1 ABERTO FIA", "VINC3", 200, 2000)])
+        fake.validadores[d] = {"ETag": '"v2"'}
+        coletor.rodar_cda(c, cfg, cli, agora=INICIO + timedelta(days=2))
+        assert c.execute("SELECT COUNT(*) FROM itens WHERE tipo='gestora' AND data_evento LIKE '2026-06-%' AND tickers LIKE '%VINC3%'").fetchone()[0] == 1
+        with TestClient(create_app(require_auth=False)) as painel:
+            assert "Sinal preservado da triagem" in painel.get(f"/radar/ideia/{vinc['id']}").text
+
+
+def test_13f_erro_e_sem_comparaveis_sem_nenhum_sucesso_e_erro(sem_rede, monkeypatch, capsys):
+    """Com zero gestores comparados com sucesso e ao menos um erro HTTP, o grupo 13F
+    deve ser erro (e a CLI retornar código != 0), não parcial."""
+    cfg, respostas = sem_rede
+    cfg["gurus"] = [GURU_13F_FIXTURE, {"nome": "Gestor sem par", "cik": "2"}]
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_13F_FIXTURE)
+    respostas[sec13f.SUBMISSIONS.format(cik="0000000001")] = httpx.Response(503)
+    respostas[sec13f.SUBMISSIONS.format(cik="0000000002")] = httpx.Response(200, json={"filings": {"recent": {
+        "form": [], "accessionNumber": [], "filingDate": [], "reportDate": []}}})
+    codigo, cli = _cli(monkeypatch, capsys, "13f")
+    assert codigo == 1 and cli["status"] == rb.ERRO
+    assert _fontes()["13f"]["status"] == rb.ERRO
+
+
+def test_radar_ideia_qualidade_legada_nao_renderiza_vnone(home):
+    """Item de qualidade com extrato CDA legado (versao=None, extraido_em=None) não exibe vNone/None."""
+    with closing(rb.abrir()) as c:
+        rb.gravar(c, [rb.Item(
+            chave="triagem:TEST3:2026-08", tipo="qualidade", fonte="Triagem CVM",
+            titulo="TEST3: qualidade 0.80", data_evento="2026-08-15", tickers=["TEST3"],
+            payload={
+                "conviccao": {"n_gestoras": 1, "rotulo": "Extrato CDA legado, data/versão não verificadas; não point-in-time."},
+                "extratos": [{"periodo": "202605", "sha256": "a" * 64, "versao": None, "extraido_em": None}],
+            },
+        )])
+        iid = c.execute("SELECT id FROM itens").fetchone()[0]
+    html = TestClient(create_app(require_auth=False)).get(f"/radar/ideia/{iid}").text
+    assert "vNone" not in html and "extração None" not in html
+    assert "versão legada" in html and "não registrada" in html

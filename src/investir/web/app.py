@@ -13,7 +13,8 @@ Terminal de research (web/terminal.py):
   /desk (Research Desk), /desk/descobrir, /desk/{id}     (/research redireciona para /desk)
   POST /desk/pedir                                       única escrita: grava só em terminal-fila/fila.sqlite
   /empresas, /empresas/{ticker}
-  /catalisadores, /laboratorio                             áreas anunciadas, ainda sem dados
+  /gestoras, /gestoras/ranking, /catalisadores            inteligência de gestoras, somente leitura
+  /laboratorio                                             testes walk-forward e suas teses contra o BOVA11
   /patrimonio                                              redireciona para / (Hoje)
 """
 
@@ -36,7 +37,7 @@ import re
 from contextlib import closing
 
 from .. import saude as operacional
-from . import auth, dados, meus_dados, mercado as mdados, paginas, paginas_mercado, paginas_saude, radar, teses, terminal
+from . import auth, catalisadores, dados, gestoras, laboratorio, meus_dados, mercado as mdados, paginas, paginas_mercado, paginas_saude, radar, teses, terminal
 
 log = logging.getLogger("investir.web")
 
@@ -239,8 +240,13 @@ def create_app(verifier: auth.Verifier | None = None, *, require_auth: bool = Tr
             Route("/research/{resto:path}", terminal.research),
             Route("/empresas", terminal.empresas),
             Route("/empresas/{ticker}", terminal.empresa),
-            Route("/catalisadores", terminal.catalisadores),
-            Route("/laboratorio", terminal.laboratorio),
+            Route("/catalisadores", catalisadores.tela),
+            Route("/catalisadores/{id}", catalisadores.detalhe),
+            Route("/gestoras", gestoras.tela),
+            Route("/gestoras/ranking", gestoras.ranking),
+            Route("/gestoras/teses/{id}", gestoras.tese),
+            Route("/gestoras/{slug}", gestoras.gestora),
+            Route("/laboratorio", laboratorio.tela),
             Route("/patrimonio", terminal.patrimonio),
             Route("/dados", meus_dados.tela, methods=["GET"]),
             Route("/dados", meus_dados.salvar, methods=["POST"]),
