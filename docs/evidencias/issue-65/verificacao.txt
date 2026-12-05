@@ -1,0 +1,44 @@
+Verificação documental da issue #65 — 05/12/2026
+Base da auditoria: 633b1d9 (código de 9c0a264); sem acesso a VPS/GitHub.
+
+1. Links relativos, âncoras, referências de caminhos/linhas, oito campos por missão e dependências:
+6 documentos; 87 links; 362 referências de caminho; 8 missões.
+Erros: 0
+
+A referência a tests/test_catalisadores.py é intencionalmente às duas refs locais divergentes, verificada por git cat-file.
+
+2. Consultas agregadas documentadas: validadas por sqlite3 em memória com SCHEMA/CACHE/SCHEMA_PONTUACAO lidos do código via AST.
+Seis esquemas: investir.sqlite, mercado.sqlite, radar/radar.sqlite, pesquisa/pesquisa.sqlite, terminal/terminal.sqlite, terminal-fila/fila.sqlite. Todas as consultas resolveram tabelas e colunas; nenhuma consulta ao banco real.
+
+3. Base anterior às entregas e delta local da main:
+463bd61 Radar: histórico acha o fundo da gestora mesmo com a carteira recente sob sigilo (#60)
+0829c5e Radar: histórico das gestoras usa o mês completo da CDA, não o penúltimo do cache (#59)
+ src/investir/radar/coletor.py | 20 +++++++++++++++-----
+ tests/test_radar.py           |  9 ++++++++-
+ 2 files changed, 23 insertions(+), 6 deletions(-)
+
+4. Escopo da entrega (base 633b1d9 até índice, antes deste relatório):
+M	README.md
+A	docs/evidencias/issue-65/pytest.txt
+A	docs/missoes-propostas.md
+A	docs/missoes/issue-43/t3.md
+A	docs/roadmap.md
+A	docs/roadmap/debate.md
+A	docs/roadmap/diagnostico.md
+A	docs/roadmap/visao-e-metas.md
+ README.md                           |   1 +
+ docs/evidencias/issue-65/pytest.txt |  12 +++
+ docs/missoes-propostas.md           | 142 ++++++++++++++++++++++++++++++++++++
+ docs/missoes/issue-43/t3.md         |  41 +++++++++++
+ docs/roadmap.md                     |  68 +++++++++++++++++
+ docs/roadmap/debate.md              |  45 ++++++++++++
+ docs/roadmap/diagnostico.md         | 123 +++++++++++++++++++++++++++++++
+ docs/roadmap/visao-e-metas.md       |  23 ++++++
+ 8 files changed, 455 insertions(+)
+
+5. git diff --cached 633b1d9 --check: OK
+git diff --cached 633b1d9 -- src tests deploy pyproject.toml uv.lock SPEC.md: sem alterações
+
+6. Suíte completa: uv run pytest -q
+301 passed, 1 warning in 69.86s (0:01:09)
+Saída completa em pytest.txt.

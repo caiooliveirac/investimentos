@@ -15,7 +15,7 @@ from mcp.server.fastmcp import FastMCP
 
 from . import config
 from .cascade import propose
-from .models import MacroSnapshot
+from .models import MacroSnapshot, Policy
 from .research import EquityThesis, register_equity_thesis
 from .sources import bcb
 from .rv.servico import Mercado, RendaVariavel
@@ -25,9 +25,9 @@ mcp = FastMCP("investir")
 TICKER = re.compile(r"\b[A-Z]{4}\d{1,2}\b")
 
 
-def _rv(store: Store | None = None) -> tuple[RendaVariavel, float]:
+def _rv(store: Store | None = None, policy: Policy | None = None) -> tuple[RendaVariavel, float]:
     """Serviço de renda variável e o valor investido no núcleo (da política)."""
-    pol = config.load_policy()
+    pol = policy if policy is not None else config.load_policy()
     nucleo = {t for c in pol.core for t in TICKER.findall(c.instrument)}
     investido_nucleo = float(sum(c.current_value for c in pol.core))
     rv = RendaVariavel(store or _store(), Mercado(config.home() / "mercado.sqlite"), pol.renda_variavel, nucleo)
@@ -70,18 +70,39 @@ def ritual_diario(registrar: bool = True) -> dict:
     A proposta é determinística e auditável: cada alocação traz a regra que a gerou.
     Nunca executa nada; a execução é sempre humana.
     """
-    store = _store()
-    rv, investido_nucleo = _rv(store)
     raw = config.load_state_file() | {"as_of": date.today().isoformat()}
+    store = _store()
+    meta = {
+        "completo": not raw["faltando"],
+        "faltando": raw["faltando"],
+        "estado_atualizado_em": raw["atualizado_em"],
+        "estado_hash": raw["estado_hash"],
+    }
+    if not meta["completo"]:
+        # Não chamar o motor nem consultar o BCB: os totais de um rascunho
+        # não servem de insumo. A tentativa fica auditável, sem alocações.
+        out = {"status": "incompleto", "as_of": raw["as_of"], **meta, "allocations": []}
+        if registrar:
+            eid = store.append("estado", {**raw, "completo": False})
+            out["evento_id"] = store.append("proposta", out, author="motor-cascata", ref=eid)
+        return out
+    # A política e o satélite usam os valores de núcleo do mesmo arquivo lido.
+    policy = config.load_policy(raw)
+    rv, investido_nucleo = _rv(store, policy)
     raw["satelite"] = rv.satelite(investido_nucleo).model_dump()
     state = config.build_state(raw, _macro(store))
-    proposal = propose(state, config.load_policy())
-    out = proposal.model_dump(mode="json")
+    proposal = propose(state, policy)
+    out = proposal.model_dump(mode="json") | meta | {
+        "macro_reference_date": state.macro.reference_date.isoformat(),
+        "max_data_age_days": policy.max_data_age_days,
+    }
     gs = rv.verificar(investido_nucleo)
     out["gatilhos_rv"] = [asdict(g) | {"chave": g.chave} for g in gs]
     if registrar:
-        store.append("estado", state.model_dump(mode="json"))
-        out["evento_id"] = store.append("proposta", out, author="motor-cascata")
+        eid = store.append("estado", state.model_dump(mode="json") | {
+            "completo": True, "faltando": [], "atualizado_em": raw["atualizado_em"], "estado_hash": raw["estado_hash"],
+        })
+        out["evento_id"] = store.append("proposta", out, author="motor-cascata", ref=eid)
         out["gatilhos_novos"] = rv.registrar_gatilhos_novos(gs)
     return out
 

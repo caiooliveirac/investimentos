@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -31,13 +33,15 @@ def state_file() -> Path:
     return f if f.exists() else home() / "estado.json"
 
 
-def load_policy() -> Policy:
+def load_policy(estado: dict | None = None) -> Policy:
     f = home() / "politica.json"
     pol = Policy.model_validate_json(f.read_text()) if f.exists() else Policy()
     # Valor atual de cada classe do núcleo, se o usuário informou pelo painel.
-    e = entrada_dir() / "estado.json"
-    if e.exists():
-        atual = json.loads(e.read_text()).get("nucleo_atual") or {}
+    if estado is None:
+        e = entrada_dir() / "estado.json"
+        estado = json.loads(e.read_text()) if e.exists() else {}
+    atual = estado.get("nucleo_atual") or {}
+    if atual:
         for c in pol.core:
             if c.name in atual:
                 c.current_value = Decimal(str(atual[c.name]))
@@ -45,17 +49,38 @@ def load_policy() -> Policy:
 
 
 def load_state_file() -> dict:
-    """Estado do usuário: caixa, despesas, reserva e dívidas (sem dados macro)."""
+    """Entrada do ritual, incluindo lacunas e revisão exata do arquivo lido."""
     f = state_file()
-    if not f.exists():
-        raise FileNotFoundError(f"Preencha seus dados no painel (/dados) ou crie {f} a partir de exemplos/estado.exemplo.json")
-    raw = json.loads(f.read_text())
-    raw.pop("nucleo_atual", None)
-    for k in ("atualizado_em", "renda_mensal", "faturas_cartao", "gastos_fixos", "faltando"):
-        raw.pop(k, None)
-    for d in raw.get("debts", []):
-        d.pop("parcela", None)
+    try:
+        with f.open("rb") as arq:
+            conteudo = arq.read()
+            mtime = os.fstat(arq.fileno()).st_mtime
+    except FileNotFoundError:
+        raise FileNotFoundError(f"Preencha seus dados no painel (/dados) ou crie {f} a partir de exemplos/estado.exemplo.json") from None
+    raw = json.loads(conteudo)
+    # Arquivos manuais antigos não têm carimbo. O hash também detecta uma nova
+    # entrada salva enquanto o ritual estava consultando o BCB.
+    raw["atualizado_em"] = raw.get("atualizado_em") or datetime.fromtimestamp(mtime, UTC).isoformat()
+    raw["estado_hash"] = hashlib.sha256(conteudo).hexdigest()
+    raw["faltando"] = campos_faltando(raw)
     return raw
+
+
+def campos_faltando(raw: dict) -> list[str]:
+    """Campos em branco no formato do painel ou agregados ausentes no manual."""
+    faltando = list(raw.get("faltando") or [])
+    # Formulários antigos podiam gravar faltando=[] quando havia caixa explícito.
+    # Já o formato manual informa diretamente os agregados, sem estes campos.
+    gastos = {"faturas_cartao": "faturas do cartão", "gastos_fixos": "outros gastos do mês"}
+    if any(k in raw for k in (*gastos, "renda_mensal")):
+        faltando.extend(rotulo for k, rotulo in gastos.items() if raw.get(k) in (None, ""))
+    if not faltando:
+        for k, rotulo in (("available_cash", "dinheiro novo para destinar"),
+                          ("monthly_essential_expenses", "gastos essenciais"),
+                          ("reserve_balance", "reserva de emergência")):
+            if raw.get(k) in (None, ""):
+                faltando.append(rotulo)
+    return list(dict.fromkeys(faltando))
 
 
 def build_state(raw: dict, macro) -> FinancialState:

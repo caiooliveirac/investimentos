@@ -15,12 +15,12 @@ import logging
 import sqlite3
 import sys
 from collections.abc import Iterable
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 import httpx
 
 from .. import config
-from . import base, cotahist, cvm_fii, fundamentus, indicadores, noticias
+from . import base, cotahist, cvm_fii, fundamentus, frescor, indicadores, noticias
 
 log = logging.getLogger("investir.mercado")
 
@@ -66,7 +66,7 @@ def ultima_data(c: sqlite3.Connection) -> date | None:
 
 def atualizar_precos(c: sqlite3.Connection, fiis: set[str], hoje: date | None = None,
                      client: httpx.Client | None = None) -> dict:
-    hoje = hoje or date.today()
+    hoje = hoje or frescor.dia_mercado()
     cli = client or httpx.Client(timeout=300, headers=cotahist.UA, follow_redirects=True)
     ult = ultima_data(c)
     feitos = []
@@ -74,9 +74,12 @@ def atualizar_precos(c: sqlite3.Connection, fiis: set[str], hoje: date | None = 
         # Carga inicial: ano anterior completo + ano corrente (cobre MM200, 52 semanas e momentum 12-1).
         for ano in (hoje.year - 1, hoje.year):
             conteudo = cotahist.baixar(cotahist.nome_anual(ano), cli)
-            if conteudo:
-                n = importar_pregoes(c, cotahist.ler_zip(conteudo), fiis)
-                feitos.append({"arquivo": cotahist.nome_anual(ano), "linhas": n})
+            if conteudo is None:
+                raise ValueError(f"COTAHIST anual indisponível: {ano}")
+            n = importar_pregoes(c, cotahist.ler_zip(conteudo), fiis)
+            if not n:
+                raise ValueError(f"COTAHIST anual sem pregões: {ano}")
+            feitos.append({"arquivo": cotahist.nome_anual(ano), "linhas": n})
         return {"modo": "carga-inicial", "arquivos": feitos}
     d = ult + timedelta(days=1)
     while d <= hoje:
@@ -84,6 +87,8 @@ def atualizar_precos(c: sqlite3.Connection, fiis: set[str], hoje: date | None = 
             conteudo = cotahist.baixar(cotahist.nome_diario(d), cli)
             if conteudo:
                 n = importar_pregoes(c, cotahist.ler_zip(conteudo), fiis)
+                if not n:
+                    raise ValueError(f"COTAHIST diário sem pregões: {d}")
                 feitos.append({"arquivo": cotahist.nome_diario(d), "linhas": n})
         d += timedelta(days=1)
     return {"modo": "diario", "arquivos": feitos}
@@ -158,7 +163,7 @@ def aplicar_universo(c: sqlite3.Connection) -> int:
 
 # ---------- técnicos ----------
 
-def calcular_tecnicos(c: sqlite3.Connection, recentes_dias: int = 10) -> int:
+def calcular_tecnicos(c: sqlite3.Connection, recentes_dias: int = 10, *, atualizados: set[str] | None = None) -> int:
     ult = ultima_data(c)
     if not ult:
         return 0
@@ -179,68 +184,158 @@ def calcular_tecnicos(c: sqlite3.Connection, recentes_dias: int = 10) -> int:
         c.execute(f"INSERT OR REPLACE INTO tecnico ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                   (t, datas[-1], *ind.values()))
         n += 1
+        if atualizados is not None:
+            atualizados.add(t)
     c.commit()
     return n
 
 
 # ---------- orquestração ----------
 
-def rodar(argv: list[str] | None = None) -> dict:
+def rodar(argv: list[str] | None = None, *, hoje: date | None = None) -> dict:
     argv = argv or []
+    hoje = hoje or frescor.dia_mercado()
+    dia = hoje.isoformat()
+    out: dict = {"inicio": base.agora(), "fontes": {}}
     c = base.abrir()
-    out: dict = {"inicio": base.agora()}
-    hoje = date.today().isoformat()
-    fcli = fundamentus.cliente()
+    so_tecnico = "--so-tecnico" in argv
+    rodada = "tecnico-manual" if so_tecnico else "mercado"
+    tentativa = base.registrar_coleta(c, rodada, "iniciada")
+    out["tentativa"] = tentativa
 
-    if "--so-tecnico" not in argv:
-        fiis: list[dict] = []
-        try:
-            fiis = fundamentus.fiis(fcli)
-            acoes = fundamentus.acoes(fcli)
-            out["fundamentos"] = {"acoes": gravar_fundamentos(c, acoes, "acao", hoje),
-                                  "fiis": gravar_fundamentos(c, fiis, "fii", hoje)}
-            base.registrar_coleta(c, "fundamentus", "ok", out["fundamentos"])
-        except Exception as e:  # fonte fora do ar não derruba o resto
-            log.exception("fundamentus")
-            base.registrar_coleta(c, "fundamentus", "erro", repr(e))
-        try:
-            out["precos"] = atualizar_precos(c, {f["ticker"] for f in fiis})
-            base.registrar_coleta(c, "cotahist", "ok" if out["precos"]["arquivos"] else "vazio", out["precos"])
-        except Exception as e:
-            log.exception("cotahist")
-            base.registrar_coleta(c, "cotahist", "erro", repr(e))
-        try:
-            if "--fii" in argv or cvm_fii.vencido(c):
-                out["cvm_fii"] = cvm_fii.coletar(c, noticias.cliente())
-                base.registrar_coleta(c, "cvm-fii", "ok", out["cvm_fii"])
-        except Exception as e:
-            log.exception("cvm-fii")
-            base.registrar_coleta(c, "cvm-fii", "erro", repr(e))
-        try:
-            pend = setores_vencidos(c, hoje, forcar="--setores" in argv)
-            if pend:
-                gravar_setores(c, fundamentus.setores(pend, fcli))
-            out["setores"] = len(pend)
-            base.registrar_coleta(c, "fundamentus-setores", "ok", {"buscados": len(pend)})
-        except Exception as e:
-            log.exception("setores")
-            base.registrar_coleta(c, "fundamentus-setores", "erro", repr(e))
+    def iniciar(fonte: str) -> None:
+        base.registrar_coleta(c, fonte, "iniciada", {"tentativa": tentativa})
 
-    out["universo"] = aplicar_universo(c)
-    out["tecnicos"] = calcular_tecnicos(c)
-    if "--so-tecnico" not in argv and "--sem-noticias" not in argv:
-        universo = [r["ticker"] for r in c.execute("SELECT ticker FROM ativos WHERE no_universo=1 ORDER BY ticker")]
-        out["noticias"] = noticias.coletar(c, universo)
-        base.registrar_coleta(c, "noticias", "erro" if out["noticias"]["erros"] else "ok", out["noticias"])
-    base.registrar_coleta(c, "tecnico", "ok", {"ativos": out["tecnicos"]})
-    out["fim"] = base.agora()
+    def resultado(fonte: str, status: str, detalhe) -> None:
+        det = detalhe if isinstance(detalhe, dict) else {"motivo": detalhe}
+        base.registrar_coleta(c, fonte, status, det | {"tentativa": tentativa})
+        # A lista de tickers é evidência do retrato na base, não precisa ser repetida no JSON da CLI.
+        out["fontes"][fonte] = {"status": status, "detalhe": {k: v for k, v in det.items() if k != "tickers"}}
+
+    def falha(fonte: str, e: Exception) -> None:
+        c.rollback()  # não transformar uma gravação interrompida em sucesso de outra fonte
+        log.exception(fonte)
+        resultado(fonte, "erro", str(e))
+
+    try:
+        if not so_tecnico:
+            fcli = fundamentus.cliente()
+            fiis = []
+            out["fundamentos"] = {}
+            iniciar("fundamentus")
+            # Cada tabela é independente. Uma falha dos FIIs não invalida ações, nem vice-versa.
+            for classe, buscar, chave in (("fii", fundamentus.fiis, "fiis"), ("acao", fundamentus.acoes, "acoes")):
+                fonte = frescor.FONTE_FUND[classe]
+                iniciar(fonte)
+                try:
+                    linhas = buscar(fcli)
+                    if linhas:
+                        n = gravar_fundamentos(c, linhas, classe, dia)
+                        if classe == "fii":
+                            fiis = linhas
+                        out["fundamentos"][chave] = n
+                        # Distingue ticker omitido de um retrato anterior feito no mesmo dia.
+                        resultado(fonte, "ok", {"data": dia, "tickers": [l["ticker"] for l in linhas], "ativos": n})
+                    else:
+                        out["fundamentos"][chave] = 0
+                        resultado(fonte, "vazio", "nenhum fundamento recebido")
+                except Exception as e:
+                    falha(fonte, e)
+            nfund = sum(out["fontes"][f]["status"] == "ok" for f in frescor.FONTE_FUND.values())
+            resultado("fundamentus", ("erro", "parcial", "ok")[nfund], out["fundamentos"])
+
+            iniciar("cotahist")
+            try:
+                out["precos"] = atualizar_precos(c, {f["ticker"] for f in fiis}, hoje=hoje)
+                pregao = frescor.ultimo_pregao(c)
+                out["precos"]["ultimo_pregao"] = pregao
+                if not frescor.data_fresca(pregao, hoje):
+                    resultado("cotahist", "erro", out["precos"] | {"motivo": "sem pregão fresco"})
+                else:
+                    resultado("cotahist", "ok" if out["precos"]["arquivos"] else "vazio", out["precos"])
+            except Exception as e:
+                falha("cotahist", e)
+
+            try:
+                if "--fii" in argv or cvm_fii.vencido(c):
+                    iniciar("cvm-fii")
+                    out["cvm_fii"] = cvm_fii.coletar(c, noticias.cliente())
+                    resultado("cvm-fii", "ok" if out["cvm_fii"]["fundos"] else "vazio", out["cvm_fii"])
+            except Exception as e:
+                falha("cvm-fii", e)
+            iniciar("fundamentus-setores")
+            try:
+                pend = setores_vencidos(c, dia, forcar="--setores" in argv)
+                setores = fundamentus.setores(pend, fcli) if pend else {}
+                gravar_setores(c, setores)
+                out["setores"] = len(pend)
+                resultado("fundamentus-setores", "ok" if all(setores.get(t, {}).get("setor") for t in pend) else "parcial",
+                          {"buscados": len(pend), "obtidos": sum(bool(s.get("setor")) for s in setores.values())})
+            except Exception as e:
+                falha("fundamentus-setores", e)
+            finally:
+                fcli.close()
+
+        out["universo"] = aplicar_universo(c)
+        # Uma recalculação avulsa não é uma nova validação de preços/fundamentos.
+        # Ao registrar novo técnico, invalida a proveniência das notas até a coleta completa.
+        fonte_tec = "tecnico"
+        iniciar(fonte_tec)
+        try:
+            tickers_tec: set[str] = set()
+            out["tecnicos"] = calcular_tecnicos(c, atualizados=tickers_tec)
+            pregao = frescor.ultimo_pregao(c)
+            atuais = {r["ticker"] for r in c.execute("SELECT ticker FROM tecnico WHERE data=?", (pregao,))} & tickers_tec
+            valido = bool(atuais) and frescor.data_fresca(pregao, hoje)
+            if not so_tecnico:
+                valido = valido and out["fontes"]["cotahist"]["status"] in ("ok", "vazio")
+            resultado(fonte_tec, "ok" if valido else "erro",
+                      {"ativos": out["tecnicos"], "ativos_ultimo_pregao": len(atuais),
+                       "ultimo_pregao": pregao, "tickers": sorted(atuais)})
+        except Exception as e:
+            falha(fonte_tec, e)
+
+        if not so_tecnico and "--sem-noticias" not in argv:
+            iniciar("noticias")
+            try:
+                universo = [r["ticker"] for r in c.execute("SELECT ticker FROM ativos WHERE no_universo=1 ORDER BY ticker")]
+                out["noticias"] = noticias.coletar(c, universo)
+                resultado("noticias", "parcial" if out["noticias"]["erros"] else "ok", out["noticias"])
+            except Exception as e:
+                falha("noticias", e)
+
+        # Não confundir fonte acessória saudável ou técnico recalculado de cache vencido com coleta válida.
+        essenciais = [fonte_tec] if so_tecnico else ["cotahist", fonte_tec, *frescor.FONTE_FUND.values()]
+        bons = sum(out["fontes"][f]["status"] == "ok" or
+                   (f == "cotahist" and out["fontes"][f]["status"] == "vazio") for f in essenciais)
+        incompleto = bons != len(essenciais) or any(
+            r["status"] in ("erro", "parcial") or (f == "cvm-fii" and r["status"] == "vazio")
+            for f, r in out["fontes"].items()
+        )
+        out["status"] = "erro" if not bons else "parcial" if incompleto else "ok"
+    except Exception as e:
+        c.rollback()
+        log.exception(rodada)
+        out.update(status="erro", erro=str(e))
+    finally:
+        try:
+            if "status" in out:
+                out["fim"] = base.agora()
+                base.registrar_coleta(c, rodada, out["status"], out)
+        finally:
+            c.close()
     return out
 
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO)
-    print(json.dumps(rodar(sys.argv[1:]), ensure_ascii=False, indent=2, default=str))
-    return 0
+    try:
+        out = rodar(sys.argv[1:])
+    except Exception as e:
+        log.exception("mercado")
+        out = {"status": "erro", "erro": str(e)}
+    print(json.dumps(out, ensure_ascii=False, indent=2, default=str))
+    return 1 if out["status"] == "erro" else 0
 
 
 if __name__ == "__main__":

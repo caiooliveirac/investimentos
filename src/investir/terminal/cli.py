@@ -9,6 +9,7 @@ from contextlib import ExitStack
 from datetime import date, datetime
 from pathlib import Path
 
+from .. import execucoes
 from ..pesquisa import artefatos, banco as pesquisa
 from ..teses import oficina
 from . import banco, cadeias, explorador, falsificadores
@@ -347,6 +348,25 @@ def _imprimir_descoberta(r):
 def main():
     parser = _parser()
     args = parser.parse_args()
+    if args.grupo == "trabalhar":
+        try:
+            with execucoes.registrar("terminal") as registro:
+                resposta = _executar(args)
+                estados = list(resposta["estados"].values())
+                falhas = sum(e not in ("concluida", "cancelada", "aguardando_dados") for e in estados)
+                if estados and falhas == len(estados):
+                    registro.status = "falhou"
+                elif falhas or "aguardando_dados" in estados:
+                    registro.status = "parcial"
+                else:
+                    # Fila vazia é uma rodada bem-sucedida do trabalhador.
+                    registro.status = "ok"
+            resposta["status"] = registro.status
+        except Exception:
+            print(json.dumps({"status": "falhou", "erro": "Não foi possível processar a fila."}))
+            return 1
+        print(json.dumps(resposta, indent=2, ensure_ascii=False))
+        return 1 if registro.status == "falhou" else 0
     try:
         resposta = _executar(args)
     except (OSError, ValueError, KeyError) as exc:

@@ -14,9 +14,15 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import asdict
+from datetime import date
 from pathlib import Path
 
-from .fundamentos import METODOLOGIA_VERSAO, Nota, _media, percentis, pontuar_acoes_metricas, pontuar_fiis_metricas
+from ..mercado import base, frescor
+from ..mercado.frescor import carregar
+from .fundamentos import (
+    METODOLOGIA_VERSAO, Nota, _media, metricas_fundamentus_acao, metricas_fundamentus_fii,
+    percentis, pontuar_acoes_metricas, pontuar_fiis_metricas,
+)
 from .ranking import LIQUIDEZ_MINIMA
 
 SCHEMA_PONTUACAO = """
@@ -32,69 +38,6 @@ CREATE TABLE IF NOT EXISTS pontuacao (
     PRIMARY KEY (data, ticker, metodologia_versao)
 );
 """
-
-
-def _inv(x):
-    return 1 / x if x not in (None, 0) else None
-
-
-def metricas_fundamentus_acao(p: dict) -> tuple[dict, dict]:
-    """payload do Fundamentus -> (métricas para nota, referências de preço-teto)."""
-    pl, pvp, preco, dy = p.get("pl"), p.get("pvp"), p.get("cotacao") or p.get("preco"), p.get("dy")
-    mets = {
-        "roe": p.get("roe"),
-        "margem_liquida": p.get("margem_liquida"),
-        "roic": p.get("roic"),
-        "divida_pl": p.get("div_bruta_patrimonio"),
-        "earnings_yield": _inv(pl),  # P/L negativo -> rendimento negativo (prejuízo)
-        "ebit_ev": _inv(p.get("ev_ebit")),
-        "book_to_market": _inv(pvp) if (pvp or 0) > 0 else None,
-        "dy_12m": dy,
-    }
-    lpa = preco / pl if preco and pl else None
-    vpa = preco / pvp if preco and pvp else None
-    graham = (22.5 * lpa * vpa) ** 0.5 if lpa and vpa and lpa > 0 and vpa > 0 else None
-    bazin = dy * preco / 0.06 if dy and preco and dy > 0 else None
-    refs = {"lpa": lpa, "vpa": vpa, "preco_teto_graham": graham, "preco_teto_bazin": bazin}
-    alertas = []
-    if pl is not None and pl < 0:
-        alertas.append("prejuízo nos últimos 12 meses (P/L negativo)")
-    if pvp is not None and pvp <= 0:
-        alertas.append("patrimônio líquido negativo")
-    return mets, refs, alertas
-
-
-def metricas_fundamentus_fii(p: dict) -> dict:
-    return {
-        "p_vp": p.get("pvp"),
-        "dy_12m": p.get("dy"),
-        "ffo_yield": p.get("ffo_yield"),
-        "vacancia": p.get("vacancia"),
-        "qtd_imoveis": p.get("qtd_imoveis"),
-        "valor_mercado": p.get("valor_mercado"),
-    }
-
-
-def carregar(conn: sqlite3.Connection) -> dict[str, dict]:
-    conn.row_factory = sqlite3.Row
-    ativos = {r["ticker"]: dict(r) for r in conn.execute("SELECT * FROM ativos")}
-    fund = {}
-    for r in conn.execute(
-        """SELECT f.ticker, f.data, f.payload FROM fundamentos f
-           JOIN (SELECT ticker, MAX(data) d FROM fundamentos WHERE fonte='fundamentus' GROUP BY ticker) u
-             ON u.ticker = f.ticker AND u.d = f.data AND f.fonte='fundamentus'"""
-    ):
-        fund[r["ticker"]] = {"data": r["data"], **json.loads(r["payload"])}
-    tec = {}
-    for r in conn.execute(
-        """SELECT t.* FROM tecnico t
-           JOIN (SELECT ticker, MAX(data) d FROM tecnico GROUP BY ticker) u ON u.ticker=t.ticker AND u.d=t.data"""
-    ):
-        tec[r["ticker"]] = dict(r)
-    out = {}
-    for t, a in ativos.items():
-        out[t] = {"ativo": a, "fund": fund.get(t), "tec": tec.get(t)}
-    return out
 
 
 def _nota_tecnica(itens: dict[str, dict]) -> dict[str, tuple[float | None, dict]]:
@@ -113,7 +56,7 @@ def _nota_tecnica(itens: dict[str, dict]) -> dict[str, tuple[float | None, dict]
 
 
 def pontuar(itens: dict[str, dict]) -> list[tuple[Nota, dict]]:
-    """Devolve (nota, linha para a tabela pontuacao) por ativo elegível."""
+    """Calcula (nota, linha) sobre o universo previamente validado por executar()."""
     resultado = []
     for classe in ("acao", "fii", "etf"):
         grupo = {t: d for t, d in itens.items() if d["ativo"].get("classe") == classe}
@@ -182,7 +125,8 @@ def pontuar(itens: dict[str, dict]) -> list[tuple[Nota, dict]]:
 
 
 def gravar(conn: sqlite3.Connection, data: str, linhas: list[dict]) -> int:
-    conn.executescript(SCHEMA_PONTUACAO)
+    conn.execute(SCHEMA_PONTUACAO)
+    conn.execute("CREATE INDEX IF NOT EXISTS pontuacao_ticker_data ON pontuacao(ticker, data, metodologia_versao)")
     conn.executemany(
         """INSERT OR REPLACE INTO pontuacao
            (data, ticker, metodologia_versao, fundamentalista, tecnica, setorial, total, justificativa)
@@ -193,10 +137,57 @@ def gravar(conn: sqlite3.Connection, data: str, linhas: list[dict]) -> int:
     return len(linhas)
 
 
-def executar(caminho: Path, data: str) -> int:
-    conn = sqlite3.connect(str(caminho))
+def executar(caminho: Path, *, hoje: date | None = None) -> dict:
+    """Pontua apenas os ativos com insumos validados na última rodada.
+
+    A data da nota é derivada da base; não existe override por CLI.
+    Em falha parcial, nem mesmo uma nota antiga do mesmo pregão é sobrescrita.
+    """
+    if not caminho.exists():
+        return {"status": "erro", "erro": "sem banco de mercado", "ativos_pontuados": 0}
+    conn = base.abrir(caminho)
+    tentativa = base.registrar_coleta(conn, "pontuacao", "iniciada")
+    out = None
     try:
-        itens = carregar(conn)
-        return gravar(conn, data, [linha for _, linha in pontuar(itens)])
+        # Uma única visão da base até a gravação; a unit executa as duas etapas em série.
+        conn.execute("BEGIN IMMEDIATE")
+        leitura = frescor.Leitura(conn, hoje)
+        elegiveis, sem_nota = {}, {}
+        for t, item in leitura.itens.items():
+            if item["ativo"]["classe"] not in LIQUIDEZ_MINIMA:
+                continue
+            motivo = leitura.motivo(t)
+            if motivo:
+                sem_nota[t] = motivo
+            else:
+                elegiveis[t] = item
+        linhas = []
+        for _, linha in pontuar(elegiveis):
+            t = linha["ticker"]
+            if linha["total"] is None or linha["tecnica"] is None or (
+                elegiveis[t]["ativo"]["classe"] != "etf" and linha["fundamentalista"] is None
+            ):
+                sem_nota[t] = "insumos insuficientes para calcular a nota"
+                continue
+            j = json.loads(linha["justificativa"])
+            j["coletas"] = leitura.fontes(elegiveis[t]["ativo"]["classe"])
+            linha["justificativa"] = json.dumps(j, ensure_ascii=False)
+            linhas.append(linha)
+
+        # Grava somente notas válidas; ausências são consultáveis sem linhas artificiais de nota zero.
+        n = gravar(conn, leitura.pregao, linhas) if linhas else 0
+        conn.commit()
+        parcial = any(m != frescor.ILIQUIDO for m in sem_nota.values())
+        out = {"status": "erro" if not n else "parcial" if parcial else "ok",
+               "data": leitura.pregao if n else None, "ultimo_pregao": leitura.pregao,
+               "ativos_pontuados": n, "sem_nova_nota": sem_nota}
+    except Exception as e:
+        conn.rollback()
+        out = {"status": "erro", "erro": str(e), "ativos_pontuados": 0}
     finally:
-        conn.close()
+        try:
+            if out is not None:
+                base.registrar_coleta(conn, "pontuacao", out["status"], out | {"tentativa": tentativa})
+        finally:
+            conn.close()
+    return out

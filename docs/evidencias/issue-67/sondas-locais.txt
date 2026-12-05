@@ -1,0 +1,5 @@
+Memória ausente recebe selo de íntegra, sem arquivo criado: confirmado.
+Formulário parcial perde marca no estado do motor e registra proposta: confirmado (BCB simulado).
+Recarga de universo sem SIC/setor descarta classificação anterior: confirmado.
+Carga vazia remove todas as linhas do país: confirmado.
+Crescimento implícito zero tratado como dado ausente: confirmado.

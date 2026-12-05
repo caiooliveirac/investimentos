@@ -52,7 +52,9 @@ Sem nota fundamentalista. Exibir índice de referência, taxa de administração
 
 ## Filtros de entrada
 
-Liquidez média diária de 3 meses: ações R$ 1 milhão, FIIs R$ 500 mil, ETFs R$ 300 mil.
+Liquidez média diária de 60 pregões: ações R$ 1 milhão, FIIs R$ 500 mil, ETFs R$ 300 mil.
+Sem 60 pregões de preços ou sem base para uma nota técnica e (salvo ETFs) fundamentalista, a coleta
+não gera nota. O frescor e a proveniência da última coleta são exigidas pela política de RV.
 
 ## Limitações declaradas
 
