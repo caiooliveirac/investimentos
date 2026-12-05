@@ -1,0 +1,39 @@
+{
+  "data_demonstracao": "2026-12-05",
+  "pregao_simulado": "2026-12-04",
+  "pregao_anterior_simulado": "2026-12-03",
+  "ambiente": "INVESTIR_HOME temporário, loopback local, Chromium headless sem GPU (renderização por software), dados 100% artificiais",
+  "tarefa": "conferir situação, data e falhas e achar uma pauta do Radar",
+  "tempo_total_execucao_e_captura_s": 18.22,
+  "cabe_em_cinco_minutos": true,
+  "passos": [
+    {
+      "passo": 1,
+      "tela": "Hoje (/)",
+      "verificado": "Proposta atual (Satélite R$ 300 + Núcleo R$ 700 = R$ 1.000), data da proposta/macro e aviso de atenção na saúde",
+      "tempo_s": 5.7,
+      "bytes": 214893
+    },
+    {
+      "passo": 2,
+      "tela": "Saúde operacional (/saude/detalhe)",
+      "verificado": "6 rotinas e fontes do Radar com tentativa × sucesso; falhas identificadas (notas parcial; feeds parcial; histórico falhou; 13F/X desabilitados)",
+      "tempo_s": 4.74,
+      "bytes": 263678
+    },
+    {
+      "passo": 3,
+      "tela": "Mercado (/mercado?liq=0)",
+      "verificado": "Notas de 2026-12-04, VELH3 antiga (2026-12-03), ILIQ3 e SEM3 sem nota, chip Liquidez: Qualquer preservado na ordenação",
+      "tempo_s": 3.95,
+      "bytes": 142557
+    },
+    {
+      "passo": 4,
+      "tela": "Radar (/radar)",
+      "verificado": "Bloco Fontes (parcial em feeds, erro em histórico, 13F/X desabilitados) e pauta FICT3 localizada no topo com 2 fontes e advogado do diabo",
+      "tempo_s": 3.83,
+      "bytes": 297186
+    }
+  ]
+}

@@ -17,9 +17,8 @@ UNITS=(investir-web.service investir-mercado.service investir-mercado.timer inve
   investir-gestoras-teses.service investir-gestoras-teses.timer
   investir-gestoras-catalisadores.service investir-gestoras-catalisadores.timer
   investir-gestoras-cobertura.service investir-gestoras-cobertura.timer)
-DIRS=(/var/lib/investir/terminal /var/lib/investir/terminal-fila /var/lib/investir/teses /var/lib/investir/teses/artefatos /var/lib/investir/entrada
-  /var/lib/investir/gestoras /var/lib/investir/gestoras/benchmarks /var/lib/investir/backups
-  /var/lib/investir/radar /var/lib/investir/pesquisa /var/lib/investir/pesquisa/brutos)
+DIRS=(/var/lib/investir/pesquisa /var/lib/investir/radar /var/lib/investir/terminal /var/lib/investir/terminal-fila /var/lib/investir/teses /var/lib/investir/teses/artefatos /var/lib/investir/entrada
+  /var/lib/investir/gestoras /var/lib/investir/gestoras/benchmarks /var/lib/investir/backups /var/lib/investir/pesquisa/brutos)
 
 # A versão no ar já tem tudo instalado? (units e script iguais aos do repositório e diretórios graváveis criados)
 instalado_em_dia() {
@@ -59,6 +58,8 @@ for u in "${UNITS[@]}"; do
   [ -f "$REPO/deploy/$u" ] && install -m 644 "$REPO/deploy/$u" /etc/systemd/system/
 done
 install -m 755 "$REPO/deploy/investir-atualizar.sh" /usr/local/sbin/investir-atualizar
+# bases de pesquisa e radar: precisam existir para ReadWritePaths antes das units.
+install -d -o investir -g investir -m 700 /var/lib/investir/pesquisa /var/lib/investir/radar
 # terminal de research: diretórios graváveis pelo trabalhador e pela fila (precisam existir antes do timer e do painel)
 install -d -o investir -g investir -m 750 /var/lib/investir/terminal /var/lib/investir/terminal-fila
 # oficina de teses: diretório gravável pelo painel (precisa existir antes do painel subir)

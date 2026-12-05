@@ -17,6 +17,9 @@ from datetime import datetime, timedelta
 
 from pydantic import BaseModel, Field
 
+# Tolerância após o último pregão conhecido (dias úteis, sem calendário de feriados).
+MAX_ATRASO_PREGOES = 1
+
 ALERTAS_BLOQUEANTES = (
     "prejuízo",
     "patrimônio líquido negativo",
@@ -27,7 +30,7 @@ ALERTAS_BLOQUEANTES = (
 
 
 class PoliticaRV(BaseModel):
-    versao: str = "rv-pol-0.1.0"
+    versao: str = "rv-pol-0.2.0"
     fatia_satelite_max: float = Field(0.20, description="Fração máxima do patrimônio investido em seleção ativa")
     parcela_aporte_satelite: float = Field(
         0.30, description="Fração máxima de cada aporte que pode ir ao satélite (o resto vai ao núcleo)"
@@ -69,7 +72,7 @@ def estado_tese(
     pol: PoliticaRV,
 ) -> EstadoTese:
     """tese/relacionados: eventos da memória (relacionados = ref à tese).
-    pontuacao: ticker -> {"total": float|None, "alertas": [str]} da leitura mais recente."""
+    pontuacao: ticker -> {"total": float|None, "alertas": [str], "data": str, "fresca": bool, "motivo": str|None}."""
     p = tese["payload"]
     tickers = list(p.get("tickers") or [])
     est = EstadoTese(tese_id=tese["id"], estado="apta", tickers=tickers)
@@ -95,8 +98,12 @@ def estado_tese(
     for t in tickers:
         s = pontuacao.get(t)
         if not s or s.get("total") is None:
-            est.motivos.append(f"{t}: sem pontuação")
+            motivo = (s or {}).get("motivo")
+            est.motivos.append(f"{t}: sem pontuação" + (f" ({motivo})" if motivo else ""))
             continue
+        if s.get("fresca") is not True:
+            motivo = s.get("motivo") or "frescor não comprovado"
+            est.motivos.append(f"{t}: nota de {s.get('data') or 'data desconhecida'} vencida ({motivo})")
         if s["total"] < pol.nota_minima_entrada:
             est.motivos.append(f"{t}: nota {s['total']:.2f} abaixo de {pol.nota_minima_entrada:.2f}")
         for a in s.get("alertas") or []:

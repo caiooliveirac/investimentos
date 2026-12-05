@@ -11,6 +11,7 @@ import os
 import json
 import re
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -42,7 +43,7 @@ def eventos(tipo: str | None = None, limite: int = 50) -> list[dict[str, Any]]:
     c = _conn()
     if c is None:
         return []
-    with c:
+    with closing(c):
         q, args = "SELECT * FROM events", []
         if tipo:
             q += " WHERE type = ?"
@@ -61,7 +62,7 @@ def decisao_de(proposta_id: int) -> dict[str, Any] | None:
     c = _conn()
     if c is None:
         return None
-    with c:
+    with closing(c):
         r = c.execute(
             "SELECT * FROM events WHERE type='decisao' AND ref=? ORDER BY id DESC LIMIT 1", (proposta_id,)
         ).fetchone()
@@ -72,7 +73,7 @@ def contagem() -> dict[str, int]:
     c = _conn()
     if c is None:
         return {}
-    with c:
+    with closing(c):
         return {r["type"]: r["n"] for r in c.execute("SELECT type, COUNT(*) n FROM events GROUP BY type")}
 
 
@@ -88,7 +89,7 @@ def integridade() -> Integridade:
     if c is None:
         return Integridade(True, 0, "genesis")
     prev, n = "genesis", 0
-    with c:
+    with closing(c):
         for r in c.execute("SELECT * FROM events ORDER BY id"):
             digest = hashlib.sha256(
                 f"{prev}|{r['ts']}|{r['type']}|{r['author']}|{r['ref']}|{r['payload']}".encode()
@@ -104,8 +105,94 @@ def politica() -> Policy:
 
 
 def estado_arquivo() -> dict[str, Any] | None:
-    f: Path = config.state_file()
-    return json.loads(f.read_text()) if f.exists() else None
+    try:
+        return config.load_state_file()
+    except FileNotFoundError:
+        return None
+
+
+@dataclass(frozen=True)
+class SituacaoRitual:
+    """Contrato para Hoje e saúde: só situação e datas, sem saldos ou alocações."""
+
+    status: str
+    estado_ts: str | None
+    proposta_ts: str | None  # última rodada registrada, inclusive incompleta/alerta
+    proposta_data: str | None
+    macro_ts: str | None
+    macro_data: str | None
+    macro_da_proposta: str | None
+    idade_macro: int | None
+    limite_macro_dias: int
+
+
+def status_rodada(payload: dict) -> str:
+    """Classifica uma tentativa na data da rodada, inclusive a saída da CLI."""
+    if payload.get("status") == "incompleto" or payload.get("completo") is False or payload.get("faltando"):
+        return "incompleto"
+    try:
+        idade = (date.fromisoformat(payload["as_of"]) - date.fromisoformat(payload["macro_reference_date"])).days
+        if not 0 <= idade <= payload["max_data_age_days"]:
+            return "macro_vencido"
+    except (KeyError, ValueError, TypeError):
+        return "alerta"
+    if payload.get("completo") is not True or payload.get("status") != "ok" or payload.get("alerts"):
+        return "alerta"
+    return "ok"
+
+
+def rodada_valida(payload: dict) -> bool:
+    """Critério histórico (na data da rodada), inclusive para propostas de aguardar."""
+    return status_rodada(payload) == "ok"
+
+
+def ultimo_ritual_valido() -> str | None:
+    """Último registro comprovadamente válido; não publica o conteúdo da memória."""
+    c = _conn()
+    if c is None:
+        return None
+    with closing(c):
+        for r in c.execute("SELECT ts, payload FROM events WHERE type='proposta' ORDER BY id DESC"):
+            if rodada_valida(json.loads(r["payload"])):
+                return r["ts"]
+    return None
+
+
+def _situacao_ritual(hoje: date, pol: Policy, arq: dict | None, p: dict | None, m: dict | None) -> SituacaoRitual:
+    proposta = p["payload"] if p else {}
+    macro_data = m["payload"]["reference_date"] if m else None
+    macro_proposta = proposta.get("macro_reference_date")
+    idade = (hoje - date.fromisoformat(macro_data)).days if macro_data else None
+    idade_proposta = (hoje - date.fromisoformat(macro_proposta)).days if macro_proposta else None
+    # Mesmo limite da cascata: dias corridos, inclusive o dia do limite da política.
+    limite = pol.max_data_age_days
+    if arq is None:
+        status = "sem_dados"
+    elif arq["faltando"]:
+        status = "incompleto"
+    elif (not p or arq["estado_hash"] != proposta.get("estado_hash")
+          or arq["atualizado_em"] != proposta.get("estado_atualizado_em")):
+        status = "aguardando_ritual"
+    elif any(i is not None and (i > limite or i < 0) for i in (idade, idade_proposta)):
+        status = "macro_vencido"
+    elif idade is None or idade_proposta is None or not rodada_valida(proposta):
+        status = "alerta"
+    elif proposta["as_of"] != hoje.isoformat():
+        status = "proposta_vencida"
+    else:
+        status = "atual"
+    return SituacaoRitual(
+        status=status, estado_ts=arq["atualizado_em"] if arq else None,
+        proposta_ts=p["ts"] if p else None, proposta_data=proposta.get("as_of"),
+        macro_ts=m["ts"] if m else None, macro_data=macro_data, macro_da_proposta=macro_proposta,
+        idade_macro=idade, limite_macro_dias=limite,
+    )
+
+
+def situacao_ritual(hoje: date | None = None) -> SituacaoRitual:
+    """Situação atual do ritual, reutilizável pela saúde sem renderizar o painel."""
+    arq = estado_arquivo()
+    return _situacao_ritual(hoje or date.today(), config.load_policy(arq or {}), arq, ultimo("proposta"), ultimo("macro"))
 
 
 @dataclass
@@ -120,6 +207,7 @@ class Resumo:
     proposta_ts: str | None
     decisao: dict[str, Any] | None
     integridade: Integridade
+    situacao_ritual: SituacaoRitual
     contagem: dict[str, int] = field(default_factory=dict)
     faltando: list[str] = field(default_factory=list)  # campos de "Meus dados" ainda em branco
 
@@ -131,39 +219,33 @@ class Resumo:
 
     @property
     def idade_macro(self) -> int | None:
-        if not self.macro:
-            return None
-        return (self.hoje - date.fromisoformat(self.macro["reference_date"])).days
-
-
-def _estado_mais_novo(ev: dict[str, Any] | None) -> dict[str, Any] | None:
-    """O retrato registrado pelo ritual, a menos que o usuário tenha preenchido algo depois dele."""
-    arq = estado_arquivo()
-    if ev is None:
-        return arq
-    if arq and arq.get("atualizado_em", "") > ev["ts"]:
-        return arq
-    return ev["payload"]
+        return self.situacao_ritual.idade_macro
 
 
 def resumo() -> Resumo:
+    hoje, arq = date.today(), estado_arquivo()
+    pol = config.load_policy(arq or {})
     m = ultimo("macro")
     p = ultimo("proposta")
     e = ultimo("estado")
+    situacao = _situacao_ritual(hoje, pol, arq, p, m)
+    # O resumo (inclusive o JSON) contém apenas a proposta atual. As rodadas
+    # anteriores continuam na memória, com seus carimbos e payloads intactos.
+    p = p if situacao.status == "atual" else None
     return Resumo(
-        hoje=date.today(),
-        politica=politica(),
+        hoje=hoje,
+        politica=pol,
         macro=m["payload"] if m else None,
         macro_ts=m["ts"] if m else None,
-        # Preferimos o retrato registrado junto da proposta; se ainda não houver, o arquivo editável.
-        estado=_estado_mais_novo(e),
+        estado=e["payload"] if p and e and e["id"] == p["ref"] else arq,
         proposta=p["payload"] if p else None,
         proposta_id=p["id"] if p else None,
-        proposta_ts=p["ts"] if p else None,
+        proposta_ts=situacao.proposta_ts,
         decisao=decisao_de(p["id"]) if p else None,
         integridade=integridade(),
+        situacao_ritual=situacao,
         contagem=contagem(),
-        faltando=(estado_arquivo() or {}).get("faltando") or [],
+        faltando=(arq or {}).get("faltando") or [],
     )
 
 

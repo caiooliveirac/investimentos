@@ -735,7 +735,7 @@ def test_noticia_nao_vira_carta_cota_semanal_e_radar_leads(home):
     with rbase.abrir() as rc, httpx.Client(transport=httpx.MockTransport(handler)) as cli:
         cfg = {"feeds": [], "google_news": [{"nome": "Guepardo", "q": "Guepardo", "max": 8}]}
         res = rcoletor.rodar_feeds(rc, cfg, cli)
-        assert res["Notícias · Guepardo"] == 5
+        assert res["subfontes"]["feed:Notícias · Guepardo"]["novos"] == 5
         rows = rc.execute("SELECT tipo FROM itens WHERE fonte='Notícias · Guepardo'").fetchall()
         assert len(rows) == 5 and all(r["tipo"] == "lead" for r in rows)
 

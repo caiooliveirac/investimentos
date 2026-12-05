@@ -29,8 +29,10 @@ TIPOS = {
 }
 REGRAS = {
     "1-divida-cara": ("1", "Dívida cara"),
-    "2-reserva": ("2", "Reserva"),
-    "3-nucleo": ("3", "Núcleo"),
+    "1b-reserva-inicial": ("1b", "Reserva inicial"),
+    "2-reserva": ("2", "Reserva-alvo"),
+    "3a-satelite": ("3a", "Satélite"),
+    "3-nucleo": ("3b", "Núcleo"),
     "4-aguardar": ("4", "Aguardar"),
 }
 ESTADOS_TESE = {
@@ -81,11 +83,11 @@ def data_curta(d: date) -> str:
     return f"{d.day:02d} {MESES[d.month - 1]} {d.year}"
 
 
-def quando(ts: str | None) -> str:
+def quando(ts: str | None, ano: bool = False) -> str:
     if not ts:
         return "—"
     t = datetime.fromisoformat(ts).astimezone(TZ)
-    return f"{t.day:02d} {MESES[t.month - 1]}, {t:%H:%M}"
+    return f"{t.day:02d} {MESES[t.month - 1]}{f' {t.year}' if ano else ''}, {t:%H:%M}"
 
 
 def e(x: Any) -> str:
@@ -158,6 +160,7 @@ def _layout(titulo: str, ativo: str, email: str, corpo: str, selo: str = "", scr
 </main>
 <footer class="rodape">
   <p>Somente leitura. O Investir propõe; quem executa é você. Nenhuma ordem sai daqui.</p>
+  <p><a href="/saude/detalhe"{" aria-current=page" if ativo == "saude" else ""}>Saúde operacional</a></p>
 </footer>
 </body>
 </html>"""
@@ -174,10 +177,16 @@ def selo(integ) -> str:
 
 # ---------- Hoje ----------
 
-def hoje(r: Resumo, email: str, salvo: bool = False) -> str:
+def hoje(r: Resumo, email: str, salvo: bool = False, saude_atencao: int = 0) -> str:
     partes = [_cabecalho(r)]
     if salvo:
-        partes.append('<p class="aviso-salvo" role="status">Dados salvos. O ritual recalcula a proposta em alguns segundos; recarregue a página para ver.</p>')
+        aviso = ("Dados salvos como rascunho. Complete o que falta em Meus dados para gerar uma proposta."
+                 if r.situacao_ritual.status == "incompleto" else
+                 "Dados salvos. O ritual é acionado ao salvar; recarregue a página para conferir a situação.")
+        partes.append(f'<p class="aviso-salvo" role="status">{aviso}</p>')
+    if saude_atencao:
+        partes.append('<p class="aviso-saude" role="status">Há rotinas com atraso, falha ou dados não confirmados. '
+                      '<a href="/saude/detalhe">Conferir saúde operacional</a>.</p>')
     partes.append(_cascata(r))
     partes.append('<div class="grade">')
     partes.append(_macro(r))
@@ -189,34 +198,62 @@ def hoje(r: Resumo, email: str, salvo: bool = False) -> str:
 
 def _cabecalho(r: Resumo) -> str:
     p = r.proposta
-    if p is None:
-        manchete = "Ainda não há proposta registrada."
-        if r.estado:
-            sub = "Seus dados já estão salvos. A proposta aparece quando o ritual rodar (às 7h, ou logo depois de você salvar)."
-            status = '<span class="pilula pendente">Aguardando o ritual</span>'
-        else:
-            sub = ('Falta o que só você sabe: dinheiro do mês, gastos, reserva e dívidas. '
-                   '<a href="/dados">Preencher meus dados</a> leva dois minutos.')
-            status = '<span class="pilula neutra">Aguardando seus dados</span>'
-    else:
+    s = r.situacao_ritual
+    detalhes = []
+    if s.status == "atual":
         total = sum((D(a["amount"]) for a in p.get("allocations", [])), Decimal(0))
-        if p.get("status") == "alerta":
-            manchete = "A cascata parou por segurança."
-            sub = " ".join(e(a) for a in p.get("alerts", []))
-            status = '<span class="pilula alerta">Alerta</span>'
-        elif p.get("allocations"):
+        if p.get("allocations"):
             principal = max(p["allocations"], key=lambda a: D(a["amount"]))
             manchete = f'{brl(total)} com destino definido. O maior pedaço vai para <em>{e(_destino(principal["destination"]))}</em>.'
-            sub = f"Proposta de {quando(r.proposta_ts)} · política v{e(p.get('policy_version', '?'))} · entradas {e(p.get('inputs_hash', ''))}"
-            status = _status_decisao(r)
         else:
             manchete = "Nada a fazer hoje."
-            sub = " ".join(e(n) for n in p.get("notes", []))
-            status = _status_decisao(r)
+        sub = (f"Proposta para {data_curta(date.fromisoformat(s.proposta_data))} · "
+               f"registrada em {quando(s.proposta_ts, ano=True)} · "
+               f"macro de {data_curta(date.fromisoformat(s.macro_da_proposta))}")
+        detalhes.append(f"Política v{e(p.get('policy_version', '?'))} · entradas {e(p.get('inputs_hash', ''))}")
+        status = '<span class="pilula feita">Proposta atual</span>' + _status_decisao(r)
+    elif s.status == "sem_dados":
+        manchete = "Ainda não há dados para uma proposta."
+        sub = "Informe o dinheiro do mês, os gastos, a reserva e as dívidas em Meus dados."
+        status = '<span class="pilula neutra">Aguardando seus dados</span>'
+    elif s.status == "incompleto":
+        manchete = "Complete seus dados para gerar uma proposta."
+        sub = (f'Falta informar: {e(", ".join(r.faltando))}. Abra Meus dados e preencha o que falta. '
+               'Se não houver faturas ou outros gastos, digite 0. O rascunho continua salvo.')
+        status = '<span class="pilula alerta">Dados incompletos</span>'
+    elif s.status == "aguardando_ritual":
+        manchete = "Dados salvos. Falta calcular a proposta."
+        sub = ("O ritual roda ao salvar e diariamente. Aguarde e recarregue a página. "
+               "Até lá, não há proposta para estes dados.")
+        if not r.macro:
+            sub += " Ainda não há leitura do Banco Central."
+        status = '<span class="pilula pendente">Aguardando o ritual</span>'
+    elif s.status == "macro_vencido":
+        manchete = "Os dados do Banco Central estão vencidos."
+        sub = (f"A leitura usada precisa ter no máximo {s.limite_macro_dias} dias. "
+               "Aguarde uma nova leitura e o próximo ritual antes de decidir. "
+               "Se a situação persistir, confira o serviço de coleta.")
+        if s.macro_da_proposta:
+            sub += f" Referência usada na última rodada: {data_curta(date.fromisoformat(s.macro_da_proposta))}."
+        status = '<span class="pilula alerta">Macro vencido</span>'
+    elif s.status == "proposta_vencida":
+        manchete = "A proposta anterior não é de hoje."
+        sub = "Aguarde o próximo ritual e recarregue a página. Confira seus dados se algo mudou."
+        status = '<span class="pilula pendente">Proposta vencida</span>'
+    else:
+        manchete = "A última rodada não gerou uma proposta válida."
+        sub = "Confira os dados em Meus dados e aguarde uma nova rodada do ritual."
+        status = '<span class="pilula alerta">Ritual com alerta</span>'
+    if s.status != "atual" and s.proposta_ts:
+        detalhes.append(f'Última rodada registrada em {quando(s.proposta_ts, ano=True)}. '
+                        'A rodada anterior não é uma proposta atual. <a href="/memoria?tipo=proposta">Ver histórico</a>')
+    if s.estado_ts:
+        detalhes.append(f"Dados salvos em {quando(s.estado_ts, ano=True)}")
     return f"""<section class="cabeca">
   <p class="data">{data_longa(r.hoje)}</p>
   <h1>{manchete}</h1>
   <div class="cabeca-meta">{status}<p class="sub">{sub}</p></div>
+  {f'<p class="rodape-bloco">{" · ".join(detalhes)}</p>' if detalhes else ''}
   <p class="editar-dados"><a href="/dados">{"Atualizar" if r.estado else "Preencher"} meus dados</a></p>
 </section>"""
 
@@ -230,23 +267,29 @@ def _status_decisao(r: Resumo) -> str:
 
 
 def _destino(s: str) -> str:
-    for pref in ("amortizar: ", "núcleo: "):
-        if s.startswith(pref):
-            return s[len(pref):]
+    if s.startswith("amortizar: "):
+        return s[len("amortizar: "):]
+    if s.startswith("núcleo: "):
+        nome, sep, instrumento = s[len("núcleo: "):].partition(" via ")
+        return nome.replace("_", " ") + sep + instrumento
     return s.split(" (")[0]
 
 
 def _cascata(r: Resumo) -> str:
-    allocs = (r.proposta or {}).get("allocations", [])
+    if r.proposta is None:
+        return ('<section class="bloco cascata"><header class="bloco-topo"><h2>Cascata</h2></header>'
+                '<p class="vazio">Sem proposta atual. As alocações aparecem aqui só após uma rodada válida.</p></section>')
+    allocs = r.proposta.get("allocations", [])
     por_regra: dict[str, list[dict]] = {}
     for a in allocs:
-        # A reserva inicial (1 mês, antes de amortizar) aparece no degrau da reserva.
-        por_regra.setdefault("2-reserva" if a["rule"] == "1b-reserva-inicial" else a["rule"], []).append(a)
+        por_regra.setdefault(a["rule"], []).append(a)
     total = sum((D(a["amount"]) for a in allocs), Decimal(0))
     descr = {
-        "1-divida-cara": "CET acima do Tesouro Selic líquido, ou rotativo e cheque especial.",
-        "2-reserva": (f"{e(r.politica.starter_reserve_months)} mês de despesas antes de amortizar dívida cara comum; "
-                      f"depois, até {e(r.politica.reserve_target_months)} meses."),
+        "1-divida-cara": "Rotativo e cheque especial primeiro; demais dívidas caras após a reserva inicial.",
+        "1b-reserva-inicial": (f"Colchão de {e(r.politica.starter_reserve_months)} "
+                              f"{'mês' if r.politica.starter_reserve_months == 1 else 'meses'} de despesas antes de amortizar dívida cara comum."),
+        "2-reserva": f"Completar a reserva de emergência até {e(r.politica.reserve_target_months)} meses de despesas.",
+        "3a-satelite": "Parte do aporte para teses aptas, respeitando os limites da política de renda variável.",
         "3-nucleo": "Classes abaixo do peso-alvo recebem primeiro, sem vender nada.",
         "4-aguardar": f"Sobras abaixo de {brl(r.politica.min_ticket, False)} esperam rendendo.",
     }
@@ -271,15 +314,10 @@ def _cascata(r: Resumo) -> str:
     {f'<ul class="itens">{detalhes}</ul>' if detalhes else ''}
   </div>
 </li>""")
-    notas = (r.proposta or {}).get("notes", [])
+    notas = r.proposta.get("notes", [])
     notas_html = "".join(f"<li>{e(n)}</li>" for n in notas)
-    faltando = r.faltando
-    aviso = (f'<p class="aviso-parcial" role="note"><strong>Conta parcial.</strong> Faltam {e(" e ".join(faltando))}, '
-             'então o valor a destinar está alto demais. Pague as faturas antes de qualquer amortização extra e '
-             '<a href="/dados">complete os dados</a> quando puder.</p>') if faltando else ""
     return f"""<section class="bloco cascata">
-  <header class="bloco-topo"><h2>Cascata</h2><p>Ordem fixa. O dinheiro só desce um degrau quando o de cima está resolvido.</p></header>
-  {aviso}
+  <header class="bloco-topo"><h2>Cascata</h2><p>Total da proposta: <strong>{brl(total)}</strong> · Valores agrupados por regra.</p></header>
   <ol class="degraus">{"".join(linhas)}</ol>
   {f'<ul class="notas">{notas_html}</ul>' if notas_html else ''}
 </section>"""
@@ -295,7 +333,7 @@ def _macro(r: Resumo) -> str:
     if not r.macro:
         return '<section class="bloco"><header class="bloco-topo"><h2>Juros e inflação</h2></header><p class="vazio">Sem leitura do Banco Central ainda.</p></section>'
     idade = r.idade_macro or 0
-    velho = idade > r.politica.max_data_age_days
+    velho = idade < 0 or idade > r.politica.max_data_age_days
     real = (1 + D(r.macro["selic_annual"])) / (1 + D(r.macro.get("ipca_12m") or 0)) - 1
     return f"""<section class="bloco">
   <header class="bloco-topo"><h2>Juros e inflação</h2><p>Banco Central (SGS), lido em {quando(r.macro_ts)}</p></header>
@@ -312,8 +350,8 @@ def _macro(r: Resumo) -> str:
 def _reserva(r: Resumo) -> str:
     est = r.estado
     titulo = '<header class="bloco-topo"><h2>Reserva de emergência</h2>'
-    if not est:
-        return f'<section class="bloco">{titulo}</header><p class="vazio">Informe despesas essenciais e saldo da reserva no arquivo de estado.</p></section>'
+    if not est or r.faltando:
+        return f'<section class="bloco">{titulo}</header><p class="vazio">Complete os gastos e a reserva em <a href="/dados">Meus dados</a> para conferir o alvo.</p></section>'
     alvo = r.politica.reserve_target_months * D(est.get("monthly_essential_expenses"))
     saldo = D(est.get("reserve_balance"))
     frac = min(Decimal(1), saldo / alvo) if alvo else Decimal(1)
@@ -330,17 +368,20 @@ def _reserva(r: Resumo) -> str:
 
 def _dividas(r: Resumo) -> str:
     debts = [d for d in (r.estado or {}).get("debts", []) if D(d.get("balance")) > 0]
-    topo = '<header class="bloco-topo"><h2>Dívidas</h2><p>Custo efetivo anual contra o Tesouro Selic líquido. Acima da linha, amortizar vence investir.</p></header>'
+    macro_valido = r.idade_macro is not None and 0 <= r.idade_macro <= r.politica.max_data_age_days
+    descr = ("Custo efetivo anual contra o Tesouro Selic líquido. Acima da linha, amortizar vence investir."
+             if macro_valido else "Custo efetivo anual das dívidas registradas. A comparação exige uma leitura válida do Banco Central.")
+    topo = f'<header class="bloco-topo"><h2>Dívidas</h2><p>{descr}</p></header>'
     if not r.estado:
         return f'<section class="bloco">{topo}<p class="vazio">Sem retrato de dívidas ainda.</p></section>'
     if not debts:
-        return f'<section class="bloco">{topo}<p class="vazio">Nenhuma dívida em aberto. A cascata pula direto para a reserva.</p></section>'
+        return f'<section class="bloco">{topo}<p class="vazio">Nenhuma dívida em aberto nos dados salvos.</p></section>'
     rates = [(d, (1 + D(d["monthly_rate"])) ** 12 - 1) for d in debts]
     # Mesma régua do motor (cascade.expensive_debts): Selic líquida + margem, só dívidas pré-pagáveis.
-    corte = r.selic_liquida + r.politica.debt_margin if r.selic_liquida is not None else None
+    corte = r.selic_liquida + r.politica.debt_margin if macro_valido else None
     if corte is None:
         escala = max(a for _, a in rates) or Decimal(1)
-        cabec_escala = "vs. Tesouro Selic líquido (sem leitura do BCB)"
+        cabec_escala = "vs. Tesouro Selic líquido (leitura vencida do BCB)" if r.macro else "vs. Tesouro Selic líquido (sem leitura do BCB)"
     else:
         # Escala limitada a 4x a linha de corte: um rotativo de 300% a.a. não esmaga as demais barras.
         escala = min(max([corte * Decimal("1.5"), *[a for _, a in rates]]), corte * 4) if corte else max(a for _, a in rates) or Decimal(1)
@@ -410,11 +451,15 @@ def _resumo_evento(tipo: str, p: dict) -> str:
     if tipo == "macro":
         return f"Selic {pct(p.get('selic_annual'), 2)} · IPCA 12m {pct(p.get('ipca_12m') or 0, 2)} · ref. {e(p.get('reference_date'))}"
     if tipo == "proposta":
+        if p.get("completo") is False:
+            return "Rodada incompleta, sem proposta. Falta informar: " + e(", ".join(p.get("faltando", [])))
         if p.get("status") == "alerta":
             return "Alerta: " + " ".join(e(a) for a in p.get("alerts", []))
         partes = [f"{brl(a['amount'])} → {e(_destino(a['destination']))}" for a in p.get("allocations", [])]
         return " · ".join(partes) or "Nada a fazer."
     if tipo == "estado":
+        if p.get("completo") is False:
+            return "Rascunho incompleto. Falta informar: " + e(", ".join(p.get("faltando", [])))
         n = len([d for d in p.get("debts", []) if D(d.get("balance")) > 0])
         return f"Dinheiro novo {brl(p.get('available_cash'))} · reserva {brl(p.get('reserve_balance'), False)} · {n} dívida(s) em aberto"
     if tipo == "tese" and p.get("schema_version") == "2":

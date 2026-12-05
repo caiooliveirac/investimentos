@@ -7,7 +7,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..mercado import base
+from ..mercado import base, frescor
 
 CLASSES = {"acao": "Ações", "fii": "FIIs", "etf": "ETFs"}
 
@@ -55,58 +55,43 @@ class Linha:
 
 
 def datas(c: sqlite3.Connection) -> dict[str, str | None]:
-    f = c.execute("SELECT MAX(data) FROM fundamentos WHERE fonte='fundamentus'").fetchone()[0]
-    t = c.execute("SELECT MAX(data) FROM tecnico").fetchone()[0]
-    p = None
-    if _tem_tabela(c, "pontuacao"):
-        p = c.execute("SELECT MAX(data) FROM pontuacao").fetchone()[0]
+    f = c.execute("SELECT MAX(data) FROM fundamentos WHERE fonte='fundamentus'").fetchone()[0] if _tem_tabela(c, "fundamentos") else None
+    t = c.execute("SELECT MAX(data) FROM tecnico").fetchone()[0] if _tem_tabela(c, "tecnico") else None
+    p = max((n["data"] for n in frescor.ultimas_notas(c).values()), default=None)
     return {"fundamentos": f, "tecnico": t, "pontuacao": p}
 
 
-def _notas(c: sqlite3.Connection, data: str | None) -> dict[str, dict]:
-    if not data:
-        return {}
-    out = {}
-    for r in c.execute("SELECT * FROM pontuacao WHERE data=? ORDER BY metodologia_versao", (data,)):
-        d = dict(r)
-        try:
-            d["justificativa"] = json.loads(d.get("justificativa") or "{}")
-        except ValueError:
-            d["justificativa"] = {}
-        out[d["ticker"]] = d  # a última versão da metodologia vence
-    return out
+def _notas(c: sqlite3.Connection, leitura: frescor.Leitura) -> dict[str, dict]:
+    return leitura.notas(c)
 
 
 def linhas(c: sqlite3.Connection, classe: str) -> list[Linha]:
-    ds = datas(c)
-    notas = _notas(c, ds["pontuacao"])
-    fund = {}
-    if ds["fundamentos"]:
-        for r in c.execute("SELECT ticker, payload FROM fundamentos WHERE data=? AND fonte='fundamentus'", (ds["fundamentos"],)):
-            fund[r["ticker"]] = json.loads(r["payload"])
-    # Último técnico de cada ativo (a data pode variar por ativo se um papel não negociou).
-    tec = {r["ticker"]: dict(r) for r in c.execute(
-        "SELECT t.* FROM tecnico t JOIN (SELECT ticker, MAX(data) d FROM tecnico GROUP BY ticker) m "
-        "ON m.ticker=t.ticker AND m.d=t.data")}
+    # Inclusive ativos sem insumos: o motivo de ainda não terem nota é parte da leitura.
+    with c:
+        c.execute("BEGIN")
+        leitura = frescor.Leitura(c)
+        notas = _notas(c, leitura)
     out = []
-    for a in c.execute("SELECT * FROM ativos WHERE classe=?", (classe,)):
-        t = a["ticker"]
-        if t not in fund and t not in tec:
+    for t, item in leitura.itens.items():
+        a = item["ativo"]
+        if a["classe"] != classe:
             continue
         out.append(Linha(
-            ticker=t, classe=a["classe"], nome=a["nome"], setor=a["setor"], subsetor=a["subsetor"],
-            interesse=[i for i in (a["interesse"] or "").split(",") if i], no_universo=bool(a["no_universo"]),
-            f=fund.get(t, {}), t=tec.get(t, {}), nota=notas.get(t),
+            ticker=t, classe=a["classe"], nome=a.get("nome"), setor=a.get("setor"), subsetor=a.get("subsetor"),
+            interesse=[i for i in (a.get("interesse") or "").split(",") if i], no_universo=bool(a.get("no_universo")),
+            f=item["fund"] or {}, t=item["tec"] or {}, nota=notas.get(t),
         ))
     return out
 
 
 def ativo(c: sqlite3.Connection, ticker: str) -> Linha | None:
+    if not _tem_tabela(c, "ativos"):
+        return None
     a = c.execute("SELECT classe FROM ativos WHERE ticker=?", (ticker,)).fetchone()
     if not a:
         return None
     l = next((l for l in linhas(c, a["classe"]) if l.ticker == ticker), None)
-    if l is not None and l.classe == "fii":
+    if l is not None and l.classe == "fii" and _tem_tabela(c, "fundamentos"):
         r = c.execute("SELECT payload FROM fundamentos WHERE ticker=? AND fonte='cvm-fii' ORDER BY data DESC LIMIT 1",
                       (ticker,)).fetchone()
         l.cvm = json.loads(r["payload"]) if r else {}
@@ -114,11 +99,16 @@ def ativo(c: sqlite3.Connection, ticker: str) -> Linha | None:
 
 
 def serie(c: sqlite3.Connection, ticker: str, dias: int = 520) -> dict:
+    if not _tem_tabela(c, "precos"):
+        return {"ticker": ticker, "velas": [], "volume": [], "eventos": []}
     rows = c.execute(
         "SELECT data, abertura, maxima, minima, fechamento, volume_fin FROM precos WHERE ticker=? ORDER BY data DESC LIMIT ?",
         (ticker, dias),
     ).fetchall()[::-1]
-    eventos = c.execute("SELECT data, fator FROM eventos_preco WHERE ticker=? ORDER BY data", (ticker,)).fetchall()
+    eventos = (
+        c.execute("SELECT data, fator FROM eventos_preco WHERE ticker=? ORDER BY data", (ticker,)).fetchall()
+        if _tem_tabela(c, "eventos_preco") else []
+    )
     # Ajuste por desdobramento/grupamento: multiplica preços anteriores ao evento.
     def fator(d: str) -> float:
         k = 1.0
@@ -144,5 +134,4 @@ def noticias(c: sqlite3.Connection, ticker: str, limite: int = 30) -> list[dict]
 
 
 def ultimas_coletas(c: sqlite3.Connection) -> list[dict]:
-    return [dict(r) for r in c.execute(
-        "SELECT c.* FROM coletas c JOIN (SELECT fonte, MAX(id) id FROM coletas GROUP BY fonte) m ON m.id=c.id ORDER BY c.fonte")]
+    return sorted(base.ultimas_coletas(c).values(), key=lambda r: r["fonte"])

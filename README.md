@@ -39,10 +39,25 @@ leitura e não faz chamadas de rede (o BCB é consultado só pelo ritual).
 
 Em produção fica atrás do Cloudflare Tunnel (sem porta aberta no servidor) e do Cloudflare
 Access (login por código no e-mail, só o dono). O painel também confere o JWT do Access em
-toda requisição e não sobe sem `INVESTIR_ACCESS_TEAM`, `INVESTIR_ACCESS_AUD` e
+toda requisição, exceto o sinal público de vida `/saude`, e não sobe sem `INVESTIR_ACCESS_TEAM`, `INVESTIR_ACCESS_AUD` e
 `INVESTIR_ACCESS_EMAILS` (ver `deploy/investir-web.service`).
 
 Local: `INVESTIR_WEB_DEV=1 uv run investir-web` e abra http://127.0.0.1:8410.
+
+## Saúde operacional
+
+- `GET /saude` é público e responde somente `ok`: o processo web está vivo, não comprova frescor.
+- `GET /saude/detalhe` (link no rodapé e no aviso do Hoje) e `GET /api/saude` (JSON)
+  exigem a mesma autenticação das outras telas. São somente leitura; não inicializam bases
+  e não exibem valores pessoais, tickers da carteira, perguntas da fila ou segredos.
+- **Em dia** (`ok`): sucesso comprovado dentro do prazo da rotina; **atrasado**: precisa de atualização;
+  **parcial**: só parte da rodada ficou válida; **falhou**: tentativa ou leitura sem sucesso;
+  **desabilitado**: fonte não habilitada; **sem dados**: ainda não há sucesso comprovado;
+  **base ausente**: arquivo necessário não existe; **em andamento**: tentativa ainda sem conclusão.
+  Última tentativa e último sucesso são distintos; falhas e parciais não renovam sucesso.
+- Ritual diário (e ao salvar Meus dados), mercado/notas por pregão, Radar por fonte (13F
+  trimestral, CDA/histórico mensais), pesquisa semanal e trabalhador da fila a cada 5 minutos.
+  Veja o [contrato de saúde](docs/saude-operacional.md) para datas, tolerâncias e saídas da CLI.
 
 ## Radar (feed de ideias)
 
@@ -59,6 +74,7 @@ Fontes padrão em `src/investir/radar/padrao.json`; para mudar, copie para `$INV
 O 13F só roda com `INVESTIR_SEC_UA` (nome e e-mail, exigência da SEC) em `/etc/investir/radar.env`.
 Servidor: `install -d -o investir -g investir -m 700 /var/lib/investir/radar`, copie
 `deploy/investir-radar.{service,timer}` para `/etc/systemd/system/` e ative o timer.
+Roadmap de fronteira: [prioridades](docs/roadmap.md) e [missões prontas](docs/missoes-propostas.md).
 
 ## Inteligência de gestoras
 

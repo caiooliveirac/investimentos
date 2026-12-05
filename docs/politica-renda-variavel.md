@@ -1,4 +1,4 @@
-# Política de renda variável (rv-pol-0.1.0)
+# Política de renda variável (rv-pol-0.2.0)
 
 Define quanto do patrimônio pode ir para seleção ativa de ações e FIIs, de que tamanho cada posição
 pode ficar, quando uma tese habilita compra e quando ela precisa ser revista. Os parâmetros ficam em
@@ -29,6 +29,7 @@ Todas as condições abaixo, verificadas por `estado_tese`:
 3. Nota total na pontuação rv de pelo menos 0,70 (os 30% melhores, mais ou menos).
 4. Nenhum alerta bloqueante: prejuízo, patrimônio líquido negativo, liquidez insuficiente, DY acima de 25%, sem fundamentos.
 5. Passaram 24 horas desde o registro (período de reflexão).
+6. Nota e insumos frescos, conforme a regra de pregão abaixo.
 
 Só então a cascata pode destinar parte do aporte ao ativo, sempre a tese apta de maior nota, dentro
 dos limites. A compra continua humana. Depois de comprar, registre com `registrar_operacao`, ligando à tese.
@@ -61,3 +62,20 @@ Eventos só de acréscimo, encadeados por hash:
 
 `acompanhamento(ticker)` monta a linha do tempo do ativo: teses, debate, operações, gatilhos, posição
 e histórico de notas da tabela `pontuacao`.
+
+## Frescor da nota
+
+`MAX_ATRASO_PREGOES = 1`: a nota e o técnico/cotação de cada ativo devem corresponder ao último pregão presente em `precos`, tolerando até um dia útil de atraso em relação ao dia atual (America/Bahia, sem inventar feriados); ações e FIIs também exigem retrato de fundamentos dentro dessa tolerância e sucesso das fontes exigidas na última coleta (ETFs só técnico). A nota vencida é preservada com sua data mas não habilita entrada.
+
+### Consulta de saúde do mercado
+
+`investir.mercado.frescor.saude_mercado(caminho=None, hoje=None)` é uma leitura sem HTML nem rede.
+Retorna `status` da última rodada completa de coleta (`sem-dados`, `iniciada`, `ok`, `parcial` ou `erro`),
+`ultima_tentativa`, `ultimo_sucesso` (último resultado `ok`, ambos ISO em UTC), `ultimo_pregao`,
+`data_notas` (mais recente) e `datas_notas` (datas distintas das últimas notas por ativo), `notas_frescas`
+(verdadeiro somente com pelo menos uma nota e nenhuma nota antiga), contagens em `notas` (frescas,
+antigas, sem_nota) e `fontes` (estado, última tentativa e último sucesso de cada fonte, inclusive pontuação).
+O frescor é recalculado na leitura: uma rodada bem-sucedida no passado não implica notas frescas hoje.
+Ativos excluídos por liquidez ou sem base não são representados como nota zero. O resultado de pontuação
+é considerado parcial se pontuar algum ativo e houver uma lacuna além da exclusão normal por liquidez.
+Notas anteriores à validação de proveniência continuam legíveis como antigas até nova coleta válida.

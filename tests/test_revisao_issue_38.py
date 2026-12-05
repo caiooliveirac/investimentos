@@ -331,7 +331,7 @@ def test_radar_forca_lead_dedup_cota_robots_discussoes_e_jogo(tmp_path, monkeypa
         res_f = rcoletor.rodar_feeds(
             rc, {"feeds": [{"nome": "FeedL", "url": "https://feed.test/rss", "item": "lead", "dias": 30}]}, cli
         )
-        assert res_f["FeedL"] == 1  # N3 entrou mesmo estando na 3ª posição do RSS!
+        assert res_f["subfontes"]["feed:FeedL"]["novos"] == 1  # N3 entrou mesmo estando na 3ª posição do RSS!
 
         # rodar_discussoes respeita robots.txt para Google News e YouTube
         res_d = rcoletor.rodar_discussoes(
@@ -339,7 +339,8 @@ def test_radar_forca_lead_dedup_cota_robots_discussoes_e_jogo(tmp_path, monkeypa
             {"bluesky": False, "google_news_papeis": True, "youtube": [{"nome": "CanalX", "channel_id": "UC123"}]},
             cli,
         )
-        assert "bloqueado_robots" in str(res_d["youtube:CanalX"])
+        yt = res_d["subfontes"]["youtube:CanalX"]
+        assert yt["bloqueado_robots"] and yt["status"] == rbase.DESABILITADA
 
 
 # ------------------------------------------------------------------ 6. Cobertura (benchmark_qualidade) & Ranking CLI
