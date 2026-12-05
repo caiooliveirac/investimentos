@@ -21,24 +21,27 @@ PADROES = {
     "JWT": r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
     "chave privada": r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----",
     "credencial HTTP": r"""(?i)\bAuthorization["']?\s*[:=]\s*["']?(?:Bearer|Basic)\s+[A-Za-z0-9+/._~=-]{8,}""",
-    "credencial em URL": r"https?://[^/\s:@]+:[^/\s@]+@",
+    "credencial em URL": r"(?:https?|postgres(?:ql)?|mysql|mariadb|redis|rediss|amqps?|mongodb(?:\+srv)?|ftps?|ldaps?)://[^/\s:@]*:[^/\s@]+@",
 }
 COMPILADOS = {tipo: re.compile(padrao) for tipo, padrao in PADROES.items()}
 
-CHAVE = (r"(?<![\w-])(?P<chave>(?:[\w-]+[_-])?"
-         r"(?:password|passwd|pwd|senha|token|secret|segredo|bearer|api[_-]?key|chave[_-]?api|secret[_-]?key))"
-         r"(?![\w-])[\"']?\s*[:=]\s*")
-LITERAL = re.compile(CHAVE + r"""(?P<aspas>["'])(?P<valor>[^"'\r\n]+)(?P=aspas)""", re.I)
+TERMO = r"(?i:password|passwd|pwd|senha|token|secret|segredo|bearer|api[_-]?key|chave[_-]?api|secret[_-]?key)"
+CAMEL = r"[a-z][a-z0-9]*(?:Password|Passwd|Pwd|Senha|Token|Secret|Segredo|Bearer|ApiKey|SecretKey)"
+CHAVE_BASE = rf"(?<![\w-])(?P<chave>(?:[\w-]+[_-])?{TERMO}|{CAMEL})(?![\w-])"
+CHAVE = CHAVE_BASE + r"[\"']?\s*[:=]\s*"
+LITERAL = re.compile(CHAVE + r"""(?P<aspas>["'])(?P<valor>[^"'\r\n]+)(?P=aspas)""")
+LITERAL_TRIPLO = re.compile(CHAVE + r'(?P<aspas>"""|' + r"''')" + r"(?P<valor>[^\"'\r\n]+)(?P=aspas)")
 # Sem aspas, um identificador em código Python pode ser uma variável, não um
-# literal. A forma simples KEY=valor/KEY: valor é checada nos demais textos.
-SIMPLES = re.compile(r"^\s*(?:export\s+)?" + CHAVE + r"(?P<valor>[^\s\"'#,;]+)", re.I)
+# literal. As formas KEY=valor / KEY: valor (e env inline KEY=valor) são checadas nos demais textos.
+SIMPLES = re.compile(r"^\s*(?:export\s+)?" + CHAVE + r"(?P<valor>[^\s\"'#,;]+)")
+INLINE_ENV = re.compile(r"(?:^|[\s:;])" + CHAVE_BASE + r"=(?P<valor>[^\s\"'#,;]+)")
 QUERY = re.compile(r"[?&](?:token|access_token|api[_-]?key|password|senha)=(?P<valor>[^\s&\"'<>]+)", re.I)
 
 # Placeholders convencionais. Sentinelas das fixtures históricas de não
 # vazamento (incluindo a main divergente) são restritas ao valor E arquivo
 # verificados; não há exclusão de pastas nem prefixos de credenciais.
 EXEMPLOS = {
-    "none", "null", "true", "false", "example", "exemplo", "changeme",
+    "none", "null", "true", "false", "set", "unset", "example", "exemplo", "changeme",
     "your-token", "your-api-key", "placeholder", "masked", "mascarado",
 }
 FICTICIOS = {
@@ -57,15 +60,15 @@ def valor_literal(valor: str) -> bool:
 
 def tipos_linha(linha: str, nome: str = "") -> set[str]:
     tipos = {tipo for tipo, p in COMPILADOS.items() if p.search(linha)}
-    padroes = [LITERAL, QUERY]
+    padroes = [LITERAL, LITERAL_TRIPLO, QUERY]
     if Path(nome).suffix.lower() not in (".py", ".js", ".ts"):
-        padroes.append(SIMPLES)
+        padroes.extend((SIMPLES, INLINE_ENV))
     for p in padroes:
         for m in p.finditer(linha):
             valor = m["valor"].casefold()
             if not valor_literal(m["valor"]) or valor in FICTICIOS.get(nome, ()):
                 continue
-            if p is SIMPLES and valor.startswith("$("):
+            if p in (SIMPLES, INLINE_ENV) and valor.startswith("$("):
                 continue  # substituição de comando do shell, não credencial literal
             if m.groupdict().get("chave", "").lower() == "ua_token" and valor == "investir-pessoal":
                 continue  # identificador público de User-Agent no parser de robots
@@ -78,6 +81,9 @@ def tipo_caminho(nome: str, raiz: Path) -> str | None:
     partes = p.parts
     if p.name == ".env" or p.name.startswith(".env.") or p.name.endswith(".env"):
         return "arquivo de ambiente"
+    if (p.suffix in {".pem", ".key", ".p12", ".pfx", ".jks"}
+            or p.name in {"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"}):
+        return "chave ou certificado privado"
     if re.search(r"\.(?:sqlite3?|db)(?:-(?:wal|shm|journal))?$", p.name):
         return "banco ou auxiliar SQLite"
     home = os.environ.get("INVESTIR_HOME")

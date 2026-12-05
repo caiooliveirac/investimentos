@@ -38,20 +38,15 @@ autorização contratual de coleta, retenção ou redistribuição. O resumo aba
   caso contrário levanta falta explícita de preço para o dossiê, não retorna
   zero nem um dado antigo como atual. Somente após prova de permissão o
   mantenedor pode autorizar a flag e conferir retenção/cota do contrato.
-- **Yahoo no Radar (pendência de fronteira):** `radar/historico.py:IBOV_URL`
-  e `radar/coletor.py:rodar_historico` fazem uma chamada distinta (benchmark
-  mensal, com possíveis novas tentativas quando insumo falha). Não passam por
-  `pesquisa/mercado.py`; a flag acima **não protege esse caminho**. Ele não
-  consta dos arquivos permitidos para alteração nesta parte. Na configuração
-  existente, `"gestoras": []` no `$INVESTIR_HOME/radar.json` desativa a
-  rotina histórica antes da rede mas também a coleta de carteiras CDA, portanto
-  não é uma substituição transparente nem foi aplicada. **Aguarda mantenedor**:
-  antes de promoção, desabilitar/limitar especificamente o Yahoo legado e
-  exibir indisponibilidade do Ibovespa, sem perder CDA; ou obter autorização
-  expressa. Até lá, não executar a rotina histórica com gestoras habilitadas
-  sem autorização. A ADR 004 já presente em `origin/main` (#58) usa
-  benchmark oficial importado ou ETF rotulado como proxy no ranking novo;
-  não presumir que isso removeu o caminho legado (conferido na mesma main).
+- **Yahoo no Radar (protegido na revisão t5):** `radar/historico.py:IBOV_URL`
+  e `radar/coletor.py:rodar_historico` agora exigem flag específica
+  `INVESTIR_RADAR_YAHOO_AUTORIZADO` exatamente igual a `1` (separada de
+  `INVESTIR_YAHOO_AUTORIZADO` da pesquisa) antes de consultar o Yahoo. Por
+  padrão, nenhuma requisição ao Yahoo é enviada, o Ibovespa aparece como lacuna
+  explícita (*Yahoo desativado*) com status `parcial` (sem renovar sucesso
+  pleno nem fabricar benchmark), e a coleta de carteiras CDA, cotas CVM e CDI
+  continua operando normalmente. **Aguarda mantenedor** caso deseje autorização
+  expressa ou migração ao benchmark da ADR 004 na conciliação com `origin/main`.
 - **brapi:** o item de cota no [SPEC](../../SPEC.md) é uma meta ainda aberta,
   não implementação. Não criar credencial, conta, cliente ou coleta simulada
   contra o serviço; uma futura integração exige guarda de cota testada com

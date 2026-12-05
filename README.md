@@ -57,17 +57,30 @@ Rotas vigentes na base da M3:
 
 Em produção fica atrás do Cloudflare Tunnel (sem porta aberta no servidor) e do Cloudflare
 Access (login por código no e-mail, só o dono). O painel também confere o JWT do Access em
-toda requisição, exceto o sinal público de vida `/saude`, e não sobe sem `INVESTIR_ACCESS_TEAM`, `INVESTIR_ACCESS_AUD` e
+toda requisição, exceto os sinais públicos de vida e prontidão (`/saude` e `/saude/pronto`),
+e não sobe sem `INVESTIR_ACCESS_TEAM`, `INVESTIR_ACCESS_AUD` e
 `INVESTIR_ACCESS_EMAILS` (ver `deploy/investir-web.service`).
 
 Local: `INVESTIR_WEB_DEV=1 uv run investir-web` e abra http://127.0.0.1:8410.
 
-## Saúde operacional
+## Saúde operacional, integridade da memória e snapshots
 
-- `GET /saude` é público e responde somente `ok`: o processo web está vivo, não comprova frescor.
+- `GET /saude` é público e responde exclusivamente `ok` (200): o processo web está vivo, não consulta nenhum banco e não comprova frescor.
+- `GET /saude/pronto` é público e responde exclusivamente `pronto` (200) ou `não pronto` (503): sonda local somente leitura da memória (vazia ou íntegra) e das tabelas essenciais das bases, sem detalhes, contagens, hashes, caminhos nem inicialização de arquivos (não equivale a frescor).
 - `GET /saude/detalhe` (link no rodapé e no aviso do Hoje) e `GET /api/saude` (JSON)
   exigem a mesma autenticação das outras telas. São somente leitura; não inicializam bases
   e não exibem valores pessoais, tickers da carteira, perguntas da fila ou segredos.
+- **Estados da memória** (exibidos no cabeçalho/rodapé, em `/memoria`, `/api/resumo` e `memoria.estado` em `/api/saude`):
+  `ausente` (*Memória ausente*), `vazia` (*Memória vazia*), `integra` (*Memória íntegra*),
+  `adulterada` (*Memória adulterada*) e `ilegivel` (*Memória ilegível*). Somente `integra`
+  (cadeia não vazia verificada) recebe selo positivo; em `adulterada` ou `ilegivel`, proposta,
+  histórico e dados dependentes da memória não são apresentados como confiáveis.
+- **Snapshots e restauração:** `investir-copia` (`snapshot --origem <dir> --destino <dir> [--reter N]`,
+  `verificar --snapshot <dir>` ou `--origem <dir> [--referencia <dir>]`, e
+  `restaurar --snapshot <dir> --destino <dir> --offline [--somente-invalidos] [--permitir-perda-eventos]`)
+  gera cópias SQLite verificáveis fora da pasta de dados e protege a memória contra perda de
+  eventos mais novos; é acionado automaticamente por `deploy/investir-atualizar.sh` (sem
+  `--permitir-perda-eventos`).
 - **Em dia** (`ok`): sucesso comprovado dentro do prazo da rotina; **atrasado**: precisa de atualização;
   **parcial**: só parte da rodada ficou válida; **falhou**: tentativa ou leitura sem sucesso;
   **desabilitado**: fonte não habilitada; **sem dados**: ainda não há sucesso comprovado;

@@ -12,9 +12,14 @@ Leia os documentos pertinentes antes de mudar o código.
   receber credenciais de corretora. A operação financeira é humana, fora do sistema.
 - Escritas locais somente explícitas, autorizadas e auditáveis. Preservar a memória
   de só acréscimo, a cadeia de hashes, versões, proveniência e vínculos entre bases.
-  Não alargar os caminhos graváveis do painel ou processos para fazer um teste passar.
-- Não afrouxar autenticação (inclusive JWT do Access), validação de origem dos POSTs,
-  permissões dos serviços nem a [política de RV](docs/politica-renda-variavel.md),
+  Os cinco estados da memória no painel e na saúde são `ausente`, `vazia`, `integra`,
+  `adulterada` e `ilegivel` (apenas `integra` recebe selo positivo). Não alargar os
+  caminhos graváveis do painel ou processos para fazer um teste passar.
+- Não afrouxar autenticação (inclusive JWT do Access; apenas `/saude` e
+  `/saude/pronto` são públicos, enquanto `/saude/detalhe`, `/api/saude` e as demais
+  rotas exigem Access), validação de origem dos POSTs (`/dados`, `/radar/{id}/triagem`,
+  `/teses/nova`, `/teses/{id}/salvar`, `/teses/{id}/comentar`, `/teses/{id}/registrar`,
+  `/desk/pedir`), permissões dos serviços nem a [política de RV](docs/politica-renda-variavel.md),
   incluindo frescor, contestação, prazo e limites. Ausência de evidência não é aprovação.
 - Custo zero por padrão; serviço, fonte ou modelo pago só com aprovação específica
   do mantenedor. Não contornar cotas, termos, autenticação de fontes ou robots.
@@ -64,12 +69,16 @@ Leia os documentos pertinentes antes de mudar o código.
 ## Deploy e aceite
 
 - Deploy exclusivamente pelo [atualizador automático](deploy/investir-atualizar.sh)
-  e configuração autorizada. Agentes não fazem deploy manual, não acessam
-  credenciais/produção e não induzem falhas ou rollback na VPS.
+  e configuração autorizada, que testa o candidato sem privilégio e usa
+  `investir-copia` (`snapshot`, `verificar`, `restaurar --offline --somente-invalidos`,
+  sem `--permitir-perda-eventos`) para snapshots e recuperação segura. Agentes não
+  fazem deploy manual, não acessam credenciais/produção e não induzem falhas ou
+  rollback na VPS.
 - Aceite local (fixture artificial ou sandbox separado) não é aceite operacional.
   Após integração, o operador confirma SHA e alvo do atualizador, units e
-  permissões, vida/prontidão e saúde autenticada do painel, frescor e rotinas,
-  integridade da memória e snapshots recuperáveis. Veja o
+  permissões, vida (`/saude`), prontidão (`/saude/pronto`) e saúde autenticada
+  (`/saude/detalhe`, `/api/saude`) do painel, frescor e rotinas, integridade da
+  memória e snapshots recuperáveis. Veja o
   [contrato de saúde](docs/saude-operacional.md) e as
   [pendências de deploy](docs/evidencias/issue-83/t3/README.md).
   Se não houver prova, registrar **aguarda operador**; não declarar produção verde.
