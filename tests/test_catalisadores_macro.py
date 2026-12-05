@@ -14,7 +14,7 @@ from investir.pesquisa import banco as pbanco
 from investir.terminal import banco as tbanco
 
 NOTA_2027 = {
-    "titulo": "Copom divulga calendário de reuniões de 2027",
+    "titulo": "BC publica calendário de reuniões do Copom em 2027",
     "dataPublicacao": "2026-06-18T10:00:00",
     "corpo": (
         "<p>O Comitê de Política Monetária (Copom) aprovou o calendário de reuniões ordinárias para 2027:</p>"
@@ -53,7 +53,7 @@ def _transporte(chamadas: list[str]):
             return httpx.Response(200, json={"conteudo": [{"Id": 21173, "titulo": NOTA_2027["titulo"]},
                                                           {"Id": 1, "titulo": "Outra nota"}]})
         if u.endswith("/21173"):
-            return httpx.Response(200, json=NOTA_2027)
+            return httpx.Response(200, json={"conteudo": [NOTA_2027]})
         if u.endswith("/20739"):
             return httpx.Response(200, json=NOTA_2026)
         if "/calendario/9256" in u:
