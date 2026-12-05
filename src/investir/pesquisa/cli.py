@@ -78,28 +78,35 @@ def _triagem(c, hoje: date, *, ingerir: bool, limite: int | None = None, sem_rad
 
 def _semanal() -> int:
     """A rodada agendada prova CDA + ingestão CVM + triagem, nessa ordem."""
+    interrompida = False
     try:
         with execucoes.registrar("pesquisa") as registro:
-            with closing(banco.conectar()) as c:
-                conv = _conviccao(c, 24)
-                # Uma falha na triagem não apaga a coleta aproveitável de CDA.
-                tem_cda = bool(conv["completos"])
-                registro.status = "parcial" if tem_cda else "falhou"
-                res = _triagem(c, date.today(), ingerir=True)
-                tem_triagem = bool(res["linhas"])
-                if tem_cda and tem_triagem and not res["falhas"]:
-                    registro.status = "ok"
-                elif tem_cda or tem_triagem:
-                    registro.status = "parcial"
-                else:
+            try:
+                with closing(banco.conectar()) as c:
+                    conv = _conviccao(c, 24)
+                    # Uma falha na triagem não apaga a coleta aproveitável de CDA.
+                    tem_cda = bool(conv["completos"])
+                    registro.status = "parcial" if tem_cda else "falhou"
+                    res = _triagem(c, date.today(), ingerir=True)
+                    tem_triagem = bool(res["linhas"])
+                    if tem_cda and tem_triagem and not res["falhas"]:
+                        registro.status = "ok"
+                    elif tem_cda or tem_triagem:
+                        registro.status = "parcial"
+                    else:
+                        registro.status = "falhou"
+            except Exception:
+                interrompida = True
+                if registro.status == "ok":
                     registro.status = "falhou"
         status = registro.status
     except Exception:
-        # Sem detalhes livres de provedores, caminhos ou dados no registro.
-        print(json.dumps({"status": "falhou", "erro": "Rodada semanal interrompida."}))
-        return 1
-    print(json.dumps({"status": status}))
-    return 1 if status == "falhou" else 0
+        status, interrompida = "falhou", True
+    out = {"status": status}
+    if interrompida:
+        out["erro"] = "Rodada semanal interrompida."
+    print(json.dumps(out))
+    return 1 if interrompida or status == "falhou" else 0
 
 
 def main(argv: list[str] | None = None) -> int:

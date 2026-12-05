@@ -22,6 +22,7 @@ CAMINHOS = {
 }
 
 SCHEMA = """
+PRAGMA journal_mode = DELETE;
 CREATE TABLE IF NOT EXISTS execucoes (
     id INTEGER PRIMARY KEY,
     inicio TEXT NOT NULL,
@@ -61,6 +62,9 @@ def registrar(rotina: str):
         registro = Registro()
         try:
             yield registro
+        except BaseException:
+            registro.status = "falhou"
+            raise
         finally:
             with c:
                 c.execute("UPDATE execucoes SET fim=?, status=? WHERE id=?",
