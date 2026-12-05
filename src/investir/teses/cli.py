@@ -15,6 +15,7 @@ import argparse
 import json
 import re
 import sys
+from contextlib import closing
 from pathlib import Path
 
 from .. import config
@@ -78,35 +79,35 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("tese", type=int, nargs="?")
     args = ap.parse_args(argv)
 
-    c = O.abrir()
-    if args.cmd == "fonte":
-        print(_json(baixar(args.url)))
-    elif args.cmd == "trecho":
-        print(_json(trechos(args.sha, args.palavras)))
-    elif args.cmd == "importar":
-        t = TeseGuiada.model_validate_json(Path(args.arquivo).read_text())
-        if args.tese:
-            n = O.salvar(c, args.tese, t, args.autor, args.nota or "importada")
-            print(_json({"tese": args.tese, "versao": n}))
-        else:
-            print(_json({"tese": O.criar(c, t, args.autor, args.nota or "importada"), "versao": 1}))
-    elif args.cmd == "listar":
-        print(_json([{"id": l["id"], "ticker": l["ticker"], "titulo": l["tese"].titulo, "versao": l["versao"],
-                      "registro": l["registro"]} for l in O.listar(c)]))
-    elif args.cmd == "ver":
-        print(_json(servico.visao(c, args.tese)))
-    elif args.cmd == "debate":
-        if args.otimista == args.cetico:
-            print("aviso: os dois lados no mesmo fornecedor; o protocolo pede fornecedores diferentes", file=sys.stderr)
-        r = servico.debater(c, args.tese, _executores(), lados={"otimista": args.otimista, "cetico": args.cetico})
-        print(_json({k: r[k] for k in ("hash_versao", "vereditos", "compromissos")} |
-                    {"placar": {k: v["estado"] for k, v in r["juiz"]["placar"].items()}, "descartados": r["juiz"]["descartados"]}))
-    elif args.cmd == "registrar":
-        store = Store(config.db_path())
-        if args.tese:
-            print(_json(servico.registrar(c, store, args.tese)))
-        else:
-            print(_json(servico.registrar_pendentes(c, store)))
+    with closing(O.abrir()) as c:
+        if args.cmd == "fonte":
+            print(_json(baixar(args.url)))
+        elif args.cmd == "trecho":
+            print(_json(trechos(args.sha, args.palavras)))
+        elif args.cmd == "importar":
+            t = TeseGuiada.model_validate_json(Path(args.arquivo).read_text())
+            if args.tese:
+                n = O.salvar(c, args.tese, t, args.autor, args.nota or "importada")
+                print(_json({"tese": args.tese, "versao": n}))
+            else:
+                print(_json({"tese": O.criar(c, t, args.autor, args.nota or "importada"), "versao": 1}))
+        elif args.cmd == "listar":
+            print(_json([{"id": l["id"], "ticker": l["ticker"], "titulo": l["tese"].titulo, "versao": l["versao"],
+                          "registro": l["registro"]} for l in O.listar(c)]))
+        elif args.cmd == "ver":
+            print(_json(servico.visao(c, args.tese)))
+        elif args.cmd == "debate":
+            if args.otimista == args.cetico:
+                print("aviso: os dois lados no mesmo fornecedor; o protocolo pede fornecedores diferentes", file=sys.stderr)
+            r = servico.debater(c, args.tese, _executores(), lados={"otimista": args.otimista, "cetico": args.cetico})
+            print(_json({k: r[k] for k in ("hash_versao", "vereditos", "compromissos")} |
+                        {"placar": {k: v["estado"] for k, v in r["juiz"]["placar"].items()}, "descartados": r["juiz"]["descartados"]}))
+        elif args.cmd == "registrar":
+            with Store(config.db_path()) as store:
+                if args.tese:
+                    print(_json(servico.registrar(c, store, args.tese)))
+                else:
+                    print(_json(servico.registrar_pendentes(c, store)))
     return 0
 
 

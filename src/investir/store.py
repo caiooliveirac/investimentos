@@ -49,9 +49,22 @@ BEGIN SELECT RAISE(ABORT, 'registro só de acréscimo'); END;
 
 class Store:
     def __init__(self, path: str | Path):
-        self.conn = sqlite3.connect(str(path))
+        self.conn = sqlite3.connect(str(path), timeout=30)
         self.conn.row_factory = sqlite3.Row
-        self.conn.executescript(SCHEMA)
+        try:
+            self.conn.executescript(SCHEMA)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        self.conn.close()
+
+    def __enter__(self) -> Store:
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        self.close()
 
     def _last_hash(self) -> str:
         row = self.conn.execute("SELECT hash FROM events ORDER BY id DESC LIMIT 1").fetchone()
@@ -62,13 +75,16 @@ class Store:
             raise ValueError(f"tipo de evento desconhecido: {type}")
         ts = datetime.now(UTC).isoformat()
         body = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
-        prev = self._last_hash()
-        digest = hashlib.sha256(f"{prev}|{ts}|{type}|{author}|{ref}|{body}".encode()).hexdigest()
-        cur = self.conn.execute(
-            "INSERT INTO events (ts, type, author, ref, payload, prev_hash, hash) VALUES (?,?,?,?,?,?,?)",
-            (ts, type, author, ref, body, prev, digest),
-        )
-        self.conn.commit()
+        # Reserva a escrita ANTES de ler a ponta: outro processo só pode
+        # escolher o seu prev_hash depois do nosso commit (ou rollback).
+        self.conn.execute("BEGIN IMMEDIATE")
+        with self.conn:  # commit em sucesso, rollback inclusive em erro de commit
+            prev = self._last_hash()
+            digest = hashlib.sha256(f"{prev}|{ts}|{type}|{author}|{ref}|{body}".encode()).hexdigest()
+            cur = self.conn.execute(
+                "INSERT INTO events (ts, type, author, ref, payload, prev_hash, hash) VALUES (?,?,?,?,?,?,?)",
+                (ts, type, author, ref, body, prev, digest),
+            )
         return int(cur.lastrowid)
 
     def list(self, type: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
