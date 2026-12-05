@@ -1,0 +1,9 @@
+$ uv run pytest -q tests/test_store_server.py tests/test_teses.py
+............................................                             [100%]
+=============================== warnings summary ===============================
+tests/test_teses.py:11
+  /work/repo/tests/test_teses.py:11: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+44 passed, 1 warning in 10.32s

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,13 @@ from .evidencia import Dados, verificar
 from .modelo import ETAPAS, TeseGuiada, etapas
 
 
+def _verificar(t: TeseGuiada, dados: Dados | None, raiz_artefatos: Path | None = None) -> dict:
+    if dados is not None:
+        return verificar(t, dados, raiz_artefatos)
+    with closing(Dados()) as fonte:
+        return verificar(t, fonte, raiz_artefatos)
+
+
 def visao(c: sqlite3.Connection, tid: int, dados: Dados | None = None, n: int | None = None,
           raiz_artefatos: Path | None = None) -> dict[str, Any] | None:
     """Tudo que a página e as ferramentas mostram de uma tese: versão, verificação, etapas, debate, comentários."""
@@ -20,7 +28,7 @@ def visao(c: sqlite3.Connection, tid: int, dados: Dados | None = None, n: int | 
     if v is None:
         return None
     t: TeseGuiada = v["tese"]
-    ver = verificar(t, dados or Dados(), raiz_artefatos)
+    ver = _verificar(t, dados, raiz_artefatos)
     deb = O.debate_da_versao(c, tid, v["hash"])
     ultimo_deb = (O.debates(c, tid) or [None])[-1]
     return {
@@ -37,7 +45,7 @@ def debater(c: sqlite3.Connection, tid: int, executores: dict, dados: Dados | No
     v = O.ultima(c, tid)
     if v is None:
         raise ValueError(f"tese {tid} não existe")
-    ver = verificar(v["tese"], dados or Dados())
+    ver = _verificar(v["tese"], dados)
     res = D.rodar(v["tese"], ver, v["hash"], executores, lados,
                   ao_comprometer=lambda comp: O.gravar_debate(c, tid, v["hash"], "compromisso", comp))
     O.gravar_debate(c, tid, v["hash"], "resultado", res)
@@ -64,45 +72,139 @@ def _payload(t: TeseGuiada, tid: int, vhash: str, ver: dict, deb: dict, substitu
 
 def registrar(c: sqlite3.Connection, store: Store, tid: int, versao_hash: str | None = None,
               dados: Dados | None = None) -> dict:
-    """Grava a versão pedida na memória (evento `tese`) e as objeções aceitas pelo juiz (eventos `contestacao`).
+    """Tese: primeiro evento do par (origem.oficina_tese_id, versao_hash).
 
-    Recusa, com motivo, se faltar alguma etapa. Uma nova versão registrada substitui a anterior (que passa a
-    "encerrada" na política)."""
-    linha = (c.execute("SELECT n FROM versoes WHERE tese_id=? AND hash=? ORDER BY n DESC LIMIT 1", (tid, versao_hash)).fetchone()
-             if versao_hash else None)
-    v = O.versao(c, tid, linha["n"]) if linha else O.ultima(c, tid)
-    if v is None:
-        raise ValueError(f"tese {tid} (versão {versao_hash}) não existe")
-    t: TeseGuiada = v["tese"]
-    ver = verificar(t, dados or Dados())
-    deb = O.debate_da_versao(c, tid, v["hash"])
-    et = etapas(t, ver, deb is not None)
-    faltas = [f"{nome}: {', '.join(e['falta'])}" for nome, e in et.items() if not e["ok"]]
-    if faltas:
-        O.anotar_registro(c, tid, v["hash"], "recusado", None, " | ".join(faltas))
-        return {"registrado": False, "faltas": faltas}
-    anterior = O.evento_registrado(c, tid)
-    deb = deb["conteudo"]
-    eid = store.append("tese", _payload(t, tid, v["hash"], ver, deb, anterior), author="caio/oficina", ref=anterior)
-    contest = []
+    Contestação: primeiro evento do trio (ref da tese, hash_pacote, papel).
+    A reserva de escrita na oficina serializa registro e recuperação entre seus processos.
+    """
+    c.execute("BEGIN IMMEDIATE")
+    with c:
+        return _registrar(c, store, tid, versao_hash, dados)
+
+
+def _contestacoes_aceitas(deb: dict) -> dict[str, tuple[dict, str]]:
+    out = {}
     for lado, args in deb["juiz"]["argumentos"].items():
         contra = [a for a in args if a["juiz"]["aceito"] and a["posicao"] in ("fragil", "falsa")]
         if not contra:
             continue
         info = deb["lados"][lado]
-        contest.append(store.append("contestacao", {
+        out[lado] = ({
             "agente": f"{lado} ({info['agente']})", "modelo": info["modelo"], "papel": lado,
             "objecao": " | ".join(f"[{a['alvo']}] {a['argumento']}" for a in contra),
             "evidencia": "; ".join(f"{a['alvo']}: {', '.join(a['refs'])}" for a in contra),
             "argumentos": contra, "hash_pacote": deb["hash_pacote"], "compromisso": deb["compromissos"][lado],
-        }, author=f"{info['agente']}/{info['modelo']}", ref=eid))
-    O.anotar_registro(c, tid, v["hash"], "registrado", eid, f"contestações {contest}" if contest else "sem objeção aceita pelo juiz")
+        }, f"{info['agente']}/{info['modelo']}")
+    return out
+
+
+def _contestacoes_registradas(store: Store, eid: int, hash_pacote: str) -> dict[str, dict]:
+    out = {}
+    for e in store.thread(eid):
+        if (e["type"] == "contestacao" and e["ref"] == eid
+                and e["payload"].get("hash_pacote") == hash_pacote
+                and e["payload"].get("papel") in D.PAPEIS):
+            out.setdefault(e["payload"]["papel"], e)
+    return out
+
+
+def _debate_registrado(c: sqlite3.Connection, tid: int, evento: dict, existentes: dict) -> dict:
+    """Recupera o debate original, não necessariamente o último da versão."""
+    p = evento["payload"]
+    ds = [d for d in O.debates(c, tid) if d["versao_hash"] == p["versao_hash"]
+          and d["conteudo"]["hash_pacote"] == p["hash_pacote_debate"]]
+    if "oficina_debate_id" in p:
+        ds = [d for d in ds if d["id"] == p["oficina_debate_id"]]
+    elif len(ds) > 1:
+        # Legado: a oficina tem precisão de segundos. O último resultado
+        # anterior ao segundo do evento ou um desse mesmo segundo pode ser
+        # o original. Não misture debates diferentes do mesmo pacote.
+        segundo = evento["ts"][:19]
+        anteriores = [d for d in ds if d["ts"][:19] < segundo]
+        ds = anteriores[-1:] + [d for d in ds if d["ts"][:19] == segundo]
+        if len(ds) > 1:
+            compativeis = []
+            for d in ds:
+                aceitas = _contestacoes_aceitas(d["conteudo"])
+                if all(lado in aceitas and e["payload"] == aceitas[lado][0] for lado, e in existentes.items()):
+                    compativeis.append((d, aceitas))
+            if compativeis and any(a != compativeis[0][1] for _, a in compativeis):
+                raise ValueError("debate original ambíguo no evento legado; registro continua pendente")
+            ds = [d for d, _ in compativeis]
+    if not ds:
+        raise ValueError("debate original do evento de tese não encontrado na oficina")
+    return ds[-1]["conteudo"]
+
+
+def _registrar(c: sqlite3.Connection, store: Store, tid: int, versao_hash: str | None,
+               dados: Dados | None) -> dict:
+    # A conexão da oficina já tem a reserva de escrita. Cada append na memória
+    # tem seu próprio commit: se o processo cair, o próximo completa o prefixo.
+    if versao_hash is None:
+        v = O.ultima(c, tid)
+    else:
+        linha = c.execute("SELECT n FROM versoes WHERE tese_id=? AND hash=? ORDER BY n DESC LIMIT 1",
+                          (tid, versao_hash)).fetchone()
+        v = O.versao(c, tid, linha["n"]) if linha else None
+        if v is None and O.ultima(c, tid) is not None:
+            motivo = f"versão {versao_hash!r} não existe para a tese {tid}"
+            ultimo = O.ultimo_registro(c, tid)
+            if not (ultimo and ultimo["tipo"] == "pedido" and ultimo["versao_hash"] != versao_hash):
+                O.anotar_registro(c, tid, versao_hash, "recusado", None, motivo)
+            return {"registrado": False, "faltas": [motivo]}
+    if v is None:
+        raise ValueError(f"tese {tid} (versão {versao_hash}) não existe")
+
+    teses = [e for e in store.todos("tese") if isinstance(e["payload"].get("origem"), dict)
+             and e["payload"]["origem"].get("oficina_tese_id") == tid and e["payload"].get("versao_hash")]
+    existente = next((e for e in teses if e["payload"].get("versao_hash") == v["hash"]), None)
+    if existente is not None:
+        eid = existente["id"]
+        anterior = existente["payload"].get("substitui")
+        # A versão já passou pelas cinco etapas. Termina o registro congelado
+        # mesmo que os dados de mercado ou o debate tenham mudado desde então.
+        existentes = _contestacoes_registradas(store, eid, existente["payload"]["hash_pacote_debate"])
+        deb = _debate_registrado(c, tid, existente, existentes)
+    else:
+        t: TeseGuiada = v["tese"]
+        ver = _verificar(t, dados)
+        resultado = O.debate_da_versao(c, tid, v["hash"])
+        et = etapas(t, ver, resultado is not None)
+        faltas = [f"{nome}: {', '.join(e['falta'])}" for nome, e in et.items() if not e["ok"]]
+        if faltas:
+            O.anotar_registro(c, tid, v["hash"], "recusado", None, " | ".join(faltas))
+            return {"registrado": False, "faltas": faltas}
+        # A memória é a fonte do predecessor, inclusive se o aceite da
+        # versão anterior ainda não chegou à oficina.
+        anterior = teses[-1]["id"] if teses else None
+        deb = resultado["conteudo"]
+        p = _payload(t, tid, v["hash"], ver, deb, anterior)
+        p["oficina_debate_id"] = resultado["id"]
+        eid = store.append("tese", p, author="caio/oficina", ref=anterior)
+        existentes = _contestacoes_registradas(store, eid, deb["hash_pacote"])
+
+    contest = []
+    for lado, (payload, autor) in _contestacoes_aceitas(deb).items():
+        if lado in existentes:
+            contest.append(existentes[lado]["id"])
+        else:
+            contest.append(store.append("contestacao", payload, author=autor, ref=eid))
+    ultimo = next((r for r in reversed(O.registros(c, tid)) if r["versao_hash"] == v["hash"]), None)
+    if ultimo is None or ultimo["tipo"] != "registrado" or ultimo["evento_id"] != eid:
+        O.anotar_registro(c, tid, v["hash"], "registrado", eid, f"contestações {contest}" if contest else "sem objeção aceita pelo juiz")
     return {"registrado": True, "evento_id": eid, "contestacoes": contest, "substitui": anterior}
 
 
 def registrar_pendentes(c: sqlite3.Connection, store: Store, dados: Dados | None = None) -> list[dict]:
     out = []
     for p in O.pedidos_pendentes(c):
-        r = registrar(c, store, p["tese_id"], p["versao_hash"], dados)
-        out.append({"tese_id": p["tese_id"]} | r)
+        c.execute("BEGIN IMMEDIATE")
+        with c:
+            # Outro trabalhador pode ter atendido ou substituído o pedido
+            # enquanto esperávamos a reserva; não consome um pedido mais novo.
+            atual = O.ultimo_registro(c, p["tese_id"])
+            if atual is None or atual["id"] != p["id"]:
+                continue
+            r = _registrar(c, store, p["tese_id"], p["versao_hash"], dados)
+            out.append({"tese_id": p["tese_id"]} | r)
     return out

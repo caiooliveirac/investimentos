@@ -178,11 +178,21 @@ class Dados:
                  triagem_dir: Path | None = None, hoje: date | None = None):
         h = config.home()
         self.hoje = hoje or date.today()
-        self.mercado = _ro(mercado or h / "mercado.sqlite")
-        self.pesquisa = _ro(pesquisa or h / "pesquisa" / "pesquisa.sqlite")
-        self.radar = _ro(radar or h / "radar" / "radar.sqlite")
+        self.mercado = self.pesquisa = self.radar = None
+        try:
+            self.mercado = _ro(mercado or h / "mercado.sqlite")
+            self.pesquisa = _ro(pesquisa or h / "pesquisa" / "pesquisa.sqlite")
+            self.radar = _ro(radar or h / "radar" / "radar.sqlite")
+        except BaseException:
+            self.close()
+            raise
         self.triagem_dir = triagem_dir or h / "pesquisa" / "triagem"
         self._triagem: dict | None = None
+
+    def close(self) -> None:
+        for c in (self.mercado, self.pesquisa, self.radar):
+            if c is not None:
+                c.close()
 
     # -- fontes
     def _fundamentos(self, ticker: str) -> tuple[dict, str] | None:

@@ -206,18 +206,17 @@ def test_ritual_incompleto_nao_chama_cascata_nem_bcb(home, monkeypatch):
 def test_ritual_fallback_macro_velho_nao_conta_como_rodada_valida(home, monkeypatch):
     limite = server.config.load_policy().max_data_age_days
     velho = MacroSnapshot(selic_annual=D(".13"), reference_date=date.today() - timedelta(days=limite + 1))
-    store = server._store()
-    store.append("macro", velho.model_dump(mode="json"), author="bcb")
-
     def indisponivel():
         raise RuntimeError("BCB indisponível (fixture)")
 
     monkeypatch.setattr(server.bcb, "macro_snapshot", indisponivel)
-    out = server.ritual_diario()
-    assert out["completo"] is True and out["status"] == "alerta" and out["allocations"] == []
-    assert not rodada_valida(out) and out["macro_reference_date"] == velho.reference_date.isoformat()
-    assert len(store.list("macro")) == 1
-    assert not rodada_valida(store.get(out["evento_id"])["payload"])
+    with server._store() as store:
+        store.append("macro", velho.model_dump(mode="json"), author="bcb")
+        out = server.ritual_diario()
+        assert out["completo"] is True and out["status"] == "alerta" and out["allocations"] == []
+        assert not rodada_valida(out) and out["macro_reference_date"] == velho.reference_date.isoformat()
+        assert len(store.list("macro")) == 1
+        assert not rodada_valida(store.get(out["evento_id"])["payload"])
 
 
 def test_tese_contestacao_e_debate(home):
