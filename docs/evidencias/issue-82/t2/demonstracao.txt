@@ -1,0 +1,142 @@
+DADOS ARTIFICIAIS — HTTP simulado por MockTransport; nenhuma rede SEC/CVM.
+{
+  "antes": {
+    "agora_fixture": "2026-08-15T10:00:00+00:00",
+    "gets_pesquisa": [
+      "202601",
+      "202602",
+      "202603",
+      "202604",
+      "202605",
+      "202606",
+      "202607"
+    ],
+    "gets_radar": [
+      "202601",
+      "202602",
+      "202603",
+      "202604",
+      "202605",
+      "202606",
+      "202607"
+    ],
+    "extrato_pesquisa": {
+      "periodo": "202607",
+      "sha256": "83c853b2a9b204dbdf8724c419ec62c4fcd93e399990dbe8ef0715d617e4f33e",
+      "versao": 1,
+      "primeira_extracao": "2026-08-15T10:00:00+00:00",
+      "extraido_em": "2026-08-15T10:00:00+00:00",
+      "completo": true,
+      "reconstruido": false,
+      "rotulo": "Extrato CDA da versão consultada; não point-in-time (não prova o que se sabia à época).",
+      "ultima_revalidacao": "2026-08-15T10:00:00+00:00"
+    },
+    "mes_elegivel": "202607",
+    "mesmo_hash_radar_e_pesquisa": true,
+    "cobertura_radar": {
+      "G1": {
+        "posicoes_abertas": 1,
+        "fundos_em_sigilo": 1
+      }
+    },
+    "retrato_radar_TEST3": [],
+    "conviccao_TEST": {
+      "valor": 1000.0,
+      "peso": 0.5,
+      "meses_seguidos": 6,
+      "ultima_revelada": "202606",
+      "sequencia_incerta": true,
+      "comparacao_incerta": true,
+      "variacao_qtd_6m": null
+    },
+    "compraram_na_fraqueza": [],
+    "reduziram": [],
+    "sinais_cda": [],
+    "triagem_id": 1,
+    "triagem_valor_TEST3": 1000.0,
+    "triagem_rotulo": "Extrato CDA da versão consultada; não point-in-time (não prova o que se sabia à época).",
+    "novos_itens_triagem": 1,
+    "novos_itens_cda": 0,
+    "refeitos_cda": 0
+  },
+  "depois": {
+    "agora_fixture": "2026-08-22T10:00:00+00:00",
+    "gets_pesquisa": [
+      "202601",
+      "202602",
+      "202603",
+      "202604",
+      "202605",
+      "202606",
+      "202607"
+    ],
+    "gets_radar": [
+      "202601",
+      "202602",
+      "202603",
+      "202604",
+      "202605",
+      "202606",
+      "202607"
+    ],
+    "extrato_pesquisa": {
+      "periodo": "202607",
+      "sha256": "595731d7e4cb901e4c699bb85dd412376b123e2457aeb2414efa3fe31f4ebc96",
+      "versao": 2,
+      "primeira_extracao": "2026-08-15T10:00:00+00:00",
+      "extraido_em": "2026-08-22T10:00:00+00:00",
+      "completo": true,
+      "reconstruido": true,
+      "rotulo": "Extrato CDA reconstruído posteriormente; não point-in-time.",
+      "ultima_revalidacao": "2026-08-22T10:00:00+00:00"
+    },
+    "mes_elegivel": "202607",
+    "mesmo_hash_radar_e_pesquisa": true,
+    "cobertura_radar": {
+      "G1": {
+        "posicoes_abertas": 2,
+        "fundos_em_sigilo": 0
+      }
+    },
+    "retrato_radar_TEST3": [
+      {
+        "ativo": "TEST3",
+        "quantidade": 200.0,
+        "valor": 1600.0,
+        "peso": 0.6153846153846154
+      }
+    ],
+    "conviccao_TEST": {
+      "valor": 1600.0,
+      "peso": 0.6153846153846154,
+      "meses_seguidos": 7,
+      "ultima_revelada": null,
+      "sequencia_incerta": false,
+      "comparacao_incerta": false,
+      "variacao_qtd_6m": 1.0
+    },
+    "compraram_na_fraqueza": [
+      "G1"
+    ],
+    "reduziram": [],
+    "sinais_cda": [
+      "cda:G1:202607:TEST3:aumento"
+    ],
+    "triagem_id": 1,
+    "triagem_valor_TEST3": 1600.0,
+    "triagem_rotulo": "Extrato CDA reconstruído posteriormente; não point-in-time.",
+    "novos_itens_triagem": 0,
+    "novos_itens_cda": 1,
+    "refeitos_cda": 0
+  },
+  "repeticao": {
+    "gets_pesquisa": [],
+    "gets_radar": [],
+    "novos_itens_cda": 0,
+    "novos_itens_triagem": 0,
+    "sinais_cda": [
+      "cda:G1:202607:TEST3:aumento"
+    ],
+    "tabelas_identicas": true
+  }
+}
