@@ -211,11 +211,13 @@ def _dados_cda(it: dict, detalhe: bool) -> str:
         return ""
     p = it["payload"]
     data = it["coletado_em"][:10]
-    congelado = " · Sinal preservado da triagem (pode haver versão posterior)." if it["triado_em"] else ""
+    congelado = " · Sinal preservado da triagem (pode haver versão posterior)." if it["triado_em"] or it.get("tese_id") else ""
     dados = f'<p class="rd-sub">{e(rotulo)} Coleta: {e(data)}{e(congelado)}</p>'
     if detalhe:
         for x in p.get("extratos", []):
-            dados += (f'<p class="rd-sub">{e(x["periodo"])} · v{e(x["versao"])} · extração {e(x["extraido_em"])}'
+            versao = f"v{x['versao']}" if x.get("versao") is not None else "versão legada"
+            extraido = x.get("extraido_em") or "não registrada"
+            dados += (f'<p class="rd-sub">{e(x["periodo"])} · {e(versao)} · extração {e(extraido)}'
                       f' · SHA-256 {e(x["sha256"])}</p>')
     return dados
 

@@ -87,7 +87,8 @@ def _consolidar(res: dict, *, desabilitadas_contam: bool = False) -> dict:
     if desabilitadas_contam:
         falhas += [f for f in res if f not in ativos]
     n = sum(r.get("novos", 0) for r in ativos.values())
-    if all(r["status"] == ERRO for r in ativos.values()):
+    if (all(r["status"] in (ERRO, SEM_COMPARAVEIS) for r in ativos.values())
+            and any(r["status"] == ERRO for r in ativos.values())):
         status = ERRO
     elif all(r["status"] == SEM_COMPARAVEIS for r in ativos.values()) and not (desabilitadas_contam and len(ativos) != len(res)):
         status = SEM_COMPARAVEIS
@@ -304,9 +305,11 @@ def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, *, agora: dat
             existentes = [r for r in c.execute("SELECT * FROM itens WHERE tipo='gestora'")
                           if mudou_config or r["data_evento"][:7].replace("-", "") in periodos]
             # Uma revisão não cria uma segunda ideia contraditória para a
-            # mesma posição que já foi triada. A decisão conserva seu extrato.
+            # mesma posição que já foi triada ou vinculada a uma tese.
+            com_acao = {r[0] for r in c.execute("SELECT DISTINCT item_id FROM acoes WHERE item_id IS NOT NULL")}
             triados = {(r["fonte"], r["data_evento"][:7], t)
-                       for r in existentes if r["estado"] != "novo" or r["triado_em"] is not None
+                       for r in existentes
+                       if r["estado"] != "novo" or r["triado_em"] is not None or r["tese_id"] is not None or r["id"] in com_acao
                        for t in json.loads(r["tickers"])}
             itens = [it for it in itens if (it.fonte, it.data_evento[:7], it.tickers[0]) not in triados]
             n, refeitos = base.refazer_novos(c, itens, existentes)

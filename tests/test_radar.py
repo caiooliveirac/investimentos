@@ -1434,3 +1434,67 @@ def test_placar_cda_nao_da_credito_antes_da_coleta(home, monkeypatch):
         assert datas == []
         assert jogo.placar_fontes(itens, object(), hoje=date(2026, 10, 1))[0]["media"] == pytest.approx(0.1)
         assert datas == ["2026-08-15", "2026-08-15"]
+
+
+def test_cda_republicada_preserva_item_vinculado_a_tese(home):
+    """Item ligado a tese via radar_vincular (estado='novo', triado_em=NULL, tese_id!=NULL)
+    não pode ser apagado nem receber segundo sinal contraditório numa republicação CDA."""
+    from fixtures_cda import CVMFake, GESTORAS, INICIO, zip_cda
+
+    a, b, d = "202604", "202605", "202606"
+    pos = [("G1 ABERTO FIA", "BASE3", 100, 1000)]
+    pos_nova = [*pos, ("G1 ABERTO FIA", "VINC3", 100, 1000)]
+    fake = CVMFake({a: zip_cda(a, pos), b: zip_cda(b, pos, cobertura=0), d: zip_cda(d, pos_nova)})
+    cfg = {"gestoras": GESTORAS}
+    with closing(rb.abrir()) as c, fake.client() as cli:
+        coletor.rodar_cda(c, cfg, cli, agora=INICIO)
+        vinc = c.execute("SELECT * FROM itens WHERE chave='cda:G1:202606:VINC3:nova'").fetchone()
+        assert vinc is not None
+        rb.triar(c, vinc["id"], "vincular", nota="evidência ligada", tese_id=7)
+        antes = tuple(c.execute("SELECT * FROM itens WHERE id=?", (vinc["id"],)).fetchone())
+        assert antes is not None
+
+        # Republicação completa de b faz a entrada em VINC3 acontecer em b (não mais em d).
+        fake.arquivos[b] = zip_cda(b, pos_nova)
+        fake.validadores[b] = {"ETag": '"v2"'}
+        coletor.rodar_cda(c, cfg, cli, agora=INICIO + timedelta(days=1))
+        depois = c.execute("SELECT * FROM itens WHERE id=?", (vinc["id"],)).fetchone()
+        assert depois is not None and tuple(depois) == antes
+        # Também preserva se o movimento do mesmo mês mudar para outra direção.
+        fake.arquivos[d] = zip_cda(d, [pos[0], ("G1 ABERTO FIA", "VINC3", 200, 2000)])
+        fake.validadores[d] = {"ETag": '"v2"'}
+        coletor.rodar_cda(c, cfg, cli, agora=INICIO + timedelta(days=2))
+        assert c.execute("SELECT COUNT(*) FROM itens WHERE tipo='gestora' AND data_evento LIKE '2026-06-%' AND tickers LIKE '%VINC3%'").fetchone()[0] == 1
+        with TestClient(create_app(require_auth=False)) as painel:
+            assert "Sinal preservado da triagem" in painel.get(f"/radar/ideia/{vinc['id']}").text
+
+
+def test_13f_erro_e_sem_comparaveis_sem_nenhum_sucesso_e_erro(sem_rede, monkeypatch, capsys):
+    """Com zero gestores comparados com sucesso e ao menos um erro HTTP, o grupo 13F
+    deve ser erro (e a CLI retornar código != 0), não parcial."""
+    cfg, respostas = sem_rede
+    cfg["gurus"] = [GURU_13F_FIXTURE, {"nome": "Gestor sem par", "cik": "2"}]
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_13F_FIXTURE)
+    respostas[sec13f.SUBMISSIONS.format(cik="0000000001")] = httpx.Response(503)
+    respostas[sec13f.SUBMISSIONS.format(cik="0000000002")] = httpx.Response(200, json={"filings": {"recent": {
+        "form": [], "accessionNumber": [], "filingDate": [], "reportDate": []}}})
+    codigo, cli = _cli(monkeypatch, capsys, "13f")
+    assert codigo == 1 and cli["status"] == rb.ERRO
+    assert _fontes()["13f"]["status"] == rb.ERRO
+
+
+def test_radar_ideia_qualidade_legada_nao_renderiza_vnone(home):
+    """Item de qualidade com extrato CDA legado (versao=None, extraido_em=None) não exibe vNone/None."""
+    with closing(rb.abrir()) as c:
+        rb.gravar(c, [rb.Item(
+            chave="triagem:TEST3:2026-08", tipo="qualidade", fonte="Triagem CVM",
+            titulo="TEST3: qualidade 0.80", data_evento="2026-08-15", tickers=["TEST3"],
+            payload={
+                "conviccao": {"n_gestoras": 1, "rotulo": "Extrato CDA legado, data/versão não verificadas; não point-in-time."},
+                "extratos": [{"periodo": "202605", "sha256": "a" * 64, "versao": None, "extraido_em": None}],
+            },
+        )])
+        iid = c.execute("SELECT id FROM itens").fetchone()[0]
+    html = TestClient(create_app(require_auth=False)).get(f"/radar/ideia/{iid}").text
+    assert "vNone" not in html and "extração None" not in html
+    assert "versão legada" in html and "não registrada" in html

@@ -1,7 +1,9 @@
 """Condições mensuráveis com checagens históricas só de acréscimo."""
 
+import calendar
 import json
 import operator
+import re
 from contextlib import ExitStack
 from datetime import date
 
@@ -40,6 +42,23 @@ def listar(c, sujeitos, em):
     return out
 
 
+def _data_leitura(valor: str | None) -> date | None:
+    """Aceita AAAA-MM-DD, AAAA-MM ou AAAAMM (CDA); data inválida vira ausência de dado."""
+    if not valor:
+        return None
+    txt = str(valor).strip()
+    try:
+        return date.fromisoformat(txt)
+    except ValueError:
+        m = re.fullmatch(r"(\d{4})-?(\d{2})", txt)
+        if not m:
+            return None
+        ano, mes = int(m[1]), int(m[2])
+        if not 1 <= mes <= 12:
+            return None
+        return date(ano, mes, calendar.monthrange(ano, mes)[1])
+
+
 def checar(c, dados=None, hoje=None, sujeito=None):
     hoje = hoje or date.today()
     out = []
@@ -59,7 +78,8 @@ def checar(c, dados=None, hoje=None, sujeito=None):
             f = Falsificador.model_validate({k: r[k] for k in Falsificador.model_fields if k != "medida"}
                                             | {"medida": json.loads(r["medida"])})
             leitura = dados.ler(f.medida, f.ticker or "", f.emissor)
-            if leitura and (not leitura.data or date.fromisoformat(leitura.data) > hoje):
+            data_l = _data_leitura(leitura.data) if leitura else None
+            if leitura and (data_l is None or data_l > hoje):
                 leitura = None
             valor = leitura.valor if leitura else None
             cumpriu = OPERADORES[f.medida.operador](valor, f.medida.limiar) if leitura else None

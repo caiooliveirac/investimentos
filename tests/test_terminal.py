@@ -487,3 +487,35 @@ def test_falsificadores_execstart_da_unit_com_fixture_sem_rede(base, tmp_path, m
     r = json.loads(capsys.readouterr().out)
     assert r["etapas"]["falsificadores"]["checados"] == 0
     assert ct.execute("SELECT COUNT(*) FROM falsificadores_checagens").fetchone()[0] == 1
+
+
+def test_falsificadores_checar_aceita_gestora_peso_yyyymm_e_data_invalida(base, tmp_path):
+    """gestora:peso devolve período AAAAMM (CVM CDA); a checagem agendada não pode falhar com ValueError."""
+    from contextlib import closing
+    from investir.radar import base as rbase
+
+    ct, _ = base
+    with closing(rbase.abrir()) as r:
+        r.execute("INSERT INTO carteiras VALUES ('cda:G1','202505','FICT3','Ficticia',100,1000,0.08)")
+        r.execute("INSERT INTO carteiras VALUES ('cda:G2','2025-05','FICT3','Ficticia',100,1000,0.03)")
+        r.execute("INSERT INTO carteiras VALUES ('cda:G3','invalida','FICT3','Ficticia',100,1000,0.02)")
+        r.commit()
+    id_g1 = falsificadores.registrar(ct, Falsificador(
+        sujeito="tema:fixture", descricao="Peso de G1 abaixo de 5%", ticker="FICT3",
+        medida={"metrica": "gestora:peso", "operador": "<", "limiar": 0.05, "parametro": "G1"},
+        checar_ate=ATE,
+    ), "fixture")
+    id_g2 = falsificadores.registrar(ct, Falsificador(
+        sujeito="tema:fixture", descricao="Peso de G2 abaixo de 5%", ticker="FICT3",
+        medida={"metrica": "gestora:peso", "operador": "<", "limiar": 0.05, "parametro": "G2"},
+        checar_ate=ATE,
+    ), "fixture")
+    id_g3 = falsificadores.registrar(ct, Falsificador(
+        sujeito="tema:fixture", descricao="Peso de G3 abaixo de 5%", ticker="FICT3",
+        medida={"metrica": "gestora:peso", "operador": "<", "limiar": 0.05, "parametro": "G3"},
+        checar_ate=ATE,
+    ), "fixture")
+    res = {r["falsificador"]: r for r in falsificadores.checar(ct, hoje=ATE)}
+    assert res[id_g1]["valor"] == pytest.approx(0.08) and res[id_g1]["cumpriu"] is False
+    assert res[id_g2]["valor"] == pytest.approx(0.03) and res[id_g2]["cumpriu"] is True
+    assert res[id_g3]["valor"] is None and res[id_g3]["cumpriu"] is None

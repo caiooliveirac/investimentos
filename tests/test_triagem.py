@@ -241,3 +241,24 @@ def test_conviccao_sigilo_atual_nao_inventa_reducao_nem_zerou(c):
     r = conviccao.medir(c)
     assert not r["por_raiz"].get("TEST", {}).get("reduziram")
     assert r["por_raiz"]["BASE"]["gestoras"][0]["comparacao_incerta"]
+
+
+def test_gravar_radar_preserva_item_qualidade_vinculado_a_tese(c):
+    from contextlib import closing
+    from investir.radar import base as rb
+
+    l = _linha("TEST3", roic_medio=0.3, spread_roic_wacc=0.15, fcf_anos_positivos=5)
+    l["qualidade"]["anos"] = 5
+    l.update(nota_qualidade=0.8, quadrante="qualidade a preço que exige pouco", wacc=0.13, hash_pacote="b" * 64)
+    l["expectativa"] = {"retorno_implicito": 0.18, "folga_retorno": 0.05, "crescimento_exigido_5a": 0.02, "percentil_taxa_base": 0.2}
+    r1 = {"data_base": "2026-08-15", "versao": "fixture", "linhas": [l], "falhas": []}
+    with closing(rb.abrir()) as radar:
+        assert triagem.gravar_radar(radar, r1) == 1
+        iid = radar.execute("SELECT id FROM itens WHERE chave='triagem:TEST3:2026-08'").fetchone()[0]
+        rb.triar(radar, iid, "vincular", nota="tese ligada", tese_id=9)
+        antes = tuple(radar.execute("SELECT * FROM itens WHERE id=?", (iid,)).fetchone())
+        # Na nova rodada o papel sai dos destaques; o item vinculado não pode ser apagado.
+        l_fora = dict(l, quadrante="exigente sem qualidade")
+        r2 = {"data_base": "2026-08-15", "versao": "fixture", "linhas": [l_fora], "falhas": []}
+        assert triagem.gravar_radar(radar, r2) == 0
+        assert tuple(radar.execute("SELECT * FROM itens WHERE id=?", (iid,)).fetchone()) == antes
