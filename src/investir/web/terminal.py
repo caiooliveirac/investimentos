@@ -60,7 +60,8 @@ SITUACAO = {"sustentada": ("sustentada", "feita"), "hipotese": ("hipótese", "pe
 BASE_EXPOSICAO = {"receita_origem": "da receita de quem fornece", "receita_destino": "da receita de quem recebe",
                   "custo_destino": "do custo de quem recebe", "capacidade_global": "da capacidade global"}
 TIPO_NO = {"empresa": "Empresa", "produto": "Produto", "insumo": "Insumo", "tema": "Tema"}
-FONTE = {"sec": "SEC (EDGAR)", "cvm": "CVM", "ri": "Relações com investidores", "bcb": "Banco Central",
+FONTE = {"sec": "SEC (EDGAR)", "cvm": "CVM", "ri": "Relações com investidores", "gestora": "Gestora",
+         "imprensa": "Imprensa", "b3": "B3", "manual": "Manual", "bcb": "Banco Central",
          "fred": "FRED", "ibge": "IBGE", "anp": "ANP", "aneel": "ANEEL", "comex": "Comex Stat",
          "ctgov": "ClinicalTrials.gov", "openfda": "openFDA", "usaspending": "USAspending"}
 ESTADO_INV = {
@@ -591,8 +592,30 @@ async def evidencia(request: Request) -> Response:
         ctx_html = (e(ctx[:i]) + "<mark>" + e(trecho) + "</mark>" + e(ctx[i + len(trecho):])) if i >= 0 else e(ctx)
         contexto = f'<section class="bloco"><div class="bloco-topo"><h2>Contexto no documento</h2><p>Texto ao redor do trecho, extraído da cópia local.</p></div><p class="tr-contexto">…{ctx_html}…</p></section>'
     else:
-        contexto = ('<section class="bloco"><p class="mudo">O documento integral não está na cópia local deste servidor; '
-                    'confira pelo link da fonte e pelo hash.</p></section>')
+        expurgado = False
+        try:
+            from ..gestoras.fontes import banco as fbanco
+
+            cf = fbanco.abrir_leitura()
+            if cf is not None:
+                try:
+                    expurgado = cf.execute(
+                        "SELECT 1 FROM expurgos WHERE sha256 = ? LIMIT 1", (ev.conteudo_sha256,)
+                    ).fetchone() is not None
+                except sqlite3.OperationalError:
+                    expurgado = False
+                finally:
+                    cf.close()
+        except Exception:
+            expurgado = False
+        if expurgado:
+            contexto = (
+                '<section class="bloco"><p class="mudo">Documento consultado na fonte original; '
+                'cópia integral não mantida conforme termos de uso. Confira pelo link da fonte e pelo hash.</p></section>'
+            )
+        else:
+            contexto = ('<section class="bloco"><p class="mudo">O documento integral não está na cópia local deste servidor; '
+                        'confira pelo link da fonte e pelo hash.</p></section>')
     meta = paginas_dl([
         ("Fonte", e(FONTE.get(ev.fonte, ev.fonte))),
         ("Localizador", e(ev.localizador)),
@@ -1311,14 +1334,6 @@ async def empresa(request: Request) -> Response:
 
 # ------------------------------------------------------------------ áreas em construção
 EM_BREVE = {
-    "catalisadores": ("Catalisadores", "Entrega 5 do plano", [
-        "Calendário de eventos por empresa: resultados, assembleias, vencimentos e decisões regulatórias.",
-        "Data <strong>confirmada</strong> (vem de documento: calendário de eventos corporativos da CVM, filings da SEC) "
-        "separada de data <strong>inferida</strong> (regra, por exemplo o padrão dos trimestres anteriores).",
-        "Cada catalisador ligado aos temas e às teses pelo grafo, com o que pode mudar se ele acontecer.",
-        "Falsificadores com prazo de checagem chegando.",
-        "Sem consenso de mercado licenciado e sem calendário de terceiros sem autorização.",
-    ]),
     "laboratorio": ("Laboratório", "Segunda fase do plano", [
         "Replay no tempo: a mesma pergunta respondida só com o que existia numa data passada.",
         "Backtest walk-forward com empresas deslistadas incluídas, custos e sem olhar o futuro.",
@@ -1341,7 +1356,6 @@ def _em_breve(chave: str):
     return tela
 
 
-catalisadores = _em_breve("catalisadores")
 laboratorio = _em_breve("laboratorio")
 
 

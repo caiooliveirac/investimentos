@@ -1,0 +1,20 @@
+
+User-agent: *
+Allow: /
+
+# Internal and non-indexable endpoints
+Disallow: /admin/
+Disallow: /login/
+Disallow: /callback/
+Disallow: /logout/
+Disallow: /health/
+Disallow: /locale/
+Disallow: /newsletter/
+Disallow: /media-assets/
+Disallow: /documentos/download/
+Disallow: /fundo/*/download-retornos/
+Disallow: /graficos/fundos.csv
+
+# LLM-oriented website map
+Allow: /llms.txt
+

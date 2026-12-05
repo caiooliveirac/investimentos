@@ -1,0 +1,1068 @@
+{
+ "reconsultado_em": "2026-12-04",
+ "metodo": "curl GET com Range 0-2047, segue redirecionamento",
+ "itens": [
+  {
+   "gestora": "guepardo",
+   "tipo": "cartas",
+   "url": "https://www.guepardoinvest.com.br/cartas-da-gestora/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "guepardo",
+   "tipo": "doc",
+   "url": "https://www.guepardoinvest.com.br/Carta-118-Carta-aos-Investidores-2T26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "guepardo",
+   "tipo": "doc",
+   "url": "https://www.guepardoinvest.com.br/Carta-117-Carta-aos-Investidores-1T26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "guepardo",
+   "tipo": "doc",
+   "url": "https://www.guepardoinvest.com.br/Carta-1-Carta-aos-Investidores-Mar05.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "squadra",
+   "tipo": "cartas",
+   "url": "https://www.squadrainvest.com.br/cartas/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "squadra",
+   "tipo": "doc",
+   "url": "https://www.squadrainvest.com.br/wp-content/uploads/2026/08/Squadra_Carta_1S26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "squadra",
+   "tipo": "doc",
+   "url": "https://www.squadrainvest.com.br/wp-content/uploads/2025/08/Squadra_Carta_1S25.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "squadra",
+   "tipo": "doc",
+   "url": "https://www.squadrainvest.com.br/wp-content/uploads/2022/09/carta-jan2010.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "bogari",
+   "tipo": "cartas",
+   "url": "https://bogaricapital.com.br/biblioteca/cartas/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "bogari",
+   "tipo": "doc",
+   "url": "http://bogaricapital.com.br/wp-content/uploads/2021/04/Carta-Bogari-35-Sa%C3%BAde.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "bogari",
+   "tipo": "doc",
+   "url": "http://bogaricapital.com.br/wp-content/uploads/2019/05/Carta-Bogari-34-Startups-e-VC.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "bogari",
+   "tipo": "doc",
+   "url": "http://bogaricapital.com.br/wp-content/uploads/2016/09/Carta-Bogari-01-Carta-Inicial.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "hix",
+   "tipo": "cartas",
+   "url": "https://hixcapital.com.br/index.php/conteudo/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "hix",
+   "tipo": "doc",
+   "url": "https://hixcapital.com.br/wp-content/uploads/2026/08/HIX-Capital_Carta-aos-Investidores_1o-Semestre-2026.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "hix",
+   "tipo": "doc",
+   "url": "https://hixcapital.com.br/wp-content/uploads/2026/02/HIX-Capital_Carta-aos-Investidores_2o-Semestre-2025-3.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "hix",
+   "tipo": "doc",
+   "url": "https://hixcapital.com.br/wp-content/uploads/2021/08/Hix-Capital-Carta-aos-Investidores-Dezembro-2012.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "brasil-capital",
+   "tipo": "cartas",
+   "url": "https://brasilcapital.com/cartas-de-gestao/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "brasil-capital",
+   "tipo": "cartas",
+   "url": "https://brasilcapital.com/wp-admin/admin-ajax.php?action=alm_get_posts&post_type=cartas&offset=8&posts_per_page=100&repeater=default&theme_repeater=null&order=DESC&orderby=date",
+   "http": "200 application/json; charset=UTF-8"
+  },
+  {
+   "gestora": "brasil-capital",
+   "tipo": "doc",
+   "url": "https://brasilcapital.com/wp-content/uploads/2026/10/Carta-BC_3T26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "brasil-capital",
+   "tipo": "doc",
+   "url": "https://brasilcapital.com/wp-content/uploads/2026/07/Carta-BC_2T26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "brasil-capital",
+   "tipo": "doc",
+   "url": "https://brasilcapital.com/wp-content/uploads/2021/11/Carta-BC_1T17.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "ip-capital",
+   "tipo": "cartas",
+   "url": "https://ip-capitalpartners.com/relatorios/",
+   "http": "200 text/html"
+  },
+  {
+   "gestora": "ip-capital",
+   "tipo": "cartas",
+   "url": "https://ip-capitalpartners.com/relatorios/pages/all/2/",
+   "http": "200 text/html"
+  },
+  {
+   "gestora": "ip-capital",
+   "tipo": "cartas",
+   "url": "https://ip-capitalpartners.com/insights/",
+   "http": "200 text/html"
+  },
+  {
+   "gestora": "ip-capital",
+   "tipo": "doc",
+   "url": "https://ip-capitalpartners.com/wp-content/uploads/2026/02/IP_RG_202602_AI-hi.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "ip-capital",
+   "tipo": "doc",
+   "url": "https://ip-capitalpartners.com/wp-content/uploads/2025/02/IP_RG_202503-Dopamina.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "ip-capital",
+   "tipo": "doc",
+   "url": "https://ip-capitalpartners.com/wp-content/uploads/2021/03/ipp_9903.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "dynamo",
+   "tipo": "cartas",
+   "url": "https://www.dynamo.com.br/pt/cartas-dynamo",
+   "http": "não reconsultado (robots da Dynamo veta agentes de IA)"
+  },
+  {
+   "gestora": "dynamo",
+   "tipo": "cartas",
+   "url": "https://www.dynamo.com.br/2436-2/page/11/",
+   "http": "não reconsultado (robots da Dynamo veta agentes de IA)"
+  },
+  {
+   "gestora": "dynamo",
+   "tipo": "cartas",
+   "url": "https://www.dynamo.com.br/en/cartas-dynamo/",
+   "http": "não reconsultado (robots da Dynamo veta agentes de IA)"
+  },
+  {
+   "gestora": "dynamo",
+   "tipo": "doc",
+   "url": "https://www.dynamo.com.br/wp-content/uploads/2026/11/Carta-Dynamo-131.pdf",
+   "http": "não reconsultado (robots da Dynamo veta agentes de IA)"
+  },
+  {
+   "gestora": "dynamo",
+   "tipo": "doc",
+   "url": "https://www.dynamo.com.br/wp-content/uploads/2026/10/Carta-Dynamo-130.pdf",
+   "http": "não reconsultado (robots da Dynamo veta agentes de IA)"
+  },
+  {
+   "gestora": "dynamo",
+   "tipo": "doc",
+   "url": "https://www.dynamo.com.br/wp-content/uploads/2026/04/Carta-Dynamo-128.pdf",
+   "http": "não reconsultado (robots da Dynamo veta agentes de IA)"
+  },
+  {
+   "gestora": "encore",
+   "tipo": "cartas",
+   "url": "https://encore.am/midias/?categoria=cartas&q=&ano=&mes=&sort=published_desc&page=1&lang=br",
+   "http": "200 text/html; charset=utf-8"
+  },
+  {
+   "gestora": "encore",
+   "tipo": "cartas",
+   "url": "https://encore.am/midias/?categoria=&q=&ano=&mes=&sort=published_desc&page=1&lang=br",
+   "http": "200 text/html; charset=utf-8"
+  },
+  {
+   "gestora": "encore",
+   "tipo": "cartas",
+   "url": "https://encore.am/#midias",
+   "http": "200 text/html; charset=utf-8"
+  },
+  {
+   "gestora": "encore",
+   "tipo": "doc",
+   "url": "https://encoresite.blob.core.windows.net/media/2022/08/Encore_carta_09.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "encore",
+   "tipo": "doc",
+   "url": "https://encore.am/midias/?categoria=cartas&q=&ano=&mes=&sort=published_desc&page=1&lang=br",
+   "http": "200 text/html; charset=utf-8"
+  },
+  {
+   "gestora": "encore",
+   "tipo": "doc",
+   "url": "https://www.youtube.com/embed/WvfCObvyqpo",
+   "http": "200 text/html; charset=utf-8"
+  },
+  {
+   "gestora": "encore",
+   "tipo": "doc",
+   "url": "https://www.youtube.com/embed/AV4sxBNpq2A",
+   "http": "200 text/html; charset=utf-8"
+  },
+  {
+   "gestora": "real-investor",
+   "tipo": "cartas",
+   "url": "https://www.realinvestor.com.br/fundos/real-investor-fic-fif-acoes-rl",
+   "http": "200 text/html; charset=utf-8"
+  },
+  {
+   "gestora": "real-investor",
+   "tipo": "cartas",
+   "url": "https://www.realinvestor.com.br/fundos",
+   "http": "200 text/html; charset=utf-8"
+  },
+  {
+   "gestora": "real-investor",
+   "tipo": "cartas",
+   "url": "https://www.realinvestor.com.br/sitemap.xml",
+   "http": "206 application/xml"
+  },
+  {
+   "gestora": "real-investor",
+   "tipo": "doc",
+   "url": "https://asset.realinvestor.com.br/funds/2026.11/Relatorio-de-Gestao-Real-Investor-FIC-FIF-Acoes---RL---Nov_26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "real-investor",
+   "tipo": "doc",
+   "url": "https://asset.realinvestor.com.br/funds/2026.11/Relatorio-de-Gestao-Real-Investor-Global-BRL-FIC---Nov_26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "real-investor",
+   "tipo": "doc",
+   "url": "https://asset.realinvestor.com.br/funds/2026.10/20261119T080840/Apresentacao-Estrategia-Acoes---10.26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "trigono",
+   "tipo": "cartas",
+   "url": "https://trigonocapital.com/resenhas",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "trigono",
+   "tipo": "cartas",
+   "url": "https://trigonocapital.com/resenhas/page/14?et_blog",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "trigono",
+   "tipo": "cartas",
+   "url": "https://trigonocapital.com/fundos-de-investimento",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "trigono",
+   "tipo": "doc",
+   "url": "https://trigonocapital.com/wp-content/uploads/2026/11/Comentario-dos-gestores-desempenho-dos-fundos-OUT26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "trigono",
+   "tipo": "doc",
+   "url": "https://trigonocapital.com/resenhas/desempenho-dos-fundos-setembro-de-2026",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "trigono",
+   "tipo": "doc",
+   "url": "https://trigonocapital.com/resenhas/resenha-mensal-fevereiro-2020-senhor-mercado-estourou-a-bolha-da-renda-fixa",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "trigono",
+   "tipo": "doc",
+   "url": "https://trigonocapital.com/wp-content/uploads/2026/12/LAMINA-FLAGSHIP_NOV_2026.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "constellation",
+   "tipo": "cartas",
+   "url": "https://constellation.com.br/pra-voce/acoes/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "constellation",
+   "tipo": "cartas",
+   "url": "https://constellation.com.br/documentos-relevantes/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "constellation",
+   "tipo": "cartas",
+   "url": "https://constellation.com.br/leituras/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "constellation",
+   "tipo": "doc",
+   "url": "https://constellation.com.br/wp-content/uploads/2026/11/Outubro-2026-–-Constellation-FIC-FIA.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "constellation",
+   "tipo": "doc",
+   "url": "https://constellation.com.br/wp-content/uploads/2026/11/Outubro-2026-–-Constellation-Compounders.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "constellation",
+   "tipo": "doc",
+   "url": "https://constellation.com.br/wp-content/uploads/2026/11/Outubro-2026-–-60-FIC-FIA.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "constellation",
+   "tipo": "doc",
+   "url": "https://constellation.com.br/wp-content/uploads/2022/12/Lamina-Constellation-FIC-FIA-11.2022.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "spx",
+   "tipo": "cartas",
+   "url": "https://www.spxcapital.com.br/acoes/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "spx",
+   "tipo": "cartas",
+   "url": "https://www.spxcapital.com.br/fundo/falcon/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "spx",
+   "tipo": "cartas",
+   "url": "https://www.spxcapital.com.br/noticias/?categoria=acoes",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "spx",
+   "tipo": "doc",
+   "url": "https://www.spxcapital.com.br/wp-content/uploads/2020/12/FALCON-SPX-RL-FIF-CIC-ACOES-6.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "spx",
+   "tipo": "doc",
+   "url": "https://www.spxcapital.com.br/wp-content/uploads/2020/12/SPX-PATRIOT-RL-FIF-CIC-ACOES-17.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "arx",
+   "tipo": "cartas",
+   "url": "https://www.arxinvestimentos.com.br/pt/fundos/equities/arx-income-fic-fia.html",
+   "http": "200 text/html;charset=utf-8"
+  },
+  {
+   "gestora": "arx",
+   "tipo": "cartas",
+   "url": "https://www.arxinvestimentos.com.br/pt/communication.html",
+   "http": "200 text/html;charset=utf-8"
+  },
+  {
+   "gestora": "arx",
+   "tipo": "doc",
+   "url": "https://www.arxinvestimentos.com.br/content/dam/arxinvestment/documents/funds/equities/arx-income-fic-fia/Material-de-Divulgação.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "arx",
+   "tipo": "doc",
+   "url": "https://www.arxinvestimentos.com.br/content/dam/arxinvestment/documents/funds/pension-funds/arx-income-previdência-master-fia/Material-de-Divulgacao.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "arx",
+   "tipo": "doc",
+   "url": "https://www.arxinvestimentos.com.br/content/dam/arxinvestment/documents/funds/macro/arx-extra-fic-fim/Material-de-Divulgação.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "navi",
+   "tipo": "cartas",
+   "url": "https://www.navi.com.br/navi-capital/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "navi",
+   "tipo": "cartas",
+   "url": "https://www.navi.com.br/navi-capital/cartas/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "navi",
+   "tipo": "cartas",
+   "url": "https://www.navi.com.br/wp-json/wp/v2/media?search=relatorio&per_page=100",
+   "http": "200 application/json; charset=UTF-8"
+  },
+  {
+   "gestora": "navi",
+   "tipo": "doc",
+   "url": "https://www.navi.com.br/wp-content/uploads/relatorionavilo_nov26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "navi",
+   "tipo": "doc",
+   "url": "https://www.navi.com.br/wp-content/uploads/relatorionavilo_out26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "navi",
+   "tipo": "doc",
+   "url": "https://www.navi.com.br/wp-content/uploads/relatorionavilo_set26-1.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "navi",
+   "tipo": "doc",
+   "url": "https://www.navi.com.br/wp-content/uploads/relatorionavilb_nov26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "perfin",
+   "tipo": "cartas",
+   "url": "https://www.perfin.com.br/equities/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "perfin",
+   "tipo": "cartas",
+   "url": "https://www.perfin.com.br/materiais/perfin-equity-documentos/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "perfin",
+   "tipo": "cartas",
+   "url": "https://www.perfin.com.br/wp-json/wp/v2/media?search=Relatorio-Mensal&per_page=100",
+   "http": "200 application/json; charset=UTF-8"
+  },
+  {
+   "gestora": "perfin",
+   "tipo": "doc",
+   "url": "https://www.perfin.com.br/wp-content/uploads/2026/11/10.Relatorio-Mensal-Perfin-Foresight-FIC-FIA.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "perfin",
+   "tipo": "doc",
+   "url": "https://www.perfin.com.br/wp-content/uploads/2026/11/10.Relatorio-Mensal-Perfin-Institucional-FIC-FIA.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "perfin",
+   "tipo": "doc",
+   "url": "https://www.perfin.com.br/wp-content/uploads/2026/09/8.Relatorio-Mensal-Perfin-Foresight-FIC-FIA.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "perfin",
+   "tipo": "doc",
+   "url": "https://www.perfin.com.br/wp-content/uploads/2026/04/3.Relatorio-Mensal-Perfin-Foresight-FIC-FIA.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "atmos",
+   "tipo": "cartas",
+   "url": "https://www.atmoscapital.com.br/cartas.php",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "atmos",
+   "tipo": "cartas",
+   "url": "https://www.atmoscapital.com.br/relatorio_mensal.php",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "atmos",
+   "tipo": "doc",
+   "url": "https://www.atmoscapital.com.br/documentos/cartas/Carta-Atmos-33.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "atmos",
+   "tipo": "doc",
+   "url": "https://www.atmoscapital.com.br/documentos/cartas/Carta-Atmos-32.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "atmos",
+   "tipo": "doc",
+   "url": "https://www.atmoscapital.com.br/documentos/cartas/Carta-Atmos-01.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "oceana",
+   "tipo": "cartas",
+   "url": "https://www.oceanainvestimentos.com.br/carta-de-gestao/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "oceana",
+   "tipo": "doc",
+   "url": "https://www.oceanainvestimentos.com.br/mmweb/wp-content/uploads/2026/07/Carta-de-Gestao-Oceana-Investimentos-2026S1.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "oceana",
+   "tipo": "doc",
+   "url": "https://www.oceanainvestimentos.com.br/mmweb/wp-content/uploads/2026/02/Carta-de-Gestao-Oceana-Investimentos-2025.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "oceana",
+   "tipo": "doc",
+   "url": "https://www.oceanainvestimentos.com.br/mmweb/wp-content/uploads/2017/02/Carta-de-Gestao-Oceana-Investimentos-2014S1-1.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "sharp",
+   "tipo": "cartas",
+   "url": "https://sharpcapital.com.br/relatorios-de-gestao/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "sharp",
+   "tipo": "cartas",
+   "url": "https://sharpcapital.com.br/sharp-equity-value/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "sharp",
+   "tipo": "doc",
+   "url": "https://sharpcapital.com.br/uploads/cartas/Carta-Sharp-Capital-janeiro-2026.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "sharp",
+   "tipo": "doc",
+   "url": "https://sharpcapital.com.br/uploads/cartas/Carta-Sharp-Capital-janeiro-2022.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "sharp",
+   "tipo": "doc",
+   "url": "https://sharpcapital.com.br/uploads/cartas/Carta-Sharp-Capital-janeiro-2019.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "sharp",
+   "tipo": "doc",
+   "url": "https://sharpcapital.com.br/uploads/informativos/Sharp-Equity-Value-Feeder-FIC-FIA.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "absoluto",
+   "tipo": "cartas",
+   "url": "https://www.absolutopartners.com/documentos",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "absoluto",
+   "tipo": "cartas",
+   "url": "https://www.absolutopartners.com/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "absoluto",
+   "tipo": "doc",
+   "url": "https://www.absolutopartners.com/wp-content/uploads/2026/03/Carta-Anual-Absoluto-Partners-2025.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "absoluto",
+   "tipo": "doc",
+   "url": "https://www.absolutopartners.com/wp-content/uploads/2025/04/Carta-Anual-Absoluto-Partners-2024.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "absoluto",
+   "tipo": "doc",
+   "url": "https://www.absolutopartners.com/wp-content/uploads/2020/02/Carta-Anual-Absoluto-Partners.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "absoluto",
+   "tipo": "doc",
+   "url": "https://www.absolutopartners.com/wp-content/uploads/2026/12/Lamina-fundo-Absoluto-Partners-FIC-FIA-I-11-2026.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "opportunity",
+   "tipo": "cartas",
+   "url": "https://www.opportunity.com.br/Home/Destaques",
+   "http": "200 text/html; charset=utf-8"
+  },
+  {
+   "gestora": "opportunity",
+   "tipo": "cartas",
+   "url": "https://www.opportunity.com.br/Home/CartaGestor?pub=01%2F11%2F2026%2000%3A00%3A00",
+   "http": "200 text/html; charset=utf-8"
+  },
+  {
+   "gestora": "opportunity",
+   "tipo": "cartas",
+   "url": "https://www.opportunity.com.br/Content/pdf/carta_gestor/CartaGestao_Total.pdf",
+   "http": "416"
+  },
+  {
+   "gestora": "opportunity",
+   "tipo": "doc",
+   "url": "https://www.opportunity.com.br/content/pdf/carta_gestor/CartaGestao_202611.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "opportunity",
+   "tipo": "doc",
+   "url": "https://www.opportunity.com.br/content/pdf/carta_gestor/CartaGestao_202606.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "opportunity",
+   "tipo": "doc",
+   "url": "https://www.opportunity.com.br/content/pdf/carta_gestor/CartaGestao_202602.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "opportunity",
+   "tipo": "doc",
+   "url": "https://www.opportunity.com.br/content/pdf/carta_gestor/CartaGestao_202401.pdf",
+   "http": "416"
+  },
+  {
+   "gestora": "az-quest",
+   "tipo": "cartas",
+   "url": "https://azquest.com.br/comunicacao-gestor.php",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "az-quest",
+   "tipo": "cartas",
+   "url": "https://azquest.com.br/comunicacao.php",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "az-quest",
+   "tipo": "doc",
+   "url": "https://azquest.com.br/arquivos/carta/AZ%20Quest%20Carta%20Mensal%202026_10.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "az-quest",
+   "tipo": "doc",
+   "url": "https://azquest.com.br/arquivos/carta/AZ%20QUEST%20CARTA%20DO%20GESTOR%20DE%20RV%20FEVEREIRO2025.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "az-quest",
+   "tipo": "doc",
+   "url": "https://azquest.com.br/arquivos/carta/Carta-Trimestral-do-Gestor-de-Renda-Variavel-Marco2023%20(1).pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "tarpon",
+   "tipo": "cartas",
+   "url": "https://tarpon.com.br/laminas-e-outros",
+   "http": "206 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "tarpon",
+   "tipo": "cartas",
+   "url": "https://tarpon.com.br/en/publications",
+   "http": "206 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "tarpon",
+   "tipo": "cartas",
+   "url": "https://tarpon.com.br/categoria/publicacoes",
+   "http": "206 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "tarpon",
+   "tipo": "doc",
+   "url": "https://tarpon-uploader.s3.us-east-1.amazonaws.com/management_reports/Relat%C3%B3rio+de+Performance+-+Tarpon+GT+FIC+FIA.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "tarpon",
+   "tipo": "doc",
+   "url": "https://tarpon-uploader.s3.us-east-1.amazonaws.com/management_reports/Relat%C3%B3rio+de+Performance+-+Tarpon+GT+90+FIC+FIA.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "tarpon",
+   "tipo": "doc",
+   "url": "https://tarpon-uploader.s3.us-east-1.amazonaws.com/management_reports/Relat%C3%B3rio+de+Performance+-+Tarpon+Intersection+FIC+FIA.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "tempo",
+   "tipo": "cartas",
+   "url": "https://tempocapital.com.br/",
+   "http": "206 text/html"
+  },
+  {
+   "gestora": "tempo",
+   "tipo": "cartas",
+   "url": "https://tempocapital.com.br/fundo-tc.php",
+   "http": "206 text/html"
+  },
+  {
+   "gestora": "tempo",
+   "tipo": "doc",
+   "url": "https://tempocapital.com.br/uploads/Lamina_Novembro2026.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "kinea",
+   "tipo": "cartas",
+   "url": "https://www.kinea.com.br/fundos/fundo-acoes-gama/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "kinea",
+   "tipo": "cartas",
+   "url": "https://www.kinea.com.br/wp-json/wp/v2/media?search=Carta-do-Gestor-Gama&per_page=100",
+   "http": "200 application/json; charset=UTF-8"
+  },
+  {
+   "gestora": "kinea",
+   "tipo": "cartas",
+   "url": "https://www.kinea.com.br/blog/categoria/carta-do-gestor/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "kinea",
+   "tipo": "doc",
+   "url": "https://www.kinea.com.br/wp-content/uploads/2026/12/Carta-do-Gestor-Gama-Geral-Sub-I-2026-11.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "kinea",
+   "tipo": "doc",
+   "url": "https://www.kinea.com.br/wp-content/uploads/2025/07/Carta-do-Gestor-Gama-Geral-2025-06.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "kinea",
+   "tipo": "doc",
+   "url": "https://www.kinea.com.br/wp-content/uploads/2023/07/Carta-do-Gestor-Gama-2023-06.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "kinea",
+   "tipo": "doc",
+   "url": "https://www.kinea.com.br/wp-content/uploads/2026/12/Carta-do-Gestor-Atlas-II-Geral-Sub-I-2026-11.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "velt",
+   "tipo": "cartas",
+   "url": "https://www.velt.com/funds",
+   "http": "206 text/html"
+  },
+  {
+   "gestora": "velt",
+   "tipo": "doc",
+   "url": "https://www.datocms-assets.com/101463/1793814187-material-de-divulgacao-velt-fifc-fia-10-2026.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "velt",
+   "tipo": "doc",
+   "url": "https://www.datocms-assets.com/101463/1791232071-material-de-divulgacao-velt-fifc-fia-09-2026.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "velt",
+   "tipo": "doc",
+   "url": "https://www.datocms-assets.com/101463/1686139043-msquareacoesficfia-jan2013.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "moat",
+   "tipo": "cartas",
+   "url": "https://www.moat.com.br/feed/",
+   "http": "200 application/rss+xml; charset=UTF-8"
+  },
+  {
+   "gestora": "moat",
+   "tipo": "cartas",
+   "url": "https://www.moat.com.br/wp-sitemap-posts-post-1.xml",
+   "http": "200 application/xml; charset=UTF-8"
+  },
+  {
+   "gestora": "moat",
+   "tipo": "cartas",
+   "url": "https://www.moat.com.br/wp-json/wp/v2/media?search=carta&per_page=100",
+   "http": "200 application/json; charset=UTF-8"
+  },
+  {
+   "gestora": "moat",
+   "tipo": "cartas",
+   "url": "https://www.moat.com.br/fundos/moat-capital-fic-fia/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "moat",
+   "tipo": "doc",
+   "url": "https://www.moat.com.br/2o-semestre-2025/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "moat",
+   "tipo": "doc",
+   "url": "https://www.moat.com.br/1o-semestre-2025/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "moat",
+   "tipo": "doc",
+   "url": "https://www.moat.com.br/4o-trimestre-2024/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "moat",
+   "tipo": "doc",
+   "url": "https://www.moat.com.br/1o-trimestre-de-2019/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "moat",
+   "tipo": "doc",
+   "url": "https://www.moat.com.br/cms/wp-content/uploads/2022/01/MOAT-Carta-aos-investidores-4o-trimestre-2021_Final.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "moat",
+   "tipo": "doc",
+   "url": "https://www.moat.com.br/cms/wp-content/uploads/2026/12/202611_FIA.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "alaska",
+   "tipo": "cartas",
+   "url": "https://www.alaska-asset.com.br/cartas/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "alaska",
+   "tipo": "doc",
+   "url": "https://www.alaska-asset.com.br/pdf/cartas/Mensais/2026/novembro26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "alaska",
+   "tipo": "doc",
+   "url": "https://www.alaska-asset.com.br/pdf/cartas/2023/2023.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "alaska",
+   "tipo": "doc",
+   "url": "https://www.alaska-asset.com.br/pdf/cartas/2014/trimestre4.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "verde",
+   "tipo": "cartas",
+   "url": "https://www.verdeasset.com.br/#/performance",
+   "http": "206 text/html"
+  },
+  {
+   "gestora": "verde",
+   "tipo": "cartas",
+   "url": "https://www.verdeasset.com.br/public/fundos/data/lista_preview.json",
+   "http": "206 application/json"
+  },
+  {
+   "gestora": "verde",
+   "tipo": "cartas",
+   "url": "https://www.verdeasset.com.br/public/fundos/data/relatorios/118.json",
+   "http": "206 application/json"
+  },
+  {
+   "gestora": "verde",
+   "tipo": "cartas",
+   "url": "https://www.verdeasset.com.br/public/fundos/data/relatorios/158094.json",
+   "http": "206 application/json"
+  },
+  {
+   "gestora": "verde",
+   "tipo": "doc",
+   "url": "https://www.verdeasset.com.br/public/files/rel_gestao/118/Acoes-REL-2026_10.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "verde",
+   "tipo": "doc",
+   "url": "https://www.verdeasset.com.br/public/files/rel_gestao/118/Acoes-REL-2018_06.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "verde",
+   "tipo": "doc",
+   "url": "https://www.verdeasset.com.br/public/files/rel_gestao/158094/Verde-REL-2026_10.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "genoa",
+   "tipo": "cartas",
+   "url": "https://www.genoacapital.com.br/relatorios.html",
+   "http": "206 text/html"
+  },
+  {
+   "gestora": "genoa",
+   "tipo": "cartas",
+   "url": "https://www.genoacapital.com.br/",
+   "http": "206 text/html"
+  },
+  {
+   "gestora": "genoa",
+   "tipo": "doc",
+   "url": "https://www.genoacapital.com.br/docs/CartaMensalGenoaCapital_Out26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "genoa",
+   "tipo": "doc",
+   "url": "https://www.genoacapital.com.br/docs/Relatorio_Semestral_GenoaArpa_S2_2022.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "genoa",
+   "tipo": "doc",
+   "url": "https://www.genoacapital.com.br/docs/Material_Divulgacao_Arpa_Out26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "genoa",
+   "tipo": "doc",
+   "url": "https://www.genoacapital.com.br/docs/CartaMensalGenoaCapital_Ago20.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "truxt",
+   "tipo": "cartas",
+   "url": "https://www.truxt.com.br/fundos/long-bias/",
+   "http": "000"
+  },
+  {
+   "gestora": "truxt",
+   "tipo": "cartas",
+   "url": "https://www.truxt.com.br/fundos/valor/",
+   "http": "000"
+  },
+  {
+   "gestora": "truxt",
+   "tipo": "cartas",
+   "url": "https://www.truxt.com.br/wp-json/wp/v2/media?mime_type=application/pdf&per_page=100",
+   "http": "000"
+  },
+  {
+   "gestora": "truxt",
+   "tipo": "doc",
+   "url": "https://www.truxt.com.br/wp-content/uploads/2017/11/Truxt-I-Long-Bias-32.pdf",
+   "http": "000"
+  },
+  {
+   "gestora": "charles-river",
+   "tipo": "cartas",
+   "url": "https://charlesriver.com.br/conteudo/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "charles-river",
+   "tipo": "cartas",
+   "url": "https://charlesriver.com.br/charles-river-fia/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "charles-river",
+   "tipo": "doc",
+   "url": "https://charlesriver.com.br/wp-content/uploads/Carta-03-Gestao-ativa-da-exposicao-liquida-6.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "charles-river",
+   "tipo": "doc",
+   "url": "http://charlesriver.com.br/wp-content/uploads/Carta-02-Gestao-de-risco-na-selecao-de-investimentos.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "charles-river",
+   "tipo": "doc",
+   "url": "http://charlesriver.com.br/wp-content/uploads/Carta-01-Uma-sintese-de-historico-filosofia-processos-performance-acumulada-e-caso-de-investimento.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "charles-river",
+   "tipo": "doc",
+   "url": "https://charlesriver.com.br/wp-content/uploads/relatorios/Relatorio-de-Desempenho-Novembro-2026.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "organon",
+   "tipo": "cartas",
+   "url": "https://organoncapital.com.br/cartas/",
+   "http": "200 text/html; charset=UTF-8"
+  },
+  {
+   "gestora": "organon",
+   "tipo": "doc",
+   "url": "https://organoncapital.com.br/wp-content/uploads/2026/07/Carta_11_1S26.pdf",
+   "http": "206 application/pdf"
+  },
+  {
+   "gestora": "organon",
+   "tipo": "doc",
+   "url": "https://organoncapital.com.br/wp-content/uploads/2026/07/Carta_01_1S21.pdf",
+   "http": "206 application/pdf"
+  }
+ ]
+}

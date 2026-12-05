@@ -1,0 +1,9 @@
+[Unit]
+Description=Investir: agenda de coleta de fontes oficiais
+
+[Timer]
+OnCalendar=*-*-* 05:50:00 America/Bahia
+Persistent=true
+
+[Install]
+WantedBy=timers.target

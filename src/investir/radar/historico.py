@@ -79,25 +79,27 @@ def fundos_por_gestora(conteudo_zip: bytes | Path, gestoras: list[dict]) -> dict
 
 def cotas_do_mes(conteudo_zip: bytes | Path, cnpjs: set[str], ym: str | None = None) -> dict[str, tuple[str, float]]:
     """Última cota do mês de cada CNPJ: {cnpj: (dia, cota)}. Aceita o zip mensal e o anual (HIST, um CSV por mês).
-    Depois da Resolução 175 o arquivo tem subclasses: fica a linha da classe (ID_SUBCLASSE vazio) quando existir."""
+    Depois da Resolução 175 o arquivo tem subclasses: considera apenas a linha da classe (ID_SUBCLASSE vazio) para
+    nunca trocar de série entre datas; se o CNPJ só tiver subclasses no mês, fica fora do resultado."""
     zf = zipfile.ZipFile(conteudo_zip if isinstance(conteudo_zip, Path) else io.BytesIO(conteudo_zip))
     membros = [n for n in zf.namelist() if n.lower().endswith(".csv") and (ym is None or ym in n)]
-    melhor: dict[str, tuple[str, float, int]] = {}
+    melhor: dict[str, tuple[str, float]] = {}
     for membro in membros:
         with zf.open(membro) as f:
             for row in csv.DictReader(io.TextIOWrapper(f, encoding="latin-1", newline=""), delimiter=";"):
                 cnpj = _so_digitos(_col(row, "CNPJ_FUNDO_CLASSE", "CNPJ_FUNDO"))
                 if cnpj not in cnpjs:
                     continue
+                if (row.get("ID_SUBCLASSE") or "").strip():
+                    continue
                 cota = _num(_col(row, "VL_QUOTA"))
                 if cota <= 0:
                     continue
                 dia = _col(row, "DT_COMPTC")
-                classe = 0 if (row.get("ID_SUBCLASSE") or "").strip() else 1
                 atual = melhor.get(cnpj)
-                if atual is None or (dia, classe) > (atual[0], atual[2]):
-                    melhor[cnpj] = (dia, cota, classe)
-    return {k: (v[0], v[1]) for k, v in melhor.items()}
+                if atual is None or dia > atual[0]:
+                    melhor[cnpj] = (dia, cota)
+    return melhor
 
 
 def fator_cdi(serie: list[dict], ini: str, fim: str) -> float | None:

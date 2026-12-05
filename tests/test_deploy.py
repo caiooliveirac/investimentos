@@ -77,6 +77,34 @@ def test_todos_os_timers_tem_enable_no_atualizar():
     assert "systemctl enable -q --now " in script
 
 
+def test_jobs_gestoras_tem_ativacao_explicita_e_escrita_limitada():
+    dirs = {
+        "ingestao": {"gestoras", "teses/artefatos", "radar"},
+        "backfill": {"gestoras", "teses/artefatos", "radar"},
+        "ranking": {"gestoras"},
+        "teses": {"gestoras", "terminal", "teses/artefatos"},
+        "catalisadores": {"terminal", "pesquisa"},
+        "cobertura": {"gestoras"},
+    }
+    for job, gravaveis in dirs.items():
+        nome = f"investir-gestoras-{job}"
+        unidade = _parse_unit(DEPLOY / f"{nome}.service")
+        servico = unidade["Service"]
+        assert unidade["Unit"]["ConditionPathExists"] == ["/etc/investir/gestoras.ativo"]
+        assert servico["User"] == ["investir"] and servico["Type"] == ["oneshot"]
+        assert servico["ProtectSystem"] == ["strict"] and servico["ProtectHome"] == ["true"]
+        assert set(servico["ReadWritePaths"][0].split()) == {f"/var/lib/investir/{d}" for d in gravaveis}
+        assert servico["ReadOnlyPaths"] == ["/var/lib/investir"]
+        timer = _parse_unit(DEPLOY / f"{nome}.timer")
+        assert timer["Timer"]["OnCalendar"][0].endswith(" America/Bahia")
+        assert timer["Timer"]["Persistent"] == ["true"]
+        if job in {"ingestao", "backfill", "teses"}:
+            assert "/var/lib/investir/gestoras/fontes.lock" in servico["ExecStart"][0]
+        if job == "teses":
+            assert servico["UnsetEnvironment"] == ["INVESTIR_LLM"]
+            assert servico["RestrictAddressFamilies"] == ["AF_UNIX"]
+
+
 def test_diretorios_terminal_criados_antes_do_daemon_reload_enable_e_restart():
     script = ATUALIZAR.read_text(encoding="utf-8")
     linhas = [l.strip() for l in script.splitlines()]

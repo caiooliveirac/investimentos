@@ -1,0 +1,33 @@
+[Unit]
+Description=Investir: backfill retomável de documentos
+ConditionPathExists=/etc/investir/gestoras.ativo
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=investir
+Group=investir
+UMask=0027
+Environment=INVESTIR_HOME=/var/lib/investir
+EnvironmentFile=-/etc/investir/gestoras.env
+WorkingDirectory=/opt/investir
+ExecStart=/usr/bin/flock --verbose --timeout 2700 --conflict-exit-code 75 /var/lib/investir/gestoras/fontes.lock /opt/investir/.venv/bin/investir-gestoras fontes backfill --lote 20 --max-min 40
+SuccessExitStatus=75
+TimeoutStartSec=90min
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadOnlyPaths=/var/lib/investir
+ReadWritePaths=/var/lib/investir/gestoras /var/lib/investir/teses/artefatos /var/lib/investir/radar
