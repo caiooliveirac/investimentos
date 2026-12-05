@@ -163,7 +163,7 @@ def aplicar_universo(c: sqlite3.Connection) -> int:
 
 # ---------- técnicos ----------
 
-def calcular_tecnicos(c: sqlite3.Connection, recentes_dias: int = 10) -> int:
+def calcular_tecnicos(c: sqlite3.Connection, recentes_dias: int = 10, *, atualizados: set[str] | None = None) -> int:
     ult = ultima_data(c)
     if not ult:
         return 0
@@ -184,6 +184,8 @@ def calcular_tecnicos(c: sqlite3.Connection, recentes_dias: int = 10) -> int:
         c.execute(f"INSERT OR REPLACE INTO tecnico ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                   (t, datas[-1], *ind.values()))
         n += 1
+        if atualizados is not None:
+            atualizados.add(t)
     c.commit()
     return n
 
@@ -280,14 +282,16 @@ def rodar(argv: list[str] | None = None, *, hoje: date | None = None) -> dict:
         fonte_tec = "tecnico"
         iniciar(fonte_tec)
         try:
-            out["tecnicos"] = calcular_tecnicos(c)
+            tickers_tec: set[str] = set()
+            out["tecnicos"] = calcular_tecnicos(c, atualizados=tickers_tec)
             pregao = frescor.ultimo_pregao(c)
-            atualizados = c.execute("SELECT COUNT(*) FROM tecnico WHERE data=?", (pregao,)).fetchone()[0]
-            valido = out["tecnicos"] > 0 and atualizados > 0 and frescor.data_fresca(pregao, hoje)
+            atuais = {r["ticker"] for r in c.execute("SELECT ticker FROM tecnico WHERE data=?", (pregao,))} & tickers_tec
+            valido = bool(atuais) and frescor.data_fresca(pregao, hoje)
             if not so_tecnico:
                 valido = valido and out["fontes"]["cotahist"]["status"] in ("ok", "vazio")
             resultado(fonte_tec, "ok" if valido else "erro",
-                      {"ativos": out["tecnicos"], "ativos_ultimo_pregao": atualizados, "ultimo_pregao": pregao})
+                      {"ativos": out["tecnicos"], "ativos_ultimo_pregao": len(atuais),
+                       "ultimo_pregao": pregao, "tickers": sorted(atuais)})
         except Exception as e:
             falha(fonte_tec, e)
 

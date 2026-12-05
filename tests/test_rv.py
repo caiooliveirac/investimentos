@@ -228,6 +228,12 @@ def test_leitura_nota_antiga_bloqueia_satelite_e_aparece_com_data(home, monkeypa
     monkeypatch.setattr(rv, "teses", lambda: ({tid: tese(tid, ts=agora - timedelta(days=3))}, {tid: [ev(2, "contestacao", {}, ref=tid)]}))
     assert [c.ticker for c in rv.satelite(10000, agora).candidatos] == ["BOA3"]
 
+    # Mesmo sem nova tentativa, o tempo e a falta de pregões novos vencem a nota.
+    futuro = agora + timedelta(days=7)
+    vencida = rv.estados(futuro)[tid]
+    assert vencida.estado == "bloqueada" and "cotações vencidas" in vencida.motivos[0]
+    assert rv.satelite(10000, futuro).candidatos == []
+
     # Uma tentativa posterior sem resultado já invalida a nota, mesmo no mesmo pregão.
     c = base.abrir(path)
     base.registrar_coleta(c, "mercado", "iniciada")

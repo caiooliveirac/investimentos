@@ -66,3 +66,16 @@ e histórico de notas da tabela `pontuacao`.
 ## Frescor da nota
 
 `MAX_ATRASO_PREGOES = 1`: a nota e o técnico/cotação de cada ativo devem corresponder ao último pregão presente em `precos`, tolerando até um dia útil de atraso em relação ao dia atual (America/Bahia, sem inventar feriados); ações e FIIs também exigem retrato de fundamentos dentro dessa tolerância e sucesso das fontes exigidas na última coleta (ETFs só técnico). A nota vencida é preservada com sua data mas não habilita entrada.
+
+### Consulta de saúde do mercado
+
+`investir.mercado.frescor.saude_mercado(caminho=None, hoje=None)` é uma leitura sem HTML nem rede.
+Retorna `status` da última rodada completa de coleta (`sem-dados`, `iniciada`, `ok`, `parcial` ou `erro`),
+`ultima_tentativa`, `ultimo_sucesso` (último resultado `ok`, ambos ISO em UTC), `ultimo_pregao`,
+`data_notas` (mais recente) e `datas_notas` (datas distintas das últimas notas por ativo), `notas_frescas`
+(verdadeiro somente com pelo menos uma nota e nenhuma nota antiga), contagens em `notas` (frescas,
+antigas, sem_nota) e `fontes` (estado, última tentativa e último sucesso de cada fonte, inclusive pontuação).
+O frescor é recalculado na leitura: uma rodada bem-sucedida no passado não implica notas frescas hoje.
+Ativos excluídos por liquidez ou sem base não são representados como nota zero. O resultado de pontuação
+é considerado parcial se pontuar algum ativo e houver uma lacuna além da exclusão normal por liquidez.
+Notas anteriores à validação de proveniência continuam legíveis como antigas até nova coleta válida.

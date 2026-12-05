@@ -146,7 +146,9 @@ class Leitura:
         self.itens = carregar(c)
         self.coletas = base.ultimas_coletas(c)
         self.detalhes = {f: _objeto(r["detalhe"]) for f, r in self.coletas.items()}
-        self.tickers_fund = {f: set(self.detalhes.get(f, {}).get("tickers", [])) for f in FONTE_FUND.values()}
+        self.tickers_validos = {
+            f: set(self.detalhes.get(f, {}).get("tickers", [])) for f in ("tecnico", *FONTE_FUND.values())
+        }
         self.rodada = self.coletas.get("mercado", {})
         self.tentativa = self.detalhes.get("mercado", {}).get("tentativa")
         if self.rodada.get("status") not in ("ok", "parcial"):
@@ -183,6 +185,8 @@ class Leitura:
                 return f"{fonte}: sem coleta válida na última rodada"
             if self.detalhes[fonte].get("ultimo_pregao") != self.pregao:
                 return f"{fonte}: pregão não validado pela coleta"
+        if ticker not in self.tickers_validos["tecnico"]:
+            return "indicadores técnicos não recalculados na última rodada"
         if (tec.get("pregoes") or 0) < MIN_PREGOES_LIQUIDEZ:
             return f"histórico insuficiente (menos de {MIN_PREGOES_LIQUIDEZ} pregões)"
         if not _finito(tec.get("fechamento")) or tec["fechamento"] <= 0:
@@ -204,7 +208,7 @@ class Leitura:
             det = self.detalhes[fonte]
             if not data_fresca(fund.get("data"), self.hoje):
                 return f"fundamentos vencidos ({fund.get('data')})"
-            if fund["data"] != det.get("data") or ticker not in self.tickers_fund[fonte]:
+            if fund["data"] != det.get("data") or ticker not in self.tickers_validos[fonte]:
                 return "fundamentos ausentes no último retrato coletado"
             try:
                 suficientes = _tem_fundamentos(item)

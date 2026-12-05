@@ -203,11 +203,12 @@ def mercado(todas: dict[str, list[Linha]], params: dict, datas: dict, coletas: l
             if k == "nota":
                 n = l.nota or {}
                 if v is None:
-                    celulas.append(f'<td class="num">sem nota<small>{e(n.get("motivo") or "pontuação ainda não calculada")}</small></td>')
+                    celulas.append(f'<td class="num nota-celula">sem nota<small>{e(n.get("motivo") or "pontuação ainda não calculada")}</small></td>')
                 else:
                     estado = " · antiga" if not n.get("fresca") else ""
                     motivo = n.get("motivo") or ""
-                    celulas.append(f'<td class="num"><span class="nota n{min(9, int(v * 10))}">{fmt(v)}</span>'
+                    antiga = " nota-antiga" if not n.get("fresca") else ""
+                    celulas.append(f'<td class="num nota-celula"><span class="nota n{min(9, int(v * 10))}{antiga}">{fmt(v)}</span>'
                                    f'<small title="{e(motivo)}">{e(n.get("data") or "")}{estado}</small></td>')
             else:
                 celulas.append(f'<td class="num{tom}">{fmt(v)}</td>')

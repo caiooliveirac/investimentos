@@ -8,7 +8,7 @@ from datetime import date
 from investir.mercado import base, frescor
 
 
-def registrar_rodada(conn, dia, pregao, *, acoes=None, fiis=None):
+def registrar_rodada(conn, dia, pregao, *, acoes=None, fiis=None, tecnicos=None):
     """Proveniência artificial de uma rodada concluída, sem depender de rede/relógio."""
     tentativa = base.registrar_coleta(conn, "mercado", "iniciada")
     for fonte, classe, tickers in (("fundamentus-acoes", "acao", acoes), ("fundamentus-fiis", "fii", fiis)):
@@ -18,8 +18,10 @@ def registrar_rodada(conn, dia, pregao, *, acoes=None, fiis=None):
                 (dia, classe))]
         base.registrar_coleta(conn, fonte, "ok" if tickers else "vazio",
                              {"tentativa": tentativa, "data": dia, "tickers": tickers})
-    for fonte in ("cotahist", "tecnico"):
-        base.registrar_coleta(conn, fonte, "ok", {"tentativa": tentativa, "ultimo_pregao": pregao})
+    if tecnicos is None:
+        tecnicos = [r["ticker"] for r in conn.execute("SELECT ticker FROM tecnico WHERE data=?", (pregao,))]
+    base.registrar_coleta(conn, "cotahist", "ok", {"tentativa": tentativa, "ultimo_pregao": pregao})
+    base.registrar_coleta(conn, "tecnico", "ok", {"tentativa": tentativa, "ultimo_pregao": pregao, "tickers": tecnicos})
     base.registrar_coleta(conn, "mercado", "ok", {"tentativa": tentativa})
 
 
@@ -167,4 +169,34 @@ def test_novo_pregao_de_outro_ativo_nao_redata_tecnico_antigo(tmp_path):
     out = adaptador.executar(path, hoje=date(2026, 12, 4))
     assert out["status"] == "parcial" and "não alcançam" in out["sem_nova_nota"]["BOA3"]
     assert c.execute("SELECT data FROM pontuacao WHERE ticker='BOA3'").fetchone()[0] == "2026-12-03"
+    c.close()
+
+
+def test_recalculo_tecnico_avulso_nao_se_passa_por_coleta_valida(tmp_path):
+    c = banco(tmp_path)
+    path = tmp_path / "mercado.sqlite"
+    hoje = date(2026, 12, 3)
+    adaptador.executar(path, hoje=hoje)
+    assert frescor.Leitura(c, hoje).notas(c)["BOA3"]["fresca"]
+    tentativa = base.registrar_coleta(c, "tecnico-manual", "iniciada")
+    base.registrar_coleta(c, "tecnico", "ok", {"tentativa": tentativa, "ultimo_pregao": hoje.isoformat()})
+    base.registrar_coleta(c, "tecnico-manual", "ok", {"tentativa": tentativa})
+    assert not frescor.Leitura(c, hoje).notas(c)["BOA3"]["fresca"]
+    assert adaptador.executar(path, hoje=hoje)["status"] == "erro"
+    c.close()
+
+
+
+def test_tecnico_cache_mesmo_pregao_nao_satisfaz_coleta_parcial(tmp_path):
+    c = banco(tmp_path)
+    path = tmp_path / "mercado.sqlite"
+    hoje = date(2026, 12, 3)
+    adaptador.executar(path, hoje=hoje)
+    antiga = tuple(c.execute("SELECT * FROM pontuacao WHERE ticker='BOA3'").fetchone())
+    outros = [r["ticker"] for r in c.execute("SELECT ticker FROM tecnico WHERE ticker != 'BOA3'")]
+    registrar_rodada(c, "2026-12-03", "2026-12-03", tecnicos=outros)
+    out = adaptador.executar(path, hoje=hoje)
+    assert out["status"] == "parcial" and "não recalculados" in out["sem_nova_nota"]["BOA3"]
+    assert tuple(c.execute("SELECT * FROM pontuacao WHERE ticker='BOA3'").fetchone()) == antiga
+    assert not frescor.Leitura(c, hoje).notas(c)["BOA3"]["fresca"]
     c.close()
