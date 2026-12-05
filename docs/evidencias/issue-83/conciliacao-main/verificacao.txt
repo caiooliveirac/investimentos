@@ -1,0 +1,19 @@
+# Verificação da conciliação com a main (merge 6054da3, base 18dd70a), UID 1000, 2026-12-05
+$ uv run pytest -q
+tests/test_catalisadores.py:20
+  /work/repo/tests/test_catalisadores.py:20: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+681 passed, 1 skipped, 1 warning in 617.78s (0:10:17)
+
+$ uv run pytest -q -rs tests/test_gestoras_smoke.py
+SKIPPED [1] tests/test_gestoras_smoke.py:15: smoke opt-in (INVESTIR_SMOKE_REDE=1)
+
+$ git diff --check 18dd70a HEAD
+limpo
+$ python3 scripts/checar_pr.py --base 18dd70a
+git diff --check: ok
+Segredos/dados locais: 656 arquivos; 0 ocorrências.
+$ bash -n deploy/investir-atualizar.sh
+ok

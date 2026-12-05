@@ -1,0 +1,13 @@
+Consulta oficial 2026-12-05 UTC, sem conta/chave/cotação.
+Fundamentus: GET página inicial HTTP 200; menus e descrição lidos.
+https://www.fundamentus.com.br/termos.php -> HTTP 404
+https://www.fundamentus.com.br/robots.txt -> HTTP 404
+Yahoo: busca nas páginas oficiais; GET direto com urllib confirmou HTTP 200
+https://legal.yahoo.com/br/pt/yahoo/terms/otos/index.html -> cláusula de permissão prévia expressa conferida.
+https://legal.yahoo.com/us/en/yahoo/terms/product-atos/apitnc/index.html -> cláusula de meios automatizados conferida.
+brapi: leitura integral via consulta web oficial das condições, FAQ e limite:
+https://brapi.dev/legal/terms-of-use
+https://brapi.dev/faq/
+https://brapi.dev/faq/tem-algum-limite
+Sem chamada aos endpoints financeiros, nem criação de conta.
+Resumo, limites e lacunas: docs/governanca/termos-de-fontes.md.

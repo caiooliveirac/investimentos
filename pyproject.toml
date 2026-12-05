@@ -39,6 +39,7 @@ investir-radar = "investir.radar.coletor:main"
 investir-pesquisa = "investir.pesquisa.cli:main"
 investir-teses = "investir.teses.cli:main"
 investir-terminal = "investir.terminal.cli:main"
+investir-copia = "investir.copia:main"
 investir-laboratorio = "investir.laboratorio.cli:main"
 investir-gestoras = "investir.gestoras.cli:main"
 

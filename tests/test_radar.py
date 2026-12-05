@@ -552,6 +552,7 @@ def test_rodar_historico_ponta_a_ponta(tmp_path, monkeypatch):
     from investir.radar import base, coletor
 
     monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    monkeypatch.setenv("INVESTIR_RADAR_YAHOO_AUTORIZADO", "1")
     cab4 = "TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;DENOM_SOCIAL;DT_COMPTC;TP_APLIC;TP_ATIVO;QT_POS_FINAL;VL_MERC_POS_FINAL;CD_ATIVO;DS_ATIVO\n"
     outros = "".join(f"FI;33.333.333/0001-{i:02d};OUTRO FIA {i};2026-09-30;Ações;Ação;1;100;PETR4;P\n" for i in range(20))
     cda = _zip("cda_fi_BLC_4_202609.csv", cab4 + outros + "FI;22.222.222/0001-22;ENCORE LONG FIA;2026-09-30;Ações;Ação;1;100;VULC3;V")
@@ -606,6 +607,48 @@ def test_rodar_historico_ponta_a_ponta(tmp_path, monkeypatch):
     rep = {x["chave"]: x["fator"] for x in c.execute("SELECT * FROM reputacao")}
     assert rep["Tiago Reis"] == 0.9 and rep["Encore"] > 1
     assert not list(coletor.cache_dir().glob("inf_diario_fi_*.zip"))
+
+
+def test_rodar_historico_desativa_yahoo_por_padrao_preservando_cotas_e_cdi(tmp_path, monkeypatch):
+    import httpx
+
+    from investir.radar import base, coletor
+
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    monkeypatch.delenv("INVESTIR_RADAR_YAHOO_AUTORIZADO", raising=False)
+    monkeypatch.delenv("INVESTIR_YAHOO_AUTORIZADO", raising=False)
+    cab4 = "TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;DENOM_SOCIAL;DT_COMPTC;TP_APLIC;TP_ATIVO;QT_POS_FINAL;VL_MERC_POS_FINAL;CD_ATIVO;DS_ATIVO\n"
+    outros = "".join(f"FI;33.333.333/0001-{i:02d};OUTRO FIA {i};2026-09-30;Ações;Ação;1;100;PETR4;P\n" for i in range(20))
+    cda = _zip("cda_fi_BLC_4_202609.csv", cab4 + outros + "FI;22.222.222/0001-22;ENCORE LONG FIA;2026-09-30;Ações;Ação;1;100;VULC3;V")
+    (coletor.cache_dir() / "cda_fi_202609.zip").write_bytes(cda)
+    cabd = "TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;ID_SUBCLASSE;DT_COMPTC;VL_TOTAL;VL_QUOTA;VL_PATRIM_LIQ\n"
+    cotas = {"202611": "2.0", "202511": "1.6", "202311": "1.0", "202111": "0.8"}
+    chamadas_yahoo = []
+
+    def resp(req: httpx.Request) -> httpx.Response:
+        u = str(req.url)
+        if "yahoo" in u.lower() or "BVSP" in u:
+            chamadas_yahoo.append(u)
+            return httpx.Response(500)
+        for ym, q in cotas.items():
+            if u.endswith(f"inf_diario_fi_{ym}.zip"):
+                body = _zip(f"inf_diario_fi_{ym}.csv", cabd + f"X;22.222.222/0001-22;;{ym[:4]}-{ym[4:]}-28;1;{q};1")
+                return httpx.Response(200, content=body, headers={"content-length": str(len(body))})
+        if "bcdata.sgs.12" in u:
+            return httpx.Response(200, json=[{"data": "01/12/2025", "valor": "0.05"}])
+        return httpx.Response(404)
+
+    with closing(base.abrir()) as c:
+        cfg = {"gestoras": [{"nome": "Encore", "padroes": ["^ENCORE"]}]}
+        with httpx.Client(transport=httpx.MockTransport(resp)) as cli:
+            r = coletor.rodar_historico(c, cfg, cli, hoje=date(2026, 12, 4))
+        assert chamadas_yahoo == []
+        assert r["status"] == rb.PARCIAL
+        assert "Yahoo desativado" in r["detalhe"]
+        linhas = c.execute("SELECT horizonte, retorno, cdi, ibov FROM historico ORDER BY horizonte").fetchall()
+        assert len(linhas) == 3
+        assert all(x["retorno"] is not None and x["ibov"] is None for x in linhas)
+        assert not c.execute("SELECT 1 FROM ajustes WHERE chave='historico_mes_resultado'").fetchone()
 
 
 def test_rodar_historico_usa_cda_aceita_por_meses_completos(tmp_path, monkeypatch):

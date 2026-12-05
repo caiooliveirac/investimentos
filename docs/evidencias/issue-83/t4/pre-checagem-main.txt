@@ -1,0 +1,9 @@
+Verificação adicional, somente leitura: git diff --name-only origin/mission/83 origin/main
+e git show origin/main:<arquivo> em cada caminho divergente presente em main,
+examinado pela função examinar() do script. Não houve checkout ou ref atualizada.
+Pré-checagem dos arquivos divergentes presentes em main: 242 arquivos; 0 ocorrências.
+Antes do ajuste, quatro falsos positivos: substituição de comando do shell,
+identificador público do User-Agent, duas sentinelas explicitamente artificiais.
+Ajuste limitado a referências não literais/identificador público e sentinelas
+exatas nos arquivos conhecidos, sem excluir pastas. O check do merge candidato
+ainda deve ser executado no PR final.

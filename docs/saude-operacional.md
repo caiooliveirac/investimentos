@@ -11,6 +11,11 @@ as demais continuam legíveis. A resposta pública `/saude` nem chama essa funç
   atraso, parcial, falha, sem dados ou base ausente.
 - `componentes`: mapa com as chaves estáveis `ritual`, `mercado` (coleta),
   `notas` (pontuação), `radar`, `pesquisa` e `terminal` (trabalhador e fila).
+- `memoria.estado` (M3/t2, campo aditivo no mesmo nível de `componentes`):
+  `ausente`, `vazia`, `integra`, `adulterada` ou `ilegivel`. O selo positivo
+  é exclusivo da cadeia não vazia verificada. Falha de validação impede
+  declarar o ritual bem-sucedido; não muda as seis chaves nem o cálculo de
+  `atencao` da M1. Não inclui hashes, caminhos ou eventos.
 - Cada entrada tem `status` (vocabulário do [README](../README.md#saúde-operacional)),
   `ultima_tentativa`, `ultimo_sucesso` (ISO UTC ou `null` quando não comprovados),
   `cadencia` (texto da frequência esperada), `detalhe` (texto fixo, sem exceções brutas).
@@ -83,6 +88,37 @@ auxiliares WAL/SHM no diretório gravável existente para triagem. Não se usa
 `immutable=1` (ignoraria atualizações de um coletor concorrente). As novas
 bases de execução usam journal DELETE. Nenhuma permissividade nova de
 autenticação, POST ou serviço foi adicionada.
+
+
+## Vida, prontidão e integridade (M3/t2)
+
+| Rota | Acesso | Resposta |
+|---|---|---|
+| `GET /saude` | Público | 200, texto `ok`, exclusivamente vida do processo; não lê nenhum banco. |
+| `GET /saude/pronto` | Público | 200, texto `pronto`, ou 503, texto `não pronto`; sem detalhe, contagem, hash ou caminho. |
+| `GET /saude/detalhe`, `GET /api/saude` | Autenticado | Mesmo contrato M1 com o estado da memória, sem conteúdo dos eventos. |
+
+Prontidão verifica memória existente e legível (cadeia vazia ou verificada), e
+abertura em modo ro das tabelas essenciais de mercado, Radar, pesquisa, oficina
+de teses, terminal e fila. Bases de execução ainda ausentes e a ausência de
+pontuação são permitidas no legado; não constituem sucesso das rotinas.
+Prontidão é apenas uma sonda local: não significa frescor, coleta bem-sucedida,
+nem que há proposta atual. Não inicializa bancos. Se a memória não existir ou
+não puder ser validada, a resposta é 503 mesmo com o processo vivo.
+
+Em Hoje, o selo, a proposta e a situação do ritual usam o mesmo snapshot de
+leitura da memória, liberado antes da renderização. Em caso de adulteração
+ou ilegibilidade, não apresenta a proposta nem o histórico como confiáveis.
+A validação de hashes detecta divergência da cadeia observada; não prova
+autenticidade contra substituição integral da cadeia ou truncamento da cauda
+sem uma âncora externa.
+
+Os journals históricos continuam os mesmos: DELETE para diretórios protegidos
+e WAL para Radar e oficina, onde há exceções de escrita local previstas na
+unit. Um leitor estritamente ro só abre WAL quando os auxiliares necessários
+estão disponíveis; caso contrário informa indisponibilidade, sem servir um
+retrato antigo do arquivo principal. Os testes de concorrência e a decisão
+de timeouts por banco estão em [evidências da M3/t2](evidencias/issue-83/t2/README.md).
 
 ## Carga e falsificadores do terminal (M2)
 

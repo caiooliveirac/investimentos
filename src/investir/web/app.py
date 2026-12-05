@@ -1,11 +1,11 @@
 """Painel web do Investir: atrás do Cloudflare Access (memória e terminal em modo somente leitura).
 
-Rotas (GET, salvo as três exceções de escrita abaixo):
+Rotas (GET/HEAD, salvo as exceções de escrita local explícitas abaixo):
   /             hoje: proposta da cascata, macro, reserva, dívidas, integridade
   /memoria      linha do tempo da memória só de acréscimo (?tipo=)
   /politica     política de alocação vigente
   /api/resumo   o mesmo que /, em JSON
-  /saude        verificação pública de vida (sem dados)
+  /saude, /saude/pronto    vida e prontidão públicas (sem dados)
   /saude/detalhe, /api/saude   saúde operacional autenticada
 
 Terminal de research (web/terminal.py):
@@ -71,7 +71,7 @@ class Guarda(BaseHTTPMiddleware):
             )
             if not (request.method == "POST" and rota_ok and radar.mesma_origem(request)):
                 return PlainTextResponse("Somente leitura.", status_code=405)
-        if request.url.path != "/saude":
+        if request.url.path not in ("/saude", "/saude/pronto"):
             if self.verifier is not None:
                 try:
                     request.state.email = self.verifier.email(request)
@@ -86,17 +86,22 @@ class Guarda(BaseHTTPMiddleware):
         return resp
 
 
-async def hoje(request: Request) -> Response:
-    s = await run_in_threadpool(operacional.resumo)
-    return HTMLResponse(paginas.hoje(dados.resumo(), request.state.email,
+def hoje(request: Request) -> Response:
+    # Starlette executa handlers síncronos no pool, não no event loop.
+    # Mesmo se SQLite aguardar um commit, /saude pode responder.
+    r = dados.resumo()
+    s = operacional.resumo(memoria=r)
+    return HTMLResponse(paginas.hoje(r, request.state.email,
                                      salvo=request.query_params.get("salvo") == "1", saude_atencao=s["atencao"]))
 
 
-async def memoria(request: Request) -> Response:
+def memoria(request: Request) -> Response:
     tipo = request.query_params.get("tipo") or None
     if tipo and tipo not in paginas.TIPOS:
         tipo = None
-    return HTMLResponse(paginas.memoria(dados.eventos(tipo, 200), tipo, dados.contagem(), request.state.email, paginas.selo(dados.integridade())))
+    evs, contagem, integ = dados.retrato_memoria(tipo)
+    return HTMLResponse(paginas.memoria(evs, tipo, contagem, request.state.email, paginas.selo(integ),
+                                         estado_memoria=integ.estado))
 
 
 def _tentar(f, *args):
@@ -108,12 +113,12 @@ def _tentar(f, *args):
         return None
 
 
-async def politica(request: Request) -> Response:
+def politica(request: Request) -> Response:
     return HTMLResponse(paginas.politica(dados.politica(), request.state.email, paginas.selo(dados.integridade()),
                                          _tentar(dados.rv)))
 
 
-async def api_resumo(request: Request) -> Response:
+def api_resumo(request: Request) -> Response:
     r = dados.resumo()
     return JSONResponse(
         {
@@ -124,7 +129,7 @@ async def api_resumo(request: Request) -> Response:
             "proposta_id": r.proposta_id,
             "decisao": r.decisao,
             "politica": r.politica.model_dump(mode="json"),
-            "integridade": {"integra": r.integridade.integra, "eventos": r.integridade.eventos},
+            "integridade": {"estado": r.integridade.estado, "integra": r.integridade.integra, "eventos": r.integridade.eventos},
         }
     )
 
@@ -136,7 +141,7 @@ def _selo() -> str:
     return paginas.selo(dados.integridade())
 
 
-async def tela_mercado(request: Request) -> Response:
+def tela_mercado(request: Request) -> Response:
     c = mdados.conectar()
     todas, datas, coletas = {}, {}, []
     if c is not None:
@@ -147,7 +152,7 @@ async def tela_mercado(request: Request) -> Response:
     return HTMLResponse(paginas_mercado.mercado(todas, dict(request.query_params), datas, coletas, request.state.email, _selo()))
 
 
-async def tela_ativo(request: Request) -> Response:
+def tela_ativo(request: Request) -> Response:
     t = request.path_params["ticker"].upper()
     if not TICKER.match(t):
         return PlainTextResponse("Ticker inválido.", status_code=400)
@@ -163,7 +168,7 @@ async def tela_ativo(request: Request) -> Response:
                                               _tentar(dados.acompanhamento, t)))
 
 
-async def api_serie(request: Request) -> Response:
+def api_serie(request: Request) -> Response:
     t = request.path_params["ticker"].upper()
     if not TICKER.match(t):
         return JSONResponse({"erro": "ticker inválido"}, status_code=400)
@@ -184,8 +189,13 @@ async def service_worker(request: Request) -> Response:
 
 
 async def saude(request: Request) -> Response:
-    # Exclusão de autenticação deliberadamente restrita a este sinal de vida.
+    # Vida: deliberadamente não consulta os bancos.
     return PlainTextResponse("ok")
+
+
+async def saude_pronto(request: Request) -> Response:
+    pronto = await run_in_threadpool(operacional.pronto)
+    return PlainTextResponse("pronto" if pronto else "não pronto", status_code=200 if pronto else 503)
 
 
 async def detalhe_saude(request: Request) -> Response:
@@ -245,6 +255,7 @@ def create_app(verifier: auth.Verifier | None = None, *, require_auth: bool = Tr
             Route("/politica", politica),
             Route("/api/resumo", api_resumo),
             Route("/saude", saude),
+            Route("/saude/pronto", saude_pronto),
             Route("/saude/detalhe", detalhe_saude),
             Route("/api/saude", api_saude),
             Mount("/static", static, name="static"),

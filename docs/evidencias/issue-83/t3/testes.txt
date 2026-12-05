@@ -1,0 +1,47 @@
+Issue #86 / missão #83 t3 — validação local em sandbox, somente fixtures
+Código validado: 0769211 (sobre 1e2b580; base 5963ae2)
+Container Ubuntu 24.04 descartável, UID 1000; sem deploy nem acesso à VPS.
+
+$ uv run pytest -q tests/test_deploy.py tests/test_copia.py
+...........................................                              [100%]
+43 passed in 189.41s (0:03:09)
+exit 0
+
+$ uv run pytest -q
+........................................................................ [ 17%]
+........................................................................ [ 34%]
+........................................................................ [ 52%]
+........................................................................ [ 69%]
+........................................................................ [ 86%]
+.......................................................                  [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:11
+  /work/repo/tests/test_radar.py:11: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+415 passed, 1 warning in 288.87s (0:04:48)
+exit 0
+
+$ id -u
+1000
+$ bash -n deploy/investir-atualizar.sh
+exit 0
+$ command -v shellcheck
+Indisponível neste container; shellcheck não executado.
+$ command -v systemd-analyze
+Indisponível neste container; verify das units pendente do operador.
+Comando do operador: systemd-analyze verify /etc/systemd/system/investir-*.service /etc/systemd/system/investir-*.timer /etc/systemd/system/investir-*.path
+$ git diff --check
+exit 0
+$ git diff --check 5963ae2..HEAD
+exit 0
+$ uv run --frozen investir-copia --help
+usage: investir-copia [-h] {snapshot,verificar,restaurar} ...
+
+Cópias SQLite verificáveis, fora do diretório dos dados. Cada backup usa uma
+transação de leitura do SQLite (inclusive WAL). O conjunto não é uma transação
+distribuída: para um corte comum e para restaurar, o operador/atualizador deve
+manter todos os leitores e escritores parados.
+
+positional arguments:

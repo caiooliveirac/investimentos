@@ -701,16 +701,21 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
         falhou_insumo = True
         erros.append("CDI: " + _falha(e))
         cdi = []
-    try:
-        r = cli.get(historico.IBOV_URL, timeout=60)
-        r.raise_for_status()
-        ibov = historico.ibov_mensal(r.json())
-        if not ibov:
-            raise ValueError("Série Ibovespa ausente")
-    except Exception as e:  # noqa: BLE001
+    if os.environ.get("INVESTIR_RADAR_YAHOO_AUTORIZADO") != "1":
         falhou_insumo = True
-        erros.append("Ibovespa: " + _falha(e))
+        erros.append("Ibovespa: Yahoo desativado (autorização não comprovada).")
         ibov = {}
+    else:
+        try:
+            r = cli.get(historico.IBOV_URL, timeout=60)
+            r.raise_for_status()
+            ibov = historico.ibov_mensal(r.json())
+            if not ibov:
+                raise ValueError("Série Ibovespa ausente")
+        except Exception as e:  # noqa: BLE001
+            falhou_insumo = True
+            erros.append("Ibovespa: " + _falha(e))
+            ibov = {}
     res: dict = {"fundos": {g: x[1] for g, x in principal.items()}, "sem_fundo": sorted(
         g["nome"] for g in cfg.get("gestoras", []) if g["nome"] not in principal)}
     if res["sem_fundo"]:

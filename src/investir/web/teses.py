@@ -133,15 +133,16 @@ def _cartao_memoria(t: dict, ret: dict | None, na_oficina: bool) -> str:
 <p class="es-muda"><strong>Próximo passo:</strong> {e(passo)}</p></article>"""
 
 
-async def lista(request: Request) -> Response:
+def lista(request: Request) -> Response:
     from .. import estudo
     from ..laboratorio import acompanhamento
     from ..mercado import base as mbase
     email, sel = _ctx(request)
-    dados_ = _dados()
-    with closing(O.abrir()) as c:
+    with closing(O.abrir_leitura() or O.abrir(":memory:")) as c:
+        c.execute("BEGIN")
         ts = O.listar(c)
-        visoes = {t["id"]: servico.visao(c, t["id"], dados_) for t in ts}
+        with closing(_dados()) as fonte:
+            visoes = {t["id"]: servico.visao(c, t["id"], fonte) for t in ts}
     todas = estudo.todas()
     memoria = [t for t in todas if t["origem"] == "memoria" and t["viva"]]
     m = mbase.abrir_leitura()
@@ -192,12 +193,14 @@ def _registro_curto(r: dict | None) -> str:
 
 
 # ------------------------------------------------------------------ página da tese
-async def ver(request: Request) -> Response:
+def ver(request: Request) -> Response:
     email, sel = _ctx(request)
     tid = int(request.path_params["id"])
     n = request.query_params.get("v")
-    with closing(O.abrir()) as c:
-        v = servico.visao(c, tid, _dados(), int(n) if n and n.isdigit() else None)
+    with closing(O.abrir_leitura() or O.abrir(":memory:")) as c:
+        c.execute("BEGIN")
+        with closing(_dados()) as fonte:
+            v = servico.visao(c, tid, fonte, int(n) if n and n.isdigit() else None)
         ultima = O.ultima(c, tid)
     if v is None:
         return HTMLResponse(_layout("Tese", "teses", email, '<p class="vazio">Tese não encontrada.</p>', sel), status_code=404)
@@ -479,10 +482,11 @@ def form_edicao(tid: int, n: int, d: dict, erro: str = "") -> str:
 </form></section>"""
 
 
-async def editar(request: Request) -> Response:
+def editar(request: Request) -> Response:
     email, sel = _ctx(request)
     tid = int(request.path_params["id"])
-    with closing(O.abrir()) as c:
+    with closing(O.abrir_leitura() or O.abrir(":memory:")) as c:
+        c.execute("BEGIN")
         v = O.ultima(c, tid)
     if v is None:
         return PlainTextResponse("Tese não encontrada.", status_code=404)

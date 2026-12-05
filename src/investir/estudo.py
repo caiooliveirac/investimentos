@@ -86,9 +86,24 @@ def da_oficina(c: sqlite3.Connection | None) -> list[dict]:
     return out
 
 
+def _memoria_integra(p: Path) -> sqlite3.Connection | None:
+    """Memória adulterada ou ilegível não alimenta as telas de estudo (mesma regra do painel)."""
+    from .web import dados as wdados
+    c = None
+    try:
+        c = _ro(p)
+        if c is not None and wdados._integridade(c).integra:
+            return c
+    except (sqlite3.Error, OSError, ValueError, TypeError, IndexError, RecursionError):
+        pass
+    if c is not None:
+        c.close()
+    return None
+
+
 def todas(home: Path | None = None) -> list[dict]:
-    home = home or config.home()
-    mem = _ro(home / "investir.sqlite")
+    home = home or config.home(criar=False)  # leitura não cria diretório
+    mem = _memoria_integra(home / "investir.sqlite")
     ofi = _ro(home / "teses" / "teses.sqlite")
     try:
         return da_memoria(mem) + da_oficina(ofi)
