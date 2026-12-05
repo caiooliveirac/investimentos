@@ -105,3 +105,8 @@ a:hover .tr-a { opacity: 1; stroke-width: 4; }
 }
 .tr-motivos li { overflow-wrap: anywhere; }
 .tr-tabela td { overflow-wrap: break-word; }
+
+/* Carga do universo: mantém datas e proveniência legíveis na tabela rolável. */
+.tr-carga th { white-space: normal; }
+.tr-carga details { overflow-wrap: anywhere; }
+.tr-carga summary { cursor: pointer; color: var(--verde); }

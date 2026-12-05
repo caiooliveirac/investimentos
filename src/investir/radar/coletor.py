@@ -12,22 +12,22 @@ from datetime import UTC, date, datetime, timedelta
 import json
 import logging
 import os
-import re
 import sqlite3
 import sys
+import tempfile
 from importlib.resources import files
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 
-from .. import config
+from .. import config, sec_contato
 from ..mercado import base as mbase
-from . import cda, discussoes, feeds, historico, sec13f
+from . import cda, cda_revalidacao as rev, discussoes, feeds, historico, sec13f
 from . import mercado as mk
 from . import base
 from .base import (
-    COM_NOVIDADES, DESABILITADA, ERRO, PARCIAL, SEM_NOVIDADES,
+    COM_NOVIDADES, DESABILITADA, ERRO, PARCIAL, SEM_COMPARAVEIS, SEM_NOVIDADES,
     abrir, definir_apelidos, gravar, registrar_coleta,
 )
 
@@ -65,9 +65,14 @@ def _executar(c: sqlite3.Connection, fonte: str, coleta) -> dict:
         res = coleta()
         if res.get("status") not in base.STATUS_COLETA:
             raise ValueError("Resultado fora do contrato")
+    except sec_contato.ErroConfiguracaoSEC as e:
+        c.rollback()
+        res = {"status": DESABILITADA, "detalhe": str(e), "motivo_configuracao": e.motivo}
     except Exception as e:  # noqa: BLE001
         c.rollback()
         res = {"status": ERRO, "detalhe": _falha(e)}
+    if base.grupo_fonte(fonte) == "13f":
+        res["limitacao"] = sec13f.LIMITACAO_EMENDAS
     if res["status"] in (ERRO, PARCIAL):
         log.warning("%s: %s", fonte, res.get("detalhe", "Coleta incompleta."))
     registrar_coleta(c, fonte, res["status"], {**res, "versao_status": 1}, ts=ts)
@@ -79,12 +84,15 @@ def _consolidar(res: dict, *, desabilitadas_contam: bool = False) -> dict:
     ativos = {f: r for f, r in res.items() if r["status"] != DESABILITADA}
     if not ativos:
         return {"status": DESABILITADA, "detalhe": "Nenhuma fonte habilitada."}
-    falhas = [f for f, r in ativos.items() if r["status"] in (ERRO, PARCIAL)]
+    falhas = [f for f, r in ativos.items() if r["status"] in (ERRO, PARCIAL, SEM_COMPARAVEIS)]
     if desabilitadas_contam:
         falhas += [f for f in res if f not in ativos]
     n = sum(r.get("novos", 0) for r in ativos.values())
-    if all(r["status"] == ERRO for r in ativos.values()):
+    if (all(r["status"] in (ERRO, SEM_COMPARAVEIS) for r in ativos.values())
+            and any(r["status"] == ERRO for r in ativos.values())):
         status = ERRO
+    elif all(r["status"] == SEM_COMPARAVEIS for r in ativos.values()) and not (desabilitadas_contam and len(ativos) != len(res)):
+        status = SEM_COMPARAVEIS
     elif falhas:
         status = PARCIAL
     else:
@@ -140,6 +148,7 @@ def carregar_config() -> dict:
     f = config.home() / "radar.json"
     if f.exists():
         cfg.update(json.loads(f.read_text()))
+    cfg.pop("sec_user_agent", None)  # contato SEC só pelo ambiente privado
     return cfg
 
 
@@ -197,10 +206,16 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
     corte_semana = _corte_semana()
     for fonte in fontes:
         def coletar():
-            bloqueio = _bloqueio_robots(cli, robots_cache, fonte["url"])
-            if bloqueio:
-                return bloqueio
-            r = cli.get(fonte["url"], headers={"User-Agent": _ua_coleta()})
+            if sec_contato.eh_sec(urlsplit(fonte["url"]).hostname):
+                # EDGAR segue a política própria de acesso (contato privado e ritmo):
+                # sem contato válido não há requisição alguma, nem ao robots.txt.
+                sec_contato.contato()
+            else:
+                bloqueio = _bloqueio_robots(cli, robots_cache, fonte["url"])
+                if bloqueio:
+                    return bloqueio
+            # Em host SEC o contato privado substitui este cabeçalho; ele não vai a terceiros.
+            r = sec_contato.get(cli, fonte["url"], headers={"User-Agent": _ua_coleta()})
             r.raise_for_status()
             primeira = not c.execute("SELECT 1 FROM itens WHERE fonte=? LIMIT 1", (fonte["nome"],)).fetchone()
             if fonte.get("tipo") == "pagina":
@@ -221,7 +236,7 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
 
 
 def _baixar(cli: httpx.Client, url: str, destino: Path) -> Path:
-    """Baixa só se o tamanho mudou (os zips da CVM são grandes e revisados de tempos em tempos)."""
+    """Cache legado de Informe Diário; a CDA usa cda_revalidacao."""
     h = cli.head(url)
     tam = int(h.headers.get("content-length") or -1) if h.is_success else -1
     if destino.exists() and destino.stat().st_size == tam:
@@ -236,86 +251,193 @@ def _baixar(cli: httpx.Client, url: str, destino: Path) -> Path:
     return destino
 
 
-def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
-    """Compara pares de meses consecutivos numa janela (padrão 8 meses): posições sob sigilo só
-    aparecem nos meses antigos depois que o sigilo acaba e a CVM republica o arquivo."""
-    if not cfg.get("gestoras"):
+def _dados_cda(dados: bytes, gestoras: list[dict], mes: str) -> str:
+    """Extrato pequeno para recomparar também meses cujo ZIP saiu do cache."""
+    por, fundos = cda.ler_blc4(dados, gestoras, periodo=mes)
+    sigilo = cda.fundos_em_sigilo(dados, gestoras, periodo=mes)
+    return json.dumps({
+        "posicoes": {g: {t: vars(p) | {"fundos": sorted(p.fundos)} for t, p in ps.items()} for g, ps in por.items()},
+        "fundos": {g: sorted(f) for g, f in fundos.items()},
+        "sigilo": {g: sorted(f) for g, f in sigilo.items()},
+    }, ensure_ascii=False, sort_keys=True)
+
+
+def _hash_arquivo(arquivo: Path) -> str:
+    with arquivo.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, *, agora: datetime | None = None) -> dict:
+    """Revalida CDA e reconcilia retratos/sinais pela versão, numa transação.
+
+    O cache de ZIPs serve ao histórico de fundos. O extrato persistido inclui
+    a composição por fundo/sigilo para recomparar versões mesmo fora do cache.
+    """
+    gestoras = cfg.get("gestoras", [])
+    if not gestoras:
         return {"status": DESABILITADA, "detalhe": "Nenhuma gestora configurada em radar.json."}
-    janela = int(cfg.get("cda_meses", 8))
-    indice = cli.get(cda.BASE_URL)
-    indice.raise_for_status()
-    meses = cda.meses_disponiveis(indice.text)[-janela:]
-    if len(meses) < 2:
+    agora = agora or datetime.now(UTC)
+    politica = rev.Politica.de_config(cfg)
+    janela = max(int(cfg.get("cda_meses", 8)), politica.janela_meses + 1)
+    disponiveis = rev.disponiveis(cli)
+    if len(disponiveis) < 2:
         return {"status": ERRO, "detalhe": "Índice CDA sem dois meses para comparação."}
-    tamanhos: dict[str, int] = {}
-    zips: dict[str, Path] = {}
-    for mes in meses:
-        zips[mes] = _baixar(cli, f"{cda.BASE_URL}cda_fi_{mes}.zip", cache_dir() / f"cda_fi_{mes}.zip")
-        tamanhos[mes] = cda.tamanho_blc4(zips[mes])
-    completos = [m for m in cda.meses_completos(tamanhos) if tamanhos[m] > 0]
-    if len(completos) < 2:
-        return {"status": ERRO, "detalhe": "CDA sem dois meses completos para comparação."}
-    # Valida os arquivos antes de alterar a base. A troca de retratos e ideias é
-    # uma única transação; uma falha não apaga a coleta válida anterior.
-    fundos_vistos: dict[str, list[str]] = {}
-    sigilo: dict[str, dict[str, set[str]]] = {}
-    retratos: dict[str, dict] = {}
-    for mes in completos:
-        sigilo[mes] = cda.fundos_em_sigilo(zips[mes], cfg.get("gestoras", []))
-        por, fundos = cda.ler_blc4(zips[mes], cfg.get("gestoras", []))
-        retratos[mes] = por
-        for g, f in fundos.items():
-            fundos_vistos.setdefault(g, [])
-            fundos_vistos[g] = sorted(set(fundos_vistos[g]) | f)
-    # Se a lista de gestoras mudou, refaz os retratos e tira da fila as ideias ainda não triadas.
-    assinatura = hashlib.sha1(json.dumps([cfg.get("gestoras", []), cda.EXCLUIR, cda.MAX_POR_MES, "sigilo-v2"], sort_keys=True).encode()).hexdigest()
+    recentes = politica.recentes(disponiveis)
+    manter = set(disponiveis[-janela:])
+    assin = rev.assinatura(gestoras)
+    rev.preparar(c)
+    c.execute("CREATE TABLE IF NOT EXISTS cda_dados (periodo TEXT PRIMARY KEY, dados TEXT NOT NULL)")
     c.execute("CREATE TABLE IF NOT EXISTS ajustes (chave TEXT PRIMARY KEY, valor TEXT)")
-    antiga = c.execute("SELECT valor FROM ajustes WHERE chave='cda_gestoras'").fetchone()
-    refeitos = 0
-    if antiga is None or antiga[0] != assinatura:
-        c.execute("DELETE FROM carteiras WHERE fonte LIKE 'cda:%'")
-        refeitos = c.execute("DELETE FROM itens WHERE tipo='gestora' AND estado='novo' AND triado_em IS NULL").rowcount
-        c.execute("INSERT OR REPLACE INTO ajustes VALUES ('cda_gestoras', ?)", (assinatura,))
-    for mes in completos:
-        c.execute("DELETE FROM carteiras WHERE fonte LIKE 'cda:%' AND periodo=?", (mes,))
-        for g, pos in retratos[mes].items():
-            cda.gravar_retrato(c, g, mes, pos, commit=False)
-    n = 0
-    for a, b in zip(completos, completos[1:]):
-        for g in cfg.get("gestoras", []):
-            nome = g["nome"]
-            prot = cda.protegidos(retratos[a].get(nome, {}), sigilo[b].get(nome, set()))
-            n += gravar(c, cda.comparar(c, nome, a, b, protegidos=prot, saiu_de_sigilo=bool(sigilo[a].get(nome))), commit=False)
-    manter = {f"cda_fi_{m}.zip" for m in meses}
+    c.commit()
+    anteriores = rev.ler(c)
+    extratos = dict(anteriores)
+    dados = dict(c.execute("SELECT periodo, dados FROM cda_dados"))
+    legados = ({r[0] for r in c.execute("SELECT DISTINCT periodo FROM carteiras WHERE fonte LIKE 'cda:%'")} |
+               {p.stem.removeprefix("cda_fi_") for p in cache_dir().glob("cda_fi_*.zip")}) - anteriores.keys()
+    meses = sorted((manter | recentes | anteriores.keys() | legados) & set(disponiveis))
+    baixados, alterados = [], []
+    # Não publica ZIP parcial/inválido no cache que rodar_historico usa.
+    with tempfile.TemporaryDirectory(dir=cache_dir()) as temporario:
+        for mes in meses:
+            anterior = anteriores.get(mes)
+            e, zip_bytes = rev.revalidar(cli, mes, anterior, assin, mes in recentes, politica, agora, legado=mes in legados)
+            extratos[mes] = e
+            if zip_bytes is not None:
+                baixados.append(mes)
+                if mes in manter:
+                    arquivo = cache_dir() / f"cda_fi_{mes}.zip"
+                    if not arquivo.exists() or _hash_arquivo(arquivo) != e.sha256:
+                        (Path(temporario) / arquivo.name).write_bytes(zip_bytes)
+            if anterior is None or anterior.versao != e.versao:
+                dados[mes] = _dados_cda(zip_bytes, gestoras, mes)
+                alterados.append(mes)
+
+        vigentes = rev.completos({m: e for m, e in extratos.items() if e.assinatura == assin}, anteriores)
+        extratos.update(vigentes)
+        completos = sorted(m for m, e in vigentes.items() if e.completo)
+        fundos_vistos: dict[str, set[str]] = {}
+        sigilo, retratos = {}, {}
+        for mes in completos:
+            leitura = json.loads(dados[mes])
+            sigilo[mes] = {g: set(fs) for g, fs in leitura["sigilo"].items()}
+            retratos[mes] = {g: {t: cda.Posicao(**(p | {"fundos": set(p["fundos"])})) for t, p in ps.items()}
+                             for g, ps in leitura["posicoes"].items()}
+            for g, fs in leitura["fundos"].items():
+                fundos_vistos.setdefault(g, set()).update(fs)
+        # Mesmo marcador de configuração legado; as versões dos arquivos são
+        # independentes dele. Uma mudança na lista continua refazendo o recorte.
+        assinatura = hashlib.sha1(json.dumps([gestoras, cda.EXCLUIR, cda.MAX_POR_MES, "sigilo-v2"], sort_keys=True).encode()).hexdigest()
+        with c:
+            c.execute("BEGIN IMMEDIATE")
+            if rev.ler(c) != anteriores:
+                raise ValueError("Outra coleta CDA atualizou os extratos; repetir a rodada.")
+            antiga = c.execute("SELECT valor FROM ajustes WHERE chave='cda_gestoras'").fetchone()
+            mudou_config = antiga is None or antiga[0] != assinatura
+            for mes, e in extratos.items():
+                if e != anteriores.get(mes):
+                    rev.gravar(c, e)
+            for mes in alterados:
+                c.execute("INSERT INTO cda_dados VALUES (?,?) ON CONFLICT(periodo) DO UPDATE SET dados=excluded.dados",
+                          (mes, dados[mes]))
+            for mes, e in vigentes.items():
+                anterior = anteriores.get(mes)
+                if mes in alterados or anterior is None or anterior.completo != e.completo or mudou_config:
+                    c.execute("DELETE FROM carteiras WHERE fonte LIKE 'cda:%' AND periodo=?", (mes,))
+                    for g, pos in retratos.get(mes, {}).items():
+                        cda.gravar_retrato(c, g, mes, pos, commit=False)
+            itens = []
+            for a, b in zip(completos, completos[1:]):
+                for g in gestoras:
+                    nome = g["nome"]
+                    prot = cda.protegidos(retratos[a].get(nome, {}), sigilo[b].get(nome, set()))
+                    for it in cda.comparar(c, nome, a, b, protegidos=prot, saiu_de_sigilo=bool(sigilo[a].get(nome))):
+                        it.payload["extratos"] = [extratos[m].publico(revisao=False) for m in (a, b)]
+                        it.resumo += " " + (rev.ROTULO_RECONSTRUIDO if any(extratos[m].reconstruido for m in (a, b)) else rev.ROTULO)
+                        itens.append(it)
+            periodos = set(completos[1:])
+            # Retira também sinais de pares que deixaram de ser elegíveis.
+            periodos.update(sorted(m for m, e in anteriores.items() if e.completo)[1:])
+            existentes = [r for r in c.execute("SELECT * FROM itens WHERE tipo='gestora'")
+                          if mudou_config or r["data_evento"][:7].replace("-", "") in periodos]
+            # Uma revisão não cria uma segunda ideia contraditória para a
+            # mesma posição que já foi triada ou vinculada a uma tese.
+            com_acao = {r[0] for r in c.execute("SELECT DISTINCT item_id FROM acoes WHERE item_id IS NOT NULL")}
+            triados = {(r["fonte"], r["data_evento"][:7], t)
+                       for r in existentes
+                       if r["estado"] != "novo" or r["triado_em"] is not None or r["tese_id"] is not None or r["id"] in com_acao
+                       for t in json.loads(r["tickers"])}
+            itens = [it for it in itens if (it.fonte, it.data_evento[:7], it.tickers[0]) not in triados]
+            n, refeitos = base.refazer_novos(c, itens, existentes)
+            if mudou_config:
+                c.execute("INSERT OR REPLACE INTO ajustes VALUES ('cda_gestoras', ?)", (assinatura,))
+            if set(alterados) & manter:
+                # O fundo principal pode ter reaparecido na republicação.
+                c.execute("DELETE FROM ajustes WHERE chave='historico_mes_resultado'")
+        # Só depois do commit: a coleta válida anterior é mantida em todas
+        # as falhas de download, parser ou transação.
+        for p in Path(temporario).glob("*.zip"):
+            p.replace(cache_dir() / p.name)
     for velho in cache_dir().glob("cda_fi_*.zip"):
-        if velho.name not in manter:
+        if velho.stem.removeprefix("cda_fi_") not in manter:
             velho.unlink(missing_ok=True)
-    ignorados = sorted(set(meses) - set(completos))
-    sem_dados = sorted(g["nome"] for g in cfg.get("gestoras", []) if g["nome"] not in fundos_vistos)
-    fundos_vistos = {g: f[:6] + ([f"... +{len(f) - 6}"] if len(f) > 6 else []) for g, f in fundos_vistos.items()}
-    det = {"refeitos": refeitos, "meses": completos, "sigilo": {m: {g: len(f) for g, f in gs.items()} for m, gs in sigilo.items()}, "ignorados_incompletos": ignorados, "novos": n, "fundos": fundos_vistos,
-           "gestoras_sem_posicao_aberta": sem_dados}
+    ignorados = sorted(set(vigentes) - set(completos))
+    sem_dados = sorted(g["nome"] for g in gestoras if g["nome"] not in fundos_vistos)
+    vistos = {g: sorted(f)[:6] + ([f"... +{len(f) - 6}"] if len(f) > 6 else []) for g, f in fundos_vistos.items()}
+    det = {"refeitos": refeitos, "meses": completos, "sigilo": {m: {g: len(f) for g, f in gs.items()} for m, gs in sigilo.items()},
+           "ignorados_incompletos": ignorados, "fundos": vistos, "gestoras_sem_posicao_aberta": sem_dados,
+           "baixados": baixados, "alterados": alterados, "extratos": {m: e.publico() for m, e in vigentes.items()}}
+    if completos:
+        ultimo = completos[-1]
+        det["cobertura_ultimo_mes"] = {g["nome"]: {"posicoes_abertas": len(retratos[ultimo].get(g["nome"], {})),
+                                                  "fundos_em_sigilo": len(sigilo[ultimo].get(g["nome"], set()))}
+                                       for g in gestoras}
     if ignorados:
         det["detalhe"] = "Meses ainda incompletos (não comparados): " + ", ".join(ignorados) + "."
-    c.commit()
-    return _sucesso(**det)
+    if len(completos) < 2:
+        return {**det, "novos": n, "status": ERRO, "detalhe": "CDA sem dois meses completos para comparação."}
+    return _sucesso(n, **det)
 
 
 def rodar_13f(c: sqlite3.Connection, cfg: dict) -> dict:
-    ua = os.environ.get("INVESTIR_SEC_UA") or cfg.get("sec_user_agent", "")
-    if not re.search(r"\S+@\S+\.\S+", ua) or "exemplo" in ua:
-        desabilitada = {"status": DESABILITADA, "detalhe": "Falta configurar INVESTIR_SEC_UA."}
-        res = {f"13f:{g['nome']}": _executar(c, f"13f:{g['nome']}", lambda: desabilitada)
-               for g in cfg.get("gurus", [])}
-        return {**desabilitada, "subfontes": res}
-    if not cfg.get("gurus"):
+    gurus = cfg.get("gurus", [])
+    if not gurus:
         return {"status": DESABILITADA, "detalhe": "Nenhum investidor 13F configurado em radar.json."}
     res = {}
-    with httpx.Client(timeout=60, headers={"User-Agent": ua}, follow_redirects=True) as cli:
-        for guru in cfg.get("gurus", []):
-            chave = f"13f:{guru['nome']}"
-            res[chave] = _executar(c, chave, lambda: _sucesso(gravar(c, sec13f.coletar(c, guru, cli))))
-    return {**_consolidar(res), "subfontes": res}
+    for guru in gurus:
+        chave = f"13f:{guru['nome']}"
+
+        def coleta():
+            sec_contato.contato()
+            with httpx.Client(timeout=60, follow_redirects=True) as cli:
+                comp = sec13f.coletar(c, guru, cli)
+            if not comp.comparaveis:
+                return {"status": SEM_COMPARAVEIS, "novos": 0, "relatorios": comp.relatorios,
+                        "detalhe": f"Menos de dois relatórios comparáveis ({len(comp.relatorios)} original(is) no índice recente)."}
+            n = gravar(c, comp.itens, commit=False)
+            atual, anterior = comp.relatorios
+            par = (f"Dois relatórios válidos: trimestre {atual['periodo']} (entrega {atual['data']}) "
+                   f"e {anterior['periodo']} (entrega {anterior['data']}).")
+            if n:
+                det = f"{n} movimento(s) novo(s)."
+            elif comp.itens:
+                det = f"{len(comp.itens)} movimento(s) já registrado(s); nenhum novo."
+            else:
+                det = "Nenhum movimento atingiu os critérios de sinal."
+            return _sucesso(n, movimentos=len(comp.itens), relatorios=comp.relatorios,
+                            comparacao_validada=True, detalhe=f"{par} {det}")
+
+        res[chave] = _executar(c, chave, coleta)
+    geral = _consolidar(res, desabilitadas_contam=True)
+    if geral["status"] == DESABILITADA:
+        # Todos os gurus usam exatamente a mesma política.
+        primeiro = next(iter(res.values()))
+        geral = {k: v for k, v in primeiro.items() if k in ("status", "detalhe", "motivo_configuracao")}
+    elif geral["status"] == SEM_COMPARAVEIS:
+        geral["detalhe"] = "Nenhum gestor tem dois relatórios comparáveis."
+    elif geral["status"] in base.SUCESSOS:
+        geral["comparacao_validada"] = True
+        geral["detalhe"] = "Dois relatórios originais comparados por gestor."
+    return {**geral, "subfontes": res}
 
 
 def _cliente_bluesky() -> httpx.Client:
@@ -504,6 +626,11 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
             return {"status": PARCIAL if parcial else SEM_NOVIDADES, "novos": 0, "mes": fim_ym,
                     "sem_consulta": True, "detalhe": "Mês já processado; sem nova consulta. " + mensal["detalhe"]}
     cdas = {p.stem.removeprefix("cda_fi_"): p for p in cache_dir().glob("cda_fi_*.zip")}
+    if c.execute("SELECT 1 FROM sqlite_master WHERE name='cda_extratos'").fetchone():
+        # Se a publicação do cache foi interrompida após o commit, não usa
+        # ZIP de outra versão para escolher o fundo do histórico.
+        versoes = rev.ler(c)
+        cdas = {m: p for m, p in cdas.items() if m not in versoes or _hash_arquivo(p) == versoes[m].sha256}
     if not cdas:
         indice = cli.get(cda.BASE_URL)
         indice.raise_for_status()
@@ -511,8 +638,19 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
         if len(meses) < 2:
             return {"status": ERRO, "detalhe": "CDA sem histórico suficiente para localizar os fundos."}
         # Baixa uma janela, não só o penúltimo mês: ele pode estar incompleto na CVM.
-        janela_cda = meses[-min(len(meses), int(cfg.get("cda_meses", 4))):]
-        cdas = {m: _baixar(cli, f"{cda.BASE_URL}cda_fi_{m}.zip", cache_dir() / f"cda_fi_{m}.zip") for m in janela_cda}
+        # Cada ZIP passa pela política de revalidação e só entra no cache depois de validado.
+        politica = rev.Politica.de_config(cfg)
+        cdas = {}
+        for mes in meses[-min(len(meses), int(cfg.get("cda_meses", 4))):]:
+            _, zip_bytes = rev.revalidar(cli, mes, None, rev.assinatura(cfg["gestoras"]), True,
+                                         politica, datetime.now(UTC))
+            _dados_cda(zip_bytes, cfg["gestoras"], mes)  # valida antes de publicar o cache
+            destino = cache_dir() / f"cda_fi_{mes}.zip"
+            with tempfile.TemporaryDirectory(dir=cache_dir()) as temporario:
+                p = Path(temporario) / destino.name
+                p.write_bytes(zip_bytes)
+                p.replace(destino)
+            cdas[mes] = destino
     # A CVM publica os meses recentes aos poucos (vários meses seguidos ficam incompletos, e o fundo some do
     # arquivo): usa só meses completos, com o mesmo critério da coleta de carteiras.
     tamanhos = {m: t for m, p in cdas.items() if (t := cda.tamanho_blc4(p)) > 0}
@@ -678,7 +816,7 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001
         resultado = {"status": ERRO, "detalhe": _falha(e)}
     print(json.dumps(resultado, ensure_ascii=False, indent=2, default=str))
-    return 1 if resultado["status"] in (ERRO, DESABILITADA) else 0
+    return 1 if resultado["status"] in (ERRO, DESABILITADA, SEM_COMPARAVEIS) else 0
 
 
 if __name__ == "__main__":

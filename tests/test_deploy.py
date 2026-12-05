@@ -372,3 +372,120 @@ def test_investir_pesquisa_registra_uma_rodada_semanal_sem_ampliar_escrita():
     assert script.index(dirs) < script.index("systemctl daemon-reload")
     assert all(d in script.split("DIRS=(", 1)[1].split(")", 1)[0] for d in
                ("/var/lib/investir/pesquisa", "/var/lib/investir/radar"))
+
+
+def test_carga_e_falsificadores_separados_endurecidos_e_habilitados():
+    trabalhador = _parse_unit(DEPLOY / "investir-terminal.service")["Service"]
+    carga = _parse_unit(DEPLOY / "investir-terminal-carga.service")["Service"]
+    checagem = _parse_unit(DEPLOY / "investir-terminal-falsificadores.service")["Service"]
+    for svc in (carga, checagem):
+        for chave in ("Type", "User", "Group", "WorkingDirectory", "Environment", "Nice", "NoNewPrivileges",
+                      "ProtectSystem", "ProtectHome", "PrivateTmp", "PrivateDevices", "ProtectKernelTunables",
+                      "ProtectKernelModules", "ProtectControlGroups", "RestrictNamespaces", "LockPersonality",
+                      "MemoryDenyWriteExecute", "CapabilityBoundingSet", "ReadOnlyPaths"):
+            assert svc[chave] == trabalhador[chave]
+    assert carga["RestrictAddressFamilies"] == trabalhador["RestrictAddressFamilies"]
+    assert checagem["RestrictAddressFamilies"] == ["AF_UNIX"]
+    assert carga["EnvironmentFile"] == _parse_unit(DEPLOY / "investir-radar.service")["Service"]["EnvironmentFile"]
+    assert carga["EnvironmentFile"] == ["-/etc/investir/radar.env"]
+    assert not checagem.get("EnvironmentFile")
+    assert carga["ExecStart"] == [
+        "/opt/investir/.venv/bin/investir-terminal carga --limite-sic 200 --sementes /opt/investir/exemplos/cadeias"
+    ]
+    assert carga["ReadWritePaths"] == ["/var/lib/investir/pesquisa /var/lib/investir/terminal"]
+    assert checagem["ExecStart"] == [
+        "/opt/investir/.venv/bin/investir-terminal falsificadores checar --registrar-rodada"
+    ]
+    assert checagem["ReadWritePaths"] == ["/var/lib/investir/terminal"]
+    web = _parse_unit(DEPLOY / "investir-web.service")["Service"]
+    assert web["ReadOnlyPaths"] == ["/var/lib/investir"]
+    assert set(web["ReadWritePaths"]) == {
+        "-/var/lib/investir/radar", "-/var/lib/investir/teses", "-/var/lib/investir/terminal-fila"}
+    for rotina, horario in (("carga", "08:30"), ("falsificadores", "10:00")):
+        nome = f"investir-terminal-{rotina}.timer"
+        timer = _parse_unit(DEPLOY / nome)
+        assert timer["Timer"]["OnCalendar"] == [f"*-*-* {horario}:00 America/Bahia"]
+        assert timer["Timer"]["Persistent"] == ["true"]
+        assert timer["Timer"]["RandomizedDelaySec"] == ["600"]
+        assert timer["Install"]["WantedBy"] == ["timers.target"]
+        script = ATUALIZAR.read_text()
+        assert nome in _timers_habilitados(script)
+        assert nome in _units_no_atualizar(script)
+        assert nome.replace(".timer", ".service") in _units_no_atualizar(script)
+    assert "INVESTIR_SEC_UA=" not in (DEPLOY / "investir-terminal-carga.service").read_text()
+
+
+def test_deploy_converge_carga_e_checagem_com_trabalhador_ja_instalado(tmp_path):
+    rodar, instalar_versao_antiga, etc, var = _sandbox(tmp_path)
+    instalar_versao_antiga()
+    # Simula produção já com o trabalhador antigo e fila; só o bootstrap falta.
+    for nome in ("investir-terminal.service", "investir-terminal.timer", "investir-ritual.path"):
+        shutil.copy(DEPLOY / nome, etc / nome)
+    for d in ("terminal", "terminal-fila", "radar", "pesquisa", "entrada"):
+        (var / d).mkdir(exist_ok=True)
+    saida, log = rodar()
+    assert "desatualizados" in saida
+    enable = next(l for l in log.splitlines() if l.startswith("systemctl enable"))
+    for rotina in ("carga", "falsificadores"):
+        prefixo = f"investir-terminal-{rotina}"
+        assert (etc / f"{prefixo}.service").is_file()
+        assert (etc / f"{prefixo}.timer").is_file()
+        assert f"{prefixo}.timer" in enable
+    assert rodar()[0] == ""
+
+
+def test_carga_e_falsificadores_respeitam_permissoes_das_units_no_disco(tmp_path, monkeypatch, capsys):
+    """Confirma na prática que `carga` escreve só em pesquisa/ e terminal/ e `falsificadores` só em terminal/."""
+    import json
+    import httpx
+    from fixtures_terminal_carga import (
+        ANO_FCA, ANO_RECEITA, FontesFixture, UA_FIXTURE, mercado_fixture, sementes_fixture,
+    )
+    from investir import sec_contato
+    from investir.terminal import cli
+
+    home = tmp_path / "investir"
+    for d in (home, home / "pesquisa", home / "terminal", home / "radar", home / "terminal-fila"):
+        d.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("INVESTIR_HOME", str(home))
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_FIXTURE)
+    monkeypatch.delenv("INVESTIR_LLM", raising=False)
+    mercado_fixture()
+    pasta = tmp_path / "sementes"
+    sementes_fixture(pasta)
+    fontes = FontesFixture()
+    cliente = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda *a, **kw: cliente(*a, **kw, transport=httpx.MockTransport(fontes.responder)))
+    monkeypatch.setattr(sec_contato.time, "sleep", lambda _: None)
+
+    merc = home / "mercado.sqlite"
+    try:
+        if os.geteuid() != 0:
+            merc.chmod(0o444)
+            (home / "radar").chmod(0o555)
+            (home / "terminal-fila").chmod(0o555)
+            home.chmod(0o555)
+        monkeypatch.setattr("sys.argv", [
+            "investir-terminal", "carga", "--limite-sic", "200",
+            "--ano-fca", str(ANO_FCA), "--ano-receita-eua", str(ANO_RECEITA), "--sementes", str(pasta),
+        ])
+        assert cli.main() in (None, 0)
+        r_carga = json.loads(capsys.readouterr().out)
+        assert r_carga["status"] == "ok"
+
+        if os.geteuid() != 0:
+            (home / "pesquisa" / "pesquisa.sqlite").chmod(0o444)
+            (home / "pesquisa").chmod(0o555)
+        monkeypatch.setattr(httpx, "Client", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("sem rede")))
+        monkeypatch.setattr("sys.argv", ["investir-terminal", "falsificadores", "checar", "--registrar-rodada"])
+        assert cli.main() in (None, 0)
+        r_fals = json.loads(capsys.readouterr().out)
+        assert r_fals["status"] == "ok" and r_fals["etapas"]["falsificadores"]["cumpriram"] == 1
+    finally:
+        home.chmod(0o755)
+        (home / "pesquisa").chmod(0o755)
+        if (home / "pesquisa" / "pesquisa.sqlite").exists():
+            (home / "pesquisa" / "pesquisa.sqlite").chmod(0o644)
+        (home / "radar").chmod(0o755)
+        (home / "terminal-fila").chmod(0o755)
+        merc.chmod(0o644)

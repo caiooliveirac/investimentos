@@ -88,7 +88,7 @@ def radar(em, *, x=rbase.DESABILITADA):
         for fonte in rbase.CADENCIAS:
             t = em - timedelta(days=60) if fonte == "13f" else em - timedelta(days=20) if fonte in ("cda", "historico") else em
             rbase.registrar_coleta(c, fonte, rbase.SEM_NOVIDADES,
-                                  {"versao_status": 1, "detalhe": SENTINELA}, ts=ts(t))
+                                  {"versao_status": 1, "detalhe": SENTINELA, "comparacao_validada": fonte == "13f"}, ts=ts(t))
         rbase.registrar_coleta(c, "x", x, ts=ts(em))
         rbase.registrar_coleta(c, f"feed:{SENTINELA}-{TICKER}", rbase.COM_NOVIDADES, ts=ts(em))
 

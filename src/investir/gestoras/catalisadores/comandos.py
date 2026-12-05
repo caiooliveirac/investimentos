@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 
 from ...mercado import base as mbase, noticias as mnot
+from ... import sec_contato
 from ...pesquisa import banco as pbanco
 from ...terminal import banco as tbanco
 from ...teses import evidencia as tevid, oficina
@@ -99,13 +100,20 @@ def _cmd_coletar(args: argparse.Namespace) -> int:
                 else:
                     res["ipe"] = {"status": "sem_emissores_br_no_escopo"}
             if tudo or args.sec:
-                sec_ua = os.environ.get("INVESTIR_SEC_UA")
-                if escopo["ciks"] and sec_ua:
-                    with httpx.Client(timeout=90, headers={"User-Agent": sec_ua}, follow_redirects=True) as cli:
-                        proteger_cliente_publico(cli, verificar_veta_ia=False)
-                        res["sec"] = fontes.coletar_sec(c, cp, ciks=escopo["ciks"], client=cli)
+                if not escopo["ciks"]:
+                    res["sec"] = {"status": "sem_emissores_sec_no_escopo"}
                 else:
-                    res["sec"] = {"status": "ua_sec_ausente" if escopo["ciks"] else "sem_emissores_sec_no_escopo"}
+                    # Mesma política de contato do Radar, pesquisa e terminal: ausência,
+                    # formato inválido ou valor de exemplo bloqueiam antes de qualquer requisição.
+                    try:
+                        sec_contato.contato()
+                    except sec_contato.ErroConfiguracaoSEC as exc:
+                        res["sec"] = {"status": "ua_sec_ausente", "motivo": exc.motivo, "detalhe": str(exc)}
+                    else:
+                        # O contato só é anexado por sec_contato.get em hosts SEC, com o ritmo comum.
+                        with httpx.Client(timeout=90, follow_redirects=True) as cli:
+                            proteger_cliente_publico(cli, verificar_veta_ia=False)
+                            res["sec"] = fontes.coletar_sec(c, cp, ciks=escopo["ciks"], client=cli)
             if tudo or args.falsificadores:
                 res["falsificadores"] = fontes.dos_falsificadores(c)
         finally:

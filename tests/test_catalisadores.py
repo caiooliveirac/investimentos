@@ -521,3 +521,28 @@ def test_escopo_emissores_restringe_ao_universo_das_teses(env_cat):
     assert "0001045810" in esc["ciks"]
     assert "99999" not in esc["cvm_ids"]
     assert "99999999000199" not in esc["cnpjs"]
+
+
+@pytest.mark.parametrize("ua,motivo", [(None, "ausente"), ("contato-sem-email", "invalido"),
+                                       ("Exemplo exemplo@example.com", "exemplo")])
+def test_cli_coletar_sec_sem_contato_valido_nao_requisita(env_cat, monkeypatch, capsys, ua, motivo):
+    """Merge M2 × gestoras: a coleta SEC dos catalisadores segue a política única de contato."""
+    from investir import sec_contato
+    from investir.gestoras.catalisadores import comandos
+
+    if ua is None:
+        monkeypatch.delenv("INVESTIR_SEC_UA", raising=False)
+    else:
+        monkeypatch.setenv("INVESTIR_SEC_UA", ua)
+    monkeypatch.setattr(comandos.fontes, "escopo_emissores", lambda *a, **k: {
+        "cvm_ids": set(), "cnpjs": set(), "ciks": {"0001045810"}, "tickers": set(), "sujeitos": set()})
+
+    def proibido(*a, **k):
+        raise AssertionError("requisição ao vivo sem contato SEC válido")
+
+    monkeypatch.setattr(comandos.httpx, "Client", proibido)
+    assert gcli.main(["catalisadores", "coletar", "--sec"]) == 0
+    saida = capsys.readouterr().out
+    res = json.loads(saida)["sec"]
+    assert res == {"status": "ua_sec_ausente", "motivo": motivo, "detalhe": sec_contato.MOTIVOS[motivo]}
+    assert ua is None or ua not in saida

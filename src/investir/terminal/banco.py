@@ -189,7 +189,7 @@ CREATE TABLE IF NOT EXISTS resultados (
 );
 """
 
-# Cache reconstruível do universo: substituído a cada carga, por isso fica fora das guardas.
+# Cache atualizável do universo: não apaga emissores que deixam a listagem.
 CACHE = """
 CREATE TABLE IF NOT EXISTS universo (
     id TEXT PRIMARY KEY,                     -- "cvm:5410", "sec:0001045810"
@@ -207,13 +207,33 @@ CREATE TABLE IF NOT EXISTS universo (
     porte TEXT CHECK (porte IS NULL OR porte IN ('micro', 'pequena', 'media', 'grande', 'mega')),
     liquidez_brl REAL,
     fonte TEXT NOT NULL,
-    carregado_em TEXT NOT NULL
+    carregado_em TEXT NOT NULL,
+    ausente_desde TEXT,                     -- ausente de um retrato válido; permanece consultável
+    porte_tipo TEXT,                        -- descritivo (frames sem data de arquivamento), dfp, legado
+    receita_periodo TEXT,
+    sic_em TEXT,
+    sic_tentado_em TEXT
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS universo_fts USING fts5(id UNINDEXED, nome, ticker, setor, apelidos,
     tokenize = 'unicode61 remove_diacritics 2');
 CREATE TABLE IF NOT EXISTS universo_cargas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL, pais TEXT NOT NULL, n INTEGER NOT NULL, fonte TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS carga_rodadas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tipo TEXT NOT NULL,
+    inicio TEXT NOT NULL,
+    fim TEXT,
+    status TEXT NOT NULL CHECK (status IN ('em_andamento', 'ok', 'parcial', 'bloqueada', 'erro'))
+);
+CREATE TABLE IF NOT EXISTS carga_etapas (
+    rodada INTEGER NOT NULL REFERENCES carga_rodadas(id),
+    etapa TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('ok', 'parcial', 'bloqueada', 'erro')),
+    resultado TEXT NOT NULL,
+    PRIMARY KEY (rodada, etapa)
 );
 """
 
@@ -259,7 +279,30 @@ def conectar(caminho: Path | None = None) -> sqlite3.Connection:
     c = sqlite3.connect(p, timeout=30)
     c.row_factory = sqlite3.Row
     c.executescript("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;" + SCHEMA + GUARDAS + CACHE)
+    _migrar_universo(c)
     return c
+
+
+def _migrar_universo(c):
+    # Mesmo banco em instalações existentes. Serializa com o trabalhador e
+    # nunca exige que a web (leitura) execute migrações.
+    with gravar(c):
+        colunas = {r["name"] for r in c.execute("PRAGMA table_info(universo)")}
+        for campo in ("ausente_desde", "porte_tipo", "receita_periodo", "sic_em", "sic_tentado_em"):
+            if campo not in colunas:
+                c.execute(f"ALTER TABLE universo ADD COLUMN {campo} TEXT")
+        if "porte_tipo" not in colunas:
+            c.execute("""UPDATE universo SET porte_tipo=CASE WHEN pais='US' THEN 'descritivo' ELSE 'legado' END
+                         WHERE porte IS NOT NULL""")
+            c.execute("""UPDATE universo SET receita_periodo=substr(receita_ref,instr(receita_ref,' CY')+3,4)||'-12-31'
+                         WHERE pais='US' AND receita_ref LIKE 'sec:frame % CY____ %'""")
+            # A origem antiga podia misturar o setor CVM com o do mercado.
+            c.execute("""UPDATE universo SET setor_fonte=CASE
+                         WHEN pais='US' AND sic GLOB '[0-9][0-9][0-9][0-9]' AND sic<>'0000'
+                         THEN 'SEC SIC '||sic||' (legado): '||coalesce(setor_fonte,setor,'')
+                         ELSE 'Legado (origem incerta): '||coalesce(setor_fonte,setor) END
+                         WHERE setor IS NOT NULL OR setor_fonte IS NOT NULL
+                           OR (pais='US' AND sic GLOB '[0-9][0-9][0-9][0-9]' AND sic<>'0000')""")
 
 
 def _home_leitura() -> Path:

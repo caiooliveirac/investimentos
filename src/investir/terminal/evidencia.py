@@ -108,11 +108,16 @@ def contem_numero(trecho: str, valor: float, percentual=False) -> bool:
     return False
 
 
-def _obter(c, url, fonte, client=None, *, offline=False):
+def _obter(c, url, fonte, client=None, *, offline=False, gravacoes=None):
     parsed = urlsplit(url)
     if parsed.scheme != "https" or parsed.username or parsed.password or parsed.port not in (None, 443):
         raise ValueError("a fonte deve usar HTTPS público")
     if offline:
+        if gravacoes is not None:
+            sha = gravacoes.get(url)
+            if sha is None:
+                raise FileNotFoundError("Fonte ausente no manifesto da semente.")
+            return sha
         row = c.execute(
             "SELECT sha256 FROM artefatos WHERE url=? AND provedor=? AND caminho<>'' "
             "ORDER BY coletado_em DESC, sha256 LIMIT 1", (url, fonte),
@@ -164,11 +169,11 @@ class _Anexos(HTMLParser):
             self.celulas = None
 
 
-def resolver_sec(c_pesq, doc: DocumentoSEC, client=None, *, offline=False):
+def resolver_sec(c_pesq, doc: DocumentoSEC, client=None, *, offline=False, gravacoes=None):
     cik = sec.cik10(doc.cik)
 
     def ler_json(url):
-        sha = _obter(c_pesq, url, "sec", client, offline=offline)
+        sha = _obter(c_pesq, url, "sec", client, offline=offline, gravacoes=gravacoes)
         return json.loads(artefatos.ler(c_pesq, sha))
 
     submissions = sec.SUBMISSIONS.format(cik=cik)
@@ -201,7 +206,7 @@ def resolver_sec(c_pesq, doc: DocumentoSEC, client=None, *, offline=False):
     caminho = f"/Archives/edgar/data/{int(cik)}/{acc.replace('-', '')}/"
     base = "https://www.sec.gov" + caminho
     if doc.anexo:
-        sha = _obter(c_pesq, f"{base}{acc}-index.htm", "sec", client, offline=offline)
+        sha = _obter(c_pesq, f"{base}{acc}-index.htm", "sec", client, offline=offline, gravacoes=gravacoes)
         indice = _Anexos()
         indice.feed(artefatos.ler(c_pesq, sha).decode("utf-8", "replace"))
         links = [link for tipo, link in indice.linhas if tipo == doc.anexo and link.startswith(caminho)]
@@ -214,9 +219,9 @@ def resolver_sec(c_pesq, doc: DocumentoSEC, client=None, *, offline=False):
 
 
 
-def resolver_fre(c_pesq, doc: DocumentoFRE, client=None, *, offline=False):
+def resolver_fre(c_pesq, doc: DocumentoFRE, client=None, *, offline=False, gravacoes=None):
     """Confere objetos de contrato de uma contraparte na versão pública do FRE."""
-    sha = _obter(c_pesq, cvm.url("FRE", doc.ano), "cvm", client, offline=offline)
+    sha = _obter(c_pesq, cvm.url("FRE", doc.ano), "cvm", client, offline=offline, gravacoes=gravacoes)
     ate = doc.ate or date.today()
     indice = f"fre_cia_aberta_{doc.ano}.csv"
     membro = f"fre_cia_aberta_transacao_parte_relacionada_{doc.ano}.csv"
@@ -237,16 +242,18 @@ def resolver_fre(c_pesq, doc: DocumentoFRE, client=None, *, offline=False):
     return sha, localizador, date.fromisoformat(escolhido["DT_RECEB"]), date.fromisoformat(ref), trechos
 
 
-def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline=False, cache_oficina=None) -> Evidencia:
+def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline=False, gravacoes=None,
+              cache_oficina=None) -> Evidencia:
     if c_pesq is None and entrada.sha256 is None:
         abrir = abrir_pesquisa if offline else pesquisa.conectar
         with closing(abrir()) as cp:
-            return registrar(c, entrada, cp, client, offline=offline, cache_oficina=cache_oficina)
+            return registrar(c, entrada, cp, client, offline=offline, gravacoes=gravacoes, cache_oficina=cache_oficina)
     if c_pesq is None:
         cp = abrir_leitura(_home_leitura() / "pesquisa" / "pesquisa.sqlite")
         if cp is not None:
             with closing(cp):
-                return registrar(c, entrada, cp, client, offline=offline, cache_oficina=cache_oficina)
+                return registrar(c, entrada, cp, client, offline=offline, gravacoes=gravacoes,
+                                 cache_oficina=cache_oficina)
 
     armazem = "pesquisa"
     url = entrada.url
@@ -260,16 +267,16 @@ def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline
         publicado, periodo = map(date.fromisoformat, (fato["publicado_em"], fato["fim"]))
         localizador = fato["localizador"]
     elif entrada.documento_sec:
-        url, base, publicado, periodo = resolver_sec(c_pesq, entrada.documento_sec, client, offline=offline)
+        url, base, publicado, periodo = resolver_sec(c_pesq, entrada.documento_sec, client, offline=offline, gravacoes=gravacoes)
         localizador = f"{base} · {localizador}"
-        sha = _obter(c_pesq, url, entrada.fonte, client, offline=offline)
+        sha = _obter(c_pesq, url, entrada.fonte, client, offline=offline, gravacoes=gravacoes)
     elif entrada.documento_fre:
         sha, base, publicado, periodo, trechos_fre = resolver_fre(
-            c_pesq, entrada.documento_fre, client, offline=offline,
+            c_pesq, entrada.documento_fre, client, offline=offline, gravacoes=gravacoes,
         )
         localizador = f"{base} · {localizador}"
     else:
-        sha = entrada.sha256 or _obter(c_pesq, entrada.url, entrada.fonte, client, offline=offline)
+        sha = entrada.sha256 or _obter(c_pesq, entrada.url, entrada.fonte, client, offline=offline, gravacoes=gravacoes)
 
     row = c_pesq.execute("SELECT * FROM artefatos WHERE sha256=?", (sha,)).fetchone() if c_pesq else None
     texto_oficina = None

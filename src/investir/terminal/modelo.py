@@ -231,6 +231,7 @@ class Candidato(Registro):
     pais: str
     setor: str | None = None
     porte: str | None = None
+    porte_tipo: str | None = None
     pontos: int
     motivos: list[Motivo]
     metricas: dict[str, dict] = Field(default_factory=dict)

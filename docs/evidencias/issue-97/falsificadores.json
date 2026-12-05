@@ -1,0 +1,16 @@
+{
+  "id": 3,
+  "tipo": "falsificadores",
+  "inicio": "2026-12-05T11:28:08.213316+00:00",
+  "fim": "2026-12-05T11:28:08.239732+00:00",
+  "status": "ok",
+  "etapas": {
+    "falsificadores": {
+      "status": "ok",
+      "checados": 1,
+      "sem_dado": 0,
+      "cumpriram": 1,
+      "ts": "2026-12-05T11:28:08.233930+00:00"
+    }
+  }
+}

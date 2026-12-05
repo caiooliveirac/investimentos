@@ -41,8 +41,9 @@ SEM_NOVIDADES = "sucesso_sem_novidades"
 PARCIAL = "parcial"
 ERRO = "erro"
 DESABILITADA = "desabilitada"
+SEM_COMPARAVEIS = "sem_comparaveis"
 SUCESSOS = (COM_NOVIDADES, SEM_NOVIDADES)
-STATUS_COLETA = (*SUCESSOS, PARCIAL, ERRO, DESABILITADA)
+STATUS_COLETA = (*SUCESSOS, PARCIAL, ERRO, DESABILITADA, SEM_COMPARAVEIS)
 
 # Cadências de publicação/coleta, em dias corridos. Mercado tem folga para fins de semana;
 # mês/trimestre têm folga para sua duração variável. Não medem o frescor do mercado.sqlite.
@@ -57,7 +58,7 @@ CREATE TABLE IF NOT EXISTS coletas (
     ts TEXT NOT NULL,
     fonte TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('ok', 'erro', 'vazio',
-        'sucesso_com_novidades', 'sucesso_sem_novidades', 'parcial', 'desabilitada')),
+        'sucesso_com_novidades', 'sucesso_sem_novidades', 'parcial', 'desabilitada', 'sem_comparaveis')),
     detalhe TEXT
 )
 """
@@ -128,7 +129,7 @@ def abrir(path: Path | str | None = None) -> sqlite3.Connection:
 def _migrar_coletas(c: sqlite3.Connection) -> None:
     """Amplia o CHECK de uma base antiga, atomicamente; IDs e registros são preservados."""
     def antiga() -> bool:
-        return COM_NOVIDADES not in c.execute(
+        return SEM_COMPARAVEIS not in c.execute(
             "SELECT sql FROM sqlite_master WHERE name='coletas' AND type='table'"
         ).fetchone()[0]
 
@@ -193,6 +194,42 @@ def gravar(c: sqlite3.Connection, itens: list[Item], *, commit: bool = True) -> 
     return n
 
 
+def refazer_novos(c: sqlite3.Connection, itens: list[Item], anteriores: list[sqlite3.Row]) -> tuple[int, int]:
+    """Reconcilia um recorte recalculado, sem mexer no que já recebeu triagem.
+
+    Mantém ID/data de coleta quando nada mudou, inclusive nas revalidações
+    CDA. Protege também itens vinculados a tese ou com gesto registrado em
+    `acoes` (ex.: `radar_vincular`, que mantém estado='novo'). O chamador
+    delimita o recorte e confirma a transação.
+    """
+    por_chave = {it.chave: it for it in itens}
+    com_acao = {r[0] for r in c.execute("SELECT DISTINCT item_id FROM acoes WHERE item_id IS NOT NULL")}
+    refeitos = 0
+    for r in anteriores:
+        it = por_chave.pop(r["chave"], None)
+        if r["estado"] != "novo" or r["triado_em"] is not None or r["tese_id"] is not None or r["id"] in com_acao:
+            continue
+        if it is None:
+            refeitos += c.execute(
+                "DELETE FROM itens WHERE id=? AND estado='novo' AND triado_em IS NULL AND tese_id IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM acoes WHERE item_id=itens.id)",
+                (r["id"],),
+            ).rowcount
+            continue
+        campos = ("titulo", "resumo", "url", "tickers", "data_evento", "forca", "payload")
+        valores = (it.titulo[:300], it.resumo[:2000], it.url, json.dumps(sorted(set(it.tickers))),
+                   it.data_evento.isoformat() if isinstance(it.data_evento, date) else str(it.data_evento)[:10],
+                   max(0.0, min(1.0, float(it.forca))), json.dumps(it.payload, ensure_ascii=False, default=str))
+        if valores != tuple(r[k] for k in campos):
+            refeitos += c.execute(
+                "UPDATE itens SET " + ",".join(f"{k}=?" for k in campos) +
+                ", coletado_em=? WHERE id=? AND estado='novo' AND triado_em IS NULL AND tese_id IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM acoes WHERE item_id=itens.id)",
+                (*valores, agora(), r["id"]),
+            ).rowcount
+    return gravar(c, list(por_chave.values()), commit=False), refeitos
+
+
 def registrar_coleta(c: sqlite3.Connection, fonte: str, status: str, detalhe: Any = "",
                      *, ts: str | None = None) -> None:
     # O resumo seguro do coletor precisa continuar legível mesmo se o detalhe
@@ -204,7 +241,8 @@ def registrar_coleta(c: sqlite3.Connection, fonte: str, status: str, detalhe: An
         reduzido = {"truncado": True, "inicio": detalhe[:19000]}
         if resumo is not None:
             reduzido = {"truncado": True, "versao_status": 1, "detalhe": resumo.get("detalhe", "")[:2000],
-                        "sem_consulta": resumo.get("sem_consulta", False), "novos": resumo.get("novos", 0)}
+                        "sem_consulta": resumo.get("sem_consulta", False), "novos": resumo.get("novos", 0),
+                        "comparacao_validada": resumo.get("comparacao_validada", False)}
         detalhe = json.dumps(reduzido, ensure_ascii=False)
     c.execute("INSERT INTO coletas (ts, fonte, status, detalhe) VALUES (?,?,?,?)", (ts or agora(), fonte, status, detalhe))
     c.commit()
@@ -230,6 +268,10 @@ def _resultado_registrado(r: sqlite3.Row) -> tuple[str, str, bool]:
         det = {}
     det = det if isinstance(det, dict) else {}
     status, fonte = r["status"], r["fonte"]
+    # Antes da comparação explícita, 13F "sem novidades" também podia significar
+    # menos de dois relatórios. Não atribui sucesso a esse registro ambíguo.
+    if grupo_fonte(fonte) == "13f" and status == SEM_NOVIDADES and det.get("comparacao_validada") is not True:
+        return "legado", "Registro antigo sem prova de dois relatórios comparáveis.", False
     if status in STATUS_COLETA:
         if det.get("versao_status") == 1:
             detalhe = det.get("detalhe", "") if isinstance(det.get("detalhe"), str) else ""
@@ -240,6 +282,8 @@ def _resultado_registrado(r: sqlite3.Row) -> tuple[str, str, bool]:
     # Só reaproveita sucessos antigos inequívocos. 'vazio' também significava
     # falta de configuração/dados; 'ok' podia esconder falhas em discussões/histórico.
     n = det.get("novos")
+    if grupo_fonte(fonte) == "13f" and n == 0:
+        return "legado", "Registro antigo sem prova de dois relatórios comparáveis.", False
     if isinstance(n, int) and (
         fonte.startswith(("feed:", "13f:", "youtube:"))
         or (fonte in ("bluesky", "x", "google_noticias") and det.get("erros") == [])

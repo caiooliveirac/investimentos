@@ -1,0 +1,58 @@
+{
+  "ambiente": "INVESTIR_HOME temporário, dados artificiais, HTTP simulado, Chromium headless sem GPU (software)",
+  "cenario_a_radar_13f_cda_saude": {
+    "hits_sec": 11,
+    "status_13f": "parcial",
+    "subfontes_13f": {
+      "13f:Gestor Alfa (fixture)": "sucesso_com_novidades",
+      "13f:Gestor Beta (fixture)": "sucesso_sem_novidades",
+      "13f:Gestor Gama (fixture)": "sem_comparaveis"
+    },
+    "cda_versao_202605": 2,
+    "radar_png_bytes": 346930,
+    "saude_png_bytes": 277925
+  },
+  "cenario_b_radar_sem_contato": {
+    "hits_sec": 0,
+    "status_13f": "desabilitada",
+    "motivo": "invalido",
+    "png_bytes": 201665
+  },
+  "cenario_c_radar_sem_novidades": {
+    "hits_sec": 5,
+    "status_13f": "sucesso_sem_novidades",
+    "png_bytes": 209739
+  },
+  "cenario_d_terminal_duas_cargas": {
+    "rodada_1": {
+      "status": "ok",
+      "http_total": 10,
+      "http_sic": 5
+    },
+    "rodada_2": {
+      "status": "ok",
+      "http_total": 2,
+      "http_sic": 0
+    },
+    "falsificadores": {
+      "status": "ok",
+      "checados": 1,
+      "sem_dado": 0,
+      "cumpriram": 1,
+      "ts": "2026-12-05T11:28:08.233930+00:00"
+    },
+    "br": {
+      "n": 3,
+      "com_setor": 3,
+      "setor_incerto": 1
+    },
+    "us": {
+      "n": 5,
+      "com_setor": 5,
+      "com_sic": 5,
+      "com_porte": 5,
+      "porte_descritivo": 5
+    },
+    "desk_png_bytes": 179601
+  }
+}

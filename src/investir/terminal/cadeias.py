@@ -84,7 +84,7 @@ def _lacuna(c, sujeito, pergunta, motivo, autor, fonte):
                                       por_que_importa=motivo, fonte_candidata=fonte), autor)
 
 
-def registrar_aresta(c, entrada, autor, c_pesq=None, client=None, *, offline=False):
+def registrar_aresta(c, entrada, autor, c_pesq=None, client=None, *, offline=False, gravacoes=None):
     origem, tipo, destino = normalizar(entrada.origem, entrada.tipo, entrada.destino)
     id_ = aresta_id(origem, tipo, destino)
     sujeito = f"aresta:{id_}"
@@ -92,7 +92,8 @@ def registrar_aresta(c, entrada, autor, c_pesq=None, client=None, *, offline=Fal
         pontas = [obter_no(c, no_id) for no_id in (origem, destino)]
         if not all(pontas):
             raise ValueError("as duas pontas da aresta devem existir")
-        evs = [evidencia.registrar(c, ev, c_pesq, client, offline=offline) for ev in entrada.evidencias]
+        evs = [evidencia.registrar(c, ev, c_pesq, client, offline=offline, gravacoes=gravacoes)
+               for ev in entrada.evidencias]
         pct, base, i = entrada.exposicao_pct, entrada.exposicao_base, entrada.exposicao_evidencia
         ev_pct = evs[i] if i is not None and 0 <= i < len(evs) else None
         ids_lacunas = []
@@ -257,25 +258,42 @@ def gargalos(c, em=None, *, tema_id=None, raizes=None):
     return [a for a in arestas if a["tipo"] == "gargalo"] + concentracao
 
 
-def importar_semente(c, semente, autor="semente", c_pesq=None, client=None, *, offline=False):
+def importar_semente(c, semente, autor="semente", c_pesq=None, client=None, *, offline=False, gravacoes=None):
+    """Preenche lacunas do grafo, nunca revisa uma aresta que já tem estado.
+
+    A revisão explícita via registrar_aresta continua disponível. A checagem
+    e a inserção da semente usam o mesmo lock SQLite, inclusive contra outro
+    editor que não seja a rotina agendada.
+    """
     from . import explorador, falsificadores
 
     if any(l.sujeito != f"tema:{semente.tema.id}" for l in semente.lacunas):
         raise ValueError("lacunas da semente devem pertencer ao tema")
     with gravar(c):
         for no in semente.nos:
-            garantir_no(c, no)
-        refs_l = [lacunas.registrar(c, l, autor) for l in semente.lacunas]
-        refs_f = [falsificadores.registrar(c, f, autor) for f in semente.falsificadores]
+            atual = obter_no(c, no.id)
+            if atual is None:
+                garantir_no(c, no)
+            elif atual["tipo"] != no.tipo:
+                raise ValueError("tipo de nó existente diverge da semente")
+        refs_l = []
         if explorador.tema(c, semente.tema.id) is None:
+            refs_l = [lacunas.registrar(c, l, autor) for l in semente.lacunas]
+            refs_f = [falsificadores.registrar(c, f, autor) for f in semente.falsificadores]
             explorador.salvar_tema(c, semente.tema.model_copy(update={
                 "lacunas": sorted(set(semente.tema.lacunas + refs_l)),
                 "falsificadores": sorted(set(semente.tema.falsificadores + refs_f)),
             }), autor)
-    relatorio = {"sustentadas": 0, "hipoteses": 0, "lacunas": sorted(refs_l), "erros": [], "arestas": []}
+    relatorio = {"sustentadas": 0, "hipoteses": 0, "lacunas": sorted(refs_l), "erros": [], "arestas": [],
+                 "preservadas": 0}
     for entrada in semente.arestas:
         try:
-            resultado = registrar_aresta(c, entrada, autor, c_pesq, client, offline=offline)
+            with gravar(c):
+                if estado_em(c, aresta_id(entrada.origem, entrada.tipo, entrada.destino)):
+                    relatorio["preservadas"] += 1
+                    continue
+                resultado = registrar_aresta(c, entrada, autor, c_pesq, client, offline=offline,
+                                             gravacoes=gravacoes)
         except (KeyError, RuntimeError, ValueError, OSError, BadZipFile, PyPdfError) as exc:
             id_ = aresta_id(entrada.origem, entrada.tipo, entrada.destino)
             relatorio["erros"].append({"aresta": id_, "motivo": str(exc)})

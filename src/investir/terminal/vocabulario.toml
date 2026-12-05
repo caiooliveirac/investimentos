@@ -1,7 +1,7 @@
 # Vocabulário do intérprete de perguntas do terminal (entrega 2).
 # Declarativo e revisável: nenhuma expressão aqui é avaliada como código.
 # Termos são comparados em minúsculas e sem acento; a correspondência mais longa vence.
-versao = "vocab-0.2.0"
+versao = "vocab-0.2.1"
 
 # Cada setor canônico liga termos da pergunta a três classificações oficiais:
 #   cvm = trechos de SETOR_ATIV do cadastro de companhias abertas da CVM (comparação por "contém")
@@ -14,6 +14,14 @@ termos = ["saude", "hospital", "hospitais", "operadora de saude", "plano de saud
 cvm = ["servicos medicos", "farmaceutico e higiene"]
 mercado = ["Serv.Méd.Hospit. Análises e Diagnósticos", "Medicamentos e Outros Produtos", "Comércio e Distribuição"]
 sic = ["2833-2836", "3841-3845", "5047-5047", "5122-5122", "6324-6324", "8000-8099"]
+
+# CVM agrupa farmacêuticas e higiene; só o setor específico do mercado
+# separa higiene/limpeza sem inferir atividade pela razão social.
+[setores.higiene]
+termos = ["higiene", "cosmeticos", "produtos de limpeza"]
+cvm = []
+mercado = ["Produtos de Uso Pessoal e de Limpeza"]
+sic = []
 
 [setores.semicondutores]
 termos = ["semicondutor", "semicondutores", "chip", "chips", "semiconductor", "semiconductors", "foundry",
