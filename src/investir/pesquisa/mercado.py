@@ -14,8 +14,10 @@ import csv
 import html
 import io
 import json
+import os
 import re
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -53,10 +55,9 @@ def _gravar(c: sqlite3.Connection, d: Dado) -> Dado:
 
 # ------------------------------------------------------------------ preços
 def preco_b3(c: sqlite3.Connection, ticker: str, em: date, mercado: Path) -> Dado:
-    m = sqlite3.connect(f"file:{mercado}?mode=ro", uri=True)
-    rows = m.execute("SELECT data, fechamento, volume_fin FROM precos WHERE ticker=? AND data<=? "
-                     "ORDER BY data DESC LIMIT 30", (ticker, em.isoformat())).fetchall()
-    m.close()
+    with closing(sqlite3.connect(Path(mercado).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as m:
+        rows = m.execute("SELECT data, fechamento, volume_fin FROM precos WHERE ticker=? AND data<=? "
+                         "ORDER BY data DESC LIMIT 30", (ticker, em.isoformat())).fetchall()
     if not rows:
         raise LookupError(f"sem preço de {ticker} até {em}")
     corpo = json.dumps({"fonte": "B3 COTAHIST via mercado.sqlite", "ticker": ticker,
@@ -68,6 +69,10 @@ def preco_b3(c: sqlite3.Connection, ticker: str, em: date, mercado: Path) -> Dad
 
 
 def preco_yahoo(c: sqlite3.Connection, simbolo: str, em: date) -> Dado:
+    # A permissão expressa é exigida também para uso pessoal. Não buscar
+    # nem validar o cache como se fosse uma coleta autorizada.
+    if os.environ.get("INVESTIR_YAHOO_AUTORIZADO") != "1":
+        raise LookupError("Yahoo desativado: autorização de coleta automatizada não comprovada.")
     sha = artefatos.obter(c, YAHOO.format(s=simbolo), "yahoo", max_idade=timedelta(hours=12))
     r = json.loads(artefatos.ler(c, sha))["chart"]["result"][0]
     pares = [(datetime.utcfromtimestamp(t).date(), p) for t, p in zip(r["timestamp"], r["indicators"]["quote"][0]["close"]) if p]

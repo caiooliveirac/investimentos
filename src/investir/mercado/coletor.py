@@ -200,7 +200,11 @@ def rodar(argv: list[str] | None = None, *, hoje: date | None = None) -> dict:
     c = base.abrir()
     so_tecnico = "--so-tecnico" in argv
     rodada = "tecnico-manual" if so_tecnico else "mercado"
-    tentativa = base.registrar_coleta(c, rodada, "iniciada")
+    try:
+        tentativa = base.registrar_coleta(c, rodada, "iniciada")
+    except BaseException:
+        c.close()
+        raise
     out["tentativa"] = tentativa
 
     def iniciar(fonte: str) -> None:
@@ -217,9 +221,10 @@ def rodar(argv: list[str] | None = None, *, hoje: date | None = None) -> dict:
         log.exception(fonte)
         resultado(fonte, "erro", str(e))
 
+    fcli = None
     try:
         if not so_tecnico:
-            fcli = fundamentus.cliente()
+            fcli = fundamentus.cliente() if fundamentus.habilitado() else None
             fiis = []
             out["fundamentos"] = {}
             iniciar("fundamentus")
@@ -227,6 +232,12 @@ def rodar(argv: list[str] | None = None, *, hoje: date | None = None) -> dict:
             for classe, buscar, chave in (("fii", fundamentus.fiis, "fiis"), ("acao", fundamentus.acoes, "acoes")):
                 fonte = frescor.FONTE_FUND[classe]
                 iniciar(fonte)
+                if fcli is None:
+                    out["fundamentos"][chave] = 0
+                    # O esquema histórico não tem estado desabilitado. Uma fonte
+                    # essencial indisponível é lacuna, não sucesso (nem "vazio").
+                    resultado(fonte, "erro", fundamentus.DESATIVADO)
+                    continue
                 try:
                     linhas = buscar(fcli)
                     if linhas:
@@ -242,7 +253,8 @@ def rodar(argv: list[str] | None = None, *, hoje: date | None = None) -> dict:
                 except Exception as e:
                     falha(fonte, e)
             nfund = sum(out["fontes"][f]["status"] == "ok" for f in frescor.FONTE_FUND.values())
-            resultado("fundamentus", ("erro", "parcial", "ok")[nfund], out["fundamentos"])
+            resultado("fundamentus", ("erro", "parcial", "ok")[nfund],
+                      out["fundamentos"] if fcli is not None else fundamentus.DESATIVADO)
 
             iniciar("cotahist")
             try:
@@ -264,17 +276,18 @@ def rodar(argv: list[str] | None = None, *, hoje: date | None = None) -> dict:
             except Exception as e:
                 falha("cvm-fii", e)
             iniciar("fundamentus-setores")
-            try:
-                pend = setores_vencidos(c, dia, forcar="--setores" in argv)
-                setores = fundamentus.setores(pend, fcli) if pend else {}
-                gravar_setores(c, setores)
-                out["setores"] = len(pend)
-                resultado("fundamentus-setores", "ok" if all(setores.get(t, {}).get("setor") for t in pend) else "parcial",
-                          {"buscados": len(pend), "obtidos": sum(bool(s.get("setor")) for s in setores.values())})
-            except Exception as e:
-                falha("fundamentus-setores", e)
-            finally:
-                fcli.close()
+            if fcli is None:
+                resultado("fundamentus-setores", "erro", fundamentus.DESATIVADO)
+            else:
+                try:
+                    pend = setores_vencidos(c, dia, forcar="--setores" in argv)
+                    setores = fundamentus.setores(pend, fcli) if pend else {}
+                    gravar_setores(c, setores)
+                    out["setores"] = len(pend)
+                    resultado("fundamentus-setores", "ok" if all(setores.get(t, {}).get("setor") for t in pend) else "parcial",
+                              {"buscados": len(pend), "obtidos": sum(bool(s.get("setor")) for s in setores.values())})
+                except Exception as e:
+                    falha("fundamentus-setores", e)
 
         out["universo"] = aplicar_universo(c)
         # Uma recalculação avulsa não é uma nova validação de preços/fundamentos.
@@ -319,11 +332,15 @@ def rodar(argv: list[str] | None = None, *, hoje: date | None = None) -> dict:
         out.update(status="erro", erro=str(e))
     finally:
         try:
-            if "status" in out:
-                out["fim"] = base.agora()
-                base.registrar_coleta(c, rodada, out["status"], out)
+            if fcli is not None:
+                fcli.close()
         finally:
-            c.close()
+            try:
+                if "status" in out:
+                    out["fim"] = base.agora()
+                    base.registrar_coleta(c, rodada, out["status"], out)
+            finally:
+                c.close()
     return out
 
 

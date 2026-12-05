@@ -1,0 +1,44 @@
+/work/repo/docs/evidencias/issue-83/t2/medir_home.py:13: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient
+SQLite: 3.45.1 Python: 3.12.3
+Código: src/investir/web/dados.py
+Linhas: {'ativos': 500, 'precos': 652000, 'tecnico': 250000, 'fundamentos': 250000, 'pontuacao': 250000, 'coletas': 7824}
+Memória: 10000 eventos; payload aproximado 1 KiB.
+Home GET (ms): [2146.1, 1330.84, 1760.95, 1052.93, 1990.42, 1894.66, 1097.14, 965.83, 1266.09]
+Mediana (ms): 1330.84 máx: 2146.1
+         172846 function calls (172840 primitive calls) in 2.604 seconds
+
+   Ordered by: cumulative time
+   List reduced from 198 to 30 due to restriction <30>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000    2.322    2.322 /work/repo/src/investir/saude.py:319(resumo)
+        1    0.001    0.001    2.318    2.318 /work/repo/src/investir/saude.py:179(_mercado)
+        1    0.000    0.000    2.317    2.317 /work/repo/src/investir/mercado/frescor.py:260(saude_mercado)
+       38    1.747    0.046    1.747    0.046 {method 'execute' of 'sqlite3.Connection' objects}
+        1    0.004    0.004    1.655    1.655 /work/repo/src/investir/mercado/frescor.py:234(notas)
+        1    0.036    0.036    1.640    1.640 /work/repo/src/investir/mercado/frescor.py:108(ultimas_notas)
+        1    0.000    0.000    0.649    0.649 /work/repo/src/investir/mercado/frescor.py:156(__init__)
+        1    0.489    0.489    0.648    0.648 /work/repo/src/investir/mercado/frescor.py:61(carregar)
+        1    0.000    0.000    0.281    0.281 /work/repo/src/investir/web/dados.py:284(resumo)
+        1    0.104    0.104    0.273    0.273 /work/repo/src/investir/web/dados.py:116(_integridade)
+    11506    0.031    0.000    0.157    0.000 /usr/lib/python3.12/json/__init__.py:299(loads)
+    11506    0.039    0.000    0.107    0.000 /usr/lib/python3.12/json/decoder.py:332(decode)
+    11506    0.049    0.000    0.049    0.000 /usr/lib/python3.12/json/decoder.py:343(raw_decode)
+     1506    0.002    0.000    0.033    0.000 /work/repo/src/investir/mercado/frescor.py:53(_objeto)
+    10000    0.025    0.000    0.025    0.000 {built-in method _hashlib.openssl_sha256}
+    11577    0.014    0.000    0.014    0.000 {method 'startswith' of 'str' objects}
+    23012    0.012    0.000    0.012    0.000 {method 'match' of 're.Pattern' objects}
+    10000    0.009    0.000    0.009    0.000 {method 'hexdigest' of '_hashlib.HASH' objects}
+      500    0.001    0.000    0.007    0.000 /work/repo/src/investir/mercado/frescor.py:181(motivo)
+    10047    0.007    0.000    0.007    0.000 {method 'encode' of 'str' objects}
+    23378    0.007    0.000    0.007    0.000 {built-in method builtins.isinstance}
+      504    0.000    0.000    0.006    0.000 /work/repo/src/investir/mercado/frescor.py:39(data_fresca)
+    23012    0.006    0.000    0.006    0.000 {method 'end' of 're.Match' objects}
+      504    0.004    0.000    0.006    0.000 /work/repo/src/investir/mercado/frescor.py:32(dias_uteis_atraso)
+        4    0.000    0.000    0.004    0.001 /work/repo/src/investir/saude.py:62(_seguro)
+        4    0.000    0.000    0.004    0.001 /work/repo/src/investir/web/dados.py:297(<genexpr>)
+        3    0.000    0.000    0.004    0.001 /work/repo/src/investir/web/dados.py:69(_ultimo)
+        3    0.000    0.000    0.004    0.001 /work/repo/src/investir/web/dados.py:46(_eventos)
+     2542    0.003    0.000    0.003    0.000 {method 'get' of 'dict' objects}
+        3    0.000    0.000    0.003    0.001 /work/repo/src/investir/execucoes.py:74(leitura)

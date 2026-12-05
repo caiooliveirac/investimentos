@@ -1,0 +1,4 @@
+$ git diff --check
+Código de saída: 0
+$ git diff --cached --check 5963ae2
+Código de saída: 0

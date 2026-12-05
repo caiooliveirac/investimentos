@@ -1,0 +1,83 @@
+$ git branch -r (antes)
+  origin/HEAD -> origin/main
+  origin/claude/analise-renda-variavel
+  origin/claude/project-thread-3l6wso
+  origin/claude/project-thread-9cuvz9
+  origin/claude/project-thread-nmz7su
+  origin/claude/teses-guiadas
+  origin/main
+  origin/mission/82
+  origin/mission/83
+  origin/radar/qualidade-conviccao
+  origin/research/evidence-based-stock-picking
+$ git branch -r (depois)
+  origin/HEAD -> origin/main
+  origin/claude/analise-renda-variavel
+  origin/claude/project-thread-3l6wso
+  origin/claude/project-thread-9cuvz9
+  origin/claude/project-thread-nmz7su
+  origin/claude/teses-guiadas
+  origin/main
+  origin/mission/82
+  origin/mission/83
+  origin/radar/qualidade-conviccao
+  origin/research/evidence-based-stock-picking
+exit da comparação: 0 (listas idênticas)
+$ git rev-parse origin/main origin/mission/83
+a0f47ea185f02418e7d8aab8c79bf0f91fe3538d
+c9af600aa61def6f328e984da46e112bc82f8849
+=== refs/remotes/origin/claude/analise-renda-variavel (atrás, à frente) ===
+06eb38c
+65	0
+=== refs/remotes/origin/claude/project-thread-3l6wso (atrás, à frente) ===
+b94ef6d
+14	0
+=== refs/remotes/origin/claude/project-thread-9cuvz9 (atrás, à frente) ===
+ce5e583
+2	0
+=== refs/remotes/origin/claude/project-thread-nmz7su (atrás, à frente) ===
+d1c1592
+65	6
+ 33 files changed, 2313 insertions(+), 20 deletions(-)
++ 733f362063560d7aca6163e5cfc2ba8bb018272d
++ 952223f00f2fba8ce647a28360fdb0ab06f8037d
++ 2a29b85f4e6aaee3552e298701f5ef46f30b496a
++ 786fecc8343c0437f29d8499172df4440bd41867
++ d1c1592a3167b9a793ada9f21ad5795e25285686
+=== refs/remotes/origin/claude/teses-guiadas (atrás, à frente) ===
+9b2ceac
+20	5
+ 22 files changed, 2308 insertions(+), 8 deletions(-)
++ 3a0ca8627cc05f3ca362a95f33d8fa9956a068a7
++ 82599576a0712fe76ab1fdd5437e9ffdb08c4f69
++ 65ef7e0e7ae90c547cdd0a632b84041f869b6922
++ 0de1cdcab530d6a1e0e103aa2c4d0d4fae0d917a
++ 9b2ceac0c0645c8bb1723bf8401dc184abdc394a
+=== refs/remotes/origin/mission/82 (atrás, à frente) ===
+98504c6
+61	2
+ 71 files changed, 4657 insertions(+), 318 deletions(-)
++ 7dd4ab9507bae03213aa1e762ecf96a0d9ac98b9
++ 98504c6282bfb2eba9c487a027c2f273c5897ba9
+=== refs/remotes/origin/mission/83 (atrás, à frente) ===
+c9af600
+61	2
+ 20 files changed, 2688 insertions(+), 319 deletions(-)
++ 94e8bd451d5156ff0e9dc70a54d92b35f6eb18db
++ c9af600aa61def6f328e984da46e112bc82f8849
+=== refs/remotes/origin/radar/qualidade-conviccao (atrás, à frente) ===
+8ce94eb
+26	0
+=== refs/remotes/origin/research/evidence-based-stock-picking (atrás, à frente) ===
+18fdbd0
+31	0
+$ git diff --name-status origin/main origin/claude/teses-guiadas -- src/investir/teses tests/test_teses.py deploy/investir-teses.service deploy/investir-teses.timer docs/teses-guiadas.md
+M	src/investir/teses/evidencia.py
+M	src/investir/teses/modelo.py
+$ git ls-tree -r --name-only origin/main -- src/investir/gestoras/catalisadores src/investir/catalisadores src/investir/laboratorio src/investir/web/catalisadores.py
+src/investir/gestoras/catalisadores/__init__.py
+src/investir/gestoras/catalisadores/banco.py
+src/investir/gestoras/catalisadores/comandos.py
+src/investir/gestoras/catalisadores/fontes.py
+src/investir/gestoras/catalisadores/modelo.py
+src/investir/web/catalisadores.py

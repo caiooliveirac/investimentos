@@ -96,13 +96,17 @@ def _execucao(registro: dict, agora: datetime, cadencia: str, *,
     return _registro(status, cadencia, detalhe, tentativa, sucesso)
 
 
-def _ritual(agora: datetime, hoje: date) -> dict:
+def _ritual(agora: datetime, hoje: date, memoria: dados.Resumo | None) -> dict:
     cadencia = CADENCIA_RITUAL
     # config.home() cria diretório; não fazê-lo num GET de instalação ausente.
     if not _home().exists():
         return _registro("sem_dados", cadencia, "Preencha Meus dados para iniciar o ritual.")
-    situacao = dados.situacao_ritual(hoje)
-    sucesso = dados.ultimo_ritual_valido()
+    if memoria is None:
+        return _registro("falhou", cadencia, "Não foi possível consultar a situação.")
+    if memoria.integridade.estado in ("adulterada", "ilegivel"):
+        return _registro("falhou", cadencia, "A memória não pôde ser validada.")
+    situacao = memoria.situacao_ritual
+    sucesso = memoria.ultimo_ritual_valido
     registro = execucoes.leitura("ritual")
     inicio_dt = _instante(registro.get("inicio"))
     fim_dt = _instante(registro.get("fim"))
@@ -120,7 +124,7 @@ def _ritual(agora: datetime, hoje: date) -> dict:
         "proposta_vencida": ("atrasado", "A última proposta válida não é de hoje."),
         "atual": ("ok", "Proposta atual, com dados completos e macro válido."),
     }[situacao.status]
-    if situacao.status == "aguardando_ritual" and not (_home() / "investir.sqlite").exists():
+    if situacao.status == "aguardando_ritual" and memoria.integridade.estado == "ausente":
         status, detalhe = "base_ausente", "A memória do ritual ainda não existe."
     # A vigência da proposta em Hoje continua diária. Operacionalmente, antes
     # do próximo horário do timer, a rodada anterior ainda está no prazo.
@@ -320,7 +324,7 @@ def _terminal(agora: datetime) -> dict:
         return r | {"status": "falhou", "detalhe": "Não foi possível consultar o terminal ou a fila."}
 
 
-def resumo(*, agora_em: datetime | None = None) -> dict:
+def resumo(*, agora_em: datetime | None = None, memoria: dados.Resumo | None = None) -> dict:
     """Retrato das rotinas, com vocabulário comum e últimas datas comprovadas.
 
     `agora_em`, com fuso, permite avaliar uma fixture numa data de referência.
@@ -333,8 +337,16 @@ def resumo(*, agora_em: datetime | None = None) -> dict:
     except Exception:
         mercado, notas = (_registro("falhou", CADENCIA_MERCADO, "Não foi possível consultar a situação.")
                           for _ in range(2))
+    if memoria is None and _home().exists():
+        try:
+            memoria = dados.resumo(hoje)
+        except Exception:
+            # Erros nos arquivos de entrada/política não ocultam o estado
+            # da memória nem interrompem os demais componentes da M1.
+            pass
+    integ = memoria.integridade if memoria is not None else dados.integridade()
     componentes = {
-        "ritual": _seguro(_ritual, CADENCIA_RITUAL, agora, hoje),
+        "ritual": _seguro(_ritual, CADENCIA_RITUAL, agora, hoje, memoria),
         "mercado": mercado,
         "notas": notas,
         "radar": _seguro(_radar, "Por fonte", agora),
@@ -342,4 +354,34 @@ def resumo(*, agora_em: datetime | None = None) -> dict:
         "terminal": _seguro(_terminal, CADENCIA_TERMINAL, agora),
     }
     return {"consultado_em": agora.isoformat(), "componentes": componentes,
+            "memoria": {"estado": integ.estado},
             "atencao": sum(v["status"] in ATENCAO for v in componentes.values())}
+
+
+# Bases dos caminhos principais do painel. Registros de execução e tabelas
+# de pontuação são opcionais em instalações legadas; frescor é outro contrato.
+_BASES_PRONTIDAO = {
+    "mercado.sqlite": ("ativos", "precos", "tecnico", "fundamentos", "coletas"),
+    "radar/radar.sqlite": ("itens", "coletas", "acoes", "carteiras"),
+    "pesquisa/pesquisa.sqlite": ("fatos", "artefatos", "emissores", "series"),
+    "teses/teses.sqlite": ("teses", "versoes", "comentarios", "debates", "registros"),
+    "terminal/terminal.sqlite": ("investigacoes", "investigacoes_estados", "nos"),
+    "terminal-fila/fila.sqlite": ("pedidos", "cancelamentos"),
+}
+
+
+def pronto() -> bool:
+    """Prontidão local (não frescor, nem sucesso das rotinas). Não cria bases."""
+    try:
+        if dados.integridade().estado not in ("vazia", "integra"):
+            return False
+        for nome, tabelas in _BASES_PRONTIDAO.items():
+            path = _home() / nome
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as c:
+                for tabela in tabelas:
+                    c.execute(f"SELECT 1 FROM {tabela} LIMIT 1").fetchone()
+        return True
+    except Exception:
+        # Falha fechada: resposta pública não distingue lock, corrupção,
+        # permissão ou erro inesperado. O detalhe autenticado é separado.
+        return False

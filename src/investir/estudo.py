@@ -13,6 +13,7 @@ from pathlib import Path
 
 from . import config
 from .radar import jogo
+from .store import verificar_cadeia
 
 
 def _ro(p: Path) -> sqlite3.Connection | None:
@@ -87,11 +88,15 @@ def da_oficina(c: sqlite3.Connection | None) -> list[dict]:
 
 
 def todas(home: Path | None = None) -> list[dict]:
-    home = home or config.home()
+    home = home if home is not None else config.home(criar=False)
     mem = _ro(home / "investir.sqlite")
     ofi = _ro(home / "teses" / "teses.sqlite")
     try:
-        return da_memoria(mem) + da_oficina(ofi)
+        try:
+            memoria = da_memoria(mem) if mem is not None and verificar_cadeia(mem) else []
+        except (sqlite3.DatabaseError, ValueError, TypeError, KeyError):
+            memoria = []
+        return memoria + da_oficina(ofi)
     finally:
         for c in (mem, ofi):
             if c is not None:

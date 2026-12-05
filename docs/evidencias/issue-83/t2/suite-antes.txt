@@ -1,0 +1,25 @@
+........................................................................ [ 16%]
+........................................................................ [ 33%]
+........................................................................ [ 49%]
+........................................................................ [ 66%]
+........................................................................ [ 82%]
+........................................................................ [ 99%]
+...                                                                      [100%]
+=============================== warnings summary ===============================
+tests/test_radar.py:11
+  /work/repo/tests/test_radar.py:11: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================= slowest 10 durations =============================
+16.09s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[daemon-reload]
+15.53s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[sync]
+15.51s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[banco-eventos-novos]
+14.41s call     tests/test_deploy.py::test_memoria_corrompida_com_eventos_novos_recusa_perda
+12.44s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[saude]
+10.94s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[restart]
+10.83s call     tests/test_deploy.py::test_rollback_instalacao_limpa_remove_units_e_venv_novos
+10.66s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[script]
+8.22s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[enable]
+8.12s call     tests/test_deploy.py::test_atualizar_converge_units_novas_sem_commit_novo
+435 passed, 1 warning in 315.32s (0:05:15)

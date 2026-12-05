@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 
-from .paginas import _layout, data_curta, e, quando
+from .paginas import _layout, ROTULOS_MEMORIA, data_curta, e, quando
 
 NOMES = {
     "ritual": "Ritual diário",
@@ -142,4 +142,6 @@ def tela(s: dict) -> str:
   <p>Esta tela mostra apenas datas, situações e contagens; não contém informações da carteira.
     <a href="/api/saude">Consultar os mesmos estados em JSON</a>.</p>
 </section>"""
-    return _layout("Saúde operacional", "saude", "Área autenticada", corpo)
+    texto, classe, dica = ROTULOS_MEMORIA[s["memoria"]["estado"]]
+    marca = f'<span class="selo {classe}" title="{e(dica)}">{texto}</span>'
+    return _layout("Saúde operacional", "saude", "Área autenticada", corpo, marca)

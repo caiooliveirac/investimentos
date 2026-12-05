@@ -177,13 +177,23 @@ class Dados:
 
     def __init__(self, mercado: Path | None = None, pesquisa: Path | None = None, radar: Path | None = None,
                  triagem_dir: Path | None = None, hoje: date | None = None):
-        h = config.home()
+        h = config.home(criar=False)
         self.hoje = hoje or date.today()
-        self.mercado = _ro(mercado or h / "mercado.sqlite")
-        self.pesquisa = _ro(pesquisa or h / "pesquisa" / "pesquisa.sqlite")
-        self.radar = _ro(radar or h / "radar" / "radar.sqlite")
+        self.mercado = self.pesquisa = self.radar = None
+        try:
+            self.mercado = _ro(mercado or h / "mercado.sqlite")
+            self.pesquisa = _ro(pesquisa or h / "pesquisa" / "pesquisa.sqlite")
+            self.radar = _ro(radar or h / "radar" / "radar.sqlite")
+        except BaseException:
+            self.close()
+            raise
         self.triagem_dir = triagem_dir or h / "pesquisa" / "triagem"
         self._triagem: dict | None = None
+
+    def close(self) -> None:
+        for c in (self.mercado, self.pesquisa, self.radar):
+            if c is not None:
+                c.close()
 
     # -- fontes
     def _fundamentos(self, ticker: str) -> tuple[dict, str] | None:
@@ -260,18 +270,20 @@ class Dados:
 def _ro(p: Path) -> sqlite3.Connection | None:
     if not p.exists():
         return None
-    c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=30)
+    c = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
     try:
         c.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+        c.row_factory = sqlite3.Row
+        return c
     except sqlite3.OperationalError:
-        # banco em WAL sem permissão de criar o -shm (leitor do grupo, como o CLI rodando como outro usuário):
-        # sem -wal pendente, o arquivo principal já tem tudo e pode ser lido como imutável
+        # Sem WAL/SHM acessíveis a fonte fica indisponível, não congelada em
+        # um retrato antigo do arquivo principal. O Radar tem pasta gravável
+        # para os serviços que o consultam e/ou auxiliares acessíveis.
         c.close()
-        if Path(f"{p}-wal").exists():
-            return None
-        c = sqlite3.connect(f"file:{p}?mode=ro&immutable=1", uri=True, timeout=30)
-    c.row_factory = sqlite3.Row
-    return c
+        return None
+    except BaseException:
+        c.close()
+        raise
 
 
 def _q1(c: sqlite3.Connection, sql: str, args=()) -> sqlite3.Row | None:

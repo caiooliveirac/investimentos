@@ -1,0 +1,4 @@
+$ uv run --no-project --with pyyaml python (parser + assertivas)
+YAML válido; pull_request -> main, contents: read, runner ubuntu-latest, checks presentes.
+exit: 0
+Check hospedado não executado neste ambiente; aguarda PR final na main.
