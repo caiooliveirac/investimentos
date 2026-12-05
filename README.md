@@ -59,3 +59,4 @@ Fontes padrão em `src/investir/radar/padrao.json`; para mudar, copie para `$INV
 O 13F só roda com `INVESTIR_SEC_UA` (nome e e-mail, exigência da SEC) em `/etc/investir/radar.env`.
 Servidor: `install -d -o investir -g investir -m 700 /var/lib/investir/radar`, copie
 `deploy/investir-radar.{service,timer}` para `/etc/systemd/system/` e ative o timer.
+Roadmap de fronteira: [prioridades](docs/roadmap.md) e [missões prontas](docs/missoes-propostas.md).
