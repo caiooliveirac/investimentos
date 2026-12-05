@@ -605,6 +605,40 @@ def test_pautas_priorizam_tese_e_explicam(home):
     assert dossie.frase(its[1]) == "A empresa anunciou recompra de ações"
 
 
+def test_casas_de_analise_detecta_casa_e_filtra_recomendacao():
+    xml = """<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
+<item><title>BTG eleva preço-alvo de VULC3 e reitera compra</title><link>https://mt/1</link><pubDate>Thu, 03 Dec 2026 12:00:00 GMT</pubDate></item>
+<item><title>Itaú BBA rebaixa PRIO3 para neutro</title><link>https://mt/2</link><pubDate>Thu, 03 Dec 2026 12:00:00 GMT</pubDate></item>
+<item><title>VULC3 divulga resultado do 3T</title><link>https://mt/3</link><pubDate>Thu, 03 Dec 2026 12:00:00 GMT</pubDate></item>
+<item><title>Analista recomenda cautela com a bolsa</title><link>https://mt/4</link><pubDate>Thu, 03 Dec 2026 12:00:00 GMT</pubDate></item>
+</channel></rss>""".encode()
+    f = {"nome": "Money Times", "url": "u", "item": "analise", "dias": 3, "exigir_ticker": True, "filtro": "RECOMENDACAO", "detectar_casa": True}
+    its = feeds.de_rss(f, xml, {"VULC3", "PRIO3"}, hoje=date(2026, 12, 4))
+    assert [(i.fonte, i.tickers, i.tipo) for i in its] == [("BTG Pactual", ["VULC3"], "analise"), ("Itaú BBA", ["PRIO3"], "analise")]
+    assert feeds.casa_citada("XP Asset lança fundo") is None and feeds.casa_citada("Itaú corta alvo") == "Itaú"
+    gn = feeds.fontes_google_news({"google_news": [{"nome": "BTG", "q": "BTG", "item": "analise", "filtro": "RECOMENDACAO", "detectar_casa": True}]})
+    assert gn[0]["detectar_casa"] and gn[0]["filtro"] == "RECOMENDACAO"
+
+
+def test_nome_de_pregao_vira_ticker_e_vozes_agrupam():
+    from investir.radar import base as b, dossie
+
+    b.definir_apelidos({"SMART FIT": "SMFT3", "VULCABRAS": "VULC3"})
+    try:
+        assert b.achar_tickers("Encore aposta na Smart Fit e na Vulcabrás", {"SMFT3", "VULC3"}) == ["SMFT3", "VULC3"]
+        assert b.achar_tickers("Smartfitness cresce", None) == []
+    finally:
+        b.definir_apelidos({})
+    base = {"payload": {}, "url": "u", "estado": "novo", "tickers": []}
+    its = [{**base, "id": 1, "tipo": "carta", "fonte": "Stock Pickers (podcast)", "titulo": "a", "data_evento": "2026-12-03", "reputacao": 1.1},
+           {**base, "id": 2, "tipo": "carta", "fonte": "Stock Pickers (podcast)", "titulo": "b", "data_evento": "2026-12-01", "reputacao": 1.1},
+           {**base, "id": 3, "tipo": "analise", "fonte": "BTG Pactual", "titulo": "c", "data_evento": "2026-12-02", "tickers": ["VULC3"]},
+           {**base, "id": 4, "tipo": "carta", "fonte": "Velha", "titulo": "d", "data_evento": "2026-10-01"},
+           {**base, "id": 5, "tipo": "fato", "fonte": "CVM", "titulo": "e", "data_evento": "2026-12-03"}]
+    v = dossie.vozes(its, hoje=date(2026, 12, 4))
+    assert [g["fonte"] for g in v] == ["Stock Pickers (podcast)", "BTG Pactual"] and v[0]["n"] == 2 and [i["id"] for i in v[0]["itens"]] == [1, 2]
+
+
 RSS_VAZIO = b'<rss version="2.0"><channel><title>Fonte artificial</title><link>https://fixture.invalid</link></channel></rss>'
 
 

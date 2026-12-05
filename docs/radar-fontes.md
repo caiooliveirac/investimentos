@@ -22,10 +22,11 @@ Tudo aqui é gratuito e sem conta. A lista vive em `src/investir/radar/padrao.js
 |---|---|---|
 | Google Notícias por gestora/gestor (21 buscas) | RSS de busca, 7 dias, até 5 por coleta | carta |
 | Google Notícias por papel vigiado (teses, convergência, universo; até 15) | RSS de busca, 3 dias, 1 ideia/dia | discussao |
-| Market Makers, Stock Pickers, Outliers | RSS do podcast, 14 dias, até 5 | carta |
+| Market Makers, Stock Pickers | RSS do podcast, 14 dias, até 5 | carta |
 | Verde, Encore, Kapitalo, Ibiuna (YouTube) | RSS do canal, sempre entra, 30 dias | carta |
 | XP Asset, Clube do Valor, Fundamentei, Tiago Reis, Investidor Sardinha (YouTube) | RSS do canal, só se citar papel | discussao |
 | Brazil Journal | RSS, 3 dias, só com ticker | mercado |
+| Casas de análise: BTG, XP, Itaú BBA, Bradesco BBI, Safra, Genial, Empiricus, bancos estrangeiros (Google Notícias) e Money Times, InfoMoney, Seu Dinheiro, Genial Analisa (RSS) | só com ticker e verbo de recomendação (eleva, rebaixa, preço-alvo, inicia cobertura); a fonte vira o nome da casa citada | analise |
 | Oaktree, Berkshire, Dynamo | página de cartas | carta |
 | CVM CDA (17 gestoras), SEC 13F (7 gurus), fatos relevantes | ver README | gestora/guru/fato |
 
