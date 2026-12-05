@@ -617,9 +617,8 @@ def sem_rede(home, monkeypatch):
     respostas = {}
 
     def responder(req):
-        assert req.url.host == "fixture.invalid" or req.url.host in (
-            "public.api.bsky.app", "news.google.com", "data.sec.gov"
-        ), "host inesperado no teste"
+        if req.url.host not in ("fixture.invalid", "public.api.bsky.app", "news.google.com", "data.sec.gov"):
+            pytest.fail("Host inesperado no teste")
         chave = str(req.url)
         if chave not in respostas:
             pytest.fail(f"requisição inesperada em fixture: {req.url.host}")
@@ -744,8 +743,12 @@ def test_radar_discussoes_parcial_mesmo_sem_itens(sem_rede, monkeypatch):
     cfg["bluesky"] = True
     cfg["google_news_papeis"] = True
     monkeypatch.setattr(discussoes, "alvos", lambda *a: ["TEST3", "TEST4"])
-    monkeypatch.setattr(discussoes, "bluesky", lambda cli, tk: None if tk == "TEST3" else (
-        (_ for _ in ()).throw(httpx.ReadTimeout("erro de rede"))))
+    def busca(cli, tk):
+        if tk == "TEST4":
+            raise httpx.ReadTimeout("erro de rede")
+        return None
+
+    monkeypatch.setattr(discussoes, "bluesky", busca)
     for tk in ("TEST3", "TEST4"):
         respostas[feeds.google_news_url(tk, "3d")] = httpx.Response(200, content=RSS_VAZIO)
     r = coletor.rodar(["discussoes"])["discussoes"]
@@ -870,12 +873,71 @@ def test_radar_cda_falha_preserva_retratos_e_ideias(home, monkeypatch):
                 return httpx.Response(200, text='<a href="cda_fi_202608.zip">a</a><a href="cda_fi_202609.zip">b</a>')
             return httpx.Response(200, content=data, headers={"content-length": str(len(data))})
 
+        atingiu_comparacao = False
+
         def falhar(*a, **kw):
+            nonlocal atingiu_comparacao
+            atingiu_comparacao = True
             raise RuntimeError("Falhou depois de substituir retratos")
 
         monkeypatch.setattr(cda, "comparar", falhar)
         with httpx.Client(transport=httpx.MockTransport(responder)) as cli:
             r = coletor._executar(c, "cda", lambda: coletor.rodar_cda(c, cfg, cli))
-        assert r["status"] == rb.ERRO
+        assert r["status"] == rb.ERRO and atingiu_comparacao
         assert c.execute("SELECT ativo FROM carteiras").fetchone()[0] == "TEST3"
         assert c.execute("SELECT chave FROM itens").fetchone()[0] == "antiga"
+
+
+def test_radar_verificacao_mensal_sem_consulta_nao_renova_sucesso(home):
+    antes = "2026-11-01T10:00:00+00:00"
+    depois = "2026-12-04T10:00:00+00:00"
+    with closing(rb.abrir()) as c:
+        rb.registrar_coleta(c, "historico", rb.COM_NOVIDADES, ts=antes)
+        rb.registrar_coleta(c, "historico", rb.SEM_NOVIDADES,
+                            {"versao_status": 1, "sem_consulta": True,
+                             "detalhe": "Mês já processado; sem nova consulta."}, ts=depois)
+    h = _fontes(agora_em=datetime(2026, 12, 5, tzinfo=UTC))["historico"]
+    assert h["ultima_tentativa"] == depois and h["ultimo_sucesso"] == antes
+    assert h["status"] == rb.SEM_NOVIDADES and h["antigo"]
+
+
+def test_radar_todas_as_fontes_pedidas_tem_tentativa(sem_rede, monkeypatch, capsys):
+    codigo, r = _cli(monkeypatch, capsys)
+    assert codigo != 0 and r["status"] == rb.ERRO
+    assert set(r["fontes"]) == set(rb.CADENCIAS)
+    ss = _fontes()
+    assert all(ss[f]["ultima_tentativa"] is not None for f in rb.CADENCIAS)
+    assert all(ss[f]["ultimo_sucesso"] is None for f in rb.CADENCIAS)
+    with closing(rb.abrir_leitura()) as c:
+        assert all(c.execute("SELECT COUNT(*) FROM coletas WHERE fonte=?", (f,)).fetchone()[0] == 1
+                   for f in rb.CADENCIAS)
+
+
+def test_radar_url_configurada_nao_vaza_em_logs(sem_rede, monkeypatch, capsys, caplog):
+    cfg, respostas = sem_rede
+    segredo = "SEGREDO_ARTIFICIAL_EM_URL"
+    url = "https://fixture.invalid/feed?token=" + segredo
+    monkeypatch.setenv("VAR_ARTIFICIAL", segredo)
+    cfg["feeds"] = [{"nome": "Feed de teste", "url": url}]
+    respostas[url] = httpx.Response(403)
+    caplog.set_level("INFO")
+    codigo, r = _cli(monkeypatch, capsys, "feeds")
+    assert codigo != 0 and r["status"] == rb.ERRO
+    assert segredo not in caplog.text and segredo not in json.dumps(r)
+    with closing(rb.abrir_leitura()) as c:
+        assert segredo not in str([tuple(row) for row in c.execute("SELECT * FROM coletas")])
+
+
+def test_radar_mercado_parcial_preserva_noticias(home, monkeypatch):
+    _mercado(home).close()
+    monkeypatch.setattr(rk, "de_noticias", lambda m: [
+        rb.Item("fato:teste", "fato", "CVM de teste", "Fato artificial", HOJE)])
+
+    def falhar(m):
+        raise RuntimeError("Falha de técnicos")
+
+    monkeypatch.setattr(rk, "de_tecnico", falhar)
+    r = coletor.rodar(["mercado"])["mercado"]
+    assert r["status"] == rb.PARCIAL and r["novos"] == 1 and "tecnico" in r["detalhe"]
+    with closing(rb.abrir_leitura()) as c:
+        assert c.execute("SELECT chave FROM itens").fetchone()[0] == "fato:teste"

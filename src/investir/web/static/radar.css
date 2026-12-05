@@ -19,6 +19,8 @@
 .rd-fonte-status.erro, .rd-fontes-alerta { color: var(--tijolo); }
 .rd-fonte-antiga { display: block; font-size: 12px; font-weight: 600; }
 .rd-fontes details summary { font-size: 13px; cursor: pointer; color: var(--tinta-2); }
+.rd-fonte-detalhe p { margin: 4px 0; }
+.rd-fonte-detalhe summary { overflow-wrap: anywhere; }
 .rd-fontes-alerta { font-size: 13px; margin: 8px 0 0; }
 .rd-fonte-col { display: none; }
 @media (max-width: 520px) {

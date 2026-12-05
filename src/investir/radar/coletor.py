@@ -62,6 +62,8 @@ def _executar(c: sqlite3.Connection, fonte: str, coleta) -> dict:
     ts = base.agora()
     try:
         res = coleta()
+        if res.get("status") not in base.STATUS_COLETA:
+            raise ValueError("Resultado fora do contrato")
     except Exception as e:  # noqa: BLE001
         c.rollback()
         res = {"status": ERRO, "detalhe": _falha(e)}
@@ -109,17 +111,35 @@ def rodar_mercado(c: sqlite3.Connection) -> dict:
     m = mbase.abrir_leitura()
     if m is None:
         return {"status": ERRO, "detalhe": "Base mercado.sqlite ausente."}
+    n = limpos = validas = 0
+    erros = []
     with closing(m):
-        itens = mk.de_noticias(m) + mk.de_tecnico(m)
-        ok = mk.liquidos(m)
-    n = gravar(c, itens, commit=False)
-    # Documentos da CVM que entraram antes do filtro de liquidez saem da fila (sem contar pontos).
-    limpos = 0
-    for r in c.execute("SELECT id, tickers FROM itens WHERE estado='novo' AND tipo IN ('fato','insider')").fetchall():
-        if not set(json.loads(r["tickers"])) & ok:
-            c.execute("UPDATE itens SET estado='descartado', nota='filtro de liquidez' WHERE id=?", (r["id"],))
-            limpos += 1
-    c.commit()
+        for tabela, ler in (("noticias", mk.de_noticias), ("tecnico", mk.de_tecnico)):
+            try:
+                if not mk._tem(m, tabela):
+                    erros.append(f"{tabela}: tabela ausente.")
+                    continue
+                n += gravar(c, ler(m))
+                validas += 1
+            except Exception as e:  # noqa: BLE001
+                c.rollback()
+                erros.append(f"{tabela}: {_falha(e)}")
+        # Documentos que entraram antes do filtro de liquidez saem da fila.
+        # Não descarta a informação anterior se não conseguiu ler todos os insumos.
+        if not erros:
+            try:
+                ok = mk.liquidos(m)
+                for r in c.execute("SELECT id, tickers FROM itens WHERE estado='novo' AND tipo IN ('fato','insider')").fetchall():
+                    if not set(json.loads(r["tickers"])) & ok:
+                        c.execute("UPDATE itens SET estado='descartado', nota='filtro de liquidez' WHERE id=?", (r["id"],))
+                        limpos += 1
+                c.commit()
+            except Exception as e:  # noqa: BLE001
+                c.rollback()
+                limpos = 0
+                erros.append("Filtro de liquidez: " + _falha(e))
+    if erros:
+        return {"status": PARCIAL if validas else ERRO, "novos": n, "detalhe": " ".join(erros)}
     return _sucesso(n, fora_do_filtro_de_liquidez=limpos)
 
 
@@ -226,6 +246,8 @@ def rodar_cda(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
     fundos_vistos = {g: f[:6] + ([f"... +{len(f) - 6}"] if len(f) > 6 else []) for g, f in fundos_vistos.items()}
     det = {"refeitos": refeitos, "meses": completos, "sigilo": {m: {g: len(f) for g, f in gs.items()} for m, gs in sigilo.items()}, "ignorados_incompletos": ignorados, "novos": n, "fundos": fundos_vistos,
            "gestoras_sem_posicao_aberta": sem_dados}
+    if ignorados:
+        det["detalhe"] = "Meses ainda incompletos (não comparados): " + ", ".join(ignorados) + "."
     c.commit()
     return _sucesso(**det)
 
@@ -327,7 +349,9 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
         teto = float(os.environ.get("INVESTIR_X_TETO_USD", "5"))
         por_papel = int(cfg.get("x_posts_por_papel", 10))
         with httpx.Client(timeout=30, headers={"Authorization": f"Bearer {token}"}) as xc:
-            return _por_papel(c, papeis, lambda tk: discussoes.x_busca(xc, c, tk, por_papel, teto), max_erros=1)
+            res = _por_papel(c, papeis, lambda tk: discussoes.x_busca(xc, c, tk, por_papel, teto), max_erros=1)
+        # Mantém o gasto efetivo consultável sem publicar o teto vindo do ambiente.
+        return {**res, "gasto_mes_usd": round(discussoes.x_gasto_mes(c), 2)}
 
     def google():
         if not cfg.get("google_news_papeis", True):
@@ -369,7 +393,7 @@ def _zip_inf_diario(cli: httpx.Client, ym: str) -> Path | None:
 
 def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: date | None = None) -> dict:
     """Placar inicial: retorno do fundo principal de cada gestora (CVM) em 1, 3 e 5 anos contra Ibovespa e CDI,
-    e o peso inicial dos canais de opinião. Roda uma vez por mês (o resto do tempo devolve 'em dia')."""
+    e o peso inicial dos canais de opinião. Verifica o mês já processado antes de consultar a rede."""
     if not cfg.get("gestoras"):
         return {"status": DESABILITADA, "detalhe": "Nenhuma gestora configurada em radar.json."}
     historico.preparar(c)
@@ -521,14 +545,18 @@ def rodar(fontes: list[str] | None = None) -> dict:
     # O log INFO de httpx inclui a URL inteira. Não publica URLs de configuração.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
-    with closing(abrir()) as c, httpx.Client(timeout=600, headers=UA_PADRAO, follow_redirects=True) as cli:
+    with closing(abrir()) as c:
+        def com_http(fn):
+            with httpx.Client(timeout=600, headers=UA_PADRAO, follow_redirects=True) as cli:
+                return fn(c, cfg, cli)
+
         coletas = {
             "mercado": lambda: rodar_mercado(c),
-            "feeds": lambda: rodar_feeds(c, cfg, cli),
-            "cda": lambda: rodar_cda(c, cfg, cli),
+            "feeds": lambda: com_http(rodar_feeds),
+            "cda": lambda: com_http(rodar_cda),
             "13f": lambda: rodar_13f(c, cfg),
-            "discussoes": lambda: rodar_discussoes(c, cfg, cli),
-            "historico": lambda: rodar_historico(c, cfg, cli),
+            "discussoes": lambda: com_http(rodar_discussoes),
+            "historico": lambda: com_http(rodar_historico),
         }
 
         def coleta(f):

@@ -80,7 +80,12 @@ def _fontes(saude: dict) -> str:
     def linha(f: dict) -> str:
         nome = _NOMES_FONTES.get(f["fonte"], f["fonte"].split(":", 1)[-1])
         cadencia = _CADENCIA_FONTES[f["grupo"]]
-        detalhe = f'<span class="rd-sub">{e(f["detalhe"])}</span>' if f["detalhe"] else ""
+        texto = f["detalhe"]
+        if len(texto) > 120:
+            detalhe = (f'<details class="rd-fonte-detalhe"><summary>{e(texto[:100])}…</summary>'
+                       f'<p class="rd-sub">{e(texto)}</p></details>')
+        else:
+            detalhe = f'<span class="rd-sub">{e(texto)}</span>' if texto else ""
         antigo = '<span class="rd-fonte-antiga">Antigo</span>' if f["antigo"] else ""
         return f"""<tr>
         <th scope="row">{e(nome)}<span class="rd-sub">{cadencia}</span></th>
@@ -94,7 +99,8 @@ def _fontes(saude: dict) -> str:
         <th scope="col">Última tentativa</th><th scope="col">Último sucesso</th></tr></thead>
         <tbody>{''.join(linha(f) for f in fontes)}</tbody></table></div>"""
 
-    principais = [f for f in saude["fontes"] if f["fonte"] == f["grupo"] or f["fonte"] == "x"]
+    por_fonte = {f["fonte"]: f for f in saude["fontes"]}
+    principais = [por_fonte[f] for f in ("mercado", "feeds", "cda", "13f", "discussoes", "x", "historico")]
     sub = [f for f in saude["fontes"] if f not in principais]
     alerta = {"base_ausente": "Base do Radar ausente. Nenhuma coleta registrada.",
               "erro": "Não foi possível ler os registros de coleta."}.get(saude["status"])

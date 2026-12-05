@@ -276,7 +276,7 @@ def saude_fontes(path: Path | None = None, *, agora_em: datetime | None = None) 
                         "status": status, "detalhe": detalhe, "ultima_tentativa": r["ts"],
                         "ultimo_sucesso": r["ts"] if sucesso else anterior.get("ultimo_sucesso"),
                     }
-    except sqlite3.Error:
+    except (sqlite3.Error, OSError):
         status_base = "erro"
         por_fonte.clear()
 
