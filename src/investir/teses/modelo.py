@@ -41,11 +41,11 @@ METRICAS: dict[str, str] = {
     "tecnico:vol_60d": "volatilidade anualizada (60 pregões)",
     "tecnico:preco_sobre_mm200": "preço / média de 200 pregões − 1",
     # Fatos da CVM (pesquisa.sqlite, point-in-time). Exigem `emissor` na tese.
-    "fato:receita_ttm": "receita 12 meses (R$)",
-    "fato:ebit_ttm": "EBIT 12 meses (R$)",
+    "fato:receita_ttm": "receita 12 meses",
+    "fato:ebit_ttm": "EBIT 12 meses",
     "fato:margem_ebit_ttm": "margem EBIT 12 meses",
     "fato:capex_sobre_receita_ttm": "capex / receita 12 meses",
-    "fato:fco_ttm": "fluxo de caixa operacional 12 meses (R$)",
+    "fato:fco_ttm": "fluxo de caixa operacional 12 meses",
     # Triagem da pesquisa (pesquisa/triagem/AAAA-MM-DD.json mais recente).
     "triagem:crescimento_exigido_5a": "crescimento de 5 anos que o preço exige (a.a.)",
     "triagem:retorno_implicito": "retorno implícito no preço (TIR)",
@@ -57,6 +57,39 @@ METRICAS: dict[str, str] = {
 }
 
 OPERADORES = ("<", "<=", ">", ">=")
+
+# Como mostrar o limiar de cada métrica: taxas guardadas em fração viram %, valores monetários são abreviados.
+# Os fatos contábeis (fato:*) vêm na moeda do balanço (R$ na CVM, US$ na SEC), por isso ficam sem símbolo.
+_PERCENTUAIS = {
+    "fundamentos:dy", "fundamentos:margem_ebit", "fundamentos:margem_liquida", "fundamentos:roic", "fundamentos:roe",
+    "fundamentos:cresc_receita_5a", "tecnico:ret_12m", "tecnico:momentum_12_1", "tecnico:drawdown_52s",
+    "tecnico:vol_60d", "tecnico:preco_sobre_mm200", "fato:margem_ebit_ttm", "fato:capex_sobre_receita_ttm",
+    "triagem:crescimento_exigido_5a", "triagem:retorno_implicito", "triagem:folga_retorno", "triagem:wacc",
+    "gestora:peso",
+}
+_MONETARIOS_REAIS = {"fundamentos:liquidez_2m", "tecnico:fechamento"}
+_MONETARIOS_BALANCO = {"fato:receita_ttm", "fato:ebit_ttm", "fato:fco_ttm"}
+
+
+def _num_br(v: float, casas: int = 2) -> str:
+    s = f"{v:,.{casas}f}".rstrip("0").rstrip(".") if casas else f"{v:,.0f}"
+    return s.replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def _abreviado(v: float) -> str:
+    for base, suf in ((1e12, " tri"), (1e9, " bi"), (1e6, " mi"), (1e3, " mil")):
+        if abs(v) >= base:
+            return _num_br(v / base, 1) + suf
+    return _num_br(v)
+
+
+def formatar_limiar(metrica: str, v: float) -> str:
+    """Limiar legível: 0.12 → "12%", 3.6e9 → "3,6 bi", 12.5 → "12,5"."""
+    if metrica in _PERCENTUAIS:
+        return _num_br(v * 100, 1) + "%"
+    if metrica in _MONETARIOS_REAIS or metrica in _MONETARIOS_BALANCO:
+        return _abreviado(v)
+    return _num_br(v)
 DOCUMENTOS = ("carta", "relatorio", "entrevista", "podcast", "video", "apresentacao", "cvm", "outro")
 
 
@@ -93,7 +126,7 @@ class Medida(Registro):
 
     def texto(self) -> str:
         alvo = f" ({self.parametro})" if self.parametro else ""
-        return f"{METRICAS[self.metrica]}{alvo} {self.operador} {self.limiar:g}"
+        return f"{METRICAS[self.metrica]}{alvo} {self.operador} {formatar_limiar(self.metrica, self.limiar)}"
 
 
 class Premissa(Registro):

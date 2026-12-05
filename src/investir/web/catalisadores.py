@@ -20,6 +20,7 @@ from ..gestoras.catalisadores import banco as gcal
 from ..gestoras.catalisadores.modelo import formatar_intervalo
 from ..gestoras.teses import banco as gtbanco
 from ..terminal import banco as tbanco
+from ..teses.modelo import Medida
 from . import dados, paginas
 from .paginas import e, quando
 
@@ -43,7 +44,7 @@ ORIGEM_ROTULO: dict[str, str] = {
     "ri": "RI (oficial)",
     "gestora": "Carta de gestora",
     "falsificador": "Falsificador",
-    "setorial": "Calendário setorial",
+    "setorial": "Calendário oficial (setorial ou macro)",
 }
 
 TIPO_ROTULO: dict[str, str] = {
@@ -143,12 +144,57 @@ def _lista(itens: list[str], vazio: str) -> str:
     return "<ul>" + "".join(f"<li>{i}</li>" for i in itens) + "</ul>"
 
 
+MACRO_ROTULO: dict[str, str] = {
+    "macro:copom": "Copom (Banco Central)",
+    "macro:ipca": "IPCA (IBGE)",
+    "macro:pib": "PIB (IBGE)",
+}
+
+
+def _rotulo_sujeito(suj: str) -> str:
+    """Nome legível do sujeito: macro conhecido, ticker de empresa externa ou código do emissor."""
+    if suj in MACRO_ROTULO:
+        return MACRO_ROTULO[suj]
+    if suj.startswith("empresa:ext:"):
+        return suj.removeprefix("empresa:ext:").upper()
+    if suj.startswith("empresa:cvm:"):
+        return f"CVM {suj.removeprefix('empresa:cvm:')}"
+    if suj.startswith("empresa:sec:"):
+        return f"SEC CIK {suj.removeprefix('empresa:sec:')}"
+    if suj.startswith("macro:"):
+        return suj.removeprefix("macro:").replace("-", " ").capitalize()
+    return suj
+
+
+def _nome(item: dict) -> str:
+    return item.get("ticker") or _rotulo_sujeito(item.get("sujeito") or "")
+
+
+_SEPARADOR = re.compile(r"\s*\|\|+\s*")
+
+
+def _desc(item: dict) -> str:
+    """Descrição sem o separador `||` que o IPE da CVM usa entre campos."""
+    return _SEPARADOR.sub(" · ", item.get("descricao") or "").strip(" ·")
+
+
+def _impacto(item: dict) -> str:
+    """Impacto; para checagens de falsificador, refeito da medida para mostrar o limiar legível."""
+    m = item.get("medida")
+    if item.get("origem") == "falsificador" and m:
+        try:
+            return f"Se {Medida.model_validate(m).texto()}, invalida ou exige revisão da tese."
+        except ValueError:
+            pass
+    return item.get("impacto") or ""
+
+
 def _sujeito_html(item: dict) -> str:
     tk = item.get("ticker")
     suj = item.get("sujeito") or ""
     if tk:
-        return f'<a href="/empresas/{quote(tk)}"><b>{e(tk)}</b></a><div class="tr-nota">{e(suj)}</div>'
-    return f'<span>{e(suj)}</span>'
+        return f'<a href="/empresas/{quote(tk)}"><b>{e(tk)}</b></a><div class="tr-nota">{e(_rotulo_sujeito(suj))}</div>'
+    return f'<span title="{e(suj)}">{e(_rotulo_sujeito(suj))}</span>'
 
 
 def _alvo_html(v: dict, teses_nomes: dict[str, str]) -> str:
@@ -264,15 +310,15 @@ async def tela(request: Request) -> Response:
     # Quatro blocos executivos no padrão do terminal
     recentes_oc = [x for x in itens if x["estado"] == "ocorrido"][-4:]
     mudou_lista = [
-        f'<a href="/catalisadores/{e(x["id"])}">{e(x.get("ticker") or x["sujeito"])}</a>: '
-        f'{e(x["descricao"][:90])} <span class="mudo">· {e(x["intervalo_fmt"])}</span>'
+        f'<a href="/catalisadores/{e(x["id"])}">{e(_nome(x))}</a>: '
+        f'{e(_desc(x)[:90])} <span class="mudo">· {e(x["intervalo_fmt"])}</span>'
         for x in reversed(recentes_oc)
     ]
 
     ligados_tese = [x for x in itens if x["vinculos"] and x["estado"] in ("confirmado", "inferido")]
     importa_lista = [
-        f'<a href="/catalisadores/{e(x["id"])}">{e(x.get("ticker") or x["sujeito"])}</a> '
-        f'({e(x["intervalo_fmt"])}): {e((x.get("impacto") or x["descricao"])[:95])}'
+        f'<a href="/catalisadores/{e(x["id"])}">{e(_nome(x))}</a> '
+        f'({e(x["intervalo_fmt"])}): {e((_impacto(x) or _desc(x))[:95])}'
         for x in ligados_tese[:4]
     ]
 
@@ -284,8 +330,8 @@ async def tela(request: Request) -> Response:
         and date.fromisoformat(x["data_inicio"]) <= hoje + timedelta(days=30)
     ]
     investigar_lista = [
-        f'{e(x["intervalo_fmt"])}: <a href="/catalisadores/{e(x["id"])}">{e(x.get("ticker") or x["sujeito"])}</a> · '
-        f'{e(x["descricao"][:85])}'
+        f'{e(x["intervalo_fmt"])}: <a href="/catalisadores/{e(x["id"])}">{e(_nome(x))}</a> · '
+        f'{e(_desc(x)[:85])}'
         for x in proximos_30[:4]
     ]
 
@@ -333,14 +379,15 @@ async def tela(request: Request) -> Response:
             else '<span class="mudo">por regra</span>'
         )
         vinc_html = " ".join(_alvo_html(v, teses_nomes) for v in x["vinculos"]) or '<span class="mudo">—</span>'
-        impacto_html = f'<div class="tr-nota">{e(x["impacto"])}</div>' if x.get("impacto") else ""
+        impacto_txt = _impacto(x)
+        impacto_html = f'<div class="tr-nota">{e(impacto_txt)}</div>' if impacto_txt else ""
         tipo_txt = TIPO_ROTULO.get(x["tipo"], x["tipo"])
 
         linhas_html.append(
             f'<tr>'
             f'<td class="tr-nowrap"><b>{e(x["intervalo_fmt"])}</b>{prec_nota}</td>'
             f'<td>{_sujeito_html(x)}</td>'
-            f'<td><a href="/catalisadores/{e(x["id"])}">{e(x["descricao"])}</a> '
+            f'<td><a href="/catalisadores/{e(x["id"])}">{e(_desc(x))}</a> '
             f'<span class="tr-tk">{e(tipo_txt)}</span>{impacto_html}</td>'
             f'<td>{selos}<div class="tr-nota">{e(origem_txt)}</div>{regra_html}</td>'
             f'<td>{ev_html}<div class="tr-nota">{vinc_html}</div></td>'
@@ -349,7 +396,7 @@ async def tela(request: Request) -> Response:
 
     tabela = (
         '<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela">'
-        "<thead><tr><th>Data / janela</th><th>Empresa</th><th>Catalisador e impacto</th>"
+        "<thead><tr><th>Data / janela</th><th>Empresa ou indicador</th><th>Catalisador e impacto</th>"
         "<th>Estado e origem</th><th>Evidência e teses</th></tr></thead>"
         f'<tbody>{"".join(linhas_html)}</tbody></table></div>'
         if linhas_html
@@ -358,7 +405,7 @@ async def tela(request: Request) -> Response:
 
     corpo = f"""<section class="cabeca"><div><p class="data">Calendário verificável · referência {_dia(hoje)}</p>
 <h1>Catalisadores</h1>
-<p class="sub">Eventos de IPE/CVM, SEC EDGAR, RI oficial, dados setoriais, teses de gestoras e prazos de falsificadores.
+<p class="sub">Eventos de IPE/CVM, SEC EDGAR, RI oficial, agenda macro (Copom, IPCA, PIB), teses de gestoras e prazos de falsificadores.
 Intervalos preservam a precisão da fonte; prazos vencidos sem documento oficial ficam marcados sem alterar o estado.</p></div></section>
 {quatro}
 <form class="tr-busca" method="get" action="/catalisadores" role="search">
@@ -426,7 +473,10 @@ async def detalhe(request: Request) -> Response:
     medida_txt = "—"
     if det.get("medida"):
         m = det["medida"]
-        medida_txt = f'<code>{e(m["metrica"])} {e(m["operador"])} {m["limiar"]:g}</code>'
+        try:
+            medida_txt = e(Medida.model_validate(m).texto())
+        except ValueError:
+            medida_txt = f'<code>{e(m["metrica"])} {e(m["operador"])} {e(m["limiar"])}</code>'
 
     subst_html = "—"
     partes_sub = []
@@ -447,7 +497,7 @@ async def detalhe(request: Request) -> Response:
         ("Estado", selos),
         ("Origem", e(ORIGEM_ROTULO.get(det["origem"], det["origem"]))),
         ("Regra (se inferido)", f'<code>{e(det["regra"])}</code>' if det.get("regra") else "—"),
-        ("Impacto esperado", e(det.get("impacto") or "—")),
+        ("Impacto esperado", e(_impacto(det) or "—")),
         ("Medida verificável", medida_txt),
         ("Remarcações", subst_html),
         ("Registrado por", f'{e(det["autor"])} em {quando(det["registrado_em"])}'),
@@ -482,7 +532,7 @@ async def detalhe(request: Request) -> Response:
 
     corpo = f"""<p class="tr-voltar"><a href="/catalisadores">← Catalisadores</a></p>
 <section class="cabeca"><div><p class="data">Catalisador {e(cid)} · {e(det["intervalo_fmt"])}</p>
-<h1>{e(det["descricao"])}</h1><p>{selos}</p></div></section>
+<h1>{e(_desc(det))}</h1><p>{selos}</p></div></section>
 <section class="bloco"><div class="bloco-topo"><h2>Detalhes</h2></div>{meta_dl}</section>
 <section class="bloco"><div class="bloco-topo"><h2>Evidências</h2><p>Documentos e trechos literais que sustentam este catalisador.</p></div>{evs_html}</section>
 <section class="bloco"><div class="bloco-topo"><h2>Teses e temas vinculados</h2></div>{_lista(vinc_lista, "Nenhum vínculo registrado.")}</section>

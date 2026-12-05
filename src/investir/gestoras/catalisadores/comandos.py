@@ -19,7 +19,7 @@ from ...pesquisa import banco as pbanco
 from ...terminal import banco as tbanco
 from ...teses import evidencia as tevid, oficina
 from ..fontes.ingestao import proteger_cliente_publico
-from . import banco as calendario, fontes
+from . import banco as calendario, fontes, macro
 
 
 def _json(obj: Any) -> str:
@@ -37,6 +37,7 @@ def registrar(sub: argparse._SubParsersAction) -> None:
                        help="inclui emissor explícito no IPE (CNPJ, código CVM ou ticker)")
     c_col.add_argument("--sec", action="store_true", help="coleta apenas SEC EDGAR")
     c_col.add_argument("--falsificadores", action="store_true", help="projeta prazos de falsificadores")
+    c_col.add_argument("--macro", action="store_true", help="coleta apenas a agenda macro oficial (Copom, IPCA, PIB)")
     c_col.set_defaults(func=_cmd_coletar)
 
     c_rec = sc.add_parser("reconciliar", help="liga entregas oficiais IPE/SEC a catalisadores abertos")
@@ -82,7 +83,7 @@ def registrar(sub: argparse._SubParsersAction) -> None:
 
 
 def _cmd_coletar(args: argparse.Namespace) -> int:
-    tudo = not (args.ipe or args.sec or args.falsificadores)
+    tudo = not (args.ipe or args.sec or args.falsificadores or args.macro)
     res: dict[str, Any] = {}
     with closing(tbanco.conectar()) as c, closing(pbanco.conectar()) as cp:
         cm = mbase.abrir_leitura()
@@ -116,6 +117,10 @@ def _cmd_coletar(args: argparse.Namespace) -> int:
                             res["sec"] = fontes.coletar_sec(c, cp, ciks=escopo["ciks"], client=cli)
             if tudo or args.falsificadores:
                 res["falsificadores"] = fontes.dos_falsificadores(c)
+            if tudo or args.macro:
+                # Copom (nota oficial do BCB) e IPCA/PIB (calendário do IBGE), cada data com trecho conferido.
+                with httpx.Client(timeout=60, follow_redirects=True, headers={"User-Agent": macro.UA}) as cli:
+                    res["macro"] = macro.coletar(c, cli, cp=cp)
         finally:
             if cm is not None:
                 cm.close()
