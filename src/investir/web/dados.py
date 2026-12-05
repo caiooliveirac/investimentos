@@ -139,6 +139,23 @@ def integridade() -> Integridade:
         return Integridade("ilegivel")
 
 
+def abrir_se_integra() -> sqlite3.Connection | None:
+    """Abre a memória em modo ro apenas quando a cadeia foi verificada e está íntegra."""
+    c = None
+    try:
+        c = _conn()
+        if c is None:
+            return None
+        if _integridade(c).integra:
+            return c
+        c.close()
+        return None
+    except (sqlite3.Error, OSError, ValueError, TypeError, IndexError, RecursionError):
+        if c is not None:
+            c.close()
+        return None
+
+
 def retrato_memoria(tipo: str | None) -> tuple[list[dict], dict[str, int], Integridade]:
     """A lista, contagens e selo referem-se ao mesmo snapshot, sem cache."""
     try:
@@ -359,16 +376,18 @@ class RV:
 @contextmanager
 def _servico():
     pol = config.load_policy()
-    p = config.db_path()
+    p = config.db_path(criar=False)
     with ExitStack() as pilha:
         store = pilha.enter_context(_StoreLeitura(p) if p.exists() else Store(":memory:"))
-        mercado = pilha.enter_context(closing(Mercado(config.home() / "mercado.sqlite")))
+        mercado = pilha.enter_context(closing(Mercado(config.home(criar=False) / "mercado.sqlite")))
         nucleo = {t for c in pol.core for t in TICKER_NUCLEO.findall(c.instrument)}
         rv = RendaVariavel(store, mercado, pol.renda_variavel, nucleo)
         yield rv, float(sum(c.current_value for c in pol.core))
 
 
-def rv() -> RV:
+def rv() -> RV | None:
+    if integridade().estado in ("adulterada", "ilegivel"):
+        return None
     with _servico() as (s, nucleo):
         pos = s.posicoes()
         total = nucleo + sum(p.valor for t, p in pos.items() if t not in s.tickers_nucleo)
@@ -385,7 +404,9 @@ def rv() -> RV:
         )
 
 
-def acompanhamento(ticker: str) -> dict[str, Any]:
+def acompanhamento(ticker: str) -> dict[str, Any] | None:
+    if integridade().estado in ("adulterada", "ilegivel"):
+        return None
     with _servico() as (s, nucleo):
         a = s.acompanhamento(ticker)
         a["gatilhos_abertos"] = [g for g in s.verificar(nucleo) if g.ticker == ticker.upper()]

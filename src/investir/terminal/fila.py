@@ -39,8 +39,8 @@ GUARDAS = "".join(
 )
 
 
-def caminho() -> Path:
-    return config.home() / "terminal-fila" / "fila.sqlite"
+def caminho(*, criar: bool = True) -> Path:
+    return config.home(criar=criar) / "terminal-fila" / "fila.sqlite"
 
 
 def normalizar_pergunta(pergunta: str) -> str:
@@ -66,7 +66,7 @@ def abrir(p: Path | None = None) -> sqlite3.Connection:
 
 def abrir_leitura(p: Path | None = None) -> sqlite3.Connection | None:
     """Abre a fila em modo somente leitura sem criar diretório nem arquivo."""
-    p = Path(p or caminho()).resolve()
+    p = Path(p or caminho(criar=False)).resolve()
     try:
         cf = sqlite3.connect(p.as_uri() + "?mode=ro", uri=True, timeout=30)
     except sqlite3.OperationalError:

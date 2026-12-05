@@ -136,6 +136,12 @@ def _debate_registrado(c: sqlite3.Connection, tid: int, evento: dict, existentes
     return ds[-1]["conteudo"]
 
 
+def _anotar_recusa_sem_ocultar_pedido(c: sqlite3.Connection, tid: int, versao_hash: str, motivo: str) -> None:
+    ultimo = O.ultimo_registro(c, tid)
+    if not (ultimo and ultimo["tipo"] == "pedido" and ultimo["versao_hash"] != versao_hash):
+        O.anotar_registro(c, tid, versao_hash, "recusado", None, motivo)
+
+
 def _registrar(c: sqlite3.Connection, store: Store, tid: int, versao_hash: str | None,
                dados: Dados | None) -> dict:
     # A conexão da oficina já tem a reserva de escrita. Cada append na memória
@@ -148,9 +154,7 @@ def _registrar(c: sqlite3.Connection, store: Store, tid: int, versao_hash: str |
         v = O.versao(c, tid, linha["n"]) if linha else None
         if v is None and O.ultima(c, tid) is not None:
             motivo = f"versão {versao_hash!r} não existe para a tese {tid}"
-            ultimo = O.ultimo_registro(c, tid)
-            if not (ultimo and ultimo["tipo"] == "pedido" and ultimo["versao_hash"] != versao_hash):
-                O.anotar_registro(c, tid, versao_hash, "recusado", None, motivo)
+            _anotar_recusa_sem_ocultar_pedido(c, tid, versao_hash, motivo)
             return {"registrado": False, "faltas": [motivo]}
     if v is None:
         raise ValueError(f"tese {tid} (versão {versao_hash}) não existe")
@@ -172,7 +176,7 @@ def _registrar(c: sqlite3.Connection, store: Store, tid: int, versao_hash: str |
         et = etapas(t, ver, resultado is not None)
         faltas = [f"{nome}: {', '.join(e['falta'])}" for nome, e in et.items() if not e["ok"]]
         if faltas:
-            O.anotar_registro(c, tid, v["hash"], "recusado", None, " | ".join(faltas))
+            _anotar_recusa_sem_ocultar_pedido(c, tid, v["hash"], " | ".join(faltas))
             return {"registrado": False, "faltas": faltas}
         # A memória é a fonte do predecessor, inclusive se o aceite da
         # versão anterior ainda não chegou à oficina.

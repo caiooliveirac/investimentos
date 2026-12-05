@@ -262,3 +262,60 @@ def test_memoria_ausente_com_wal_orfao_recusa_restauracao(tmp_path, dados):
         restaurar(copia, dados, somente_invalidos=True)
     assert wal.read_bytes() == b"journal de fixture sem arquivo principal"
     assert not memoria.exists()
+
+
+def test_root_nao_deixa_auxiliares_wal_com_dono_root(tmp_path, dados, monkeypatch):
+    import os
+    from investir import copia as mod_copia
+
+    radar = dados / "radar/radar.sqlite"
+    radar.chmod(0o640)
+    # Garante banco WAL sem auxiliares prévios (estado típico após parada dos serviços).
+    for sufixo in ("-wal", "-shm"):
+        radar.with_name(radar.name + sufixo).unlink(missing_ok=True)
+    assert not radar.with_name("radar.sqlite-wal").exists()
+
+    chowns: dict[Path, tuple[int, int]] = {}
+    metadados_orig = mod_copia._metadados
+
+    def metadados_falso(p: Path) -> dict:
+        m = metadados_orig(p)
+        if p.resolve().is_relative_to(dados.resolve()):
+            return m | {"uid": 999, "gid": 999}
+        return m | {"uid": 0, "gid": 0}
+
+    def chown_falso(p, uid, gid):
+        chowns[Path(p).resolve()] = (uid, gid)
+
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "chown", chown_falso)
+    monkeypatch.setattr(mod_copia, "_metadados", metadados_falso)
+
+    # 1) snapshot em WAL sem auxiliares: os auxiliares criados não podem ficar como root:root.
+    copia = snapshot(dados, tmp_path / "copias")
+    for sufixo in ("-wal", "-shm"):
+        aux = (radar.with_name(radar.name + sufixo)).resolve()
+        assert aux.exists()
+        assert chowns.get(aux) == (999, 999), f"snapshot deixou {aux.name} sem chown para dono do banco"
+        assert aux.stat().st_mode & 0o777 == 0o640
+
+    # 2) verificar_dados em WAL sem auxiliares: idem.
+    chowns.clear()
+    for sufixo in ("-wal", "-shm"):
+        radar.with_name(radar.name + sufixo).unlink(missing_ok=True)
+    verificar_dados(dados, referencia=copia)
+    for sufixo in ("-wal", "-shm"):
+        aux = (radar.with_name(radar.name + sufixo)).resolve()
+        assert aux.exists()
+        assert chowns.get(aux) == (999, 999), f"verificar_dados deixou {aux.name} sem chown"
+        assert aux.stat().st_mode & 0o777 == 0o640
+
+    # 3) restaurar banco WAL danificado: banco e eventuais auxiliares criados na verificação final recebem chown.
+    chowns.clear()
+    radar.write_bytes(b"corrompido")
+    restaurar(copia, dados, somente_invalidos=True)
+    for sufixo in ("-wal", "-shm"):
+        aux = (radar.with_name(radar.name + sufixo)).resolve()
+        if aux.exists():
+            assert chowns.get(aux) == (999, 999), f"restaurar deixou {aux.name} sem chown"
+            assert aux.stat().st_mode & 0o777 == 0o640

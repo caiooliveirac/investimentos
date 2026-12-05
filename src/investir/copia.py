@@ -8,7 +8,7 @@ operador/atualizador deve manter todos os leitores e escritores parados.
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 import fcntl
 import hashlib
@@ -71,6 +71,34 @@ def _abrir_ro(p: Path) -> sqlite3.Connection:
     return sqlite3.connect(p.as_uri() + "?mode=ro", uri=True, timeout=5)
 
 
+def _alinhar_auxiliares(p: Path, meta: dict, anteriores: set[Path]) -> None:
+    """Garante que auxiliares WAL criados ao abrir como root pertençam ao dono do banco."""
+    if os.geteuid() != 0 or (meta["uid"], meta["gid"]) == (0, 0):
+        return
+    for aux in _auxiliares(p)[:2]:  # -wal e -shm
+        try:
+            if aux.is_symlink() or not aux.exists():
+                continue
+            if aux not in anteriores or aux.stat().st_uid == 0:
+                _registrar_metadados(aux, meta)
+        except FileNotFoundError:
+            continue
+
+
+@contextmanager
+def _abrir_ro_seguro(p: Path):
+    meta = _metadados(p)
+    anteriores = {aux for aux in _auxiliares(p)[:2] if aux.exists() or aux.is_symlink()}
+    c = _abrir_ro(p)
+    try:
+        yield c, meta, anteriores
+    finally:
+        try:
+            c.close()
+        finally:
+            _alinhar_auxiliares(p, meta, anteriores)
+
+
 def _backup(origem: Path, destino: Path) -> str:
     # O arquivo de destino nunca é uma cópia do inode principal de um WAL.
     limite = time.monotonic() + 120
@@ -79,10 +107,11 @@ def _backup(origem: Path, destino: Path) -> str:
         if time.monotonic() > limite:
             raise ErroCopia("tempo limite do backup SQLite")
 
-    with closing(_abrir_ro(origem)) as src, closing(sqlite3.connect(destino)) as dst:
+    with _abrir_ro_seguro(origem) as (src, meta, anteriores), closing(sqlite3.connect(destino)) as dst:
         # Só WAL é um modo persistente no arquivo. Os demais modos de
         # rollback journal são escolhas feitas a cada conexão.
         journal = "wal" if src.execute("PRAGMA journal_mode").fetchone()[0] == "wal" else "delete"
+        _alinhar_auxiliares(origem, meta, anteriores)
         src.backup(dst, pages=256, progress=progresso, sleep=0.05)
         # O snapshot tem de abrir por si só, sem WAL/SHM.
         if dst.execute("PRAGMA journal_mode=DELETE").fetchone()[0] != "delete":
@@ -92,7 +121,7 @@ def _backup(origem: Path, destino: Path) -> str:
 
 
 def _integridade(p: Path) -> None:
-    with closing(_abrir_ro(p)) as c:
+    with _abrir_ro_seguro(p) as (c, _, _):
         if c.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise ErroCopia("integridade SQLite reprovada")
 

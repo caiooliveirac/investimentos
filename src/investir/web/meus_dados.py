@@ -11,6 +11,7 @@ import json
 import os
 import re
 import tempfile
+from contextlib import closing
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -61,11 +62,15 @@ def numero(txt: str | None, campo: str, obrigatorio: bool = True) -> Decimal | N
 
 
 def atual() -> dict[str, Any]:
-    """O que está valendo: o arquivo do painel, o arquivo à mão ou o último retrato do ritual."""
+    """O que está valendo: o arquivo do painel, o arquivo à mão ou o último retrato íntegro do ritual."""
     arq = dados.estado_arquivo()
     if arq:
         return arq
-    ev = dados.ultimo("estado")
+    c = dados.abrir_se_integra()
+    if c is None:
+        return {}
+    with closing(c):
+        ev = dados._ultimo(c, "estado")
     return ev["payload"] if ev else {}
 
 

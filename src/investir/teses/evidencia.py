@@ -176,7 +176,7 @@ class Dados:
 
     def __init__(self, mercado: Path | None = None, pesquisa: Path | None = None, radar: Path | None = None,
                  triagem_dir: Path | None = None, hoje: date | None = None):
-        h = config.home()
+        h = config.home(criar=False)
         self.hoje = hoje or date.today()
         self.mercado = self.pesquisa = self.radar = None
         try:
