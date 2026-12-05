@@ -24,7 +24,7 @@ from ..radar import mercado as rk
 from . import dados, paginas
 from .paginas import MESES, e, quando
 
-ICONE = {"gestora": "◆", "guru": "★", "fato": "!", "insider": "◎", "carta": "✉", "mercado": "↯", "manual": "✎", "discussao": "❝", "qualidade": "◇"}
+ICONE = {"gestora": "◆", "guru": "★", "fato": "!", "insider": "◎", "carta": "✉", "mercado": "↯", "manual": "✎", "discussao": "❝", "qualidade": "◇", "analise": "▲"}
 MOV = {"nova": "Nova posição", "aumento": "Aumentou", "reducao": "Reduziu", "zerou": "Zerou",
        "volume": "Volume", "maxima": "Máxima 52s", "qualidade_em_queda": "Qualidade em queda"}
 ACOES = {"descartar": "Descartar", "guardar": "Guardar", "promover": "Virar tese"}

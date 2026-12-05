@@ -26,6 +26,7 @@ Tudo aqui é gratuito e sem conta. A lista vive em `src/investir/radar/padrao.js
 | Verde, Encore, Kapitalo, Ibiuna (YouTube) | RSS do canal, sempre entra, 30 dias | carta |
 | XP Asset, Clube do Valor, Fundamentei, Tiago Reis, Investidor Sardinha (YouTube) | RSS do canal, só se citar papel | discussao |
 | Brazil Journal | RSS, 3 dias, só com ticker | mercado |
+| Casas de análise: BTG, XP, Itaú BBA, Bradesco BBI, Safra, Genial, Empiricus, bancos estrangeiros (Google Notícias) e Money Times, InfoMoney, Seu Dinheiro, Genial Analisa (RSS) | só com ticker e verbo de recomendação (eleva, rebaixa, preço-alvo, inicia cobertura); a fonte vira o nome da casa citada | analise |
 | Oaktree, Berkshire, Dynamo | página de cartas | carta |
 | CVM CDA (17 gestoras), SEC 13F (7 gurus), fatos relevantes | ver README | gestora/guru/fato |
 

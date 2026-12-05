@@ -575,3 +575,18 @@ def test_pautas_priorizam_tese_e_explicam(home):
     assert v.acao_tipo == "estudar" and "Guepardo" in v.por_que and "recompra" in v.por_que and "Gestor com histórico" in v.por_que
     assert any("passa no corte" in x for x in v.muda) and any("+20% em 12 meses" in x for x in v.muda)
     assert dossie.frase(its[1]) == "A empresa anunciou recompra de ações"
+
+
+def test_casas_de_analise_detecta_casa_e_filtra_recomendacao():
+    xml = """<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
+<item><title>BTG eleva preço-alvo de VULC3 e reitera compra</title><link>https://mt/1</link><pubDate>Thu, 03 Dec 2026 12:00:00 GMT</pubDate></item>
+<item><title>Itaú BBA rebaixa PRIO3 para neutro</title><link>https://mt/2</link><pubDate>Thu, 03 Dec 2026 12:00:00 GMT</pubDate></item>
+<item><title>VULC3 divulga resultado do 3T</title><link>https://mt/3</link><pubDate>Thu, 03 Dec 2026 12:00:00 GMT</pubDate></item>
+<item><title>Analista recomenda cautela com a bolsa</title><link>https://mt/4</link><pubDate>Thu, 03 Dec 2026 12:00:00 GMT</pubDate></item>
+</channel></rss>""".encode()
+    f = {"nome": "Money Times", "url": "u", "item": "analise", "dias": 3, "exigir_ticker": True, "filtro": "RECOMENDACAO", "detectar_casa": True}
+    its = feeds.de_rss(f, xml, {"VULC3", "PRIO3"}, hoje=date(2026, 12, 4))
+    assert [(i.fonte, i.tickers, i.tipo) for i in its] == [("BTG Pactual", ["VULC3"], "analise"), ("Itaú BBA", ["PRIO3"], "analise")]
+    assert feeds.casa_citada("XP Asset lança fundo") is None and feeds.casa_citada("Itaú corta alvo") == "Itaú"
+    gn = feeds.fontes_google_news({"google_news": [{"nome": "BTG", "q": "BTG", "item": "analise", "filtro": "RECOMENDACAO", "detectar_casa": True}]})
+    assert gn[0]["detectar_casa"] and gn[0]["filtro"] == "RECOMENDACAO"

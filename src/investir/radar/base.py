@@ -30,6 +30,7 @@ TIPOS = {
     "discussao": "Discussão",  # Bluesky e YouTube citando o papel
     "manual": "Você",  # tweet, artigo ou dica registrada à mão pelo Claude
     "qualidade": "Qualidade a preço",  # triagem da pesquisa: qualidade, retorno implícito e convicção de gestoras
+    "analise": "Casa de análise",  # recomendação, preço-alvo ou carteira de banco/corretora/research
 }
 ESTADOS = ("novo", "guardado", "descartado", "promovido")
 

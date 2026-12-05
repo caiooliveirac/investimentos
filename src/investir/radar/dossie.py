@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from . import jogo
 
 CORTE_NOTA = 0.70  # nota mínima da metodologia para virar tese sem justificativa extra
-PESO_TIPO = {"gestora": 3, "guru": 3, "insider": 3, "fato": 2, "carta": 2, "qualidade": 2, "mercado": 1, "discussao": 1, "manual": 2}
+PESO_TIPO = {"gestora": 3, "guru": 3, "insider": 3, "fato": 2, "carta": 2, "qualidade": 2, "mercado": 1, "discussao": 1, "manual": 2, "analise": 2}
 
 
 @dataclass
@@ -64,6 +64,9 @@ def _por_que(tk: str, itens: list[dict], teses: list, relacao: str, fontes: set[
         quem = ", ".join(nomes[:3]) + (f" e mais {len(nomes) - 3}" if len(nomes) > 3 else "")
         bom = " Gestor com histórico acima do Ibovespa." if fator > 1.02 else ""
         partes.append(f"Dinheiro de quem você segue entrando: {quem}.{bom}")
+    casas = sorted({i["fonte"] for i in itens if i["tipo"] == "analise"})
+    if casas:
+        partes.append(f"Casa de análise mudou de opinião ou citou o papel: {', '.join(casas[:3])}.")
     if any(i["payload"].get("sinal") == "recompra" for i in itens):
         partes.append("A própria empresa acha a ação barata (recompra).")
     saidas = sorted({i["fonte"] for i in itens if i["tipo"] in ("gestora", "guru") and _lado(i) < 0})
