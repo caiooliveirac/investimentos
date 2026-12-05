@@ -58,9 +58,13 @@ def _detalhe(r: dict) -> str:
         partes.append(f"Nota mais recente: {_dia(r['data_notas'])}.")
     cont = r.get("contagens", {})
     if "frescas" in cont:
-        partes.append(f"{cont['frescas']} atuais · {cont['antigas']} antigas · {cont['sem_nota']} sem nota.")
+        nf, na = cont["frescas"], cont["antigas"]
+        partes.append(f"{nf} {'atual' if nf == 1 else 'atuais'} · "
+                      f"{na} {'antiga' if na == 1 else 'antigas'} · {cont['sem_nota']} sem nota.")
     if "pendentes" in cont:
-        partes.append(f"Fila: {cont['pendentes']} pendentes · {cont['falhas']} investigações falhas · "
+        np, nfal = cont["pendentes"], cont["falhas"]
+        partes.append(f"Fila: {np} {'pendente' if np == 1 else 'pendentes'} · "
+                      f"{nfal} {'investigação falha' if nfal == 1 else 'investigações falhas'} · "
                       f"{cont['aguardando_dados']} aguardando dados.")
     return " ".join(partes)
 

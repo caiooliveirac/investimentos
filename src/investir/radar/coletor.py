@@ -338,7 +338,7 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
             return _por_papel(c, alvos, buscar)
 
     def x():
-        token = os.environ.get("INVESTIR_X_BEARER")
+        token = (os.environ.get("INVESTIR_X_BEARER") or "").strip()
         if not token:
             return {"status": DESABILITADA, "detalhe": "Falta configurar INVESTIR_X_BEARER."}
         if erro_contexto:

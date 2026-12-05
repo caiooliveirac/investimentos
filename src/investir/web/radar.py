@@ -30,10 +30,20 @@ MOV = {"nova": "Nova posição", "aumento": "Aumentou", "reducao": "Reduziu", "z
 ACOES = {"descartar": "Descartar", "guardar": "Guardar", "promover": "Virar tese"}
 
 
-def _conexoes() -> tuple[sqlite3.Connection, sqlite3.Connection | None, sqlite3.Connection | None]:
-    # GET em base ausente usa uma base vazia em memória; não disfarça a ausência
+def _conexoes(*, radar_ok: bool = True) -> tuple[sqlite3.Connection, sqlite3.Connection | None, sqlite3.Connection | None]:
+    # GET em base ausente ou ilegível usa uma base vazia em memória; não disfarça a ausência
     # criando radar.sqlite nem migra a base existente pelo painel.
-    return rbase.abrir_leitura() or rbase.abrir(":memory:"), dados._conn(), mbase.abrir_leitura()
+    r = None
+    if radar_ok:
+        try:
+            r = rbase.abrir_leitura()
+            if r is not None:
+                r.execute("SELECT 1 FROM itens LIMIT 1")
+        except (sqlite3.Error, OSError):
+            if r is not None:
+                r.close()
+            r = None
+    return r or rbase.abrir(":memory:"), dados._conn(), mbase.abrir_leitura()
 
 
 def _dia(d: str) -> str:

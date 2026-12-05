@@ -264,8 +264,9 @@ def saude_mercado(caminho: Path | None = None, hoje: date | None = None) -> dict
         leitura = Leitura(c, hoje)
         notas = leitura.notas(c)
         if base.tem_tabela(c, "coletas"):
-            out["ultima_tentativa"] = c.execute(
+            tentativa_mercado = c.execute(
                 "SELECT MAX(ts) FROM coletas WHERE fonte='mercado' AND status='iniciada'").fetchone()[0]
+            out["ultima_tentativa"] = tentativa_mercado or leitura.rodada.get("ts")
             out["ultimo_sucesso"] = c.execute(
                 "SELECT MAX(ts) FROM coletas WHERE fonte='mercado' AND status='ok'").fetchone()[0]
             for f, r in leitura.coletas.items():
@@ -281,10 +282,16 @@ def saude_mercado(caminho: Path | None = None, hoje: date | None = None) -> dict
         cont["frescas"] = sum(n["fresca"] for n in notas.values())
         cont["antigas"] = sum(not n["fresca"] and n["total"] is not None for n in notas.values())
         cont["sem_nota"] = sum(n["total"] is None for n in notas.values())
+        # Exclusão normal por liquidez continua marcando a nota histórica como antiga (bloqueia RV),
+        # mas não transforma uma rodada íntegra em falha/parcial permanente da saúde operacional.
+        antigas_com_lacuna = sum(
+            not n["fresca"] and n["total"] is not None and n.get("motivo") != ILIQUIDO
+            for n in notas.values()
+        )
         datas = sorted({n["data"] for n in notas.values() if n["data"]})
         out.update(status=leitura.rodada.get("status", "sem-dados"), ultimo_pregao=leitura.pregao,
                    data_notas=datas[-1] if datas else None, datas_notas=datas,
-                   notas_frescas=cont["frescas"] > 0 and cont["antigas"] == 0)
+                   notas_frescas=cont["frescas"] > 0 and antigas_com_lacuna == 0)
         return out
     except sqlite3.Error:
         return out | {"status": "erro"}

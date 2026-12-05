@@ -1151,3 +1151,33 @@ def test_saude_privacidade_e_aviso_no_hoje(cliente, chave, home, monkeypatch):
     monkeypatch.setattr(saude, "resumo", lambda: {"atencao": 0})
     assert 'class="aviso-saude"' not in cliente.get("/", headers=credencial).text
     assert cliente.get("/saude").content == b"ok"
+
+
+def test_mercado_filtro_liquidez_qualquer_preserva_liq_zero_e_rotulos(cliente, chave, home):
+    import re
+    from contextlib import closing
+    from investir.mercado import base as mbase
+
+    with closing(mbase.abrir(home / "mercado.sqlite")) as c:
+        c.execute("INSERT INTO ativos(ticker,classe,nome,setor,no_universo,atualizado_em) VALUES ('SEM3','acao','Sem Base',NULL,0,'t')")
+        c.execute("INSERT INTO coletas(ts,fonte,status,detalhe) VALUES ('2026-12-05T10:00:00+00:00','pontuacao','parcial','{}')")
+        c.commit()
+    credencial = h(token(chave))
+    r = cliente.get("/mercado?liq=0", headers=credencial)
+    assert r.status_code == 200
+    assert "SEM3" in r.text and "sem cotações" in r.text
+    assert "Liquidez: Qualquer" in r.text
+    assert "incompleta em: pontuação." in r.text
+    # Links de ordenação mantêm liq=0 em vez de descartá-lo por 0 == False.
+    links_ordem = re.findall(r'href="(/mercado\?[^"]*ordem=ticker[^"]*)"', r.text)
+    assert links_ordem and "liq=0" in links_ordem[0]
+
+
+def test_mercado_banco_vazio_nao_gera_erro_500_nem_modifica_arquivo(cliente, chave, home):
+    path = home / "mercado.sqlite"
+    path.write_bytes(b"")
+    credencial = h(token(chave))
+    assert cliente.get("/mercado", headers=credencial).status_code == 200
+    assert cliente.get("/ativo/TEST3", headers=credencial).status_code == 404
+    assert cliente.get("/api/serie/TEST3", headers=credencial).json()["velas"] == []
+    assert path.read_bytes() == b""

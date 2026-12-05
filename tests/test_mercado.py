@@ -418,3 +418,69 @@ def test_proxima_tentativa_sem_novos_pregoes_vencida(conn, monkeypatch):
     assert out["fontes"]["cotahist"]["status"] == "erro"
     assert out["fontes"]["tecnico"]["status"] == "erro"
     assert not frescor.saude_mercado(base.caminho(), date(2026, 12, 8))["notas_frescas"]
+
+
+def test_ativo_que_fica_iliquido_nao_invalida_saude_de_notas_mas_bloqueia_rv(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+    from unittest.mock import patch
+    from investir import saude
+    from investir.analise import adaptador
+    from investir.mercado import frescor
+    from investir.rv.servico import Mercado
+
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    path = tmp_path / "mercado.sqlite"
+    c = base.abrir(path)
+    for t in ("LIQ3", "QUEDA3"):
+        c.execute("INSERT INTO ativos(ticker,classe,nome,setor,no_universo,atualizado_em) VALUES (?,?,?,?,1,'t')",
+                  (t, "acao", t, "Energia"))
+
+    def rodar_dia(dia: str, liqs: dict[str, float], em: str):
+        for t, liq in liqs.items():
+            c.execute("INSERT INTO precos VALUES (?,?,10,10,10,10,?,100)", (t, dia, liq))
+            c.execute("""INSERT INTO tecnico(ticker,data,fechamento,mm200,momentum_12_1,vol_60d,
+                         drawdown_52s,volume_fin_med_60d,pregoes) VALUES (?,?,10,9,.1,.2,-.1,?,260)""",
+                      (t, dia, liq))
+            c.execute("INSERT INTO fundamentos VALUES (?,?,'fundamentus',?)",
+                      (dia, t, json.dumps({"cotacao": 10, "pl": 6, "pvp": 1, "roe": 0.2,
+                                           "margem_liquida": 0.15, "roic": 0.18, "div_bruta_patrimonio": 0.5,
+                                           "ev_ebit": 5, "dy": 0.06})))
+        c.commit()
+        with patch.object(base, "agora", return_value=em):
+            i = base.registrar_coleta(c, "mercado", "iniciada")
+            base.registrar_coleta(c, "fundamentus-acoes", "ok", {"tentativa": i, "data": dia, "tickers": list(liqs)})
+            base.registrar_coleta(c, "fundamentus-fiis", "ok", {"tentativa": i, "data": dia, "tickers": []})
+            base.registrar_coleta(c, "cotahist", "ok", {"tentativa": i, "ultimo_pregao": dia})
+            base.registrar_coleta(c, "tecnico", "ok", {"tentativa": i, "ultimo_pregao": dia, "tickers": list(liqs)})
+            base.registrar_coleta(c, "mercado", "ok", {"tentativa": i})
+            return adaptador.executar(path, hoje=date.fromisoformat(dia))
+
+    assert rodar_dia("2026-12-03", {"LIQ3": 5e7, "QUEDA3": 2e6}, "2026-12-03T22:00:00+00:00")["status"] == "ok"
+    # No pregão seguinte, QUEDA3 cai abaixo do mínimo de liquidez com coleta 100% íntegra.
+    assert rodar_dia("2026-12-04", {"LIQ3": 5e7, "QUEDA3": 5e5}, "2026-12-04T22:00:00+00:00")["status"] == "ok"
+
+    m = Mercado(path)
+    notas = m.pontuacao_atual(date(2026, 12, 4))
+    assert notas["LIQ3"]["fresca"] is True
+    assert notas["QUEDA3"]["fresca"] is False and notas["QUEDA3"]["motivo"] == frescor.ILIQUIDO
+    m.conn.close()
+
+    sm = frescor.saude_mercado(path, date(2026, 12, 4))
+    assert sm["notas"] == {"frescas": 1, "antigas": 1, "sem_nota": 0}
+    assert sm["notas_frescas"] is True
+    res = saude.resumo(agora_em=datetime(2026, 12, 5, 11, 0, tzinfo=UTC))["componentes"]
+    assert res["mercado"]["status"] == "ok" and res["notas"]["status"] == "ok"
+    c.close()
+
+
+def test_saude_mercado_legado_sem_iniciada_preenche_ultima_tentativa(tmp_path):
+    from investir.mercado import frescor
+
+    path = tmp_path / "mercado.sqlite"
+    c = base.abrir(path)
+    c.execute("INSERT INTO coletas(ts, fonte, status, detalhe) VALUES ('2026-12-04T22:00:00+00:00', 'mercado', 'ok', '{}')")
+    c.commit()
+    c.close()
+    sm = frescor.saude_mercado(path, date(2026, 12, 4))
+    assert sm["ultima_tentativa"] == "2026-12-04T22:00:00+00:00"
+    assert sm["ultimo_sucesso"] == "2026-12-04T22:00:00+00:00"

@@ -103,10 +103,12 @@ def _ritual(agora: datetime, hoje: date) -> dict:
     situacao = dados.situacao_ritual(hoje)
     sucesso = dados.ultimo_ritual_valido()
     registro = execucoes.leitura("ritual")
-    inicio = _ts(registro.get("inicio"))
-    fim = _ts(registro.get("fim"))
-    proposta = _ts(situacao.proposta_ts)
-    cli_mais_recente = inicio and (not proposta or (fim or inicio) >= proposta)
+    inicio_dt = _instante(registro.get("inicio"))
+    fim_dt = _instante(registro.get("fim"))
+    proposta_dt = _instante(situacao.proposta_ts)
+    inicio = inicio_dt.isoformat() if inicio_dt else None
+    proposta = proposta_dt.isoformat() if proposta_dt else None
+    cli_mais_recente = inicio_dt is not None and (proposta_dt is None or (fim_dt or inicio_dt) >= proposta_dt)
     tentativa = inicio if cli_mais_recente else proposta
     status, detalhe = {
         "sem_dados": ("sem_dados", "Preencha Meus dados para iniciar o ritual."),
@@ -135,7 +137,7 @@ def _ritual(agora: datetime, hoje: date) -> dict:
             status, detalhe = "atrasado", "A última execução usou macro vencido ou inválido."
         elif registro["status"] == "incompleto" and status == "ok":
             status, detalhe = "parcial", "A última execução recebeu dados incompletos."
-        elif registro["status"] == "iniciada" and (not proposta or inicio >= proposta):
+        elif registro["status"] == "iniciada" and (proposta_dt is None or inicio_dt >= proposta_dt):
             status, detalhe = (
                 ("em_andamento", "Ritual em andamento; ainda sem conclusão.")
                 if _recente(inicio, agora, timedelta(hours=1)) else
@@ -317,7 +319,7 @@ def resumo(*, agora_em: datetime | None = None) -> dict:
     A ausência de registro legado permanece sem confirmação, nunca vira sucesso.
     """
     agora = (agora_em or datetime.now(UTC)).astimezone(UTC)
-    hoje = agora.astimezone().date() if agora_em else date.today()
+    hoje = agora.astimezone(BAHIA).date() if agora_em else date.today()
     try:
         mercado, notas = _mercado(agora)
     except Exception:

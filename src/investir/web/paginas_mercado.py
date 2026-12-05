@@ -114,7 +114,7 @@ PLURAL = {"acao": "ações", "fii": "FIIs", "etf": "ETFs"}
 
 def _qs(params: dict, **mud) -> str:
     p = {**params, **mud}
-    p = {k: v for k, v in p.items() if v not in (None, "", False)}
+    p = {k: v for k, v in p.items() if v is not None and v != "" and v is not False}
     return "?" + urlencode(p) if p else ""
 
 
@@ -151,7 +151,7 @@ def mercado(todas: dict[str, list[Linha]], params: dict, datas: dict, coletas: l
 
     # filtros
     estado = {"classe": classe, "setor": setor, "interesse": interesse, "q": busca.lower() if busca else "",
-              "universo": "1" if so_universo else "", "liq": liq_min if liq_min != 1_000_000 else "",
+              "universo": "1" if so_universo else "", "liq": str(liq_min) if liq_min != 1_000_000 else "",
               "ordem": params.get("ordem") or "", "dir": params.get("dir") or ""}
     abas = "".join(
         f'<a href="/mercado{_qs({"classe": k})}"{" aria-current=page" if k == classe else ""}>{nome}'
@@ -237,8 +237,21 @@ def mercado(todas: dict[str, list[Linha]], params: dict, datas: dict, coletas: l
     fontes = (f"Fundamentos de {data_curta(date.fromisoformat(df))} (Fundamentus)" if df else "Sem fundamentos ainda") + " · " + \
              (f"cotações até {data_curta(date.fromisoformat(dt))} (COTAHIST, B3)" if dt else "sem cotações ainda") + \
              (f" · nota mais recente de {data_curta(date.fromisoformat(datas['pontuacao']))}" if datas.get("pontuacao") else "")
+    nomes_fonte = {
+        "mercado": "coleta de mercado",
+        "pontuacao": "pontuação",
+        "cotahist": "COTAHIST",
+        "tecnico": "indicadores técnicos",
+        "fundamentus": "Fundamentus",
+        "fundamentus-acoes": "Fundamentus (ações)",
+        "fundamentus-fiis": "Fundamentus (FIIs)",
+        "fundamentus-setores": "setores",
+        "cvm-fii": "CVM (FIIs)",
+        "noticias": "notícias",
+    }
     erros = [c for c in coletas if c["status"] in ("erro", "parcial", "iniciada")]
-    aviso = (f'<p class="aviso-coleta">Coleta ou pontuação incompleta em: {e(", ".join(c["fonte"] for c in erros))}. '
+    aviso = (f'<p class="aviso-coleta">Coleta ou pontuação incompleta em: '
+             f'{e(", ".join(nomes_fonte.get(c["fonte"], c["fonte"]) for c in erros))}. '
              "Confira a data e o frescor de cada nota.</p>") if erros else ""
     corpo_html = f"""<section class="cabeca curta">
   <p class="data">Renda variável</p>
