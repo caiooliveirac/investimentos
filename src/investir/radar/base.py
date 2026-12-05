@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS carteiras (
 
 
 def caminho(*, criar: bool = True) -> Path:
-    d = config.home() / "radar"
+    d = config.home(criar=criar) / "radar"
     if criar:
         d.mkdir(parents=True, exist_ok=True)
     return d / "radar.sqlite"
@@ -117,9 +117,13 @@ def caminho(*, criar: bool = True) -> Path:
 
 def abrir(path: Path | str | None = None) -> sqlite3.Connection:
     c = sqlite3.connect(str(path or caminho()), timeout=30)
-    c.row_factory = sqlite3.Row
-    c.executescript(SCHEMA)
-    _migrar_coletas(c)
+    try:
+        c.row_factory = sqlite3.Row
+        c.executescript(SCHEMA)
+        _migrar_coletas(c)
+    except BaseException:
+        c.close()
+        raise
     return c
 
 

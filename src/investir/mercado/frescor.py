@@ -123,17 +123,30 @@ def ultimas_notas(c: sqlite3.Connection) -> dict[str, dict]:
             out.setdefault(t, d)
         # Legado podia carimbar uma nota com data artificial (p.ex. sábado). Se há
         # nota posterior à data válida e sem proveniência, preferir a última comprovada.
-        for t, n in out.items():
-            if n["justificativa"].get("coletas"):
-                continue
-            r = c.execute(
-                """SELECT * FROM pontuacao WHERE ticker=? AND total IS NOT NULL
-                   AND CASE WHEN json_valid(justificativa) THEN json_type(justificativa, '$.coletas') END='object'
-                   ORDER BY data DESC, metodologia_versao DESC LIMIT 1""", (t,)
-            ).fetchone()
-            if r:
-                out[t] = dict(r)
-                out[t]["justificativa"] = _objeto(r["justificativa"])
+        faltam = {t for t, n in out.items() if not n["justificativa"].get("coletas")}
+        if faltam:
+            # O esquema histórico tem PK (data,ticker,metodologia_versao),
+            # não um índice por ticker. Fazer um SELECT por ativo varria o
+            # histórico repetidamente. Agrupa de uma vez as últimas datas
+            # comprováveis; desempata pela mesma metodologia que antes.
+            comprovadas = c.execute(
+                """SELECT p.* FROM pontuacao p JOIN
+                   (SELECT ticker, MAX(data) d FROM pontuacao WHERE total IS NOT NULL
+                    AND CASE WHEN json_valid(justificativa)
+                             THEN json_type(justificativa, '$.coletas') END='object'
+                    GROUP BY ticker) u ON u.ticker=p.ticker AND u.d=p.data
+                   WHERE p.total IS NOT NULL
+                   AND CASE WHEN json_valid(p.justificativa)
+                            THEN json_type(p.justificativa, '$.coletas') END='object'
+                   ORDER BY p.metodologia_versao DESC"""
+            )
+            for r in comprovadas:
+                t = r["ticker"]
+                if t in faltam:
+                    out[t] = dict(r)
+                    out[t]["justificativa"] = _objeto(r["justificativa"])
+                    faltam.remove(t)
+
     return out
 
 

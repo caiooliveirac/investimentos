@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
 from datetime import date, datetime
 from urllib.parse import urlencode, urlparse
 
@@ -30,20 +30,29 @@ MOV = {"nova": "Nova posição", "aumento": "Aumentou", "reducao": "Reduziu", "z
 ACOES = {"descartar": "Descartar", "guardar": "Guardar", "promover": "Virar tese"}
 
 
-def _conexoes(*, radar_ok: bool = True) -> tuple[sqlite3.Connection, sqlite3.Connection | None, sqlite3.Connection | None]:
-    # GET em base ausente ou ilegível usa uma base vazia em memória; não disfarça a ausência
-    # criando radar.sqlite nem migra a base existente pelo painel.
+@contextmanager
+def _conexoes(*, radar_ok: bool = True):
+    # GET não cria/migra radar.sqlite. Registra cada conexão na pilha
+    # imediatamente, inclusive se uma abertura seguinte falhar.
     r = None
     if radar_ok:
         try:
             r = rbase.abrir_leitura()
             if r is not None:
-                r.execute("SELECT 1 FROM itens LIMIT 1")
+                r.execute("SELECT 1 FROM itens LIMIT 1").fetchall()
         except (sqlite3.Error, OSError):
             if r is not None:
                 r.close()
             r = None
-    return r or rbase.abrir(":memory:"), dados._conn(), mbase.abrir_leitura()
+    with ExitStack() as pilha:
+        r = pilha.enter_context(closing(r or rbase.abrir(":memory:")))
+        mem = dados._conn()
+        if mem is not None:
+            pilha.callback(mem.close)
+        m = mbase.abrir_leitura()
+        if m is not None:
+            pilha.callback(m.close)
+        yield r, mem, m
 
 
 def _dia(d: str) -> str:
@@ -318,8 +327,7 @@ async def tela(request: Request) -> Response:
     lista = request.query_params.get("vista") == "lista" or tipo is not None
     todas = request.query_params.get("todas") == "1"
     saude = rbase.saude_fontes()
-    r, mem, m = _conexoes()
-    with closing(r):
+    with _conexoes() as (r, mem, m):
         f = jogo.feed(r, mem, m, estado=estado, tipo=tipo, limite=60 if lista else 100000)
         p = jogo.placar(r, mem)
         revisar = jogo.teses_a_revisar(f["teses"], f["todos"])
@@ -357,9 +365,6 @@ async def tela(request: Request) -> Response:
                 for k, n in (("novo", "Novas"), ("guardado", "Guardadas"), ("promovido", "Viraram tese"), ("descartado", "Ignoradas")))
             topo = (f'<nav class="rd-filtros"><p class="rd-resumo-topo">{resumo}</p>'
                     f'<div class="rd-estados">{estados}<a href="/radar?vista=lista">Uma por fonte</a></div></nav>')
-    for c in (mem, m):
-        if c is not None:
-            c.close()
     corpo = f"""<link rel="stylesheet" href="/static/radar.css">
 <section class="cabeca rd-cabeca"><div><h1>Radar</h1>
 <p>Uma empresa por cartão, com o motivo de estar aqui, o que mudou e o que fazer. Primeiro o que mexe nas suas teses,
@@ -376,8 +381,7 @@ async def ideia(request: Request) -> Response:
         iid = int(request.path_params["id"])
     except ValueError:
         return PlainTextResponse("Ideia inválida.", status_code=400)
-    r, mem, m = _conexoes()
-    with closing(r):
+    with _conexoes() as (r, mem, m):
         f = jogo.feed(r, mem, m, estado=None, limite=100000)
         it = next((i for i in f["itens"] if i["id"] == iid), None)
         if it is None:
@@ -388,10 +392,6 @@ async def ideia(request: Request) -> Response:
         ctx = rk.contexto(m, it["tickers"])
         mesmos = [i for i in f["todos"] if i["id"] != iid and set(i["tickers"]) & set(it["tickers"])][:12]
         cartao = _cartao(it, ctx, m, f"/radar/ideia/{iid}", detalhe=True)
-    if m is not None:
-        m.close()
-    if mem is not None:
-        mem.close()
     rel = "".join(
         f'<li><a href="/radar/ideia/{i["id"]}">{e(i["titulo"])}</a><span class="rd-sub">{e(i["fonte"])} · {_dia(i["data_evento"])} · {e(i["estado"])}</span></li>'
         for i in mesmos

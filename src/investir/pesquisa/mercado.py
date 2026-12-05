@@ -16,6 +16,7 @@ import io
 import json
 import re
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -53,10 +54,9 @@ def _gravar(c: sqlite3.Connection, d: Dado) -> Dado:
 
 # ------------------------------------------------------------------ preços
 def preco_b3(c: sqlite3.Connection, ticker: str, em: date, mercado: Path) -> Dado:
-    m = sqlite3.connect(f"file:{mercado}?mode=ro", uri=True)
-    rows = m.execute("SELECT data, fechamento, volume_fin FROM precos WHERE ticker=? AND data<=? "
-                     "ORDER BY data DESC LIMIT 30", (ticker, em.isoformat())).fetchall()
-    m.close()
+    with closing(sqlite3.connect(Path(mercado).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as m:
+        rows = m.execute("SELECT data, fechamento, volume_fin FROM precos WHERE ticker=? AND data<=? "
+                         "ORDER BY data DESC LIMIT 30", (ticker, em.isoformat())).fetchall()
     if not rows:
         raise LookupError(f"sem preço de {ticker} até {em}")
     corpo = json.dumps({"fonte": "B3 COTAHIST via mercado.sqlite", "ticker": ticker,

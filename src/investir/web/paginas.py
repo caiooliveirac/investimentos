@@ -10,7 +10,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from ..models import Policy
-from .dados import Resumo
+from .dados import Integridade, Resumo
 
 TZ = ZoneInfo("America/Bahia")
 TIPOS = {
@@ -157,20 +157,31 @@ def _layout(titulo: str, ativo: str, email: str, corpo: str, selo: str = "", scr
 {sub}{corpo}
 </main>
 <footer class="rodape">
-  <p>Somente leitura. O Investir propõe; quem executa é você. Nenhuma ordem sai daqui.</p>
+  <p>{selo}</p>
+  <p>No mundo financeiro: somente leitura. O Investir propõe; quem executa é você. Nenhuma ordem sai daqui.</p>
+  <p>Escrita local, auditável: seus dados, rascunhos de teses, triagem, pedidos e memória.
+    Os trabalhadores registram na memória; o painel só a lê.</p>
   <p><a href="/saude/detalhe"{" aria-current=page" if ativo == "saude" else ""}>Saúde operacional</a></p>
 </footer>
 </body>
 </html>"""
 
 
-def selo(integ) -> str:
+ROTULOS_MEMORIA = {
+    "ausente": ("Memória ausente", "neutro", "O banco da memória ainda não existe."),
+    "vazia": ("Memória vazia", "neutro", "O banco existe, mas ainda não tem eventos."),
+    "integra": ("Memória íntegra", "ok", "Cadeia de hashes verificada."),
+    "adulterada": ("Memória adulterada", "ruim", "A cadeia de hashes não confere."),
+    "ilegivel": ("Memória ilegível", "ruim", "Não foi possível ler ou validar o banco."),
+}
+
+
+def selo(integ: Integridade) -> str:
+    texto, classe, dica = ROTULOS_MEMORIA[integ.estado]
     if integ.integra:
-        return (
-            f'<span class="selo ok" title="Cadeia de hashes íntegra · {integ.eventos} eventos · '
-            f'último {e(integ.ultimo_hash[:12])}">Memória íntegra</span>'
-        )
-    return '<span class="selo ruim">Memória adulterada</span>'
+        dica += f" {integ.eventos} eventos · último {integ.ultimo_hash[:12]}"
+    return f'<span class="selo {classe}" title="{e(dica)}">{texto}</span>'
+
 
 
 # ---------- Hoje ----------
@@ -210,6 +221,10 @@ def _cabecalho(r: Resumo) -> str:
                f"macro de {data_curta(date.fromisoformat(s.macro_da_proposta))}")
         detalhes.append(f"Política v{e(p.get('policy_version', '?'))} · entradas {e(p.get('inputs_hash', ''))}")
         status = '<span class="pilula feita">Proposta atual</span>' + _status_decisao(r)
+    elif s.status == "memoria_indisponivel":
+        manchete = "Não há uma proposta confiável: a memória não pôde ser validada."
+        sub = "Confira a saúde operacional antes de decidir."
+        status = '<span class="pilula alerta">Memória indisponível</span>'
     elif s.status == "sem_dados":
         manchete = "Ainda não há dados para uma proposta."
         sub = "Informe o dinheiro do mês, os gastos, a reserva e as dívidas em Meus dados."
@@ -415,13 +430,19 @@ def _dividas(r: Resumo) -> str:
 
 # ---------- Memória ----------
 
-def memoria(evs: list[dict], tipo: str | None, contagem: dict[str, int], email: str, selo: str = "") -> str:
+def memoria(evs: list[dict], tipo: str | None, contagem: dict[str, int], email: str, selo: str = "",
+            *, estado_memoria: str = "integra") -> str:
     total = sum(contagem.values())
     filtros = [f'<a href="/memoria"{" aria-current=true" if tipo is None else ""}>Tudo <span>{total}</span></a>']
     for k, nome in TIPOS.items():
         if contagem.get(k):
             filtros.append(f'<a href="/memoria?tipo={k}"{" aria-current=true" if tipo == k else ""}>{nome} <span>{contagem[k]}</span></a>')
-    itens = "".join(_evento(ev) for ev in evs) or '<p class="vazio">Nenhum evento ainda.</p>'
+    if estado_memoria in ("adulterada", "ilegivel"):
+        itens = '<p class="vazio">Histórico indisponível: a memória não pôde ser validada.</p>'
+    elif estado_memoria == "ausente":
+        itens = '<p class="vazio">A memória ainda não foi criada.</p>'
+    else:
+        itens = "".join(_evento(ev) for ev in evs) or '<p class="vazio">Nenhum evento ainda.</p>'
     corpo = f"""<section class="cabeca curta">
   <p class="data">Memória só de acréscimo</p>
   <h1>Tudo o que o sistema viu, propôs e você decidiu.</h1>

@@ -10,11 +10,12 @@ import hashlib
 import json
 import re
 import sqlite3
-from contextlib import closing
-from dataclasses import dataclass, field
+from contextlib import ExitStack, closing, contextmanager
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 
 from .. import config
 from ..models import Policy
@@ -23,10 +24,15 @@ from ..store import Store
 
 
 def _conn() -> sqlite3.Connection | None:
-    p = config.db_path()
-    if not p.exists():
+    return _abrir_ro(config.db_path(criar=False))
+
+
+def _abrir_ro(p: Path) -> sqlite3.Connection | None:
+    try:
+        p.stat()
+    except FileNotFoundError:
         return None
-    c = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+    c = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
     c.row_factory = sqlite3.Row
     return c
 
@@ -37,18 +43,22 @@ def _row(r: sqlite3.Row) -> dict[str, Any]:
     return d
 
 
+def _eventos(c: sqlite3.Connection, tipo: str | None, limite: int) -> list[dict[str, Any]]:
+    q, args = "SELECT * FROM events", []
+    if tipo:
+        q += " WHERE type = ?"
+        args.append(tipo)
+    q += " ORDER BY id DESC LIMIT ?"
+    args.append(limite)
+    return [_row(r) for r in c.execute(q, args)]
+
+
 def eventos(tipo: str | None = None, limite: int = 50) -> list[dict[str, Any]]:
     c = _conn()
     if c is None:
         return []
     with closing(c):
-        q, args = "SELECT * FROM events", []
-        if tipo:
-            q += " WHERE type = ?"
-            args.append(tipo)
-        q += " ORDER BY id DESC LIMIT ?"
-        args.append(limite)
-        return [_row(r) for r in c.execute(q, args)]
+        return _eventos(c, tipo, limite)
 
 
 def ultimo(tipo: str) -> dict[str, Any] | None:
@@ -56,15 +66,28 @@ def ultimo(tipo: str) -> dict[str, Any] | None:
     return ev[0] if ev else None
 
 
+def _ultimo(c: sqlite3.Connection, tipo: str) -> dict[str, Any] | None:
+    ev = _eventos(c, tipo, 1)
+    return ev[0] if ev else None
+
+
+def _decisao_de(c: sqlite3.Connection, proposta_id: int) -> dict[str, Any] | None:
+    r = c.execute(
+        "SELECT * FROM events WHERE type='decisao' AND ref=? ORDER BY id DESC LIMIT 1", (proposta_id,)
+    ).fetchone()
+    return _row(r) if r else None
+
+
 def decisao_de(proposta_id: int) -> dict[str, Any] | None:
     c = _conn()
     if c is None:
         return None
     with closing(c):
-        r = c.execute(
-            "SELECT * FROM events WHERE type='decisao' AND ref=? ORDER BY id DESC LIMIT 1", (proposta_id,)
-        ).fetchone()
-        return _row(r) if r else None
+        return _decisao_de(c, proposta_id)
+
+
+def _contagem(c: sqlite3.Connection) -> dict[str, int]:
+    return {r["type"]: r["n"] for r in c.execute("SELECT type, COUNT(*) n FROM events GROUP BY type")}
 
 
 def contagem() -> dict[str, int]:
@@ -72,30 +95,64 @@ def contagem() -> dict[str, int]:
     if c is None:
         return {}
     with closing(c):
-        return {r["type"]: r["n"] for r in c.execute("SELECT type, COUNT(*) n FROM events GROUP BY type")}
+        return _contagem(c)
 
 
-@dataclass
+EstadoMemoria = Literal["ausente", "vazia", "integra", "adulterada", "ilegivel"]
+
+
+@dataclass(frozen=True)
 class Integridade:
-    integra: bool
-    eventos: int
-    ultimo_hash: str
+    estado: EstadoMemoria
+    eventos: int = 0  # prefixo verificado
+    ultimo_hash: str | None = None
+
+    @property
+    def integra(self) -> bool:
+        """Selo positivo apenas quando há eventos e todos foram verificados."""
+        return self.estado == "integra"
+
+
+def _integridade(c: sqlite3.Connection) -> Integridade:
+    prev, n = "genesis", 0
+    for r in c.execute("SELECT id, ts, type, author, ref, payload, prev_hash, hash FROM events ORDER BY id"):
+        digest = hashlib.sha256(
+            f"{prev}|{r['ts']}|{r['type']}|{r['author']}|{r['ref']}|{r['payload']}".encode()
+        ).hexdigest()
+        if r["prev_hash"] != prev or r["hash"] != digest:
+            return Integridade("adulterada", n, prev)
+        prev, n = r["hash"], n + 1
+        # Hash correto não torna JSON ilegível em dado utilizável.
+        if not isinstance(json.loads(r["payload"]), dict):
+            return Integridade("ilegivel")
+    return Integridade("integra" if n else "vazia", n, prev)
 
 
 def integridade() -> Integridade:
-    c = _conn()
-    if c is None:
-        return Integridade(True, 0, "genesis")
-    prev, n = "genesis", 0
-    with closing(c):
-        for r in c.execute("SELECT * FROM events ORDER BY id"):
-            digest = hashlib.sha256(
-                f"{prev}|{r['ts']}|{r['type']}|{r['author']}|{r['ref']}|{r['payload']}".encode()
-            ).hexdigest()
-            if r["prev_hash"] != prev or r["hash"] != digest:
-                return Integridade(False, n, prev)
-            prev, n = r["hash"], n + 1
-    return Integridade(True, n, prev)
+    try:
+        c = _conn()
+        if c is None:
+            return Integridade("ausente")
+        with closing(c):
+            return _integridade(c)
+    except (sqlite3.Error, OSError, ValueError, TypeError, IndexError):
+        return Integridade("ilegivel")
+
+
+def retrato_memoria(tipo: str | None) -> tuple[list[dict], dict[str, int], Integridade]:
+    """A lista, contagens e selo referem-se ao mesmo snapshot, sem cache."""
+    try:
+        c = _conn()
+        if c is None:
+            return [], {}, Integridade("ausente")
+        with closing(c):
+            c.execute("BEGIN")
+            integ = _integridade(c)
+            if integ.estado in ("adulterada", "ilegivel"):
+                return [], {}, integ
+            return _eventos(c, tipo, 200), _contagem(c), integ
+    except (sqlite3.Error, OSError, ValueError, TypeError, IndexError):
+        return [], {}, Integridade("ilegivel")
 
 
 def politica() -> Policy:
@@ -144,16 +201,20 @@ def rodada_valida(payload: dict) -> bool:
     return status_rodada(payload) == "ok"
 
 
+def _ultimo_ritual_valido(c: sqlite3.Connection) -> str | None:
+    for r in c.execute("SELECT ts, payload FROM events WHERE type='proposta' ORDER BY id DESC"):
+        if rodada_valida(json.loads(r["payload"])):
+            return r["ts"]
+    return None
+
+
 def ultimo_ritual_valido() -> str | None:
     """Último registro comprovadamente válido; não publica o conteúdo da memória."""
     c = _conn()
     if c is None:
         return None
     with closing(c):
-        for r in c.execute("SELECT ts, payload FROM events WHERE type='proposta' ORDER BY id DESC"):
-            if rodada_valida(json.loads(r["payload"])):
-                return r["ts"]
-    return None
+        return _ultimo_ritual_valido(c)
 
 
 def _situacao_ritual(hoje: date, pol: Policy, arq: dict | None, p: dict | None, m: dict | None) -> SituacaoRitual:
@@ -189,8 +250,7 @@ def _situacao_ritual(hoje: date, pol: Policy, arq: dict | None, p: dict | None, 
 
 def situacao_ritual(hoje: date | None = None) -> SituacaoRitual:
     """Situação atual do ritual, reutilizável pela saúde sem renderizar o painel."""
-    arq = estado_arquivo()
-    return _situacao_ritual(hoje or date.today(), config.load_policy(arq or {}), arq, ultimo("proposta"), ultimo("macro"))
+    return resumo(hoje).situacao_ritual
 
 
 @dataclass
@@ -206,6 +266,7 @@ class Resumo:
     decisao: dict[str, Any] | None
     integridade: Integridade
     situacao_ritual: SituacaoRitual
+    ultimo_ritual_valido: str | None = None
     contagem: dict[str, int] = field(default_factory=dict)
     faltando: list[str] = field(default_factory=list)  # campos de "Meus dados" ainda em branco
 
@@ -220,15 +281,33 @@ class Resumo:
         return self.situacao_ritual.idade_macro
 
 
-def resumo() -> Resumo:
-    hoje, arq = date.today(), estado_arquivo()
+def resumo(hoje: date | None = None) -> Resumo:
+    hoje, arq = hoje or date.today(), estado_arquivo()
     pol = config.load_policy(arq or {})
-    m = ultimo("macro")
-    p = ultimo("proposta")
-    e = ultimo("estado")
-    situacao = _situacao_ritual(hoje, pol, arq, p, m)
-    # O resumo (inclusive o JSON) contém apenas a proposta atual. As rodadas
-    # anteriores continuam na memória, com seus carimbos e payloads intactos.
+    m = p = e = decisao = sucesso = None
+    contagens = {}
+    try:
+        c = _conn()
+        integ = Integridade("ausente")
+        if c is not None:
+            with closing(c):
+                c.execute("BEGIN")
+                integ = _integridade(c)
+                if integ.integra:
+                    m, p, e = (_ultimo(c, tipo) for tipo in ("macro", "proposta", "estado"))
+                    sucesso = _ultimo_ritual_valido(c)
+                    decisao = _decisao_de(c, p["id"]) if p else None
+                if integ.estado != "ilegivel":
+                    contagens = _contagem(c)
+        situacao = _situacao_ritual(hoje, pol, arq, p, m)
+    except (sqlite3.Error, OSError, ValueError, TypeError, IndexError, KeyError):
+        integ = Integridade("ilegivel")
+        m = p = e = decisao = sucesso = None
+        contagens = {}
+        situacao = _situacao_ritual(hoje, pol, arq, None, None)
+    if integ.estado in ("adulterada", "ilegivel"):
+        situacao = replace(situacao, status="memoria_indisponivel")
+    # Apenas a proposta atual e de uma cadeia verificada pode orientar a Home.
     p = p if situacao.status == "atual" else None
     return Resumo(
         hoje=hoje,
@@ -239,10 +318,11 @@ def resumo() -> Resumo:
         proposta=p["payload"] if p else None,
         proposta_id=p["id"] if p else None,
         proposta_ts=situacao.proposta_ts,
-        decisao=decisao_de(p["id"]) if p else None,
-        integridade=integridade(),
+        decisao=decisao if p else None,
+        integridade=integ,
         situacao_ritual=situacao,
-        contagem=contagem(),
+        ultimo_ritual_valido=sucesso,
+        contagem=contagens,
         faltando=(arq or {}).get("faltando") or [],
     )
 
@@ -253,8 +333,9 @@ class _StoreLeitura(Store):
     """O Store do MCP, aberto em modo ro: append falha em vez de gravar."""
 
     def __init__(self, path: Path):  # noqa: D107 - não roda o SCHEMA
-        self.conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-        self.conn.row_factory = sqlite3.Row
+        self.conn = _abrir_ro(path)
+        if self.conn is None:
+            raise FileNotFoundError(path)
 
 
 TICKER_NUCLEO = re.compile(r"\b[A-Z]{4}\d{1,2}\b")
@@ -270,35 +351,38 @@ class RV:
     gatilhos: list[Any]
 
 
-def _servico() -> tuple[RendaVariavel, float]:
+@contextmanager
+def _servico():
     pol = config.load_policy()
     p = config.db_path()
-    store = _StoreLeitura(p) if p.exists() else Store(":memory:")
-    nucleo = {t for c in pol.core for t in TICKER_NUCLEO.findall(c.instrument)}
-    rv = RendaVariavel(store, Mercado(config.home() / "mercado.sqlite"), pol.renda_variavel, nucleo)
-    return rv, float(sum(c.current_value for c in pol.core))
+    with ExitStack() as pilha:
+        store = pilha.enter_context(_StoreLeitura(p) if p.exists() else Store(":memory:"))
+        mercado = pilha.enter_context(closing(Mercado(config.home() / "mercado.sqlite")))
+        nucleo = {t for c in pol.core for t in TICKER_NUCLEO.findall(c.instrument)}
+        rv = RendaVariavel(store, mercado, pol.renda_variavel, nucleo)
+        yield rv, float(sum(c.current_value for c in pol.core))
 
 
 def rv() -> RV:
-    s, nucleo = _servico()
-    pos = s.posicoes()
-    total = nucleo + sum(p.valor for t, p in pos.items() if t not in s.tickers_nucleo)
-    teses, _ = s.teses()
-    return RV(
-        politica=s.pol,
-        investido_total=total,
-        posicoes=[{"ticker": t, "quantidade": p.quantidade, "preco_medio": p.preco_medio, "preco_atual": p.preco_atual,
-                   "valor": p.valor, "peso": p.valor / total if total else None, "classe": p.classe, "grupo": p.grupo,
-                   "nucleo": t in s.tickers_nucleo, "teses": sorted(p.tese_ids)} for t, p in sorted(pos.items())],
-        estados=s.estados(),
-        teses=teses,
-        gatilhos=s.verificar(nucleo),
-    )
+    with _servico() as (s, nucleo):
+        pos = s.posicoes()
+        total = nucleo + sum(p.valor for t, p in pos.items() if t not in s.tickers_nucleo)
+        teses, _ = s.teses()
+        return RV(
+            politica=s.pol,
+            investido_total=total,
+            posicoes=[{"ticker": t, "quantidade": p.quantidade, "preco_medio": p.preco_medio, "preco_atual": p.preco_atual,
+                       "valor": p.valor, "peso": p.valor / total if total else None, "classe": p.classe, "grupo": p.grupo,
+                       "nucleo": t in s.tickers_nucleo, "teses": sorted(p.tese_ids)} for t, p in sorted(pos.items())],
+            estados=s.estados(),
+            teses=teses,
+            gatilhos=s.verificar(nucleo),
+        )
 
 
 def acompanhamento(ticker: str) -> dict[str, Any]:
-    s, nucleo = _servico()
-    a = s.acompanhamento(ticker)
-    a["gatilhos_abertos"] = [g for g in s.verificar(nucleo) if g.ticker == ticker.upper()]
-    a["teses"] = {tid: t for tid, t in s.teses()[0].items() if tid in a["estado_teses"]}
-    return a
+    with _servico() as (s, nucleo):
+        a = s.acompanhamento(ticker)
+        a["gatilhos_abertos"] = [g for g in s.verificar(nucleo) if g.ticker == ticker.upper()]
+        a["teses"] = {tid: t for tid, t in s.teses()[0].items() if tid in a["estado_teses"]}
+        return a

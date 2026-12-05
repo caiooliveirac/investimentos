@@ -12,14 +12,15 @@ from pathlib import Path
 from .models import FinancialState, Policy
 
 
-def home() -> Path:
+def home(*, criar: bool = True) -> Path:
     p = Path(os.environ.get("INVESTIR_HOME", Path.home() / ".investir"))
-    p.mkdir(parents=True, exist_ok=True)
+    if criar:
+        p.mkdir(parents=True, exist_ok=True)
     return p
 
 
-def db_path() -> Path:
-    return home() / "investir.sqlite"
+def db_path(*, criar: bool = True) -> Path:
+    return home(criar=criar) / "investir.sqlite"
 
 
 def entrada_dir() -> Path:

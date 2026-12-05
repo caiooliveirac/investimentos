@@ -121,34 +121,38 @@ def caminho() -> Path:
 
 def abrir(path: Path | None = None) -> sqlite3.Connection:
     c = sqlite3.connect(str(path or caminho()), timeout=30)
-    c.row_factory = sqlite3.Row
-    c.executescript(SCHEMA)
-    # Bases instaladas antes da orquestração tinham um CHECK com apenas três estados.
-    schema = c.execute("SELECT sql FROM sqlite_master WHERE name='coletas'").fetchone()[0]
-    if "'iniciada'" not in schema:
-        c.executescript("""
-            BEGIN IMMEDIATE;
-            ALTER TABLE coletas RENAME TO coletas_legado;
-            CREATE TABLE coletas (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ts TEXT NOT NULL,
-                fonte TEXT NOT NULL,
-                status TEXT NOT NULL CHECK (status IN ('ok', 'erro', 'vazio', 'parcial', 'iniciada')),
-                detalhe TEXT
-            );
-            INSERT INTO coletas SELECT * FROM coletas_legado;
-            DROP TABLE coletas_legado;
-            COMMIT;
-        """)
-    c.execute("CREATE INDEX IF NOT EXISTS coletas_fonte_id ON coletas(fonte, id)")
+    try:
+        c.row_factory = sqlite3.Row
+        c.executescript(SCHEMA)
+        # Bases instaladas antes da orquestração tinham um CHECK com apenas três estados.
+        schema = c.execute("SELECT sql FROM sqlite_master WHERE name='coletas'").fetchone()[0]
+        if "'iniciada'" not in schema:
+            c.executescript("""
+                BEGIN IMMEDIATE;
+                ALTER TABLE coletas RENAME TO coletas_legado;
+                CREATE TABLE coletas (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts TEXT NOT NULL,
+                    fonte TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('ok', 'erro', 'vazio', 'parcial', 'iniciada')),
+                    detalhe TEXT
+                );
+                INSERT INTO coletas SELECT * FROM coletas_legado;
+                DROP TABLE coletas_legado;
+                COMMIT;
+            """)
+        c.execute("CREATE INDEX IF NOT EXISTS coletas_fonte_id ON coletas(fonte, id)")
+    except BaseException:
+        c.close()
+        raise
     return c
 
 
 def abrir_leitura(path: Path | None = None) -> sqlite3.Connection | None:
-    p = path or caminho()
+    p = path or config.home(criar=False) / "mercado.sqlite"
     if not p.exists():
         return None
-    c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=30)
+    c = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
     c.row_factory = sqlite3.Row
     return c
 

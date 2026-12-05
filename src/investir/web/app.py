@@ -5,7 +5,7 @@ Rotas (GET, salvo as três exceções de escrita abaixo):
   /memoria      linha do tempo da memória só de acréscimo (?tipo=)
   /politica     política de alocação vigente
   /api/resumo   o mesmo que /, em JSON
-  /saude        verificação pública de vida (sem dados)
+  /saude, /saude/pronto    vida e prontidão públicas (sem dados)
   /saude/detalhe, /api/saude   saúde operacional autenticada
 
 Terminal de research (web/terminal.py):
@@ -70,7 +70,7 @@ class Guarda(BaseHTTPMiddleware):
             )
             if not (request.method == "POST" and rota_ok and radar.mesma_origem(request)):
                 return PlainTextResponse("Somente leitura.", status_code=405)
-        if request.url.path != "/saude":
+        if request.url.path not in ("/saude", "/saude/pronto"):
             if self.verifier is not None:
                 try:
                     request.state.email = self.verifier.email(request)
@@ -86,8 +86,9 @@ class Guarda(BaseHTTPMiddleware):
 
 
 async def hoje(request: Request) -> Response:
-    s = await run_in_threadpool(operacional.resumo)
-    return HTMLResponse(paginas.hoje(dados.resumo(), request.state.email,
+    r = await run_in_threadpool(dados.resumo)
+    s = await run_in_threadpool(operacional.resumo, memoria=r)
+    return HTMLResponse(paginas.hoje(r, request.state.email,
                                      salvo=request.query_params.get("salvo") == "1", saude_atencao=s["atencao"]))
 
 
@@ -95,7 +96,9 @@ async def memoria(request: Request) -> Response:
     tipo = request.query_params.get("tipo") or None
     if tipo and tipo not in paginas.TIPOS:
         tipo = None
-    return HTMLResponse(paginas.memoria(dados.eventos(tipo, 200), tipo, dados.contagem(), request.state.email, paginas.selo(dados.integridade())))
+    evs, contagem, integ = await run_in_threadpool(dados.retrato_memoria, tipo)
+    return HTMLResponse(paginas.memoria(evs, tipo, contagem, request.state.email, paginas.selo(integ),
+                                         estado_memoria=integ.estado))
 
 
 def _tentar(f, *args):
@@ -113,7 +116,7 @@ async def politica(request: Request) -> Response:
 
 
 async def api_resumo(request: Request) -> Response:
-    r = dados.resumo()
+    r = await run_in_threadpool(dados.resumo)
     return JSONResponse(
         {
             "hoje": r.hoje.isoformat(),
@@ -123,7 +126,7 @@ async def api_resumo(request: Request) -> Response:
             "proposta_id": r.proposta_id,
             "decisao": r.decisao,
             "politica": r.politica.model_dump(mode="json"),
-            "integridade": {"integra": r.integridade.integra, "eventos": r.integridade.eventos},
+            "integridade": {"estado": r.integridade.estado, "integra": r.integridade.integra, "eventos": r.integridade.eventos},
         }
     )
 
@@ -183,8 +186,13 @@ async def service_worker(request: Request) -> Response:
 
 
 async def saude(request: Request) -> Response:
-    # Exclusão de autenticação deliberadamente restrita a este sinal de vida.
+    # Vida: deliberadamente não consulta os bancos.
     return PlainTextResponse("ok")
+
+
+async def saude_pronto(request: Request) -> Response:
+    pronto = await run_in_threadpool(operacional.pronto)
+    return PlainTextResponse("pronto" if pronto else "não pronto", status_code=200 if pronto else 503)
 
 
 async def detalhe_saude(request: Request) -> Response:
@@ -239,6 +247,7 @@ def create_app(verifier: auth.Verifier | None = None, *, require_auth: bool = Tr
             Route("/politica", politica),
             Route("/api/resumo", api_resumo),
             Route("/saude", saude),
+            Route("/saude/pronto", saude_pronto),
             Route("/saude/detalhe", detalhe_saude),
             Route("/api/saude", api_saude),
             Mount("/static", static, name="static"),

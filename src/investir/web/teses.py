@@ -74,7 +74,7 @@ def _ctx(request: Request) -> tuple[str, str]:
 # ------------------------------------------------------------------ lista
 async def lista(request: Request) -> Response:
     email, sel = _ctx(request)
-    with closing(O.abrir()) as c:
+    with closing(O.abrir_leitura() or O.abrir(":memory:")) as c:
         ts = O.listar(c)
     linhas = "".join(
         f'<tr><td><a href="/teses/{t["id"]}"><b>{e(t["ticker"])}</b></a></td><td>{e(t["tese"].titulo)}</td>'
@@ -116,8 +116,9 @@ async def ver(request: Request) -> Response:
     email, sel = _ctx(request)
     tid = int(request.path_params["id"])
     n = request.query_params.get("v")
-    with closing(O.abrir()) as c:
-        v = servico.visao(c, tid, _dados(), int(n) if n and n.isdigit() else None)
+    with closing(O.abrir_leitura() or O.abrir(":memory:")) as c:
+        with closing(_dados()) as fonte:
+            v = servico.visao(c, tid, fonte, int(n) if n and n.isdigit() else None)
         ultima = O.ultima(c, tid)
     if v is None:
         return HTMLResponse(_layout("Tese", "teses", email, '<p class="vazio">Tese não encontrada.</p>', sel), status_code=404)
@@ -402,7 +403,7 @@ def form_edicao(tid: int, n: int, d: dict, erro: str = "") -> str:
 async def editar(request: Request) -> Response:
     email, sel = _ctx(request)
     tid = int(request.path_params["id"])
-    with closing(O.abrir()) as c:
+    with closing(O.abrir_leitura() or O.abrir(":memory:")) as c:
         v = O.ultima(c, tid)
     if v is None:
         return PlainTextResponse("Tese não encontrada.", status_code=404)
