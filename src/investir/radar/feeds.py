@@ -28,10 +28,19 @@ def _chave(fonte: str, url: str) -> str:
     return f"feed:{fonte}:{hashlib.sha1(url.encode()).hexdigest()[:16]}"
 
 
+def ler_feed(conteudo: bytes):
+    d = feedparser.parse(conteudo)
+    # feedparser aceita HTML de erro e XML ilegível devolvendo entries=[].
+    # Um RSS/Atom vazio, mas válido, continua sendo sucesso sem novidades.
+    if not d.version or (d.bozo and not d.entries):
+        raise ValueError("Feed ilegível")
+    return d
+
+
 def de_rss(fonte: dict, conteudo: bytes, validos: set[str] | None, hoje: date | None = None) -> list[Item]:
     """Opções da fonte: item (tipo da ideia), tickers (padrão quando o texto não cita nenhum),
     max (entradas lidas), dias (ignora o que for mais velho), exigir_ticker (só entra se citar um papel), forca."""
-    d = feedparser.parse(conteudo)
+    d = ler_feed(conteudo)
     hoje = hoje or date.today()
     limite = hoje - timedelta(days=int(fonte["dias"])) if fonte.get("dias") else None
     out = []
@@ -82,7 +91,7 @@ def fontes_google_news(cfg: dict) -> list[dict]:
 def noticias_do_papel(ticker: str, conteudo: bytes, hoje: date | None = None, dias: int = 2) -> Item | None:
     """Uma ideia por papel e por dia com as manchetes recentes (não uma por notícia, para não virar clipping)."""
     hoje = hoje or date.today()
-    d = feedparser.parse(conteudo)
+    d = ler_feed(conteudo)
     manchetes = []
     for e in d.entries[:40]:
         t = e.get("published_parsed") or e.get("updated_parsed")

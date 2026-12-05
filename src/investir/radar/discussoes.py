@@ -15,10 +15,10 @@ import re
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 
-import feedparser
 import httpx
 
 from .base import Item, achar_tickers
+from .feeds import ler_feed
 
 BSKY_BUSCA = "https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts"
 YT_RSS = "https://www.youtube.com/feeds/videos.xml?channel_id={cid}"
@@ -55,9 +55,10 @@ def bluesky(cli: httpx.Client, ticker: str, hoje: date | None = None) -> Item | 
     """Posts em português das últimas 24h que citam o ticker."""
     hoje = hoje or datetime.now(UTC).date()
     desde = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    r = cli.get(BSKY_BUSCA, params={"q": ticker, "lang": "pt", "since": desde, "limit": 50, "sort": "top"})
+    url = "https://bsky.social/xrpc/app.bsky.feed.searchPosts" if "Authorization" in cli.headers else BSKY_BUSCA
+    r = cli.get(url, params={"q": ticker, "lang": "pt", "since": desde, "limit": 50, "sort": "top"})
     r.raise_for_status()
-    posts = [p for p in r.json().get("posts", []) if re.search(rf"\b{ticker}\b", p.get("record", {}).get("text", ""), re.I)]
+    posts = [p for p in r.json()["posts"] if re.search(rf"\b{ticker}\b", p.get("record", {}).get("text", ""), re.I)]
     return de_posts_bluesky(ticker, posts, hoje)
 
 
@@ -87,7 +88,7 @@ def youtube(conteudo: bytes, canal: dict, validos: set[str] | None, hoje: date |
     """Canais de opinião (padrão) só entram quando o vídeo cita um papel. Canais de gestora (`todos: true`,
     `item: "carta"`) entram sempre: o gestor falando da carteira vale mesmo sem ticker no título.
     `dias` (padrão 30) evita que a primeira coleta despeje o acervo do canal no feed."""
-    d = feedparser.parse(conteudo)
+    d = ler_feed(conteudo)
     hoje = hoje or date.today()
     limite = hoje - timedelta(days=int(canal.get("dias", 30)))
     out = []

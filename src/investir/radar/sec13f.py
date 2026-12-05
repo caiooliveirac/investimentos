@@ -123,7 +123,12 @@ def comparar(c: sqlite3.Connection, guru: dict, anterior: str, atual: str, data_
 
 def coletar(c: sqlite3.Connection, guru: dict, cli: httpx.Client) -> list[Item]:
     cik = guru["cik"].zfill(10)
-    sub = cli.get(SUBMISSIONS.format(cik=cik)).json()
+    r = cli.get(SUBMISSIONS.format(cik=cik))
+    r.raise_for_status()
+    sub = r.json()
+    # Não interpreta JSON de erro ou uma resposta truncada como ausência de novidades.
+    if not isinstance(sub["filings"]["recent"]["form"], list):
+        raise ValueError("Lista de formulários inválida")
     fs = ultimos_13f(sub)
     if len(fs) < 2:
         return []
@@ -135,12 +140,16 @@ def coletar(c: sqlite3.Connection, guru: dict, cli: httpx.Client) -> list[Item]:
         if ja:
             continue
         time.sleep(0.2)
-        idx = cli.get(pasta + "index.json").json()
+        r = cli.get(pasta + "index.json")
+        r.raise_for_status()
+        idx = r.json()
         xmls = [i["name"] for i in idx.get("directory", {}).get("item", []) if i["name"].lower().endswith(".xml") and i["name"] != "primary_doc.xml"]
         pos: dict = {}
         for nome in xmls:
             time.sleep(0.2)
-            pos = ler_infotable(cli.get(pasta + nome).content)
+            r = cli.get(pasta + nome)
+            r.raise_for_status()
+            pos = ler_infotable(r.content)
             if pos:
                 break
         if not pos:
