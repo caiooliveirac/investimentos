@@ -1,0 +1,26 @@
+name: Checagem de PR
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verificacao:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Diff e segredos
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/checar_pr.py --base "$PR_BASE"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - name: Testes
+        run: uv run pytest -q
