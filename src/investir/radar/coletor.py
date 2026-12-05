@@ -414,7 +414,14 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
         res = {"fundos": {}, "sem_fundo": sorted(g["nome"] for g in cfg.get("gestoras", [])), "fatores": {}, "motivo": "cda sem meses completos"}
         registrar_coleta(c, "historico", "vazio", res)
         return res
-    fundos = historico.fundos_por_gestora(por_mes[completos[-1]], cfg.get("gestoras", []))
+    # Carteira sob sigilo some do bloco 4 nos meses recentes e só volta nos antigos quando a CVM republica:
+    # do mais recente para o mais antigo, cada gestora fica com o primeiro mês em que aparece.
+    fundos: dict[str, list] = {}
+    for mes in reversed(completos):
+        faltam = [g for g in cfg.get("gestoras", []) if g["nome"] not in fundos]
+        if not faltam:
+            break
+        fundos.update({g: xs for g, xs in historico.fundos_por_gestora(por_mes[mes], faltam).items() if xs})
     principal = {g: xs[0] for g, xs in fundos.items() if xs}
     cnpjs = {x[0] for x in principal.values()}
     pontos = {fim_ym: None, **{historico.meses_atras(fim_ym, h): None for h in historico.HORIZONTES}}
@@ -455,7 +462,8 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
             historico.gravar_reputacao(c, g, f[0], "cvm", f"{nome}. {f[1]}")
             fatores[g] = f[0]
     c.execute("CREATE TABLE IF NOT EXISTS ajustes (chave TEXT PRIMARY KEY, valor TEXT)")
-    if fatores:
+    # Só dá o mês por feito se achou o fundo de pelo menos metade das gestoras; senão tenta de novo na próxima coleta.
+    if fatores and 2 * len(principal) >= len(cfg.get("gestoras", [])):
         c.execute("INSERT OR REPLACE INTO ajustes VALUES ('historico_mes', ?)", (fim_ym,))
     c.commit()
     for velho in cache_dir().glob("inf_diario_fi_*.zip"):

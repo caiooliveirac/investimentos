@@ -1,0 +1,3 @@
+OK — cache vazio baixa os três meses configurados; ZIPs sem bloco 4 registram coleta vazia.
+OK — com fator para Encore e fundo em 1 de 3 gestoras, historico_mes segue pendente.
+OK — com fator para Encore e fundo em 1 de 2 gestoras, historico_mes foi gravado como 202611.
