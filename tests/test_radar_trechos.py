@@ -276,3 +276,13 @@ def test_janelas_sobrepostas_viram_uma_passagem():
     base = "A Compass foi uma das contribuições negativas no trimestre. " * 5
     assert sobrepostas(base, base[30:] + " E seguimos.")
     assert not sobrepostas(base, "Outro texto qualquer sobre a Compass e o gás natural. " * 4)
+
+
+def test_dono_da_secao_e_quem_abre_o_titulo_e_comparacao_com_indice_vale():
+    from investir.radar.trechos import abre_a_secao, assunto_principal
+
+    assert abre_a_secao("OceanPact", "OceanPact Os contratos com a Petrobras entraram")
+    assert not abre_a_secao("Petrobras", "OceanPact Os contratos com a Petrobras entraram")
+    assert abre_a_secao("Tenda", "INCORPORADORAS MINHA CASA MINHA VIDA | TENDA E PLANO&PLANO O programa")
+    assert assunto_principal("Compass", "A Compass negocia com desconto em relação ao índice, apesar da "
+                                        "geração de caixa previsível e do portfólio de suprimento flexível.")

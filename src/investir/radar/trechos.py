@@ -94,6 +94,20 @@ _FRASE = re.compile(r"(?<=[.!?;])\s+(?=[\"“(]?[A-ZÀ-Ú0-9])")
 _MACRO = re.compile(r"Ibovespa|\bIBOV\b|\bíndice\b|\bex-[A-Z]|S&P", re.IGNORECASE)
 
 
+def abre_a_secao(nome: str, titulo: str) -> bool:
+    """O nome abre o título da seção ("OceanPact A fusão..."), ou o abre depois de um rótulo em
+    maiúsculas ("INCORPORADORAS MINHA CASA MINHA VIDA | TENDA E PLANO&PLANO"). Empresa citada na prosa
+    que segue o título não é dona da seção."""
+    inicios = [titulo]
+    partes = titulo.split("|")
+    for i in range(1, len(partes)):
+        rotulo = "|".join(partes[:i])
+        if rotulo.strip() and rotulo == rotulo.upper():
+            inicios.append(partes[i] if i == len(partes) - 1 else "|".join(partes[i:]))
+    padrao = re.compile(re.escape(nome) + r"(?!\w)", re.IGNORECASE)
+    return any(padrao.match(s.lstrip()) for s in inicios)
+
+
 def titulo_da_pagina(trecho: str) -> str | None:
     """Título da seção logo depois do cabeçalho de página, quando a janela começa nele."""
     m = _CABECALHO_PAGINA.match(trecho or "")
@@ -135,9 +149,10 @@ def assunto_principal(nome: str, trecho: str) -> bool:
         return False
     if len(achados) >= 2:
         return True
-    primeira = _FRASE.split(trecho[achados[0].start():], maxsplit=1)[0]
-    frase = trecho[:achados[0].start()].rsplit(". ", 1)[-1] + primeira
-    return achados[0].start() < min(150, 0.3 * len(trecho)) and not _MACRO.search(frase)
+    # Só a parte da frase logo antes do nome: "Ibovespa ex-Petro e Vale" é a Vale como parte do índice;
+    # "A Compass negocia com desconto em relação ao índice" continua sendo sobre a Compass.
+    antes = trecho[:achados[0].start()].rsplit(". ", 1)[-1][-40:]
+    return achados[0].start() < min(150, 0.3 * len(trecho)) and not _MACRO.search(antes)
 
 
 def sobrepostas(a: str, b: str, n: int = 120) -> bool:
@@ -268,7 +283,7 @@ def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
         titulo = titulo_da_pagina(limpar(m["trecho"]))
         nome = (m["nome_citado"] or "").strip()
         if (m["pagina"] is not None and titulo and len(nome) >= 3 and nome.lower() not in _NOMES_FORA
-                and re.search(r"(?<!\w)" + re.escape(nome) + r"(?!\w)", titulo, re.IGNORECASE)):
+                and abre_a_secao(nome, titulo)):
             donos_pagina.setdefault((m["documento"], m["pagina"]), set()).add(m["empresa"])
     for m in mencoes:
         if m["pagina"] is None or not nome_no_texto(m["nome_citado"], m["trecho"] or ""):
