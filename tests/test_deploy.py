@@ -158,6 +158,70 @@ def test_investir_terminal_timer_agenda_5_minutos():
     assert unit["Install"]["WantedBy"] == ["timers.target"]
 
 
+def test_investir_teses_leitor_service_e_timer_endurecimento_e_agenda():
+    svc_path = DEPLOY / "investir-teses-leitor.service"
+    timer_path = DEPLOY / "investir-teses-leitor.timer"
+    assert svc_path.is_file() and timer_path.is_file()
+
+    svc_txt = svc_path.read_text(encoding="utf-8")
+    svc_unit = _parse_unit(svc_path)
+    assert "Unit" in svc_unit and svc_unit["Unit"]["Description"]
+    svc = svc_unit["Service"]
+
+    assert svc["Type"] == ["oneshot"]
+    assert svc["User"] == ["investir"]
+    assert svc["Group"] == ["investir"]
+    assert svc["UMask"] == ["0027"]
+    assert "INVESTIR_HOME=/var/lib/investir" in svc["Environment"]
+    assert svc["EnvironmentFile"] == ["-/etc/investir/leitor-cartas.env"]
+    assert svc["WorkingDirectory"] == ["/opt/investir"]
+    assert svc["ExecStart"] == [
+        "/usr/bin/flock --verbose --timeout 300 --conflict-exit-code 75 "
+        "/var/lib/investir/teses/leitor-cartas.lock "
+        "/opt/investir/.venv/bin/investir-teses ler-cartas --resumo"
+    ]
+    assert svc["SuccessExitStatus"] == ["75"]
+    assert svc["TimeoutStartSec"] == ["30min"]
+    assert svc["Nice"] == ["10"]
+
+    # Endurecimento estrito
+    assert svc["NoNewPrivileges"] == ["true"]
+    assert svc["ProtectSystem"] == ["strict"]
+    assert svc["ProtectHome"] == ["true"]
+    assert svc["PrivateTmp"] == ["true"]
+    assert svc["PrivateDevices"] == ["true"]
+    assert svc["ProtectKernelTunables"] == ["true"]
+    assert svc["ProtectKernelModules"] == ["true"]
+    assert svc["ProtectControlGroups"] == ["true"]
+    assert svc["RestrictNamespaces"] == ["true"]
+    assert svc["LockPersonality"] == ["true"]
+    assert svc["CapabilityBoundingSet"] == [""]
+    assert set(svc["RestrictAddressFamilies"][0].split()) == {"AF_INET", "AF_INET6", "AF_UNIX"}
+    assert "MemoryDenyWriteExecute" not in svc
+    assert "MemoryDenyWriteExecute" in svc_txt and "JIT" in svc_txt
+    assert "fora do Git" in svc_txt and "drop-in" in svc_txt
+
+    # Escrita restrita exclusivamente à pasta da oficina
+    assert svc["ReadOnlyPaths"] == ["/var/lib/investir"]
+    rw = [p for entrada in svc["ReadWritePaths"] for p in entrada.split()]
+    assert rw == ["/var/lib/investir/teses"]
+
+    # Agenda diária às 13:30 America/Bahia (fora de 06:40 e 22:15)
+    timer_unit = _parse_unit(timer_path)
+    assert "Unit" in timer_unit and timer_unit["Unit"]["Description"]
+    timer = timer_unit["Timer"]
+    assert timer["OnCalendar"] == ["*-*-* 13:30:00 America/Bahia"]
+    assert "06:40" not in timer["OnCalendar"][0] and "22:15" not in timer["OnCalendar"][0]
+    assert timer["Persistent"] == ["true"]
+    assert timer["RandomizedDelaySec"] == ["300"]
+    assert timer_unit["Install"]["WantedBy"] == ["timers.target"]
+
+    # Presença explícita em UNITS do atualizador automático
+    units_script = _units_no_atualizar(ATUALIZAR.read_text(encoding="utf-8"))
+    assert "investir-teses-leitor.service" in units_script
+    assert "investir-teses-leitor.timer" in units_script
+
+
 def test_atualizar_sintaxe_bash():
     bash = shutil.which("bash")
     assert bash is not None
