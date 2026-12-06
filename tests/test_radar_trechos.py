@@ -240,6 +240,7 @@ def test_tabela_credito_de_grafico_e_frase_de_indice_nao_contam():
     tabela = ("Contribuições Negativas no Trimestre Itaú -0,5% Track & Field -0,5% Compass -0,2% "
               "O Itaú foi o maior detrator do trimestre.")
     assert recortar("Compass", tabela) == ""
+    assert recortar("OceanPact", "Três posições diretas: Eneva (22,2%), OceanPact (15,6%) e Orizon (2,3%).") == ""
     assert not nome_no_texto("BTG", "Fonte: HIX e BTG Ao mesmo tempo, os títulos de longo prazo subiram.")
     macro = ("O Ibovespa ex-Petro e Vale negocia ao redor de 10x os lucros, abaixo da média histórica, "
              "e o prêmio de risco segue elevado diante do quadro fiscal.")
