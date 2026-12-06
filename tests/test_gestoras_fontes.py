@@ -126,26 +126,143 @@ def _registro_com(*fontes: modelo.Fonte) -> modelo.Registro:
 # ------------------------------------------------------------------ 1. Registro e validação
 
 
-def test_registro_versionado_carrega_32_gestoras_e_regras_de_permissao():
+def test_registro_versionado_consolidado_e_regras_de_permissao():
     reg = registro.carregar_versionado()
-    assert len(reg.gestoras) >= 32
-    assert len(reg.todas_fontes()) >= 28
+    raiz_fontes = Path(__file__).resolve().parents[1] / "src" / "investir" / "gestoras" / "fontes"
+    cat_dir = raiz_fontes / "catalogo"
+    assert not cat_dir.exists() or not list(cat_dir.glob("*.json")), "shards temporários de catalogo/*.json devem estar consolidados em registro.json"
+
+    # Metas quantitativas consolidadas da missão #115 (>= 72 gestoras, >= 66 fontes ativas)
+    assert len(reg.gestoras) >= 72
+    todas_fontes = reg.todas_fontes()
+    ativas_fontes = registro.fontes_ativas(reg)
+    assert len(ativas_fontes) >= 66
+    gestoras_ativas = {f.gestora for f in ativas_fontes}
+    assert len(gestoras_ativas) >= 66
     assert all(g.sem_arquivo for g in reg.gestoras if not g.fontes)
-    # Dynamo e Opportunity ficam pausadas/vetadas, fora de fontes_ativas
+
+    # Unicidade global de slugs, ids de fonte e URLs
+    slugs = [g.slug for g in reg.gestoras]
+    assert len(slugs) == len(set(slugs))
+    ids_fontes = [f.id for f in todas_fontes]
+    assert len(ids_fontes) == len(set(ids_fontes))
+    urls_fontes = [f.url for f in todas_fontes]
+    assert len(urls_fontes) == len(set(urls_fontes))
+
+    # Fundsmith usa slug único (sem duplicar Terry Smith)
     por_slug = reg.por_slug()
-    for vetada in ("dynamo", "opportunity"):
+    assert "fundsmith" in por_slug and "terry-smith" not in por_slug
+
+    # Casas vetadas/pausadas ficam fora de fontes_ativas e reprovam pode_coletar
+    for vetada in (
+        "dynamo",
+        "opportunity",
+        "esh",
+        "logos",
+        "versa",
+        "safra-asset",
+        "western-asset",
+        "bnp-paribas-asset",
+        "fundsmith",
+        "oakmark",
+        "hosking-partners",
+        "artisan-partners",
+        "horizon-kinetics",
+    ):
         assert vetada in por_slug
-        assert all(f.estado != "ativa" for f in por_slug[vetada].fontes)
-    ativas = {f.gestora for f in registro.fontes_ativas(reg)}
-    assert "dynamo" not in ativas and "opportunity" not in ativas
-    assert len(ativas) >= 26
+        assert vetada not in gestoras_ativas
+        assert all(f.estado == "pausada" and f.permissao.estado == "vetada" for f in por_slug[vetada].fontes)
+
+    # Invariantes de permissão, retenção, limites e adaptadores em todas as fontes versionadas
+    for g in reg.gestoras:
+        assert g.nome.strip(), f"{g.slug}: nome não pode ser vazio"
+        for cnpj in g.cnpj_gestora:
+            assert len("".join(ch for ch in cnpj if ch.isdigit())) == 14, f"{g.slug}: CNPJ inválido {cnpj!r}"
+        for f in g.fontes:
+            if f.origem.regra == "mapa_issue_115":
+                assert g.nomes_radar, f"{g.slug}: nomes_radar não pode ser vazio para novas gestoras"
+            assert f.adaptador in adaptadores.ADAPTADORES, f"{f.id}: adaptador desconhecido"
+            assert f.limites.intervalo_s >= 5.0, f"{f.id}: intervalo_s deve ser >= 5s"
+            if f.estado == "ativa":
+                assert f.permissao.estado == "verificada"
+                assert f.permissao.robots_permite_caminho is True
+                assert f.permissao.robots_veta_ia is False
+                assert f.permissao.exige_login is False
+                assert f.permissao.termos_restricao != "uso_vedado"
+                if f.permissao.termos_restricao == "sem_redistribuicao":
+                    assert f.retencao == "efemera"
+                rob_ok = permissao.Robots(
+                    url=f.permissao.robots_url or "",
+                    http=f.permissao.robots_http or 200,
+                    sha256=None,
+                    permite_caminho=True,
+                    veta_ia=False,
+                    crawl_delay=None,
+                )
+                assert permissao.pode_coletar(f, rob_ok) == (True, "ok")
+            else:
+                assert f.estado == "pausada"
+                assert f.permissao.estado == "vetada"
+                assert f.retencao == "metadados"
+                assert f.llm is False
+                rob_vet = permissao.Robots(
+                    url=f.permissao.robots_url or "",
+                    http=f.permissao.robots_http or 200,
+                    sha256=None,
+                    permite_caminho=True,
+                    veta_ia=f.permissao.robots_veta_ia,
+                    crawl_delay=None,
+                )
+                assert permissao.pode_coletar(f, rob_vet)[0] is False
+
     # Retenção efêmera nas casas com restrição de reprodução
-    for fid in ("sharp/cartas", "alaska/cartas", "perfin/relatorios"):
+    for fid in ("sharp/cartas", "alaska/cartas", "perfin/relatorios", "arbor/cartas", "kapitalo/cartas-tarkus", "lindsell-train/insights"):
         f = reg.fonte(fid)
         assert f is not None
         assert f.retencao == "efemera"
         assert f.permissao.termos_restricao == "sem_redistribuicao"
     assert len(registro.sha_do_registro(reg)) == 64
+
+
+def test_registro_versionado_filtros_editoriais_excluem_lixo_e_aceitam_cartas():
+    import re
+
+    reg = registro.carregar_versionado()
+    casos_rejeitados = [
+        ("legacy/cartas", "https://legacycapital.com.br/wp-content/uploads/Legacy-Capital_6a-Carta-de-Credito.pdf"),
+        ("occam/cartas", "https://occambrasil.com.br/wp-content/uploads/2026/12/Carta_Mensal_Credito_Novembro.2026.pdf"),
+        ("occam/cartas", "https://occambrasil.com.br/wp-content/uploads/2026/06/OCCAM-BRASIL_Stewardship_2025.pdf"),
+        ("jgp/cartas", "https://www.jgp.com.br/wp-content/uploads/2026/12/JGP_Relatorio-de-Gestao_Fundos-Imobiliarios_Nov26.pdf"),
+        ("adam/cartas", "https://adamcapital.com.br/wp-content/uploads/2026/12/Relatorio-Gerencial-Adam-RF-Ativa-Prev-Nov-2026.pdf"),
+        ("asset-1/cartas", "https://www.asset1.com.br/wp-content/uploads/2026/11/CARTA-DE-CREDITO-A1-OUT26-CP-HG.pdf"),
+        ("rio-bravo/carta-estrategias", "https://backend.riobravo.com.br/storage/v1/object/sign/public/doc.pdf"),
+        ("principal-claritas/insights", "https://principalam.com.br/informe-se/insights/infraestrutura-divida-privada/"),
+        ("fama/relatorios", "https://famarecapital.com/wp-content/uploads/Fama-Re.Capital-FIDC-Relatorio-de-Gestao-3T26.pdf"),
+        ("polo/cartas", "https://www.polocapital.com/wp-content/uploads/2026/11/Polo-Capital-Carta-PORD11-Nov26.pdf"),
+    ]
+    for fid, url_lixo in casos_rejeitados:
+        f = reg.fonte(fid)
+        assert f is not None
+        excluida = registro.exclui_url(f, url_lixo)
+        padrao = f.parametros.get("padrao_link") or f.parametros.get("padrao_pdf")
+        fora_padrao = bool(padrao and not re.search(padrao, url_lixo, re.I))
+        assert excluida or fora_padrao, f"{fid} deixou passar URL fora de escopo: {url_lixo}"
+
+    casos_aceitos = [
+        ("legacy/cartas", "https://legacycapital.com.br/wp-content/uploads/202611_Carta-Mensal.pdf"),
+        ("jgp/cartas", "https://www.jgp.com.br/wp-content/uploads/2026/12/JGP_Relatorio-de-Gestao_Fundos-de-Ac\u0327o\u0303es_Nov26.pdf"),
+        ("asset-1/cartas", "https://www.asset1.com.br/wp-content/uploads/2026/12/CARTA-DA-GESTAO-NOVEMBRO-2026.pdf"),
+        ("principal-claritas/insights", "https://principalam.com.br/informe-se/insights/america-latina-na-encruzilhada-da-ia-da-energia-e-da-geopolitica/"),
+        ("fama/relatorios", "https://famarecapital.com/wp-content/uploads/Fama-Re.Capital-CTF-Relatorio-de-Gestao-3T26.pdf"),
+        ("polo/cartas", "https://www.polocapital.com/wp-content/uploads/2026/11/Polo-Capital-Carta-Rai%CC%81zen.Nov_.26.pdf"),
+    ]
+    for fid, url_ok in casos_aceitos:
+        f = reg.fonte(fid)
+        assert f is not None
+        assert not registro.exclui_url(f, url_ok), f"{fid} excluiu indevidamente URL válida: {url_ok}"
+        padrao = f.parametros.get("padrao_link") or f.parametros.get("padrao_pdf")
+        if padrao:
+            assert re.search(padrao, url_ok, re.I), f"{fid} não casou URL válida: {url_ok}"
 
 
 @pytest.mark.parametrize(
