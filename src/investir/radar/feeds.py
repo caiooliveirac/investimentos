@@ -52,17 +52,25 @@ def de_rss(fonte: dict, conteudo: bytes, validos: set[str] | None, hoje: date | 
     for e in entradas:
         if len(out) >= maximo:
             break
-        link = e.get("link")
+        raw_link = e.get("link")
+        link = raw_link if isinstance(raw_link, str) and raw_link.startswith(("http://", "https://")) else None
+        if not link:
+            link = next(
+                (x.get("href") for x in (e.get("enclosures") or [])
+                 if isinstance(x.get("href"), str) and x["href"].startswith(("http://", "https://"))),
+                raw_link,
+            )
         if not link:
             continue
         t = e.get("published_parsed") or e.get("updated_parsed")
         dia = datetime(*t[:6], tzinfo=UTC).date() if t else hoje
         if limite and dia < limite:
             continue
-        titulo = _limpo(e.get("title", "")) or link
+        titulo_bruto = _limpo(e.get("title", ""))
         resumo = _limpo(e.get("summary", ""))[:600]
-        if resumo == titulo or resumo.startswith(titulo):
+        if titulo_bruto and (resumo == titulo_bruto or resumo.startswith(titulo_bruto)):
             resumo = ""  # Google Notícias repete o título no resumo
+        titulo = titulo_bruto or (resumo[:140] if resumo else link)
         tks = achar_tickers(f"{titulo} {resumo}", validos)
         if fonte.get("exigir_ticker") and not tks:
             continue

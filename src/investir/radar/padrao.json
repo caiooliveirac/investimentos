@@ -218,16 +218,610 @@
       "forca": 0.45
     },
     {
-      "nome": "Genial Analisa",
-      "url": "https://analisa.genialinvestimentos.com.br/feed/",
-      "item": "analise",
-      "max": 20,
+      "nome": "Os Economistas (podcast)",
+      "url": "https://anchor.fm/s/87932d1c/podcast/rss",
+      "item": "lead",
+      "max": 5,
       "dias": 14,
-      "exigir_ticker": true,
-      "forca": 0.45
+      "forca": 0.4
+    },
+    {
+      "nome": "Touros e Ursos (podcast)",
+      "url": "https://anchor.fm/s/9f49008/podcast/rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Macro Review (podcast)",
+      "url": "https://anchor.fm/s/8d5c172c/podcast/rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Kinea Investimentos (podcast)",
+      "url": "https://anchor.fm/s/5be18d94/podcast/rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Mind Asset · Itaú Asset (podcast)",
+      "url": "https://anchor.fm/s/bfd3b890/podcast/rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Itaú Views (podcast)",
+      "url": "https://anchor.fm/s/e0ddef4c/podcast/rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Radar do Investidor · BTG (podcast)",
+      "url": "https://anchor.fm/s/4e63619c/podcast/rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Terraço Econômico (podcast)",
+      "url": "https://audioboom.com/channels/4967974.rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Business Breakdowns (podcast)",
+      "url": "https://feeds.megaphone.fm/breakdowns",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Invest Like the Best (podcast)",
+      "url": "https://feeds.megaphone.fm/CLS2859450455",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "We Study Billionaires (podcast)",
+      "url": "https://feeds.megaphone.fm/PPLLC8974708240",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Value Investing with Legends (podcast)",
+      "url": "https://valueinvestingwithlegends.libsyn.com/rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Masters in Business (podcast)",
+      "url": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/4e4cd910-40a1-4619-a5f3-ae2b0012ffff/5873a3cb-298f-40bc-b71f-ae2b0013000d/podcast.rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Odd Lots · Bloomberg (podcast)",
+      "url": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/8a94442e-5a74-4fa2-8b8d-ae27003a8d6b/982f5071-765c-403d-969d-ae27003a8d83/podcast.rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Excess Returns (podcast)",
+      "url": "https://anchor.fm/s/9a1dfac/podcast/rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Animal Spirits (podcast)",
+      "url": "https://feeds.megaphone.fm/TCP6464651487",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Rational Reminder (podcast)",
+      "url": "https://rationalreminder.libsyn.com/rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "The Meb Faber Show (podcast)",
+      "url": "https://feeds.megaphone.fm/TIFM6133783130",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "The Acquirers Podcast (podcast)",
+      "url": "https://anchor.fm/s/9603714/podcast/rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Paulo Gala (blog)",
+      "url": "https://www.paulogala.com.br/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Terraço Econômico (artigos)",
+      "url": "https://terracoeconomico.com.br/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Dica de Hoje",
+      "url": "https://dicadehoje7.com/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Aswath Damodaran (Musings on Markets)",
+      "url": "https://aswathdamodaran.blogspot.com/feeds/posts/default",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Collaborative Fund",
+      "url": "https://feeds.feedburner.com/collabfund",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "A Wealth of Common Sense",
+      "url": "https://awealthofcommonsense.com/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Of Dollars And Data",
+      "url": "https://ofdollarsanddata.com/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Abnormal Returns",
+      "url": "https://abnormalreturns.com/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "TSOH Investment Research",
+      "url": "https://thescienceofhitting.com/feed",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Behind the Balance Sheet",
+      "url": "https://www.behindthebalancesheet.com/feed",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Net Interest",
+      "url": "https://www.netinterest.co/feed",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Apricitas Economics",
+      "url": "https://www.apricitas.io/feed",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Clark Street Value",
+      "url": "https://clarkstreetvalue.blogspot.com/feeds/posts/default",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Rational Walk",
+      "url": "https://www.rationalwalk.com/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Farnam Street",
+      "url": "https://fs.blog/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "John H. Cochrane (Grumpy Economist)",
+      "url": "https://www.grumpy-economist.com/feed",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Santa Fé Investimentos (blog)",
+      "url": "https://santafe.com.br/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Versa Asset (blog)",
+      "url": "https://versaasset.com.br/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Tag Investimentos (blog)",
+      "url": "https://taginvest.com.br/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Perfin (blog)",
+      "url": "https://www.perfin.com.br/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "XP Expert · Economia",
+      "url": "https://conteudos.xpi.com.br/economia/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 14,
+      "forca": 0.4
+    },
+    {
+      "nome": "Oakmark Funds (insights)",
+      "url": "https://oakmark.com/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Smead Capital Management (insights)",
+      "url": "https://smeadcap.com/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Miller Value Partners (insights)",
+      "url": "https://millervalue.com/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Vulcan Value Partners (insights)",
+      "url": "https://www.vulcanvaluepartners.com/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Lyrical Asset Management (insights)",
+      "url": "https://www.lyricalam.com/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Kailash Concepts (research)",
+      "url": "https://kailashconcepts.com/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "Verdad Research (archive)",
+      "url": "https://verdadcap.com/archive?format=rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 30,
+      "forca": 0.4
+    },
+    {
+      "nome": "NeoFeed",
+      "url": "https://neofeed.com.br/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Valor Investe",
+      "url": "https://pox.globo.com/rss/valorinveste",
+      "item": "lead",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Valor · Opinião",
+      "url": "https://pox.globo.com/rss/valor/opiniao",
+      "item": "lead",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Pipeline Valor",
+      "url": "https://pox.globo.com/rss/pipelinevalor",
+      "item": "lead",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "InfoMoney · Colunistas",
+      "url": "https://www.infomoney.com.br/colunistas/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Seu Dinheiro · Colunistas",
+      "url": "https://www.seudinheiro.com/colunistas/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Money Times · Colunas",
+      "url": "https://www.moneytimes.com.br/colunas/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "InvestNews",
+      "url": "https://investnews.com.br/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Exame · Invest",
+      "url": "https://exame.com/invest/feed/",
+      "item": "lead",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Tim Harford (Mastodon)",
+      "url": "https://econtwitter.net/@TimHarford.rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Stephen Kirchner (Mastodon)",
+      "url": "https://econtwitter.net/@insteconomics.rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Economic Thought (Mastodon)",
+      "url": "https://econtwitter.net/@economicthought.rss",
+      "item": "lead",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
     }
   ],
   "bluesky": true,
+  "bluesky_autores": [
+    {
+      "nome": "Paulo Gala",
+      "handle": "paulogala.bsky.social",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Thais Carrança",
+      "handle": "tcarran.bsky.social",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "InfoMoney Oficial",
+      "handle": "infomoneyoficial.bsky.social",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "USP Economia",
+      "handle": "economiausp.bsky.social",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Nick Timiraos",
+      "handle": "nicktimiraos.bsky.social",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Joey Politano",
+      "handle": "josephpolitano.bsky.social",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Bill McBride",
+      "handle": "calculatedrisk.bsky.social",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Claudia Sahm",
+      "handle": "claudia-sahm.bsky.social",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Jason Furman",
+      "handle": "jasonfurman.bsky.social",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Justin Wolfers",
+      "handle": "justinwolfers.bsky.social",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Mohamed El-Erian",
+      "handle": "elerianm.bsky.social",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Matt Levine",
+      "handle": "matt-levine.bsky.social",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Joe Weisenthal",
+      "handle": "weisenthal.bsky.social",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Robin Wigglesworth",
+      "handle": "robinwigglesworth.ft.com",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "FT Alphaville",
+      "handle": "alphaville.ft.com",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    },
+    {
+      "nome": "Ben Carlson",
+      "handle": "bencarlson007.bsky.social",
+      "item": "discussao",
+      "max": 5,
+      "dias": 7,
+      "forca": 0.35
+    }
+  ],
+  "_bluesky_autores": "Perfis públicos de economistas, jornalistas financeiros e analistas lidos via AppView pública (public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed), sem login, com cota semanal (teto 5/semana) e janela de 7 dias.",
   "discussoes_max_papeis": 40,
   "youtube": [
     {
@@ -521,8 +1115,200 @@
     "Investidor Sardinha": {
       "fator": 0.85,
       "motivo": "Maior alcance do varejo nos relatórios FInfluence da ANBIMA, mas alcance mede audiência, não acerto."
+    },
+    "Business Breakdowns": {
+      "fator": 1.15,
+      "motivo": "Análises profundas de modelos de negócio conduzidas com analistas e gestores especialistas no setor."
+    },
+    "Invest Like the Best": {
+      "fator": 1.15,
+      "motivo": "Entrevistas técnicas longas com gestores institucionais, alocadores de capital e fundadores."
+    },
+    "Value Investing with Legends": {
+      "fator": 1.15,
+      "motivo": "Programa da Columbia Business School com gestores de longa trajetória em value investing."
+    },
+    "Aswath Damodaran": {
+      "fator": 1.15,
+      "motivo": "Referência acadêmica e prática em valuation, risco-país e finanças corporativas com metodologia aberta."
+    },
+    "Oakmark Funds": {
+      "fator": 1.1,
+      "motivo": "Comentários primários de gestora clássica de value investing (Harris Associates / Bill Nygren)."
+    },
+    "Rational Reminder": {
+      "fator": 1.1,
+      "motivo": "Alocação e finanças baseadas em evidência empírica e literatura revisada por pares."
+    },
+    "Masters in Business": {
+      "fator": 1.1,
+      "motivo": "Entrevistas longas da Bloomberg com gestores, economistas e pesquisadores de mercado."
+    },
+    "Odd Lots": {
+      "fator": 1.1,
+      "motivo": "Cobertura aprofundada da Bloomberg sobre estrutura de mercado, juros, crédito e macroeconomia."
+    },
+    "We Study Billionaires": {
+      "fator": 1.05,
+      "motivo": "Podcast consolidado de value investing e estudo de gestores; variedade de convidados pede filtro."
+    },
+    "Excess Returns": {
+      "fator": 1.05,
+      "motivo": "Conversas técnicas sobre fatores, valuation e processos de gestão com investidores profissionais."
+    },
+    "The Meb Faber Show": {
+      "fator": 1.05,
+      "motivo": "Alocação global, valuation entre países e entrevistas com gestores quantitativos e fundamentalistas."
+    },
+    "The Acquirers Podcast": {
+      "fator": 1.05,
+      "motivo": "Discussões recorrentes sobre deep value, múltiplos e seleção fundamentalista."
+    },
+    "Kinea Investimentos": {
+      "fator": 1.05,
+      "motivo": "Visão macro e de mercados diretamente dos gestores da Kinea (Itaú)."
+    },
+    "Mind Asset": {
+      "fator": 1.05,
+      "motivo": "Discussões de macroeconomia e classes de ativos produzidas pela Itaú Asset Management."
+    },
+    "Collaborative Fund": {
+      "fator": 1.1,
+      "motivo": "Ensaios de Morgan Housel e equipe sobre comportamento do investidor, risco e longo prazo."
+    },
+    "A Wealth of Common Sense": {
+      "fator": 1.05,
+      "motivo": "Análises empíricas e históricas de mercados e alocação sem sensacionalismo."
+    },
+    "Of Dollars And Data": {
+      "fator": 1.05,
+      "motivo": "Estudos quantitativos sobre alocação, retorno histórico e comportamento financeiro."
+    },
+    "TSOH Investment Research": {
+      "fator": 1.1,
+      "motivo": "Pesquisa fundamentalista de longo prazo com histórico transparente de teses em ações."
+    },
+    "Behind the Balance Sheet": {
+      "fator": 1.1,
+      "motivo": "Contabilidade forense e qualidade de lucros por ex-sócio de hedge fund."
+    },
+    "Net Interest": {
+      "fator": 1.1,
+      "motivo": "Análise aprofundada de bancos, crédito, fintechs e estrutura do setor financeiro."
+    },
+    "Apricitas Economics": {
+      "fator": 1.05,
+      "motivo": "Macroeconomia orientada a dados primários de atividade, emprego e comércio."
+    },
+    "John H. Cochrane": {
+      "fator": 1.05,
+      "motivo": "Economista de Stanford/Hoover focado em política fiscal, inflação e bancos centrais."
+    },
+    "Smead Capital Management": {
+      "fator": 1.05,
+      "motivo": "Gestora independente de value investing contrarian com foco em fluxo de caixa."
+    },
+    "Miller Value Partners": {
+      "fator": 1.05,
+      "motivo": "Cartas e notas de gestão sobre valuation, juros e ações descontadas."
+    },
+    "Vulcan Value Partners": {
+      "fator": 1.1,
+      "motivo": "Cartas trimestrais disciplinadas sobre margem de segurança e valor intrínseco."
+    },
+    "Lyrical Asset Management": {
+      "fator": 1.05,
+      "motivo": "Gestora institucional de deep value com foco em previsibilidade de lucros."
+    },
+    "Kailash Concepts": {
+      "fator": 1.05,
+      "motivo": "Pesquisa empírica sobre ineficiências de mercado, valuation e concentração."
+    },
+    "Verdad Research": {
+      "fator": 1.1,
+      "motivo": "Pesquisa quantitativa de value, alavancagem, crédito e small caps."
+    },
+    "Santa Fé Investimentos": {
+      "fator": 1.05,
+      "motivo": "Comentários mensais diretos da equipe de gestão sobre economia e ações no Brasil."
+    },
+    "Versa Asset": {
+      "fator": 1.05,
+      "motivo": "Relatórios mensais e artigos temáticos de gestora brasileira de renda variável."
+    },
+    "Tag Investimentos": {
+      "fator": 1.0,
+      "motivo": "Cartas mensais e estudos de alocação patrimonial no mercado brasileiro."
+    },
+    "Os Economistas": {
+      "fator": 1.0,
+      "motivo": "Debates longos de conjuntura e mercados com economistas e gestores; formato amplo."
+    },
+    "Macro Review": {
+      "fator": 1.0,
+      "motivo": "Análises periódicas de macroeconomia e juros pela equipe econômica do C6."
+    },
+    "Itaú Views": {
+      "fator": 1.0,
+      "motivo": "Entrevistas setoriais e visão de mercado da equipe de research do Itaú BBA."
+    },
+    "Touros e Ursos": {
+      "fator": 0.95,
+      "motivo": "Discussão semanal jornalística sobre bolsa e economia; boa pista, não fonte primária."
+    },
+    "Paulo Gala": {
+      "fator": 1.0,
+      "motivo": "Macroeconomia e desenvolvimento brasileiro com uso frequente de dados estruturais."
+    },
+    "NeoFeed": {
+      "fator": 1.0,
+      "motivo": "Cobertura aprofundada de empresas, gestão, mercado de capitais e negócios no Brasil."
+    },
+    "Pipeline Valor": {
+      "fator": 1.05,
+      "motivo": "Apuração especializada em M&A, mercado de capitais e movimentos societários no Brasil."
+    },
+    "Valor · Opinião": {
+      "fator": 1.0,
+      "motivo": "Artigos assinados e colunas de conjuntura econômica no Valor."
+    },
+    "Valor Investe": {
+      "fator": 0.95,
+      "motivo": "Cobertura diária de mercados e finanças; útil como pista, com foco amplo de varejo."
+    },
+    "Matt Levine": {
+      "fator": 1.1,
+      "motivo": "Referência em estrutura de mercados, governança corporativa e finanças na Bloomberg."
+    },
+    "FT Alphaville": {
+      "fator": 1.05,
+      "motivo": "Cobertura crítica e cética de mercados globais e finanças no Financial Times."
+    },
+    "Nick Timiraos": {
+      "fator": 1.05,
+      "motivo": "Correspondente-chefe de economia do WSJ, referência em política monetária do Fed."
+    },
+    "Tim Harford": {
+      "fator": 1.05,
+      "motivo": "Colunista do Financial Times focado em dados, estatística e pensamento econômico."
+    },
+    "InfoMoney · Colunistas": {
+      "fator": 0.9,
+      "motivo": "Colunas de opinião heterogêneas em portal de massa; exige triagem editorial."
+    },
+    "Seu Dinheiro · Colunistas": {
+      "fator": 0.9,
+      "motivo": "Colunas ligadas a ecossistema de publicações pagas; filtrar viés promocional."
+    },
+    "Money Times · Colunas": {
+      "fator": 0.9,
+      "motivo": "Colunas de mercado de cobertura rápida; peso conservador até formar placar próprio."
+    },
+    "Dica de Hoje": {
+      "fator": 0.9,
+      "motivo": "Casa independente de análise que vende assinaturas; usar pelos argumentos, não pelo marketing."
     }
   },
   "_reputacao_inicial": "Peso inicial (0,8 a 1,2) que multiplica o sinal das ideias de cada fonte. Gestoras ganham o peso pelo retorno do fundo principal na CVM (investir-radar historico); estes são os canais sem cota para medir. O placar próprio do radar corrige depois.",
-  "_analise": "Casas de análise: recomendações e preços-alvo publicados (Google Notícias por casa e RSS de Money Times, InfoMoney, Seu Dinheiro, Genial Analisa). Só entra com ticker e verbo de recomendação; a fonte vira o nome da casa citada no título. filtro=RECOMENDACAO usa a regex padrão de feeds.py."
+  "_analise": "Casas de análise: recomendações e preços-alvo publicados (Google Notícias por casa e RSS de Money Times, InfoMoney e Seu Dinheiro; Genial Analisa foi removida dos feeds em 06/12/2026 por não oferecer RSS/Atom válido permitido pelo robots.txt, mantendo cobertura via busca de notícias). Só entra com ticker e verbo de recomendação; a fonte vira o nome da casa citada no título. filtro=RECOMENDACAO usa a regex padrão de feeds.py."
 }
