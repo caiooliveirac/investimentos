@@ -102,10 +102,21 @@ def _data_coleta(ts: str | None) -> str:
     return '<span class="rd-sub">—</span>'
 
 
+def _nome_fonte(fonte: str) -> str:
+    if fonte in _NOMES_FONTES:
+        return _NOMES_FONTES[fonte]
+    if fonte.startswith("bluesky:"):
+        autor = fonte.split(":", 1)[1].strip()
+        if not autor or "://" in autor or "?" in autor:
+            return "Bluesky"
+        return f"Bluesky · {autor}"
+    return fonte.split(":", 1)[-1]
+
+
 def _fontes(saude: dict) -> str:
     def linha(f: dict) -> str:
-        nome = _NOMES_FONTES.get(f["fonte"], f["fonte"].split(":", 1)[-1])
-        cadencia = _CADENCIA_FONTES[f["grupo"]]
+        nome = _nome_fonte(f["fonte"])
+        cadencia = _CADENCIA_FONTES.get(f["grupo"], "—")
         texto = f["detalhe"]
         if len(texto) > 120:
             detalhe = (f'<details class="rd-fonte-detalhe"><summary>{e(texto[:100])}…</summary>'
@@ -250,7 +261,7 @@ def _cartao(it: dict, ctx: dict, m, volta: str, detalhe: bool = False) -> str:
     contra_html = "".join(f"<li>{e(x)}</li>" for x in (contra if detalhe else contra[:2]))
     url = f'<a class="rd-fonte-link" href="{e(it["url"])}" rel="noopener noreferrer" target="_blank">{"arquivo na SEC" if it["tipo"] == "guru" else "abrir fonte"} ↗</a>' if it.get("url") else ""
     dados_13f = _dados_13f(it) if it["tipo"] == "guru" else ""
-    resumo = f'<p class="rd-resumo">{e(it["resumo"])}</p>' if it.get("resumo") and (detalhe or it["tipo"] in ("carta", "manual", "mercado", "discussao")) else ""
+    resumo = f'<p class="rd-resumo">{e(it["resumo"])}</p>' if it.get("resumo") and (detalhe or it["tipo"] in ("carta", "lead", "manual", "mercado", "discussao")) else ""
     nota = f'<p class="rd-nota">Sua nota: {e(it["nota"])}</p>' if it.get("nota") else ""
     return f"""<article class="rd-card t-{e(it['tipo'])}">
   <header>
@@ -382,25 +393,39 @@ def _gestores(itens: list[dict], saude: dict, ctx: dict, m, volta: str) -> str:
     <h3>Movimentos no filtro atual</h3>{movimentos}</section>"""
 
 
-def _vozes(gs: list[dict], total: int) -> str:
-    """Faixa no topo: quem falou nos últimos 14 dias. Aqui aparecem gestoras, casas, podcasts e vídeos
-    mesmo quando não citam um papel."""
+VOZES_DESTAQUE = 8
+
+
+def _bloco_voz(g: dict) -> str:
+    li = "".join(
+        f'<li><a href="{e(i["url"] or "/radar/ideia/" + str(i["id"]))}" rel="noopener noreferrer" target="_blank">{e(i["titulo"][:120])}</a>'
+        + "".join(f' <a class="rd-tk" href="/ativo/{e(t)}">{e(t)}</a>' for t in i["tickers"][:3])
+        + f'<span class="rd-sub">{_dia(i["data_evento"])}</span></li>' for i in g["itens"]
+    )
+    peso = f' <span class="rd-peso" title="Peso pelo histórico da fonte">×{g["reputacao"]:.2f}</span>' if abs(g["reputacao"] - 1) > 0.01 else ""
+    mais = f'<span class="rd-sub">+{g["n"] - len(g["itens"])} nos últimos 14 dias</span>' if g["n"] > len(g["itens"]) else ""
+    return (f'<div class="rd-voz t-{e(g["tipo"])}"><h3><span class="rd-ico" aria-hidden="true">{ICONE.get(g["tipo"], "•")}</span> '
+            f'{e(g["fonte"])}{peso}</h3><ul>{li}</ul>{mais}</div>')
+
+
+def _vozes(gs: list[dict], total: int | None = None, destaque: int = VOZES_DESTAQUE) -> str:
+    """Faixa no topo: quem falou nos últimos 14 dias. Aqui aparecem gestoras, casas, podcasts,
+    newsletters, blogs, vídeos e redes mesmo quando não citam um papel."""
     if not gs:
         return ""
-    blocos = []
-    for g in gs:
-        li = "".join(
-            f'<li><a href="{e(i["url"] or "/radar/ideia/" + str(i["id"]))}" rel="noopener noreferrer" target="_blank">{e(i["titulo"][:120])}</a>'
-            + "".join(f' <a class="rd-tk" href="/ativo/{e(t)}">{e(t)}</a>' for t in i["tickers"][:3])
-            + f'<span class="rd-sub">{_dia(i["data_evento"])}</span></li>' for i in g["itens"]
-        )
-        peso = f' <span class="rd-peso" title="Peso pelo histórico da fonte">×{g["reputacao"]:.2f}</span>' if abs(g["reputacao"] - 1) > 0.01 else ""
-        mais = f'<span class="rd-sub">+{g["n"] - len(g["itens"])} nos últimos 14 dias</span>' if g["n"] > len(g["itens"]) else ""
-        blocos.append(f'<div class="rd-voz t-{e(g["tipo"])}"><h3><span class="rd-ico" aria-hidden="true">{ICONE.get(g["tipo"], "•")}</span> '
-                      f'{e(g["fonte"])}{peso}</h3><ul>{li}</ul>{mais}</div>')
+    total = len(gs) if total is None else total
+    principais = "".join(_bloco_voz(g) for g in gs[:destaque])
+    restantes = gs[destaque:]
+    extras = ""
+    if restantes:
+        n = len(restantes)
+        rotulo = f"Ver mais {n} fonte{'s' if n != 1 else ''} (total {total})"
+        extras = (f'\n  <details class="rd-vozes-mais"><summary>{rotulo}</summary>'
+                  f'<div class="rd-vozes-grade">{"".join(_bloco_voz(g) for g in restantes)}</div></details>')
+    sub = f"{total} {'fonte falou' if total == 1 else 'fontes falaram'} nos últimos 14 dias · as de maior peso primeiro"
     return f"""<section class="rd-vozes"><header><h2>O que gestores, casas e podcasts disseram</h2>
-  <span class="rd-sub">{total} fontes falaram nos últimos 14 dias · as de maior peso primeiro</span></header>
-  <div class="rd-vozes-grade">{"".join(blocos)}</div></section>"""
+  <span class="rd-sub">{sub}</span></header>
+  <div class="rd-vozes-grade">{principais}</div>{extras}</section>"""
 
 
 def _leituras(its: list[dict]) -> str:
@@ -532,8 +557,8 @@ def tela(request: Request) -> Response:
                             f"Ver as outras {len(ps) - len(mostrar)} empresas</a> · as 10 de cima são as que mais pedem decisão.</p>")
             cartoes += _gestores(f["itens"], saude, ctx, m, volta)
             leituras = ""
-            todas_vozes = dossie.vozes(f["todos"], limite=1000)
-            cartoes = _cartas_por_empresa(f["todos"]) + _vozes(todas_vozes[:8], len(todas_vozes)) + cartoes
+            todas_vozes = dossie.vozes(f["todos"], limite=None)
+            cartoes = _cartas_por_empresa(f["todos"]) + _vozes(todas_vozes, len(todas_vozes)) + cartoes
             n_rev = sum(1 for x in ps if x.acao_tipo == "revisar")
             n_est = sum(1 for x in ps if x.acao_tipo == "estudar")
             resumo = (f"<strong>{n_rev}</strong> tese{'s' if n_rev != 1 else ''} sua{'s' if n_rev != 1 else ''} com fato novo · "
