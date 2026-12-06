@@ -63,7 +63,8 @@ def ocorrencias(nome: str, trecho: str) -> list[re.Match]:
 
 
 _FONTE = re.compile(r"\bFontes?:")
-_NUMERO_DE_TABELA = re.compile(r"\s*[-+−]?\s?\d+(?:[,.]\d+)?\s*(?:%|p\.?p\.?|bps)")
+# "Compass -0,2%" (tabela) e "OceanPact (15,6%)" (composição da carteira).
+_NUMERO_DE_TABELA = re.compile(r"\s*\(?[-+−]?\s?\d+(?:[,.]\d+)?\s*(?:%|p\.?p\.?|bps)")
 
 
 def nome_no_texto(nome: str, trecho: str) -> bool:
@@ -335,9 +336,11 @@ def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
         # Janelas vizinhas se sobrepõem: fica a mais longa de cada passagem.
         repetida = next((x for x in g if sobrepostas(texto, x["texto"])), None)
         if repetida is None:
-            g.append({"texto": texto, "pagina": pagina, "nome_citado": nome})
+            g.append({"texto": texto, "pagina": pagina, "nome_citado": nome,
+                      "secao": emp in donos_pagina.get((doc, pagina), set())})
         elif len(texto) > len(repetida["texto"]):
-            repetida.update(texto=texto, pagina=pagina)
+            repetida.update(texto=texto, pagina=pagina,
+                            secao=emp in donos_pagina.get((doc, pagina), set()))
     if not grupos:
         return []
     empresas = _tickers_por_empresa(home, {e for _, e in grupos})
@@ -352,8 +355,8 @@ def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
         if not tks:
             continue
         d = docs[doc_id]
-        # Os mais longos primeiro: são os que explicam a tese; depois volta à ordem do documento.
-        escolhidos = sorted(sorted(paragrafos, key=lambda p: -len(p["texto"]))[:MAX_POR_CARTA],
+        # Primeiro os da seção da própria empresa, depois os mais longos; no cartão, na ordem do documento.
+        escolhidos = sorted(sorted(paragrafos, key=lambda p: (not p["secao"], -len(p["texto"])))[:MAX_POR_CARTA],
                             key=lambda p: (p["pagina"] or 0))
         gestora = nomes.get(d["gestora"], d["gestora"])
         tk = _ticker_principal(tks, liquidez)
