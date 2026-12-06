@@ -129,18 +129,30 @@ def _bloqueio_robots(cli: httpx.Client, cache: dict, url: str) -> dict | None:
 
 
 _gdelt_ultimo = [0.0]
+_gdelt_429 = [0]
+
+
+class GdeltSuspenso(RuntimeError):
+    """O GDELT recusou por ritmo (429) várias vezes seguidas: não insistir nesta rodada."""
 
 
 def _get_gdelt(cli: httpx.Client, url: str, *, sleep=time.sleep, monotonic=time.monotonic) -> httpx.Response:
-    """Respeita o ritmo pedido pelo GDELT (uma consulta a cada 5 s) e tenta de novo uma vez após 429."""
+    """Respeita o ritmo do GDELT, espera um minuto e tenta de novo uma vez após 429, e para de consultar
+    na rodada depois de GDELT_MAX_429 recusas seguidas (insistir só prolonga a penalidade do IP)."""
+    if _gdelt_429[0] >= feeds.GDELT_MAX_429:
+        raise GdeltSuspenso("GDELT suspenso nesta rodada por excesso de 429.")
     for tentativa in range(2):
-        espera = _gdelt_ultimo[0] + feeds.GDELT_INTERVALO_S * (1 + 2 * tentativa) - monotonic()
+        intervalo = feeds.GDELT_ESPERA_429_S if tentativa else feeds.GDELT_INTERVALO_S
+        espera = _gdelt_ultimo[0] + intervalo - monotonic()
         if espera > 0:
             sleep(espera)
         r = cli.get(url, headers={"User-Agent": _ua_coleta()})
         _gdelt_ultimo[0] = monotonic()
         if r.status_code != 429:
+            _gdelt_429[0] = 0
             break
+    else:
+        _gdelt_429[0] += 1
     r.raise_for_status()
     return r
 
@@ -795,6 +807,7 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
 
 
 def rodar(fontes: list[str] | None = None) -> dict:
+    _gdelt_429[0] = 0
     fontes = list(dict.fromkeys(fontes or base.CADENCIAS))
     cfg, erro_cfg = {}, None
     try:

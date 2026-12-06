@@ -107,7 +107,9 @@ def google_news_url(termo: str, janela: str = "7d") -> str:
 
 GDELT = "https://api.gdeltproject.org/api/v2/doc/doc?query={q}&mode=artlist&format=rss&sort=datedesc&maxrecords={n}&timespan={t}"
 GDELT_HOST = "api.gdeltproject.org"
-GDELT_INTERVALO_S = 5.5
+GDELT_INTERVALO_S = 12.0  # a API pede ≥ 5 s; com 5,5 s ainda vinha 429 em série
+GDELT_ESPERA_429_S = 60.0
+GDELT_MAX_429 = 2  # 429 seguidos na mesma rodada: para de consultar até a próxima
 NOTICIAS_FONTE = "Notícias (GDELT)"
 
 
