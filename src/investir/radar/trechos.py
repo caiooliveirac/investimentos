@@ -201,11 +201,16 @@ def coletar(c: sqlite3.Connection, home: Path | None = None, hoje: date | None =
     except BasesAusentes as e:
         return {"status": ERRO, "detalhe": str(e)}
     novos = gravar(c, itens, commit=False)
-    # Itens de trecho são derivados: os ainda não triados que a regra atual não produz mais saem.
+    # Itens de trecho são derivados: os que a regra atual não produz mais saem, desde que ninguém
+    # tenha mexido neles (sem triagem, sem vínculo com tese, sem ação registrada). Os que só saíram
+    # da janela de datas ficam: envelhecer não é motivo para apagar.
     atuais = {it.chave for it in itens}
-    velhos = [r[0] for r in c.execute("SELECT chave FROM itens WHERE chave LIKE 'trecho:%' AND estado='novo'")
-              if r[0] not in atuais]
-    c.executemany("DELETE FROM itens WHERE chave=? AND estado='novo'", [(k,) for k in velhos])
+    corte = ((hoje or date.today()) - timedelta(days=JANELA_DIAS)).isoformat()
+    velhos = [r[0] for r in c.execute(
+        "SELECT chave FROM itens i WHERE chave LIKE 'trecho:%' AND estado='novo' AND tese_id IS NULL"
+        " AND triado_em IS NULL AND data_evento >= ? AND NOT EXISTS (SELECT 1 FROM acoes a WHERE a.item_id=i.id)",
+        (corte,)) if r[0] not in atuais]
+    c.executemany("DELETE FROM itens WHERE chave=? AND estado='novo' AND tese_id IS NULL", [(k,) for k in velhos])
     c.commit()
     return {"status": COM_NOVIDADES if novos else SEM_NOVIDADES, "novos": novos, "trechos": len(itens),
             "retirados": len(velhos)}

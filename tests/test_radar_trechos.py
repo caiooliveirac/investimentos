@@ -65,14 +65,18 @@ def test_nome_precisa_aparecer_como_nome_proprio():
 
 def test_itens_que_a_regra_nao_produz_mais_saem_se_nao_triados(home):
     with closing(rb.abrir()) as c:
-        rb.gravar(c, [rb.Item(chave="trecho:velho:x", tipo="carta", fonte="X", titulo="velho", data_evento="2026-11-01"),
-                      rb.Item(chave="trecho:guardado:x", tipo="carta", fonte="X", titulo="guardado", data_evento="2026-11-01")])
+        rb.gravar(c, [rb.Item(chave=f"trecho:{k}:x", tipo="carta", fonte="X", titulo=k, data_evento=d)
+                      for k, d in (("velho", "2026-11-01"), ("guardado", "2026-11-01"), ("vinculado", "2026-11-01"),
+                                   ("com_acao", "2026-11-01"), ("antigo", "2025-01-01"))])
         c.execute("UPDATE itens SET estado='guardado' WHERE chave='trecho:guardado:x'")
+        c.execute("UPDATE itens SET tese_id=7 WHERE chave='trecho:vinculado:x'")
+        c.execute("INSERT INTO acoes (ts, item_id, acao) SELECT 'x', id, 'vincular' FROM itens WHERE chave='trecho:com_acao:x'")
         c.commit()
         r = trechos.coletar(c, home, HOJE)
         assert r["retirados"] == 1
         chaves = {x[0] for x in c.execute("SELECT chave FROM itens")}
-        assert "trecho:velho:x" not in chaves and "trecho:guardado:x" in chaves
+        assert "trecho:velho:x" not in chaves
+        assert {"trecho:guardado:x", "trecho:vinculado:x", "trecho:com_acao:x", "trecho:antigo:x"} <= chaves
 
 
 def test_filtro_de_paragrafo_substantivo():
