@@ -10,6 +10,7 @@ NOMES = {
     "notas": "Mercado · notas",
     "pesquisa": "Pesquisa semanal",
     "terminal": "Terminal e fila",
+    "leitor_cartas": "Leitor de cartas",
     "radar": "Radar",
 }
 STATUS = {
@@ -66,6 +67,11 @@ def _detalhe(r: dict) -> str:
         partes.append(f"Fila: {np} {'pendente' if np == 1 else 'pendentes'} · "
                       f"{nfal} {'investigação falha' if nfal == 1 else 'investigações falhas'} · "
                       f"{cont['aguardando_dados']} aguardando dados.")
+    if "teses_importadas" in cont:
+        ni, nd, nl = cont["teses_importadas"], cont["descartes"], cont["lacunas_recentes"]
+        partes.append(f"{ni} {'tese importada' if ni == 1 else 'teses importadas'} · "
+                      f"{nd} {'descarte' if nd == 1 else 'descartes'} · "
+                      f"{nl} {'lacuna recente' if nl == 1 else 'lacunas recentes'}.")
     return " ".join(partes)
 
 
