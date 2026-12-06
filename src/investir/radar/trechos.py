@@ -15,7 +15,6 @@ import re
 import sqlite3
 from contextlib import closing
 from datetime import date, timedelta
-from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -206,14 +205,16 @@ def substantivo(trecho: str) -> bool:
 
 def nomes_gestoras() -> dict[str, str]:
     """slug → nome curto que o Radar usa (o mesmo de `nomes_radar`, quando houver)."""
+    from ..gestoras.fontes import registro
+
     try:
-        reg = json.loads(files("investir.gestoras.fontes").joinpath("registro.json").read_text(encoding="utf-8"))
+        reg = registro.carregar_versionado()
     except (OSError, ValueError):
         return {}
     out = {}
-    for g in reg.get("gestoras", []):
-        nome = (g.get("nomes_radar") or [None])[0] or re.split(r"\s*[(\-–]", g.get("nome") or g["slug"])[0]
-        out[g["slug"]] = nome.strip() or g["slug"]
+    for g in reg.gestoras:
+        nome = (g.nomes_radar or [None])[0] or re.split(r"\s*[(\-–]", g.nome or g.slug)[0]
+        out[g.slug] = nome.strip() or g.slug
     return out
 
 

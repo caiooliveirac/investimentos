@@ -4,14 +4,16 @@ Tudo aqui é gratuito, público e sem contornar login, paywall ou termos de uso.
 
 ## 1. Registro versionado de gestoras (ADR 004)
 
-O registro de fontes oficiais vive em `src/investir/gestoras/fontes/registro.json`, validado por Pydantic (`investir.gestoras.fontes.modelo`), cobrindo 32 gestoras mapeadas na pesquisa da missão #38:
+O registro de fontes oficiais vive em `src/investir/gestoras/fontes/registro.json`, validado por Pydantic (`investir.gestoras.fontes.modelo`). Após a expansão da missão #115 (somada à base original da missão #38), cobre **99 gestoras** (**76 brasileiras** e **23 internacionais**) e **97 fontes** mapeadas:
 
+- **Cobertura consolidada:** **82 gestoras com fonte ativa e verificada** (**84 fontes ativas**: 64 gestoras brasileiras / 66 fontes e 18 gestoras internacionais / 18 fontes), **13 gestoras pausadas/vetadas** (13 fontes com `estado="pausada"`, `permissao.estado="vetada"`, `retencao="metadados"` e `llm=false`: 8 brasileiras e 5 internacionais) e **4 gestoras brasileiras sem arquivo público** (`arx`, `tarpon`, `tempo`, `truxt`).
 - **Permissão explícita por fonte:** nenhuma fonte entra em coleta sem `estado="ativa"` e `permissao.estado="verificada"` (com `robots_url`, `verificado_em` e `verificado_por`).
 - **Respeito a `robots.txt` e termos:** o coletor relê `robots.txt` por host em cada rodada, usa user-agent identificável sem dados pessoais (`investir-pessoal/0.1 (leitura de documento publico; uso pessoal)`), respeita `Crawl-delay` e intervalo mínimo por host (`>= 5s`, `>= 10s` para `dados.cvm.gov.br`), e pula fontes cujo `robots.txt` bloqueie o caminho ou vete agentes de IA.
 - **Três níveis de retenção:**
-  - `integral`: bytes e texto em `$INVESTIR_HOME/teses/artefatos/` via `teses.evidencia.guardar`.
-  - `efemera`: bytes e texto retidos por no máximo 7 dias (ou até a leitura), depois expurgados mantendo `<sha>.json`, hash, link e trechos citados (Sharp, Alaska, Perfin).
-  - `metadados`: apenas título, URL e data, sem download de corpo e sem envio a modelo (`llm=false`). Usado para notícias e fontes com restrição de IA/termos.
+  - `integral` (**63 fontes ativas**): bytes e texto em `$INVESTIR_HOME/teses/artefatos/` via `teses.evidencia.guardar`.
+  - `efemera` (**21 fontes ativas**): bytes e texto retidos por no máximo 7 dias (ou até a leitura), depois expurgados mantendo `<sha>.json`, hash, link e trechos citados (ex.: Sharp, Alaska, Perfin, Kapitalo, Bradesco Asset, Santander Asset, Arbor, Lindsell Train).
+  - `metadados` (**13 fontes pausadas/vetadas**): apenas título, URL e data, sem download de corpo e sem envio a modelo (`llm=false`). Usado para notícias e fontes com restrição de IA/termos.
+- **Adaptadores e parser de datas EN/PT:** além de `lista_html`, `wp_posts`, `wp_media`, `json_indice`, `graphql`, `rss`, `url_fixa` e `manual`, o motor suporta o adaptador **`sitemap_xml`** (`<urlset>`, `<sitemapindex>`, `.xml.gz` via stdlib, `<lastmod>` e extração em 2 etapas `extrair_pdf_da_pagina`). `lista_html` suporta filtros de título, `base_url` e extração de PDF em 2 etapas (com teto seguro de itens por rodada); `json_indice` suporta `script_id` (ex.: `__NEXT_DATA__`), paginação, filtros regex e `POST` seguro com verificação de `robots.txt`/anti-SSRF; `rss` suporta `extrair_pdf` com fallback HTML; e `datas.py` extrai referências em português e inglês (`Q1–Q4`, `H1/H2`, `Month DD, YYYY`, `Mid-Year`, `Year-End`, `Annual Letter`). `registro.carregar_versionado()` também tolera fragmentos modulares opcionais em `catalogo/*.json` quando presentes, mantendo `registro.json` como fonte canônica única.
 - **Sobreposição (`$INVESTIR_HOME/radar.json`):** a chave `gestoras_fontes` sobrepõe por `id` de fonte (`desativar`, `ajustes`, `fontes`, `gestoras`). `ajustes` nunca altera `permissao`, `retencao` nem `llm`; relaxar política em relação ao versionado exige `permissao.autorizacao`. Overlay inválido não derruba a coleta (cai no registro versionado e registra o erro em `tentativas`).
 - **Descoberta autônoma auditável:** `investir-gestoras fontes descobrir` grava candidatas em `$INVESTIR_HOME/gestoras/fontes.sqlite` (`descobertas`) com agente, URL de origem, regra (`link_no_site_oficial`, `sitemap`, `wp_api`, `cadastro_cvm`, `agregador_manual`, `manual`) e data. Nunca ativa fonte sozinha; a promoção exige decisão humana (`promover --por <quem>`).
 
@@ -29,7 +31,7 @@ O registro de fontes oficiais vive em `src/investir/gestoras/fontes/registro.jso
 # Validar registro versionado e overlay ($INVESTIR_HOME/radar.json)
 investir-gestoras fontes validar
 
-# Listar as 32 gestoras e suas fontes
+# Listar as 99 gestoras e suas fontes
 investir-gestoras fontes listar
 
 # Coleta recorrente (todas as fontes ativas ou filtradas por slug)

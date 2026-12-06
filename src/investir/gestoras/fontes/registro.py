@@ -18,7 +18,16 @@ from .banco import _home_leitura
 from .modelo import ORDEM_PERMISSAO, ORDEM_RETENCAO, Fonte, Gestora, Registro
 
 CHAVES_AJUSTE = frozenset({"limites", "frequencia_dias", "backfill_desde", "parametros", "estado"})
-CHAVES_PARAMETROS_BLOQUEADAS_AJUSTE = frozenset({"token_env", "endpoint", "headers", "graphql_url", "api_url"})
+CHAVES_PARAMETROS_BLOQUEADAS_AJUSTE = frozenset({
+    "token_env",
+    "endpoint",
+    "headers",
+    "graphql_url",
+    "api_url",
+    "metodo",
+    "corpo_json",
+    "base_url",
+})
 
 
 def exclui_url(fonte: Fonte, url: str) -> bool:
@@ -34,10 +43,41 @@ def _caminho_overlay(overlay: Path | None = None) -> Path:
     return overlay if overlay is not None else _home_leitura() / "radar.json"
 
 
+def _ler_fragmentos_catalogo(raiz_pkg: Any) -> list[Any]:
+    """Lê fragmentos modulares em `catalogo/*.json` em ordem alfabética."""
+    extras: list[Any] = []
+    cat = raiz_pkg / "catalogo"
+    if not cat.is_dir():
+        return extras
+    arqs = sorted(
+        (p for p in cat.iterdir() if p.is_file() and p.name.endswith(".json")),
+        key=lambda p: p.name,
+    )
+    for arq in arqs:
+        bruto = json.loads(arq.read_text(encoding="utf-8"))
+        if isinstance(bruto, list):
+            extras.extend(bruto)
+        elif isinstance(bruto, dict):
+            if "schema_version" in bruto and bruto["schema_version"] != "gestoras-1":
+                raise ValueError(f"{arq.name}: schema_version inválido: {bruto['schema_version']!r}")
+            gestoras_frag = bruto.get("gestoras")
+            if not isinstance(gestoras_frag, list):
+                raise ValueError(f"{arq.name}: esperado campo 'gestoras' como lista")
+            extras.extend(gestoras_frag)
+        else:
+            raise ValueError(f"{arq.name}: formato de fragmento inválido")
+    return extras
+
+
 def carregar_versionado() -> Registro:
-    """Carrega apenas o registro versionado do pacote. Lança ValidationError se inválido."""
-    bruto = (files("investir.gestoras.fontes") / "registro.json").read_text(encoding="utf-8")
-    return Registro.model_validate_json(bruto)
+    """Carrega o registro versionado do pacote mesclando eventuais `catalogo/*.json`. Lança ValidationError se inválido."""
+    raiz = files("investir.gestoras.fontes")
+    dados = json.loads((raiz / "registro.json").read_text(encoding="utf-8"))
+    if isinstance(dados, dict):
+        gestoras = list(dados.get("gestoras") or [])
+        gestoras.extend(_ler_fragmentos_catalogo(raiz))
+        dados["gestoras"] = gestoras
+    return Registro.model_validate(dados)
 
 
 def _relaxa_politica(base: Fonte, nova: Fonte) -> list[str]:
