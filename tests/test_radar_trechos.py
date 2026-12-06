@@ -80,6 +80,21 @@ def test_coleta_e_idempotente_e_sem_bases_e_erro(home, tmp_path_factory):
         assert r["status"] == rb.SEM_NOVIDADES and r["novos"] == 0
         vazio = tmp_path_factory.mktemp("vazio")
         assert trechos.coletar(c, vazio, HOJE)["status"] == rb.ERRO
+        (vazio / "terminal").mkdir()
+        (vazio / "gestoras").mkdir()
+        sqlite3.connect(vazio / "terminal" / "terminal.sqlite").close()
+        sqlite3.connect(vazio / "gestoras" / "fontes.sqlite").close()
+        r = trechos.coletar(c, vazio, HOJE)
+        assert r["status"] == rb.ERRO and "não inicializada" in r["detalhe"]
+
+
+def test_ticker_principal_pela_liquidez_do_payload(home):
+    from investir.mercado import base as mbase
+    with closing(mbase.abrir()) as m:
+        m.execute("INSERT INTO fundamentos (data, ticker, fonte, payload) VALUES ('2026-12-05','TEST3','x','{\"liquidez_2m\": 9e7}')")
+        m.execute("INSERT INTO fundamentos (data, ticker, fonte, payload) VALUES ('2026-12-05','TEST4','x','{\"liquidez_2m\": 1e6}')")
+        m.commit()
+    assert trechos.montar(home, HOJE)[0].tickers == ["TEST3"]
 
 
 def test_radar_mostra_o_texto_do_gestor_por_empresa(home):

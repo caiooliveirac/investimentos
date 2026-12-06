@@ -101,21 +101,29 @@ def _liquidez(home: Path) -> dict[str, float]:
     with closing(m):
         try:
             return {r[0]: float(r[1] or 0) for r in m.execute(
-                "SELECT ticker, liquidez_2m FROM fundamentos f WHERE data=(SELECT MAX(data) FROM fundamentos g WHERE g.ticker=f.ticker)")}
+                "SELECT ticker, json_extract(payload, '$.liquidez_2m') FROM fundamentos f WHERE data=(SELECT MAX(data) FROM fundamentos g WHERE g.ticker=f.ticker)")}
         except sqlite3.Error:
             return {}
 
 
+class BasesAusentes(RuntimeError):
+    """As bases das cartas não existem ou ainda não têm as tabelas da extração."""
+
+
 def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
+    """Itens de trecho. Levanta BasesAusentes quando não há como ler as menções (lacuna, não 'nada novo')."""
     home = home or config.home()
     hoje = hoje or date.today()
     ct = _ro(home / "terminal" / "terminal.sqlite")
     cf = _ro(home / "gestoras" / "fontes.sqlite")
     if ct is None or cf is None:
-        return []
+        for c in (ct, cf):
+            if c is not None:
+                c.close()
+        raise BasesAusentes("Bases das cartas de gestoras ausentes.")
     with closing(ct), closing(cf):
         if "gt_mencoes" not in _tabelas(ct) or "documentos" not in _tabelas(cf):
-            return []
+            raise BasesAusentes("Extração das cartas ainda não inicializada.")
         docs = {r["id"]: dict(r) for r in cf.execute(
             "SELECT id, gestora, url, titulo, tipo, classe, data_referencia, data_publicacao, duplicata_de FROM documentos")}
         mencoes = ct.execute(
@@ -172,9 +180,9 @@ def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
 
 def coletar(c: sqlite3.Connection, home: Path | None = None, hoje: date | None = None) -> dict[str, Any]:
     """Grava os trechos novos no radar.sqlite. Sem as bases das gestoras, é erro (lacuna), não sucesso."""
-    home = home or config.home()
-    if not (home / "terminal" / "terminal.sqlite").is_file() or not (home / "gestoras" / "fontes.sqlite").is_file():
-        return {"status": ERRO, "detalhe": "Bases das cartas de gestoras ausentes."}
-    itens = montar(home, hoje)
+    try:
+        itens = montar(home, hoje)
+    except BasesAusentes as e:
+        return {"status": ERRO, "detalhe": str(e)}
     novos = gravar(c, itens)
     return {"status": COM_NOVIDADES if novos else SEM_NOVIDADES, "novos": novos, "trechos": len(itens)}
