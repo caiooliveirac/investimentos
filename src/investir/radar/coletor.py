@@ -128,6 +128,21 @@ def _bloqueio_robots(cli: httpx.Client, cache: dict, url: str) -> dict | None:
     return None
 
 
+def _get_publico(cli: httpx.Client, cache: dict, url: str) -> tuple[httpx.Response | None, dict | None]:
+    """Revalida robots antes de cada salto de um feed público."""
+    for _ in range(cli.max_redirects + 1):
+        if sec_contato.eh_sec(urlsplit(url).hostname):
+            raise ValueError("Feed público redirecionado para SEC.")
+        bloqueio = _bloqueio_robots(cli, cache, url)
+        if bloqueio:
+            return None, bloqueio
+        r = cli.get(url, headers={"User-Agent": _ua_coleta()}, follow_redirects=False)
+        if not cli.follow_redirects or r.next_request is None:
+            return r, None
+        url = str(r.next_request.url)
+    raise httpx.TooManyRedirects("Limite de redirecionamentos atingido.")
+
+
 _noticias_cache: dict[str, tuple[list[tuple[str, bytes]], list[str]]] = {}
 
 
@@ -141,9 +156,11 @@ def _conteudos_noticias(cli: httpx.Client, cfg: dict, robots_cache: dict) -> tup
     falhas: list[str] = []
     for pub in cfg.get("noticias_rss", feeds.NOTICIAS_RSS_PADRAO):
         try:
-            if _bloqueio_robots(cli, robots_cache, pub["url"]):
-                continue  # veto é regra da publicação, não falha: tirar da lista em radar.json
-            r = cli.get(pub["url"], headers={"User-Agent": _ua_coleta()})
+            r, bloqueio = _get_publico(cli, robots_cache, pub["url"])
+            if bloqueio:
+                if bloqueio["status"] == ERRO:
+                    falhas.append(f"{pub['nome']}: {bloqueio['detalhe']}")
+                continue
             r.raise_for_status()
             feeds.ler_feed(r.content)
             out.append((pub["nome"], r.content))
@@ -210,7 +227,11 @@ def _cota_semanal(
             (fonte, corte),
         ).fetchone()[0] or 0
     existentes = {r[0] for r in c.execute("SELECT chave FROM itens WHERE fonte=?", (fonte,))}
-    return [it for it in itens if it.chave not in existentes][: max(0, int(teto) - int(ja))]
+    novos = {}
+    for it in itens:
+        if it.chave not in existentes:
+            novos.setdefault(it.chave, it)
+    return list(novos.values())[: max(0, int(teto) - int(ja))]
 
 
 def _cota_de_leads(c: sqlite3.Connection, fonte: str, itens: list, corte: str, teto: int = 5) -> list:
@@ -314,12 +335,12 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
                 # EDGAR segue a política própria de acesso (contato privado e ritmo):
                 # sem contato válido não há requisição alguma, nem ao robots.txt.
                 sec_contato.contato()
+                # Em host SEC o contato privado substitui o cabeçalho; não vai a terceiros.
+                r = sec_contato.get(cli, fonte["url"], headers={"User-Agent": _ua_coleta()})
             else:
-                bloqueio = _bloqueio_robots(cli, robots_cache, fonte["url"])
+                r, bloqueio = _get_publico(cli, robots_cache, fonte["url"])
                 if bloqueio:
                     return bloqueio
-            # Em host SEC o contato privado substitui este cabeçalho; ele não vai a terceiros.
-            r = sec_contato.get(cli, fonte["url"], headers={"User-Agent": _ua_coleta()})
             r.raise_for_status()
             primeira = not c.execute("SELECT 1 FROM itens WHERE fonte=? LIMIT 1", (fonte["nome"],)).fetchone()
             if fonte.get("tipo") == "pagina":
@@ -663,7 +684,7 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
            (("bluesky", bsky), ("x", x), ("google_noticias", google))}
     for autor in cfg.get("bluesky_autores", []):
         def bluesky_autor(autor=autor):
-            bloqueio = _bloqueio_robots(cli, robots_cache, discussoes.BSKY_AUTOR_FEED)
+            bloqueio = _bloqueio_robots(cli, robots_cache, discussoes.url_bluesky_autor(autor))
             if bloqueio:
                 return bloqueio
             itens = discussoes.bluesky_autor(cli, autor, validos)

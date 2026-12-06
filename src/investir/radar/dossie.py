@@ -131,7 +131,7 @@ def pautas(itens: list[dict], teses_por_tk: dict, ctx: dict[str, dict], m: sqlit
     universo = universo or set()
     por_tk: dict[str, list[dict]] = {}
     for it in itens:
-        for tk in it["tickers"][:2]:
+        for tk in (it["tickers"] if _e_voz(it) else it["tickers"][:2]):
             por_tk.setdefault(tk, []).append(it)
     out = []
     lim = (hoje - timedelta(days=90)).isoformat()

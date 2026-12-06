@@ -100,14 +100,20 @@ def _truncar(s: str, limite: int) -> str:
     return s[: limite - 1].rstrip() + "…"
 
 
-def _data_iso_utc(valor: object, padrao: date) -> date:
+def _data_iso_utc(valor: object) -> date | None:
     if not isinstance(valor, str) or not valor.strip():
-        return padrao
+        return None
     try:
         dt = datetime.fromisoformat(valor.strip().replace("Z", "+00:00"))
-        return dt.astimezone(UTC).date() if dt.tzinfo is not None else dt.date()
-    except ValueError:
-        return padrao
+        return dt.astimezone(UTC).date() if dt.tzinfo is not None else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def _handle(author: object) -> str:
+    if not isinstance(author, dict) or not isinstance(author.get("handle"), str):
+        return ""
+    return author["handle"].strip().lstrip("@").lower()
 
 
 def _texto_citado_bluesky(post: dict) -> tuple[str, str]:
@@ -123,10 +129,11 @@ def _texto_citado_bluesky(post: dict) -> tuple[str, str]:
     val = rec.get("value")
     if not isinstance(val, dict):
         return "", ""
-    txt = str(val.get("text") or "").strip()
+    txt = val.get("text")
+    txt = txt.strip() if isinstance(txt, str) else ""
     if not txt:
         return "", ""
-    autor = str((rec.get("author") or {}).get("handle") or "").strip().lstrip("@").lower()
+    autor = _handle(rec.get("author"))
     return autor, txt
 
 
@@ -159,6 +166,7 @@ def de_feed_autor_bluesky(
 
     out: list[Item] = []
     vistos: set[str] = set()
+    validas = 0
     for entry in dados["feed"]:
         if len(out) >= maximo:
             break
@@ -167,28 +175,35 @@ def de_feed_autor_bluesky(
         post = entry.get("post")
         if not isinstance(post, dict):
             continue
-        handle_post = str((post.get("author") or {}).get("handle") or handle_cfg).strip().lstrip("@").lower()
+        handle_post = _handle(post.get("author"))
+        if not handle_post:
+            continue
         reason = entry.get("reason")
-        if reason is not None:
-            rtype = str(reason.get("$type", "")).lower() if isinstance(reason, dict) else ""
-            if "repost" in rtype or ("pin" not in rtype and handle_post != handle_cfg):
-                continue
-        uri = str(post.get("uri") or "").strip()
-        if not uri or "/" not in uri:
+        if reason is not None and (
+            not isinstance(reason, dict) or reason.get("$type") != "app.bsky.feed.defs#reasonPin"
+        ):
+            validas += 1
             continue
-        rkey = uri.rsplit("/", 1)[-1].strip()
-        if not rkey:
+        if handle_post != handle_cfg:
             continue
+        uri = post.get("uri")
+        if not isinstance(uri, str) or not re.fullmatch(r"at://[^/]+/app\.bsky\.feed\.post/[A-Za-z0-9._~:-]+", uri):
+            continue
+        rkey = uri.rsplit("/", 1)[-1]
         chave = f"bsky:post:{handle_post}:{rkey}"
         if chave in vistos:
             continue
-        record = post.get("record") or {}
+        record = post.get("record")
         if not isinstance(record, dict):
             continue
-        dia = _data_iso_utc(record.get("createdAt") or post.get("indexedAt"), hoje)
-        if dia < limite:
+        dia = _data_iso_utc(record.get("createdAt"))
+        if dia is None:
             continue
-        texto = str(record.get("text") or "").strip()
+        validas += 1
+        if record.get("reply") is not None or entry.get("reply") is not None or not limite <= dia <= hoje:
+            continue
+        texto = record.get("text")
+        texto = texto.strip() if isinstance(texto, str) else ""
         autor_citado, texto_citado = _texto_citado_bluesky(post)
         if not texto and not texto_citado:
             continue
@@ -204,7 +219,8 @@ def de_feed_autor_bluesky(
         texto_completo = " · ".join(partes)
         resumo = _truncar(texto_completo, 600)
         tks = achar_tickers(texto_completo, validos)
-        engaj = _engaj(post)
+        engaj = sum(peso * valor for campo, peso in (("likeCount", 1), ("repostCount", 2), ("replyCount", 1))
+                    if type(valor := post.get(campo)) is int and valor >= 0)
         forca = max(0.0, min(1.0, forca_base + (0.05 if tks else 0.0) + min(0.1, engaj / 2000)))
         vistos.add(chave)
         out.append(Item(
@@ -219,7 +235,25 @@ def de_feed_autor_bluesky(
             forca=forca,
             payload={"origem": "bluesky_autor", "handle": handle_post, "uri": uri, "engajamento": engaj},
         ))
+    if dados["feed"] and not validas:
+        raise ValueError("Feed Bluesky sem registros válidos")
     return out
+
+
+def _ua_publica() -> str:
+    from ..gestoras.fontes.permissao import UA
+
+    return UA
+
+
+def url_bluesky_autor(autor: dict) -> str:
+    handle = str(autor["handle"]).strip().lstrip("@")
+    if not handle:
+        raise ValueError("Autor Bluesky sem handle")
+    maximo = int(autor.get("max", 5))
+    limite_req = min(100, max(1, int(autor.get("limit", max(maximo * 4, 20)))))
+    filtro = str(autor.get("filter", "posts_no_replies"))
+    return str(httpx.URL(BSKY_AUTOR_FEED, params={"actor": handle, "limit": limite_req, "filter": filtro}))
 
 
 def bluesky_autor(
@@ -229,13 +263,7 @@ def bluesky_autor(
     hoje: date | None = None,
 ) -> list[Item]:
     """Lê o feed público de um autor específico na AppView do Bluesky, sem login."""
-    handle = str(autor["handle"]).strip().lstrip("@")
-    if not handle:
-        raise ValueError("Autor Bluesky sem handle")
-    maximo = int(autor.get("max", 5))
-    limite_req = min(100, max(1, int(autor.get("limit", max(maximo * 4, 20)))))
-    filtro = str(autor.get("filter", "posts_no_replies"))
-    r = cli.get(BSKY_AUTOR_FEED, params={"actor": handle, "limit": limite_req, "filter": filtro})
+    r = cli.get(url_bluesky_autor(autor), headers={"User-Agent": _ua_publica()}, follow_redirects=False)
     r.raise_for_status()
     return de_feed_autor_bluesky(autor, r.json(), validos, hoje=hoje)
 
