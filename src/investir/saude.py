@@ -220,7 +220,12 @@ def _radar(agora: datetime) -> dict:
             chave, rotulo = nome, FONTES_RADAR[nome]
         else:
             prefixo = nome.split(":", 1)[0]  # categorias conhecidas pelo contrato do Radar
-            tipo = {"feed": "Feed", "13f": "Investidor 13F", "youtube": "Canal YouTube"}[prefixo]
+            tipo = {
+                "feed": "Feed",
+                "13f": "Investidor 13F",
+                "youtube": "Canal YouTube",
+                "bluesky": "Autor Bluesky",
+            }[prefixo]
             indices[prefixo] = indices.get(prefixo, 0) + 1
             chave, rotulo = f"{prefixo}:{indices[prefixo]}", f"{tipo} {indices[prefixo]}"
         st = f["status"]
