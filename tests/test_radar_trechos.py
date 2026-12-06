@@ -120,6 +120,33 @@ def test_item_ja_gravado_e_intocado_recebe_data_e_paginas_corrigidas(home):
         assert c.execute("SELECT data_evento FROM itens WHERE chave='trecho:d1:empresa:cvm:1'").fetchone()[0] == "2026-12-31"
 
 
+def test_hifenizacao_de_pdf_desfeita():
+    assert trechos.limpar("a veloci- dade do investi-  mento, Pós- Pandemia") == "a velocidade do investimento, Pós- Pandemia"
+
+
+def test_paragrafo_compartilhado_fica_com_a_empresa_mais_citada_e_credito_fica_fora(home, monkeypatch):
+    vizinha = ("A Outra Companhia seguiu bem no trimestre. A Outra Companhia reduziu custos, aumentou margens e "
+               "manteve a expansão de lojas; a Empresa Teste, por sua vez, foi citada aqui só de passagem, e o "
+               "texto inteiro trata da Outra Companhia e do seu plano de crescimento para os próximos anos.")
+    with closing(sqlite3.connect(home / "terminal" / "terminal.sqlite")) as c:
+        c.executemany("INSERT INTO gt_mencoes VALUES (?,?,?,?,?,?,?,?,?,?)", [
+            ("v1", 1, "guepardo", "d1", "empresa:cvm:1", "Empresa Teste", "resolvida", 5, vizinha, None),
+            ("v2", 1, "guepardo", "d1", "empresa:cvm:3", "Outra Companhia", "resolvida", 5, vizinha, None),
+            ("c1", 4, "guepardo", "d4", "empresa:cvm:1", "Empresa Teste", "resolvida", 1, ARGUMENTO, None),
+        ])
+        c.commit()
+    with closing(sqlite3.connect(home / "gestoras" / "fontes.sqlite")) as c:
+        c.execute("INSERT INTO documentos VALUES ('d4','guepardo','https://exemplo.invalid/c.pdf',"
+                  "'Material de Apoio Crédito Privado','relatorio','primaria','2026-11-30','2026-12-01',NULL)")
+        c.commit()
+    monkeypatch.setattr(trechos, "_tickers_por_empresa", lambda h, ids: {
+        "empresa:cvm:1": ("Empresa Teste S.A.", ["TEST4"]), "empresa:cvm:3": ("Outra Companhia", ["OUTR3"])})
+    itens = {i.tickers[0]: i for i in trechos.montar(home, HOJE)}
+    assert "Outra Companhia reduziu custos" in itens["OUTR3"].resumo
+    assert "Outra Companhia" not in itens["TEST4"].resumo
+    assert all(i.payload["documento"] != "d4" for i in itens.values())
+
+
 def test_filtro_de_paragrafo_substantivo():
     assert trechos.substantivo(ARGUMENTO)
     assert not trechos.substantivo(TABELA)

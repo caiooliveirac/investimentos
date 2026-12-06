@@ -49,6 +49,20 @@ def nome_no_texto(nome: str, trecho: str) -> bool:
     return re.search(r"(?<!\w)" + re.escape(nome) + r"(?!\w)", trecho) is not None
 
 
+# Material de crédito/renda fixa fala de emissores de dívida, não de tese em ações.
+_DOC_FORA = re.compile(r"cr[eé]dito privado|renda fixa|deb[eê]ntures?|material de apoio|high yield", re.IGNORECASE)
+_HIFEN = re.compile(r"(\w)- (?=[a-zà-ú])")
+
+
+def limpar(trecho: str) -> str:
+    """Espaços normalizados e hifenização de PDF desfeita ("veloci- dade" → "velocidade")."""
+    return _HIFEN.sub(r"\1", " ".join((trecho or "").split()))
+
+
+def contagem(nome: str, trecho: str) -> int:
+    return len(re.findall(r"(?<!\w)" + re.escape((nome or "").strip()) + r"(?!\w)", trecho)) if nome else 0
+
+
 def assunto_principal(nome: str, trecho: str) -> bool:
     """A empresa é o assunto do parágrafo, não uma citação de passagem (cliente, concorrente, índice):
     o nome abre o parágrafo ou volta a aparecer nele."""
@@ -171,21 +185,33 @@ def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
             "WHERE resolucao='resolvida' AND empresa IS NOT NULL ORDER BY documento, pagina").fetchall()
     corte = (hoje - timedelta(days=JANELA_DIAS)).isoformat()
     grupos: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    candidatos: list[tuple[str, str, str, int | None, str]] = []
     for m in mencoes:
         d = docs.get(m["documento"])
-        if d is None or d["duplicata_de"] or d["classe"] == "noticia":
+        if d is None or d["duplicata_de"] or d["classe"] == "noticia" or _DOC_FORA.search(d["titulo"] or ""):
             continue
         dia = dia_do_documento(d, hoje)
         if not dia or dia < corte:
             continue
-        texto_m = " ".join((m["trecho"] or "").split())
+        texto_m = limpar(m["trecho"])
         if (not substantivo(texto_m) or not nome_no_texto(m["nome_citado"], texto_m)
                 or not assunto_principal(m["nome_citado"], texto_m)):
             continue
-        g = grupos.setdefault((m["documento"], m["empresa"]), [])
-        texto = " ".join(m["trecho"].split())
+        candidatos.append((m["documento"], m["empresa"], texto_m, m["pagina"], m["nome_citado"]))
+    # Um mesmo parágrafo (tabela de contribuição, página com várias empresas) fica só com a empresa
+    # que ele mais cita; empate é parágrafo de várias empresas e não vai para nenhuma.
+    por_paragrafo: dict[tuple[str, str], dict[str, int]] = {}
+    for doc, emp, texto, _, nome in candidatos:
+        n = por_paragrafo.setdefault((doc, texto), {})
+        n[emp] = max(n.get(emp, 0), contagem(nome, texto))
+    for doc, emp, texto, pagina, nome in candidatos:
+        n = por_paragrafo[(doc, texto)]
+        melhor = max(n.values())
+        if n[emp] < melhor or sum(1 for v in n.values() if v == melhor) > 1:
+            continue
+        g = grupos.setdefault((doc, emp), [])
         if all(texto != x["texto"] for x in g):
-            g.append({"texto": texto, "pagina": m["pagina"], "nome_citado": m["nome_citado"]})
+            g.append({"texto": texto, "pagina": pagina, "nome_citado": nome})
     if not grupos:
         return []
     empresas = _tickers_por_empresa(home, {e for _, e in grupos})

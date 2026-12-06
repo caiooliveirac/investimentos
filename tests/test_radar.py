@@ -418,6 +418,14 @@ def test_gdelt_para_de_insistir_depois_de_429_seguidos():
     coletor._gdelt_429[0] = 0
 
 
+def test_gdelt_suspenso_aparece_como_suspensao_e_nao_falha_generica(home):
+    def coleta():
+        raise coletor.GdeltSuspenso("x")
+    with closing(rb.abrir()) as c:
+        r = coletor._executar(c, "google_noticias", coleta)
+    assert r["status"] == rb.DESABILITADA and "429" in r["detalhe"]
+
+
 def test_padrao_json_podcasts_e_youtube_sao_lead():
     import json
     from importlib.resources import files
