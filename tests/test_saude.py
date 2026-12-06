@@ -112,6 +112,91 @@ def terminal():
     fila.abrir().close()
 
 
+LEITOR_SCHEMA = """
+PRAGMA journal_mode = DELETE;
+CREATE TABLE IF NOT EXISTS execucoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    inicio TEXT NOT NULL,
+    fim TEXT,
+    status TEXT NOT NULL,
+    provedor TEXT NOT NULL DEFAULT '',
+    modelo TEXT NOT NULL DEFAULT '',
+    documentos_lidos INTEGER NOT NULL DEFAULT 0,
+    chamadas_modelo INTEGER NOT NULL DEFAULT 0,
+    teses_importadas INTEGER NOT NULL DEFAULT 0,
+    descartes INTEGER NOT NULL DEFAULT 0,
+    teto_documentos INTEGER,
+    teto_chamadas INTEGER,
+    detalhe TEXT NOT NULL DEFAULT '',
+    resumo TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS lacunas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    execucao_id INTEGER REFERENCES execucoes(id),
+    ts TEXT NOT NULL,
+    tipo TEXT NOT NULL,
+    detalhe TEXT NOT NULL DEFAULT ''
+);
+"""
+
+
+def leitor_cartas(
+    home,
+    em=None,
+    *,
+    status="ok",
+    teses_importadas=0,
+    descartes=0,
+    documentos_lidos=0,
+    chamadas_modelo=0,
+    teto_documentos=10,
+    teto_chamadas=20,
+    detalhe="",
+    lacunas=None,
+    fim=None,
+    criar_vazio=False,
+):
+    pasta = home / "teses"
+    pasta.mkdir(parents=True, exist_ok=True)
+    db = pasta / "leitor_cartas.sqlite"
+    with closing(sqlite3.connect(db)) as c:
+        c.executescript(LEITOR_SCHEMA)
+        if criar_vazio or em is None:
+            c.commit()
+            return None
+        ini_ts = ts(em - timedelta(minutes=2)) if status != "iniciada" else ts(em)
+        fim_ts = None if status == "iniciada" else ts(fim or em)
+        cur = c.execute(
+            """INSERT INTO execucoes
+               (inicio, fim, status, provedor, modelo, documentos_lidos, chamadas_modelo,
+                teses_importadas, descartes, teto_documentos, teto_chamadas, detalhe, resumo)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                ini_ts,
+                fim_ts,
+                status,
+                "claude",
+                "claude-simulado",
+                documentos_lidos,
+                chamadas_modelo,
+                teses_importadas,
+                descartes,
+                teto_documentos,
+                teto_chamadas,
+                detalhe,
+                json.dumps({"gestora": SENTINELA, "ticker": TICKER, "valor": VALOR}),
+            ),
+        )
+        eid = int(cur.lastrowid)
+        for lac in lacunas or []:
+            c.execute(
+                "INSERT INTO lacunas(execucao_id, ts, tipo, detalhe) VALUES (?,?,?,?)",
+                (eid, lac.get("ts") or fim_ts or ini_ts, lac["tipo"], lac.get("detalhe", "")),
+            )
+        c.commit()
+        return eid
+
+
 def preparar_ok(home, agora=AGORA):
     estado(home)
     proposta(home, agora - timedelta(minutes=15), as_of=agora.date())
@@ -122,6 +207,16 @@ def preparar_ok(home, agora=AGORA):
     execucao("pesquisa", agora - timedelta(days=7, minutes=15))
     terminal()
     execucao("terminal", agora - timedelta(minutes=2))
+    leitor_cartas(
+        home,
+        agora - timedelta(hours=2),
+        status="ok",
+        teses_importadas=1,
+        descartes=2,
+        documentos_lidos=3,
+        chamadas_modelo=3,
+        detalhe=f"{SENTINELA} {TICKER} {VALOR}",
+    )
 
 
 def componentes(agora=AGORA):
@@ -133,7 +228,7 @@ def test_bases_ausentes_nao_criam_nada(home, monkeypatch):
     monkeypatch.setenv("INVESTIR_HOME", str(raiz))
     c = componentes()
     assert c["ritual"]["status"] == "sem_dados"
-    assert {c[k]["status"] for k in ("mercado", "notas", "radar", "pesquisa", "terminal")} == {"base_ausente"}
+    assert {c[k]["status"] for k in ("mercado", "notas", "radar", "pesquisa", "terminal", "leitor_cartas")} == {"base_ausente"}
     assert all(f["status"] == "base_ausente" for f in c["radar"]["fontes"].values())
     assert all(r["ultima_tentativa"] is None and r["ultimo_sucesso"] is None for r in c.values())
     assert not raiz.exists()
@@ -149,9 +244,10 @@ def test_bases_vazias_nao_significam_sucesso(home):
     tbanco.conectar().close()
     assert componentes()["terminal"]["status"] == "base_ausente"  # fila necessária
     fila.abrir().close()
+    leitor_cartas(home, criar_vazio=True)
     c = componentes()
     assert c["ritual"]["status"] == "atrasado"
-    assert {c[k]["status"] for k in ("mercado", "notas", "radar", "pesquisa", "terminal")} == {"sem_dados"}
+    assert {c[k]["status"] for k in ("mercado", "notas", "radar", "pesquisa", "terminal", "leitor_cartas")} == {"sem_dados"}
 
 
 def test_tudo_em_dia_sem_novidades_e_cadencias_diferentes(home):
@@ -164,6 +260,8 @@ def test_tudo_em_dia_sem_novidades_e_cadencias_diferentes(home):
     assert c["notas"]["contagens"] == {"frescas": 1, "antigas": 0, "sem_nota": 0}
     assert c["pesquisa"]["ultimo_sucesso"] == ts(AGORA - timedelta(days=7, minutes=15))
     assert c["terminal"]["contagens"] == {"pendentes": 0, "falhas": 0, "aguardando_dados": 0}
+    assert c["leitor_cartas"]["cadencia"] == "Diária, às 13h30 (America/Bahia)"
+    assert c["leitor_cartas"]["contagens"] == {"teses_importadas": 1, "descartes": 2, "lacunas_recentes": 0}
     f = c["radar"]["fontes"]
     assert f["13f"]["status"] == "ok" and f["13f"]["cadencia_dias"] == 93
     assert f["cda"]["status"] == "ok" and f["cda"]["cadencia_dias"] == 31
@@ -412,8 +510,11 @@ def test_get_saude_leitura_mesmo_com_home_somente_leitura(home, monkeypatch):
             p.chmod(0o555)
         r = cliente.get("/api/saude")
         assert r.status_code == 200 and r.json()["atencao"] == 0, r.json()
+        assert r.json()["componentes"]["leitor_cartas"]["status"] == "ok"
         html = cliente.get("/saude/detalhe")
         assert html.status_code == 200 and "Rotinas em dia" in html.text
+        assert "Leitor de cartas" in html.text
+        assert "1 tese importada · 2 descartes · 0 lacunas recentes." in html.text
         assert all(v not in html.text and v not in r.text for v in (SENTINELA, TICKER, VALOR))
         assert "há 2 minutos" in html.text and "05 dez 2026" in html.text
         assert "/saude/detalhe" in html.text
@@ -499,9 +600,81 @@ def test_ritual_instantes_sem_microssegundos_fuso_bahia_e_singular_plural(home):
     s = saude.resumo(agora_em=AGORA)
     s["componentes"]["notas"]["contagens"] = {"frescas": 1, "antigas": 1, "sem_nota": 0}
     s["componentes"]["terminal"]["contagens"] = {"pendentes": 1, "falhas": 1, "aguardando_dados": 0}
+    s["componentes"]["leitor_cartas"]["contagens"] = {"teses_importadas": 1, "descartes": 1, "lacunas_recentes": 1}
     html = paginas_saude.tela(s)
     assert "1 atual · 1 antiga · 0 sem nota." in html
     assert "Fila: 1 pendente · 1 investigação falha · 0 aguardando dados." in html
+    assert "1 tese importada · 1 descarte · 1 lacuna recente." in html
+    s["componentes"]["leitor_cartas"]["contagens"] = {"teses_importadas": 2, "descartes": 3, "lacunas_recentes": 2}
+    assert "2 teses importadas · 3 descartes · 2 lacunas recentes." in paginas_saude.tela(s)
+
+
+def test_leitor_cartas_estados_cadencia_sucesso_e_privacidade(home):
+    # Ausente -> base_ausente sem criar pasta/arquivo
+    assert componentes()["leitor_cartas"]["status"] == "base_ausente"
+    assert not (home / "teses").exists()
+
+    # Banco vazio -> sem_dados
+    leitor_cartas(home, criar_vazio=True)
+    vazio = componentes()["leitor_cartas"]
+    assert vazio["status"] == "sem_dados"
+    assert vazio["ultima_tentativa"] is None and vazio["ultimo_sucesso"] is None
+    assert vazio["contagens"] == {"teses_importadas": 0, "descartes": 0, "lacunas_recentes": 0}
+
+    # ok recente (<= 26h) e atrasado (> 26h)
+    sucesso_em = AGORA - timedelta(hours=2)
+    leitor_cartas(
+        home,
+        sucesso_em,
+        status="ok",
+        teses_importadas=2,
+        descartes=1,
+        detalhe=f"{SENTINELA} {TICKER}",
+    )
+    ok = componentes()["leitor_cartas"]
+    assert ok["status"] == "ok"
+    assert ok["ultimo_sucesso"] == ts(sucesso_em)
+    assert ok["contagens"] == {"teses_importadas": 2, "descartes": 1, "lacunas_recentes": 0}
+    assert componentes(sucesso_em + timedelta(hours=25))["leitor_cartas"]["status"] == "ok"
+    assert componentes(sucesso_em + timedelta(hours=27))["leitor_cartas"]["status"] == "atrasado"
+
+    # parcial, teto, falhou e sem_modelo preservam ultimo_sucesso anterior e não vazam sentinelas
+    for idx, (st_bruto, esperado) in enumerate(
+        [("parcial", "parcial"), ("teto", "parcial"), ("falhou", "falhou"), ("sem_modelo", "falhou")],
+        start=1,
+    ):
+        rodada_em = AGORA - timedelta(minutes=30 - idx * 5)
+        leitor_cartas(
+            home,
+            rodada_em,
+            status=st_bruto,
+            teses_importadas=0,
+            descartes=idx,
+            detalhe=f"erro {SENTINELA} {TICKER} {VALOR}",
+            lacunas=[{"tipo": st_bruto, "detalhe": f"{SENTINELA} {TICKER} {VALOR}"}],
+        )
+        atual = componentes()["leitor_cartas"]
+        assert atual["status"] == esperado
+        assert atual["ultimo_sucesso"] == ts(sucesso_em)
+        assert atual["ultima_tentativa"] > atual["ultimo_sucesso"]
+        assert atual["contagens"]["descartes"] == idx
+        assert atual["contagens"]["lacunas_recentes"] == idx
+        assert all(v not in json.dumps(atual) for v in (SENTINELA, TICKER, VALOR))
+
+    # iniciada recente -> em_andamento; após 35 min -> falhou (preservando ultimo_sucesso)
+    leitor_cartas(home, AGORA - timedelta(minutes=10), status="iniciada")
+    em_curso = componentes()["leitor_cartas"]
+    assert em_curso["status"] == "em_andamento"
+    assert em_curso["ultimo_sucesso"] == ts(sucesso_em)
+    expirada = componentes(AGORA + timedelta(minutes=26))["leitor_cartas"]
+    assert expirada["status"] == "falhou"
+    assert expirada["ultimo_sucesso"] == ts(sucesso_em)
+
+    # Banco corrompido -> falhou isolado, sem vazar conteúdo do arquivo
+    (home / "teses" / "leitor_cartas.sqlite").write_text(f"{SENTINELA} {TICKER}")
+    corrompido = componentes()["leitor_cartas"]
+    assert corrompido["status"] == "falhou"
+    assert all(v not in json.dumps(corrompido) for v in (SENTINELA, TICKER))
 
 
 def test_radar_subfonte_bluesky_autor_anonimizada_em_saude(home):

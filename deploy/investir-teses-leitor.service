@@ -1,0 +1,39 @@
+[Unit]
+Description=Investir: leitor automático de cartas de gestoras para a oficina de teses
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=investir
+Group=investir
+UMask=0027
+Environment=INVESTIR_HOME=/var/lib/investir
+# Configuração do provedor/wrapper local e tetos diários fica fora do Git
+# em /etc/investir/leitor-cartas.env (root:investir 640) e eventual drop-in
+# do operador em /etc/systemd/system/investir-teses-leitor.service.d/.
+EnvironmentFile=-/etc/investir/leitor-cartas.env
+WorkingDirectory=/opt/investir
+ExecStart=/usr/bin/flock --verbose --timeout 300 --conflict-exit-code 75 /var/lib/investir/teses/leitor-cartas.lock /opt/investir/.venv/bin/investir-teses ler-cartas --resumo
+SuccessExitStatus=75
+TimeoutStartSec=30min
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+# MemoryDenyWriteExecute não é ativado aqui porque as CLIs locais baseadas
+# em Node/V8 (ex.: claude, codex, gemini) precisam de JIT em memória executável.
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# Lê fontes de gestoras e cadastro de emissores/mercado em modo somente leitura.
+# Escreve exclusivamente na pasta da oficina (/var/lib/investir/teses),
+# sem acesso de escrita à memória, mercado ou fontes.
+ReadOnlyPaths=/var/lib/investir
+ReadWritePaths=/var/lib/investir/teses

@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 from contextlib import closing
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from pydantic import ValidationError
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
+from .. import saude
 from ..teses import oficina as O
 from ..teses import servico
 from ..teses.evidencia import Dados
@@ -42,6 +44,33 @@ ESTADO_ROTULO = {
 }
 VEREDITO = {"de_pe": "de pé", "fragil": "frágil", "quebrada": "quebrada", "evidencia_insuficiente": "evidência insuficiente"}
 LADO = {"otimista": "Otimista", "cetico": "Cético"}
+
+LEITOR_STATUS = {
+    "ok": ("Concluída", "feita"),
+    "em_andamento": ("Em andamento", "pendente"),
+    "iniciada": ("Em andamento", "pendente"),
+    "parcial": ("Parcial", "pendente"),
+    "teto": ("Teto atingido", "pendente"),
+    "sem_modelo": ("Sem modelo", "alerta"),
+    "falhou": ("Falhou", "alerta"),
+    "sem_dados": ("Sem dados", "neutra"),
+}
+
+LACUNA_ROTULO = {
+    "sem_modelo": "Sem modelo disponível",
+    "cli_indisponivel": "CLI indisponível",
+    "falha_modelo": "Falha do modelo",
+    "teto": "Teto diário atingido",
+    "teto_documentos": "Teto diário de documentos atingido",
+    "teto_chamadas": "Teto diário de chamadas atingido",
+    "timeout": "Tempo esgotado",
+    "json_invalido": "Resposta inválida do modelo",
+    "esquema_invalido": "Candidato fora do esquema",
+    "parcial": "Execução parcial",
+    "expirada": "Rodada sem conclusão no prazo",
+    "falhou": "Falha na execução",
+    "erro": "Erro na execução",
+}
 
 
 def _pil(estado: str | None) -> str:
@@ -133,6 +162,74 @@ def _cartao_memoria(t: dict, ret: dict | None, na_oficina: bool) -> str:
 <p class="es-muda"><strong>Próximo passo:</strong> {e(passo)}</p></article>"""
 
 
+def _bloco_leitor_cartas() -> str:
+    """Bloco compacto do leitor automático de cartas em /teses (leitura pura mode=ro)."""
+    agora = datetime.now(UTC)
+    try:
+        dados = saude.ler_leitor_cartas(agora, detalhado=True)
+    except (sqlite3.Error, OSError, ValueError):
+        return (
+            '<section class="bloco">'
+            '<div class="bloco-topo"><h2>Leitor automático de cartas</h2>'
+            '<span class="pilula alerta">Falhou</span></div>'
+            '<p class="es-nota">Não foi possível ler o histórico do leitor automático de cartas.</p>'
+            '</section>'
+        )
+    if dados is None:
+        return ""
+    if dados["vazio"]:
+        return (
+            '<section class="bloco">'
+            '<div class="bloco-topo"><h2>Leitor automático de cartas</h2>'
+            '<span class="pilula neutra">Sem dados</span></div>'
+            '<p class="es-nota">Nenhuma execução registrada ainda.</p>'
+            '</section>'
+        )
+    st = dados["status_bruto"] or "falhou"
+    if st == "iniciada":
+        st = "em_andamento" if saude._recente(dados["inicio"], agora, timedelta(minutes=35)) else "falhou"
+    rot_st, cls_st = LEITOR_STATUS.get(st, ("Falhou", "alerta"))
+    ts_ref = dados["fim"] or dados["inicio"]
+    horario = quando(ts_ref, ano=True) if ts_ref else "horário não registrado"
+    modelo_txt = ""
+    if dados.get("provedor") or dados.get("modelo"):
+        partes_m = [x for x in (dados.get("provedor"), dados.get("modelo")) if x]
+        modelo_txt = f" · {' / '.join(partes_m)}"
+    cont = dados["contagens"]
+    ni, nd = cont["teses_importadas"], cont["descartes"]
+    uso = dados["uso_hoje"]
+    docs, td = uso["documentos"], uso["teto_documentos"]
+    cham, tc = uso["chamadas"], uso["teto_chamadas"]
+    docs_txt = f"{docs}/{td} documentos" if td is not None else f"{docs} {'documento' if docs == 1 else 'documentos'}"
+    cham_txt = f"{cham}/{tc} chamadas" if tc is not None else f"{cham} {'chamada' if cham == 1 else 'chamadas'}"
+    resumo_rodada = (
+        f"Última rodada: {ni} {'tese entrou' if ni == 1 else 'teses entraram'} na oficina · "
+        f"{nd} {'candidato descartado' if nd == 1 else 'candidatos descartados'}. "
+        f"Uso diário: {docs_txt} · {cham_txt}."
+    )
+    lacunas = dados.get("lacunas") or []
+    if lacunas:
+        itens = []
+        for item in lacunas:
+            tipo = item.get("tipo") or "erro"
+            rot = LACUNA_ROTULO.get(tipo, tipo.replace("_", " ").capitalize())
+            det = (item.get("detalhe") or "").strip()
+            ts_item = f"{quando(item['ts'], ano=True)} · " if item.get("ts") else ""
+            itens.append(f"<li>{ts_item}<strong>{e(rot)}</strong>{f': {e(det)}' if det else ''}</li>")
+        lacunas_html = f'<p class="es-nota"><strong>Lacunas recentes:</strong></p><ul class="es-lista">{"".join(itens)}</ul>'
+    else:
+        lacunas_html = '<p class="es-nota">Sem lacunas recentes registradas.</p>'
+    return (
+        f'<section class="bloco">'
+        f'<div class="bloco-topo"><h2>Leitor automático de cartas</h2>'
+        f'<span class="pilula {cls_st}">{e(rot_st)}</span>'
+        f'<p>Última execução: {e(horario)}{e(modelo_txt)} · <a href="/saude/detalhe">Saúde operacional</a></p></div>'
+        f'<p class="es-nota">{e(resumo_rodada)}</p>'
+        f'{lacunas_html}'
+        f'</section>'
+    )
+
+
 def lista(request: Request) -> Response:
     from .. import estudo
     from ..laboratorio import acompanhamento
@@ -158,11 +255,13 @@ def lista(request: Request) -> Response:
     n_pe = sum(1 for v in visoes.values() if v for x in v["verificacao"]["premissas"].values() if x.get("estado") == "de_pe")
     resumo = (f"{len(ts)} teses guiadas na oficina e {len(memoria)} registradas na memória. "
               f"Nas guiadas, {n_pe} premissas estão de pé pelos dados de hoje e {n_viol} estão violadas.")
+    leitor_html = _bloco_leitor_cartas()
     corpo = f"""<link rel="stylesheet" href="/static/estudo.css">
 <section class="cabeca"><div><p class="data">Teses</p><h1>Do que a gestora escreveu ao número que derruba a ideia</h1>
 <p class="sub">{e(resumo)}</p></div></section>
 <p class="es-modo" role="note"><strong>Modo estudo.</strong> Sua prioridade agora é a reserva e o carro. Uma tese bem escrita hoje
 é o que vai permitir comprar com calma depois, sem depender de dica.</p>
+{leitor_html}
 <section class="bloco">
 <div class="bloco-topo"><h2>Teses guiadas</h2><p>Partem do que a gestora escreveu, viram premissas que os dados conferem,
 passam por debate e só então vão para a memória.</p></div>
