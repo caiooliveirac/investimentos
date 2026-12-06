@@ -1,4 +1,4 @@
-"""CLI das teses guiadas: investir-teses {fonte,trecho,importar,listar,ver,debate,registrar}.
+"""CLI das teses guiadas: investir-teses {fonte,trecho,importar,listar,ver,debate,registrar,ler-cartas,leitor-status}.
 
 Exemplos:
   investir-teses fonte https://.../Carta-117.pdf        # baixa, guarda pelo sha256 e extrai o texto
@@ -7,6 +7,8 @@ Exemplos:
   investir-teses ver 1                                   # verificação, etapas, debate
   investir-teses debate 1                                # otimista (Claude) × cético (Codex), com juiz
   investir-teses registrar                               # grava na memória os pedidos feitos no painel
+  investir-teses ler-cartas                              # lê cartas novas em fontes.sqlite e importa na oficina
+  investir-teses leitor-status                           # resumo operacional do leitor automático (somente leitura)
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from pathlib import Path
 
 from .. import config
 from ..store import Store
+from . import leitor_cartas
 from . import oficina as O
 from . import servico
 from .evidencia import baixar, dir_artefatos, normalizar
@@ -77,7 +80,43 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--cetico", default="codex", choices=["claude", "codex"])
     a = sub.add_parser("registrar", help="grava na memória os pedidos de registro pendentes (ou a tese indicada)")
     a.add_argument("tese", type=int, nargs="?")
+    a = sub.add_parser("ler-cartas", help="lê cartas novas de gestoras e importa candidatos validados na oficina")
+    a.add_argument("--limite-docs", type=int, default=None, help="máximo de documentos avaliados na rodada")
+    a.add_argument("--por-gestora", type=int, default=2, help="máximo de documentos por gestora na rodada")
+    a.add_argument("--teto-chamadas-dia", type=int, default=None, help="teto diário de chamadas ao modelo (America/Bahia)")
+    a.add_argument("--max-segundos", type=float, default=1200.0, help="tempo máximo da rodada em segundos")
+    a.add_argument("--provedor", default=None, choices=list(leitor_cartas.PROVEDORES_VALIDOS),
+                   help="provedor CLI sem custo extra (auto, claude, codex, gemini, nenhum)")
+    a.add_argument("--modelo", default=None, help="modelo opcional repassado ao CLI escolhido")
+    a.add_argument("--resumo", action="store_true", help="omite detalhes extensos de documentos e descartes")
+    a = sub.add_parser("leitor-status", help="mostra última execução, uso hoje vs tetos, descartes e lacunas (somente leitura)")
+    a.add_argument("--limite-lacunas", type=int, default=10)
+    a.add_argument("--limite-descartes", type=int, default=20)
     args = ap.parse_args(argv)
+
+    if args.cmd == "leitor-status":
+        print(
+            _json(
+                leitor_cartas.resumo_operacional(
+                    limite_lacunas=args.limite_lacunas,
+                    limite_descartes=args.limite_descartes,
+                )
+            )
+        )
+        return 0
+
+    if args.cmd == "ler-cartas":
+        res = leitor_cartas.ler_cartas(
+            limite_docs=args.limite_docs,
+            por_gestora=args.por_gestora,
+            teto_chamadas_dia_override=args.teto_chamadas_dia,
+            max_segundos=args.max_segundos,
+            provedor=args.provedor,
+            modelo=args.modelo,
+        )
+        saida = {k: v for k, v in res.items() if k not in ("documentos", "descartes")} if args.resumo else res
+        print(_json(saida))
+        return 1 if res.get("status") in ("falhou", "sem_modelo") else 0
 
     with closing(O.abrir()) as c:
         if args.cmd == "fonte":
