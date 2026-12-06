@@ -35,6 +35,7 @@ _PALAVRAS_COMUNS_MAIUSCULA = frozenset({
     "CAMPO", "NORTE", "OURO", "TERRA", "AGUA", "VIDA", "CASA", "MUNDO", "TEMPO",
     "PONTO", "LINHA", "BASE", "MARCA", "FORCA", "FOCO", "PARTE", "MEIO", "APPLE",
     "SHELL", "TARGET", "BLOCK", "MATCH", "UNITY", "ORACLE", "COMPASS", "AURORA",
+    "TENDA", "MOVIDA", "MILLS", "VALID", "MOTIVA", "FICO", "INTEL", "ADOBE", "HERMES",
 })
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
