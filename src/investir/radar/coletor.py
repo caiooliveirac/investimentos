@@ -66,6 +66,9 @@ def _executar(c: sqlite3.Connection, fonte: str, coleta) -> dict:
         res = coleta()
         if res.get("status") not in base.STATUS_COLETA:
             raise ValueError("Resultado fora do contrato")
+    except GdeltSuspenso:
+        c.rollback()
+        res = {"status": DESABILITADA, "detalhe": "Suspensa nesta rodada: o GDELT recusou por limite de ritmo (429)."}
     except sec_contato.ErroConfiguracaoSEC as e:
         c.rollback()
         res = {"status": DESABILITADA, "detalhe": str(e), "motivo_configuracao": e.motivo}
