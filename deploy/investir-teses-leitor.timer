@@ -1,0 +1,12 @@
+[Unit]
+Description=Investir: leitor automático diário de cartas de gestoras às 13h30 (America/Bahia)
+
+[Timer]
+# Executa 1x por dia fora dos horários de coleta do Radar (06:40 e 22:15)
+# e depois das coletas matinais de gestoras e mercado.
+OnCalendar=*-*-* 13:30:00 America/Bahia
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

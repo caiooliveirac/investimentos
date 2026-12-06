@@ -7,6 +7,7 @@ Não se infere sucesso de mtime, existência de banco ou ausência de trabalho.
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from contextlib import ExitStack, closing
@@ -26,6 +27,7 @@ CADENCIA_RITUAL = "Diária, às 07h, e ao salvar Meus dados"
 CADENCIA_MERCADO = "Por pregão (1 dia útil de tolerância)"
 CADENCIA_PESQUISA = "Semanal, sábado às 07h30"
 CADENCIA_TERMINAL = "A cada 5 minutos (rodada de até 20 min)"
+CADENCIA_LEITOR_CARTAS = "Diária, às 13h30 (America/Bahia)"
 
 ATENCAO = frozenset({"atrasado", "parcial", "falhou", "sem_dados", "base_ausente"})
 
@@ -325,6 +327,347 @@ def _terminal(agora: datetime) -> dict:
         return r | {"status": "falhou", "detalhe": "Não foi possível consultar o terminal ou a fila."}
 
 
+def _col(colunas: set[str], *candidatas: str) -> str | None:
+    for nome in candidatas:
+        if nome in colunas:
+            return nome
+    return None
+
+
+def _json_dict(valor) -> dict:
+    if isinstance(valor, dict):
+        return valor
+    if not isinstance(valor, str) or not valor.strip():
+        return {}
+    try:
+        dado = json.loads(valor)
+        return dado if isinstance(dado, dict) else {}
+    except (ValueError, TypeError):
+        return {}
+
+
+def _int_nao_neg(valor) -> int | None:
+    if isinstance(valor, bool) or valor is None:
+        return None
+    try:
+        n = int(valor)
+        return n if n >= 0 else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _env_int(*nomes: str) -> int | None:
+    for nome in nomes:
+        bruto = os.environ.get(nome)
+        if bruto is not None:
+            n = _int_nao_neg(bruto.strip())
+            if n is not None:
+                return n
+    return None
+
+
+def _contar_tabela_exec(c: sqlite3.Connection, tabelas: set[str], candidatas: tuple[str, ...], exec_id) -> int | None:
+    for tab in candidatas:
+        if tab not in tabelas:
+            continue
+        cols = {r[1] for r in c.execute(f"PRAGMA table_info({tab})")}
+        c_exec = _col(cols, "execucao_id", "rodada_id", "execucao", "rodada")
+        if c_exec and exec_id is not None:
+            return int(c.execute(f"SELECT COUNT(*) FROM {tab} WHERE {c_exec} = ?", (exec_id,)).fetchone()[0])
+        return int(c.execute(f"SELECT COUNT(*) FROM {tab}").fetchone()[0])
+    return None
+
+
+def ler_leitor_cartas(agora: datetime | None = None, *, detalhado: bool = False) -> dict | None:
+    """Lê `teses/leitor_cartas.sqlite` exclusivamente em `mode=ro`, sem criar arquivos.
+
+    Quando `detalhado=False` (contrato de saúde), nunca lê nem retorna strings
+    livres, tickers, gestoras, caminhos ou mensagens de exceção.
+    """
+    agora = (agora or datetime.now(UTC)).astimezone(UTC)
+    path = _home() / "teses" / "leitor_cartas.sqlite"
+    if not path.exists():
+        return None
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as c:
+        c.row_factory = sqlite3.Row
+        c.execute("BEGIN")
+        tabelas = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        tab_exec = "execucoes" if "execucoes" in tabelas else "rodadas" if "rodadas" in tabelas else None
+        if tab_exec is None:
+            raise sqlite3.OperationalError("tabela de execuções ausente")
+        cols = {r[1] for r in c.execute(f"PRAGMA table_info({tab_exec})")}
+        c_id = _col(cols, "id") or "rowid"
+        c_inicio = _col(cols, "inicio", "iniciada_em", "ts", "criada_em")
+        c_fim = _col(cols, "fim", "finalizada_em", "concluida_em", "encerrada_em")
+        c_status = _col(cols, "status", "estado")
+        if c_inicio is None or c_status is None:
+            raise sqlite3.OperationalError("colunas mínimas ausentes")
+        c_imp = _col(cols, "teses_importadas", "importadas", "teses_criadas", "teses")
+        c_desc = _col(cols, "descartes", "candidatos_descartados", "descartados", "rejeicoes")
+        c_docs = _col(cols, "documentos_lidos", "docs_lidos", "documentos", "documentos_processados")
+        c_cham = _col(cols, "chamadas_modelo", "chamadas", "chamadas_llm")
+        c_teto_docs = _col(cols, "teto_documentos", "limite_documentos", "teto_docs")
+        c_teto_cham = _col(cols, "teto_chamadas", "limite_chamadas")
+        c_resumo = _col(cols, "resumo")
+        c_det = _col(cols, "detalhe", "motivo", "erro") if detalhado else None
+        c_prov = _col(cols, "provedor", "cli", "agente") if detalhado else None
+        c_mod = _col(cols, "modelo") if detalhado else None
+
+        ult = c.execute(f"SELECT {c_id} AS _id, * FROM {tab_exec} ORDER BY {c_id} DESC LIMIT 1").fetchone()
+        if ult is None:
+            base = {
+                "vazio": True,
+                "status_bruto": None,
+                "inicio": None,
+                "fim": None,
+                "ultimo_sucesso": None,
+                "contagens": {"teses_importadas": 0, "descartes": 0, "lacunas_recentes": 0},
+            }
+            if detalhado:
+                base |= {
+                    "uso_hoje": {
+                        "documentos": 0,
+                        "teto_documentos": _env_int("INVESTIR_LEITOR_CARTAS_TETO_DOCUMENTOS", "INVESTIR_LEITOR_CARTAS_TETO_DOCS", "INVESTIR_LEITOR_TETO_DOCS"),
+                        "chamadas": 0,
+                        "teto_chamadas": _env_int("INVESTIR_LEITOR_CARTAS_TETO_CHAMADAS", "INVESTIR_LEITOR_TETO_CHAMADAS"),
+                    },
+                    "lacunas": [],
+                }
+            return base
+
+        ult_id = ult["_id"]
+        resumo_ult = _json_dict(ult[c_resumo]) if c_resumo else {}
+        status_bruto = str(ult[c_status] or "").strip().lower()
+        inicio = _ts(ult[c_inicio])
+        fim = _ts(ult[c_fim]) if c_fim else None
+
+        # Último sucesso vem EXCLUSIVAMENTE de execuções com status 'ok'.
+        sel_fim = c_fim if c_fim else "NULL"
+        ok_rows = c.execute(
+            f"SELECT {sel_fim} AS _fim, {c_inicio} AS _ini FROM {tab_exec} "
+            f"WHERE LOWER({c_status}) = 'ok' ORDER BY {c_id} DESC LIMIT 50"
+        ).fetchall()
+        sucessos_dt = [dt for r in ok_rows if (dt := _instante(r["_fim"]) or _instante(r["_ini"])) is not None]
+        ultimo_sucesso = max(sucessos_dt).isoformat() if sucessos_dt else None
+
+        teses_imp = _int_nao_neg(ult[c_imp]) if c_imp else None
+        if teses_imp is None:
+            for k in ("teses_importadas", "importadas", "teses_criadas", "teses"):
+                teses_imp = _int_nao_neg(resumo_ult.get(k))
+                if teses_imp is not None:
+                    break
+        if teses_imp is None:
+            teses_imp = _contar_tabela_exec(c, tabelas, ("teses_importadas", "importacoes"), ult_id)
+        teses_imp = int(teses_imp or 0)
+
+        descartes = _int_nao_neg(ult[c_desc]) if c_desc else None
+        if descartes is None:
+            for k in ("descartes", "candidatos_descartados", "descartados", "rejeicoes"):
+                descartes = _int_nao_neg(resumo_ult.get(k))
+                if descartes is not None:
+                    break
+        if descartes is None:
+            descartes = _contar_tabela_exec(c, tabelas, ("descartes", "candidatos_descartados", "rejeicoes"), ult_id)
+        descartes = int(descartes or 0)
+
+        janela = timedelta(days=7)
+        duracao_max = timedelta(minutes=35)
+        execs_com_lacuna: set[int] = set()
+        lacunas_total = 0
+        lacunas_lista: list[dict] = []
+
+        tab_lac = next((t for t in ("lacunas", "erros", "falhas") if t in tabelas), None)
+        if tab_lac is not None:
+            lcols = {r[1] for r in c.execute(f"PRAGMA table_info({tab_lac})")}
+            c_lid = _col(lcols, "id") or "rowid"
+            c_lex = _col(lcols, "execucao_id", "rodada_id", "execucao", "rodada")
+            c_lts = _col(lcols, "ts", "criada_em", "registrada_em", "em", "data")
+            c_ltipo = _col(lcols, "tipo", "motivo", "codigo", "categoria") if detalhado else None
+            c_ldet = _col(lcols, "detalhe", "descricao", "mensagem", "erro") if detalhado else None
+            for r in c.execute(f"SELECT * FROM {tab_lac} ORDER BY {c_lid} DESC LIMIT 50").fetchall():
+                dt_l = _instante(r[c_lts]) if c_lts else None
+                if dt_l is not None and agora - dt_l > janela:
+                    continue
+                lacunas_total += 1
+                if c_lex and r[c_lex] is not None:
+                    try:
+                        execs_com_lacuna.add(int(r[c_lex]))
+                    except (ValueError, TypeError):
+                        pass
+                if detalhado:
+                    lacunas_lista.append({
+                        "ts": dt_l.isoformat() if dt_l else None,
+                        "tipo": str(r[c_ltipo] or "erro").strip().lower() if c_ltipo else "erro",
+                        "detalhe": str(r[c_ldet] or "").strip()[:240] if c_ldet else "",
+                    })
+
+        recentes = c.execute(f"SELECT {c_id} AS _id, * FROM {tab_exec} ORDER BY {c_id} DESC LIMIT 30").fetchall()
+        for r in recentes:
+            rid = r["_id"]
+            if rid in execs_com_lacuna:
+                continue
+            dt_ini = _instante(r[c_inicio])
+            if dt_ini is not None and agora - dt_ini > janela:
+                continue
+            st = str(r[c_status] or "").strip().lower()
+            expirada = st == "iniciada" and not _recente(r[c_inicio], agora, duracao_max)
+            if st not in ("falhou", "erro", "sem_modelo", "teto", "parcial") and not expirada:
+                continue
+            res_r = _json_dict(r[c_resumo]) if c_resumo else {}
+            lacs_json = res_r.get("lacunas") if isinstance(res_r.get("lacunas"), list) else None
+            if lacs_json:
+                lacunas_total += len(lacs_json)
+                if detalhado:
+                    ts_r = _ts(r[c_fim]) if c_fim else None
+                    ts_r = ts_r or _ts(r[c_inicio])
+                    for item in lacs_json[:5]:
+                        if isinstance(item, dict):
+                            lacunas_lista.append({
+                                "ts": _ts(item.get("ts")) or ts_r,
+                                "tipo": str(item.get("tipo") or item.get("motivo") or st).strip().lower(),
+                                "detalhe": str(item.get("detalhe") or item.get("mensagem") or "").strip()[:240],
+                            })
+                        else:
+                            lacunas_lista.append({"ts": ts_r, "tipo": st, "detalhe": str(item).strip()[:240]})
+            else:
+                lacunas_total += 1
+                if detalhado:
+                    ts_r = (_ts(r[c_fim]) if c_fim else None) or _ts(r[c_inicio])
+                    lacunas_lista.append({
+                        "ts": ts_r,
+                        "tipo": "expirada" if expirada else st,
+                        "detalhe": str(r[c_det] or "").strip()[:240] if c_det else "",
+                    })
+
+        resultado = {
+            "vazio": False,
+            "status_bruto": status_bruto,
+            "inicio": inicio,
+            "fim": fim,
+            "ultimo_sucesso": ultimo_sucesso,
+            "contagens": {
+                "teses_importadas": teses_imp,
+                "descartes": descartes,
+                "lacunas_recentes": int(lacunas_total),
+            },
+        }
+        if not detalhado:
+            return resultado
+
+        hoje_bahia = agora.astimezone(BAHIA).date()
+        docs_hoje = 0
+        chamadas_hoje = 0
+        usou_col_docs = False
+        usou_col_cham = False
+        for r in c.execute(f"SELECT * FROM {tab_exec} ORDER BY {c_id} DESC LIMIT 100").fetchall():
+            dt_ini = _instante(r[c_inicio])
+            if dt_ini is None or dt_ini.astimezone(BAHIA).date() != hoje_bahia:
+                continue
+            res_r = _json_dict(r[c_resumo]) if c_resumo else {}
+            d_val = _int_nao_neg(r[c_docs]) if c_docs else None
+            if d_val is None:
+                for k in ("documentos_lidos", "docs_lidos", "documentos", "documentos_processados"):
+                    d_val = _int_nao_neg(res_r.get(k))
+                    if d_val is not None:
+                        break
+            if d_val is not None:
+                docs_hoje += d_val
+                usou_col_docs = True
+            ch_val = _int_nao_neg(r[c_cham]) if c_cham else None
+            if ch_val is None:
+                for k in ("chamadas_modelo", "chamadas", "chamadas_llm"):
+                    ch_val = _int_nao_neg(res_r.get(k))
+                    if ch_val is not None:
+                        break
+            if ch_val is not None:
+                chamadas_hoje += ch_val
+                usou_col_cham = True
+
+        if not usou_col_docs or not usou_col_cham:
+            tab_docs = next((t for t in ("documentos_lidos", "documentos", "leituras") if t in tabelas), None)
+            if tab_docs is not None:
+                dcols = {r[1] for r in c.execute(f"PRAGMA table_info({tab_docs})")}
+                c_dts = _col(dcols, "ts", "lido_em", "processado_em", "criado_em")
+                c_dch = _col(dcols, "chamadas", "chamadas_modelo")
+                if c_dts:
+                    for r in c.execute(f"SELECT * FROM {tab_docs} ORDER BY rowid DESC LIMIT 200").fetchall():
+                        dt_d = _instante(r[c_dts])
+                        if dt_d is None or dt_d.astimezone(BAHIA).date() != hoje_bahia:
+                            continue
+                        if not usou_col_docs:
+                            docs_hoje += 1
+                        if not usou_col_cham and c_dch:
+                            chamadas_hoje += int(_int_nao_neg(r[c_dch]) or 0)
+
+        teto_docs = _int_nao_neg(ult[c_teto_docs]) if c_teto_docs else None
+        if teto_docs is None:
+            for k in ("teto_documentos", "limite_documentos", "teto_docs"):
+                teto_docs = _int_nao_neg(resumo_ult.get(k))
+                if teto_docs is not None:
+                    break
+        if teto_docs is None:
+            teto_docs = _env_int("INVESTIR_LEITOR_CARTAS_TETO_DOCUMENTOS", "INVESTIR_LEITOR_CARTAS_TETO_DOCS", "INVESTIR_LEITOR_TETO_DOCS")
+
+        teto_cham = _int_nao_neg(ult[c_teto_cham]) if c_teto_cham else None
+        if teto_cham is None:
+            for k in ("teto_chamadas", "limite_chamadas"):
+                teto_cham = _int_nao_neg(resumo_ult.get(k))
+                if teto_cham is not None:
+                    break
+        if teto_cham is None:
+            teto_cham = _env_int("INVESTIR_LEITOR_CARTAS_TETO_CHAMADAS", "INVESTIR_LEITOR_TETO_CHAMADAS")
+
+        lacunas_lista.sort(key=lambda item: item.get("ts") or "", reverse=True)
+        resultado |= {
+            "provedor": str(ult[c_prov] or "").strip() if c_prov else "",
+            "modelo": str(ult[c_mod] or "").strip() if c_mod else "",
+            "uso_hoje": {
+                "documentos": int(docs_hoje),
+                "teto_documentos": teto_docs,
+                "chamadas": int(chamadas_hoje),
+                "teto_chamadas": teto_cham,
+            },
+            "lacunas": lacunas_lista[:5],
+        }
+        return resultado
+
+
+def _leitor_cartas(agora: datetime) -> dict:
+    cadencia = CADENCIA_LEITOR_CARTAS
+    try:
+        dados_leitor = ler_leitor_cartas(agora, detalhado=False)
+    except (sqlite3.Error, OSError, ValueError):
+        return _registro("falhou", cadencia, "Não foi possível consultar a base do leitor de cartas.")
+    if dados_leitor is None:
+        return _registro("base_ausente", cadencia, "A base do leitor de cartas ainda não existe.")
+    if dados_leitor["vazio"]:
+        return _registro("sem_dados", cadencia, "Ainda não há uma rodada registrada.",
+                         contagens=dados_leitor["contagens"])
+    tentativa = dados_leitor["inicio"]
+    sucesso = dados_leitor["ultimo_sucesso"]
+    st = dados_leitor["status_bruto"]
+    if st == "iniciada":
+        if _recente(tentativa, agora, timedelta(minutes=35)):
+            status, detalhe = "em_andamento", "Rodada iniciada; aguardando conclusão."
+        else:
+            status, detalhe = "falhou", "Rodada ficou sem conclusão no prazo esperado."
+    elif st == "ok" and _recente(sucesso, agora, timedelta(hours=26)):
+        status, detalhe = "ok", "Última rodada concluída com sucesso."
+    elif st == "ok":
+        status, detalhe = "atrasado", "Falta uma nova rodada válida no prazo esperado."
+    elif st == "parcial":
+        status, detalhe = "parcial", "Última rodada terminou com lacunas ou falhas parciais."
+    elif st == "teto":
+        status, detalhe = "parcial", "Última rodada atingiu o teto diário configurado."
+    elif st in ("falhou", "erro"):
+        status, detalhe = "falhou", "Última rodada não foi concluída com sucesso."
+    elif st == "sem_modelo":
+        status, detalhe = "falhou", "Nenhum modelo autorizado disponível na última rodada."
+    else:
+        status, detalhe = "falhou", "Situação desconhecida na última rodada."
+    return _registro(status, cadencia, detalhe, tentativa, sucesso, contagens=dados_leitor["contagens"])
+
+
 def resumo(*, agora_em: datetime | None = None, memoria: dados.Resumo | None = None) -> dict:
     """Retrato das rotinas, com vocabulário comum e últimas datas comprovadas.
 
@@ -353,6 +696,7 @@ def resumo(*, agora_em: datetime | None = None, memoria: dados.Resumo | None = N
         "radar": _seguro(_radar, "Por fonte", agora),
         "pesquisa": _seguro(_pesquisa, CADENCIA_PESQUISA, agora),
         "terminal": _seguro(_terminal, CADENCIA_TERMINAL, agora),
+        "leitor_cartas": _seguro(_leitor_cartas, CADENCIA_LEITOR_CARTAS, agora),
     }
     return {"consultado_em": agora.isoformat(), "componentes": componentes,
             "memoria": {"estado": integ.estado},

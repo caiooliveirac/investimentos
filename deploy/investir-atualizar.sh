@@ -14,7 +14,7 @@ SBIN=/usr/local/sbin
 BRANCH=${INVESTIR_BRANCH:-main}  # produção segue a main
 UV=/usr/local/bin/uv
 RETER=${INVESTIR_COPIAS_RETER:-5}
-UNITS=(investir-web.service investir-mercado.service investir-mercado.timer investir-ritual.service investir-ritual.timer investir-ritual.path investir-radar.service investir-radar.timer investir-pesquisa.service investir-pesquisa.timer investir-teses.service investir-teses.timer investir-terminal.service investir-terminal.timer investir-terminal-carga.service investir-terminal-carga.timer investir-terminal-falsificadores.service investir-terminal-falsificadores.timer investir-laboratorio.service investir-laboratorio.timer investir-atualizar.service investir-atualizar.timer
+UNITS=(investir-web.service investir-mercado.service investir-mercado.timer investir-ritual.service investir-ritual.timer investir-ritual.path investir-radar.service investir-radar.timer investir-pesquisa.service investir-pesquisa.timer investir-teses.service investir-teses.timer investir-teses-leitor.service investir-teses-leitor.timer investir-terminal.service investir-terminal.timer investir-terminal-carga.service investir-terminal-carga.timer investir-terminal-falsificadores.service investir-terminal-falsificadores.timer investir-laboratorio.service investir-laboratorio.timer investir-atualizar.service investir-atualizar.timer
   investir-gestoras-ingestao.service investir-gestoras-ingestao.timer
   investir-gestoras-backfill.service investir-gestoras-backfill.timer
   investir-gestoras-ranking.service investir-gestoras-ranking.timer
