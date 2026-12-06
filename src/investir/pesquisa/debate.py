@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -144,9 +146,154 @@ def _prompt(papel: str, pacote: dict, extra: str = "") -> str:
 
 
 # ------------------------------------------------------------------ executores
-def rodar_claude(prompt: str, esquema: dict, modelo: str | None = None, timeout: int = 900) -> dict:
+def _binario(binario: str | None, env_var: str, padrao: str) -> str:
+    valor = binario if binario is not None else os.environ.get(env_var)
+    valor = (valor or "").strip()
+    return valor or padrao
+
+
+def _tipo_bate(valor, tipo: str) -> bool:
+    if tipo == "null":
+        return valor is None
+    if tipo == "boolean":
+        return isinstance(valor, bool)
+    if tipo == "integer":
+        return isinstance(valor, int) and not isinstance(valor, bool)
+    if tipo == "number":
+        return isinstance(valor, (int, float)) and not isinstance(valor, bool) and math.isfinite(valor)
+    if tipo == "string":
+        return isinstance(valor, str)
+    if tipo == "array":
+        return isinstance(valor, list)
+    if tipo == "object":
+        return isinstance(valor, dict)
+    return True
+
+
+def _igual_enum(valor, opcao) -> bool:
+    if isinstance(valor, bool) or isinstance(opcao, bool):
+        return type(valor) is type(opcao) and valor == opcao
+    if isinstance(valor, (int, float)) and isinstance(opcao, (int, float)):
+        return valor == opcao
+    return type(valor) is type(opcao) and valor == opcao
+
+
+def _validar_json_schema(valor, esquema: dict, caminho: str = "$") -> None:
+    """Validação estrita em Python de subconjunto JSON Schema usado nos executores CLI."""
+    if not isinstance(esquema, dict):
+        return
+    if "anyOf" in esquema:
+        erros = []
+        for ramo in esquema["anyOf"]:
+            try:
+                _validar_json_schema(valor, ramo, caminho)
+                return
+            except ValueError as exc:
+                erros.append(str(exc))
+        raise ValueError(f"{caminho}: não satisfaz nenhuma alternativa de anyOf ({'; '.join(erros[:3])})")
+
+    if "type" in esquema:
+        tipos = esquema["type"] if isinstance(esquema["type"], list) else [esquema["type"]]
+        if not any(_tipo_bate(valor, t) for t in tipos):
+            raise ValueError(f"{caminho}: tipo inválido (esperado {tipos}, obtido {type(valor).__name__})")
+
+    if "enum" in esquema:
+        if not any(_igual_enum(valor, op) for op in esquema["enum"]):
+            raise ValueError(f"{caminho}: valor fora do enum permitido")
+
+    if isinstance(valor, dict):
+        for obrig in esquema.get("required", ()):
+            if obrig not in valor:
+                raise ValueError(f"{caminho}: campo obrigatório ausente: {obrig}")
+        props = esquema.get("properties") or {}
+        if esquema.get("additionalProperties") is False:
+            extras = [k for k in valor if k not in props]
+            if extras:
+                raise ValueError(f"{caminho}: campos não permitidos: {', '.join(sorted(extras))}")
+        for k, v in valor.items():
+            if k in props:
+                _validar_json_schema(v, props[k], f"{caminho}.{k}")
+    elif isinstance(valor, list):
+        if "minItems" in esquema and len(valor) < int(esquema["minItems"]):
+            raise ValueError(f"{caminho}: lista menor que minItems ({esquema['minItems']})")
+        if "maxItems" in esquema and len(valor) > int(esquema["maxItems"]):
+            raise ValueError(f"{caminho}: lista excede maxItems ({esquema['maxItems']})")
+        if "items" in esquema and isinstance(esquema["items"], dict):
+            for idx, item in enumerate(valor):
+                _validar_json_schema(item, esquema["items"], f"{caminho}[{idx}]")
+    elif isinstance(valor, str):
+        if "minLength" in esquema and len(valor) < int(esquema["minLength"]):
+            raise ValueError(f"{caminho}: texto menor que minLength ({esquema['minLength']})")
+        if "maxLength" in esquema and len(valor) > int(esquema["maxLength"]):
+            raise ValueError(f"{caminho}: texto excede maxLength ({esquema['maxLength']})")
+        if "pattern" in esquema and not re.search(esquema["pattern"], valor):
+            raise ValueError(f"{caminho}: texto não satisfaz pattern")
+    elif isinstance(valor, (int, float)) and not isinstance(valor, bool):
+        if not math.isfinite(valor):
+            raise ValueError(f"{caminho}: número não finito")
+        if "minimum" in esquema and valor < esquema["minimum"]:
+            raise ValueError(f"{caminho}: valor abaixo de minimum ({esquema['minimum']})")
+        if "maximum" in esquema and valor > esquema["maximum"]:
+            raise ValueError(f"{caminho}: valor acima de maximum ({esquema['maximum']})")
+        if "exclusiveMinimum" in esquema and valor <= esquema["exclusiveMinimum"]:
+            raise ValueError(f"{caminho}: valor <= exclusiveMinimum ({esquema['exclusiveMinimum']})")
+        if "exclusiveMaximum" in esquema and valor >= esquema["exclusiveMaximum"]:
+            raise ValueError(f"{caminho}: valor >= exclusiveMaximum ({esquema['exclusiveMaximum']})")
+
+
+def _extrair_objeto_json(bruto) -> dict:
+    if isinstance(bruto, dict):
+        return bruto
+    if not isinstance(bruto, str):
+        raise ValueError("resposta do modelo não é JSON")
+    texto = bruto.strip()
+    m = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", texto, re.S | re.I)
+    if m:
+        texto = m.group(1).strip()
+    parsed = json.loads(texto)
+    if not isinstance(parsed, dict):
+        raise ValueError("resposta JSON do modelo não é um objeto")
+    return parsed
+
+
+def _uso_gemini(out: dict) -> tuple[dict | None, str | None]:
+    stats = out.get("stats") if isinstance(out, dict) else None
+    models = stats.get("models") if isinstance(stats, dict) else None
+    if isinstance(models, dict) and models:
+        ent = 0
+        sai = 0
+        tem_ent = False
+        tem_sai = False
+        for info in models.values():
+            toks = info.get("tokens") if isinstance(info, dict) else None
+            if not isinstance(toks, dict):
+                continue
+            v_ent = toks.get("prompt") if toks.get("prompt") is not None else toks.get("input")
+            v_sai = toks.get("candidates") if toks.get("candidates") is not None else toks.get("output")
+            if isinstance(v_ent, int) and not isinstance(v_ent, bool):
+                ent += v_ent
+                tem_ent = True
+            if isinstance(v_sai, int) and not isinstance(v_sai, bool):
+                sai += v_sai
+                tem_sai = True
+        uso = {"input_tokens": ent if tem_ent else None, "output_tokens": sai if tem_sai else None}
+        if not tem_ent and not tem_sai:
+            uso = None
+        return uso, ",".join(models.keys())
+    uso_direto = out.get("usage") if isinstance(out, dict) else None
+    return (uso_direto if isinstance(uso_direto, dict) else None), None
+
+
+def rodar_claude(
+    prompt: str,
+    esquema: dict,
+    modelo: str | None = None,
+    timeout: int = 900,
+    binario: str | None = None,
+) -> dict:
+    cmd_bin = _binario(binario, "INVESTIR_CLAUDE_BIN", "claude")
     with tempfile.TemporaryDirectory(prefix="debate-claude-") as d:
-        cmd = ["claude", "-p", "--output-format", "json", "--tools", "", "--setting-sources", "",
+        cmd = [cmd_bin, "-p", "--output-format", "json", "--tools", "", "--setting-sources", "",
                "--strict-mcp-config", "--no-session-persistence", "--json-schema", json.dumps(esquema)]
         if modelo:
             cmd += ["--model", modelo]
@@ -156,21 +303,28 @@ def rodar_claude(prompt: str, esquema: dict, modelo: str | None = None, timeout:
     if r.returncode != 0:
         raise RuntimeError(f"claude saiu {r.returncode}: {r.stderr[-500:]}")
     out = json.loads(r.stdout)
-    resposta = out.get("structured_output") or json.loads(out.get("result") or "{}")
+    resposta = out["structured_output"] if out.get("structured_output") is not None else json.loads(out.get("result") or "{}")
     modelos = list((out.get("modelUsage") or {}).keys())
     return {"resposta": resposta, "agente": "claude-code", "modelo": ",".join(modelos) or (modelo or "padrão"),
             "segundos": round(dt, 1), "uso": out.get("usage"), "custo_lista_usd": out.get("total_cost_usd"),
             "cobranca": "assinatura (custo de lista informado pelo CLI, não cobrado por chamada)"}
 
 
-def rodar_codex(prompt: str, esquema: dict, modelo: str | None = None, timeout: int = 900) -> dict:
+def rodar_codex(
+    prompt: str,
+    esquema: dict,
+    modelo: str | None = None,
+    timeout: int = 900,
+    binario: str | None = None,
+) -> dict:
+    cmd_bin = _binario(binario, "INVESTIR_CODEX_BIN", "codex")
     # modelo explícito para o registro dizer quem respondeu (o padrão do CLI não aparece nos eventos)
     modelo = modelo or os.environ.get("INVESTIR_CODEX_MODEL") or "gpt-6.2-sol"
     with tempfile.TemporaryDirectory(prefix="debate-codex-") as d:
         esq = Path(d) / "esquema.json"
         esq.write_text(json.dumps(esquema))
         saida = Path(d) / "saida.json"
-        cmd = ["codex", "exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "-s", "read-only",
+        cmd = [cmd_bin, "exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "-s", "read-only",
                "-C", d, "--json", "--output-schema", str(esq), "-o", str(saida), "-"]
         if modelo:
             cmd[2:2] = ["-m", modelo]
@@ -191,6 +345,64 @@ def rodar_codex(prompt: str, esquema: dict, modelo: str | None = None, timeout: 
     return {"resposta": json.loads(texto), "agente": "codex-cli", "modelo": modelo or "padrão do codex-cli",
             "segundos": round(dt, 1), "uso": uso, "custo_lista_usd": None,
             "cobranca": "assinatura ChatGPT (sem custo por chamada)"}
+
+
+def rodar_gemini(
+    prompt: str,
+    esquema: dict,
+    modelo: str | None = None,
+    timeout: int = 900,
+    binario: str | None = None,
+) -> dict:
+    """Executa o CLI `gemini` em diretório temporário isolado, modo somente leitura (plan) e JSON estrito."""
+    cmd_bin = _binario(binario, "INVESTIR_GEMINI_BIN", "gemini")
+    entrada = (
+        f"{prompt}\n\n"
+        "Responda APENAS com um único objeto JSON válido (sem texto fora do JSON) "
+        "que satisfaça estritamente o esquema abaixo:\n"
+        f"{json.dumps(esquema, ensure_ascii=False)}\n"
+    )
+    with tempfile.TemporaryDirectory(prefix="debate-gemini-") as d:
+        cmd = [
+            cmd_bin,
+            "-p",
+            "Responda exclusivamente com um único objeto JSON válido aderente ao esquema recebido na entrada.",
+            "-o",
+            "json",
+            "--approval-mode",
+            "plan",
+        ]
+        if modelo:
+            cmd += ["-m", modelo]
+        t0 = time.monotonic()
+        r = subprocess.run(cmd, input=entrada, capture_output=True, text=True, cwd=d, timeout=timeout)
+        dt = time.monotonic() - t0
+    if r.returncode != 0:
+        raise RuntimeError(f"gemini saiu {r.returncode}: {r.stderr[-500:]}")
+    out = json.loads(r.stdout)
+    if not isinstance(out, dict):
+        raise ValueError("saída do gemini não é um objeto JSON")
+    props_esq = esquema.get("properties") if isinstance(esquema, dict) else None
+    props_esq = props_esq if isinstance(props_esq, dict) else {}
+    if "response" in out and ("stats" in out or "session_id" in out or "response" not in props_esq):
+        resposta = _extrair_objeto_json(out["response"])
+    elif "structured_output" in out and out["structured_output"] is not None and "structured_output" not in props_esq:
+        resposta = _extrair_objeto_json(out["structured_output"])
+    elif "result" in out and isinstance(out["result"], (str, dict)) and "result" not in props_esq:
+        resposta = _extrair_objeto_json(out["result"])
+    else:
+        resposta = out
+    _validar_json_schema(resposta, esquema)
+    uso, modelo_stats = _uso_gemini(out)
+    return {
+        "resposta": resposta,
+        "agente": "gemini-cli",
+        "modelo": modelo_stats or (modelo or "padrão"),
+        "segundos": round(dt, 1),
+        "uso": uso,
+        "custo_lista_usd": None,
+        "cobranca": "assinatura Gemini CLI (sem custo por chamada)",
+    }
 
 
 EXECUTORES = {"claude": rodar_claude, "codex": rodar_codex}

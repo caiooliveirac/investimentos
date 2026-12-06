@@ -10,7 +10,8 @@ as demais continuam legíveis. A resposta pública `/saude` nem chama essa funç
 - `consultado_em`: instante ISO 8601 UTC; `atencao`: número de componentes com
   atraso, parcial, falha, sem dados ou base ausente.
 - `componentes`: mapa com as chaves estáveis `ritual`, `mercado` (coleta),
-  `notas` (pontuação), `radar`, `pesquisa` e `terminal` (trabalhador e fila).
+  `notas` (pontuação), `radar`, `pesquisa`, `terminal` (trabalhador e fila) e
+  `leitor_cartas` (leitor automático diário de cartas para a oficina de teses).
 - `memoria.estado` (M3/t2, campo aditivo no mesmo nível de `componentes`):
   `ausente`, `vazia`, `integra`, `adulterada` ou `ilegivel`. O selo positivo
   é exclusivo da cadeia não vazia verificada. Falha de validação impede
@@ -47,6 +48,7 @@ as demais continuam legíveis. A resposta pública `/saude` nem chama essa funç
 | Radar (06h40 e 22h15 nos dias úteis para a segunda rodada) | Reusa `radar.base.saude_fontes()`: sinais de mercado toleram três dias corridos, feeds e discussões um, CDA/histórico 31 e 13F 93. Uma consulta válida sem novidades conta; verificação sem consulta não renova sucesso. Para 13F, isso exige dois relatórios originais comparados; menos de dois (`sem_comparaveis`) projeta `sem_dados`. Bloqueio SEC mostra apenas o motivo fixo de ausência/formato/exemplo de `INVESTIR_SEC_UA`, sem valor de contato. |
 | Pesquisa (sábado, 07h30 Bahia) | A rodada semanal executa convicção (CDA), ingestão CVM e triagem com publicação no Radar, na ordem anterior. Sucesso integral requer CDA com mês completo, triagem com resultados e sem falhas registradas. Lacuna em uma parte com resultado aproveitável na outra é parcial; nenhuma parte aproveitável é falha. Tolerância de 7 dias + 2 horas desde o último sucesso (jitter de 10 min e duração de até 90 min). |
 | Terminal/fila (a cada 5 min) | Sucesso no processamento inclusive fila vazia e cancelamentos; falta de dados ou falha em parte dos pedidos é parcial, todos os pedidos falhos é falha. Último sucesso deve ter até 10 min. Rodada em andamento tem até 22 min de tolerância (timeout de 20 min + margem do timer); pedido pendente há mais de 25 min sinaliza atraso. |
+| Leitor de cartas (diária, às 13h30 Bahia) | Leitura pura (`mode=ro`) de `teses/leitor_cartas.sqlite`, sem criar arquivos. Banco ausente é `base_ausente`; sem execuções é `sem_dados`; `iniciada` recente (até 35 min) é `em_andamento` e expirada é `falhou`; `ok` dentro de 26h do último sucesso é `ok` (senão `atrasado`); `parcial` ou `teto` projeta `parcial`; `falhou` ou `sem_modelo` projeta `falhou`. Apenas `ok` atualiza `ultimo_sucesso`. Expõe apenas textos fixos e contagens (`teses_importadas`, `descartes`, `lacunas_recentes`), sem tickers, gestoras, caminhos ou erros brutos. |
 
 As tolerâncias medem a **rotina**, não certificam o calendário de divulgação
 de todos os documentos. Uma tentativa incompleta não vira sucesso por causa

@@ -1464,3 +1464,238 @@ def test_post_recusa_origin_null_ou_esquema_invalido(cliente, chave, home):
         r = cliente.post("/desk/pedir", data=corpo, headers=t | {"Origin": origem})
         assert r.status_code == 405, (origem, r.status_code)
     assert not (home / "terminal-fila" / "fila.sqlite").exists()
+
+
+def _criar_banco_leitor(home, *, execucoes=(), lacunas=()):
+    import sqlite3
+    from contextlib import closing
+
+    pasta = home / "teses"
+    pasta.mkdir(parents=True, exist_ok=True)
+    db = pasta / "leitor_cartas.sqlite"
+    with closing(sqlite3.connect(db)) as c:
+        c.executescript(
+            """
+            PRAGMA journal_mode = DELETE;
+            CREATE TABLE IF NOT EXISTS execucoes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                inicio TEXT NOT NULL,
+                fim TEXT,
+                status TEXT NOT NULL,
+                provedor TEXT NOT NULL DEFAULT '',
+                modelo TEXT NOT NULL DEFAULT '',
+                documentos_lidos INTEGER NOT NULL DEFAULT 0,
+                chamadas_modelo INTEGER NOT NULL DEFAULT 0,
+                teses_importadas INTEGER NOT NULL DEFAULT 0,
+                descartes INTEGER NOT NULL DEFAULT 0,
+                teto_documentos INTEGER,
+                teto_chamadas INTEGER,
+                detalhe TEXT NOT NULL DEFAULT '',
+                resumo TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE TABLE IF NOT EXISTS lacunas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                execucao_id INTEGER REFERENCES execucoes(id),
+                ts TEXT NOT NULL,
+                tipo TEXT NOT NULL,
+                detalhe TEXT NOT NULL DEFAULT ''
+            );
+            """
+        )
+        ultimo_id = None
+        for ex in execucoes:
+            cur = c.execute(
+                """INSERT INTO execucoes
+                   (inicio, fim, status, provedor, modelo, documentos_lidos, chamadas_modelo,
+                    teses_importadas, descartes, teto_documentos, teto_chamadas, detalhe, resumo)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    ex["inicio"],
+                    ex.get("fim"),
+                    ex["status"],
+                    ex.get("provedor", ""),
+                    ex.get("modelo", ""),
+                    ex.get("documentos_lidos", 0),
+                    ex.get("chamadas_modelo", 0),
+                    ex.get("teses_importadas", 0),
+                    ex.get("descartes", 0),
+                    ex.get("teto_documentos"),
+                    ex.get("teto_chamadas"),
+                    ex.get("detalhe", ""),
+                    json.dumps(ex.get("resumo", {})),
+                ),
+            )
+            ultimo_id = int(cur.lastrowid)
+        for lac in lacunas:
+            c.execute(
+                "INSERT INTO lacunas(execucao_id, ts, tipo, detalhe) VALUES (?,?,?,?)",
+                (lac.get("execucao_id", ultimo_id), lac["ts"], lac["tipo"], lac.get("detalhe", "")),
+            )
+        c.commit()
+    return db
+
+
+def test_teses_leitor_cartas_ausente_vazio_e_corrompido(painel, home):
+    # Ausente: não quebra, não exibe o bloco e não cria o banco.
+    r = painel.get("/teses")
+    assert r.status_code == 200
+    assert "Leitor automático de cartas" not in r.text
+    assert not (home / "teses" / "leitor_cartas.sqlite").exists()
+
+    # Banco existente porém vazio (sem execuções): degradação limpa.
+    db = _criar_banco_leitor(home)
+    r_vazio = painel.get("/teses")
+    assert r_vazio.status_code == 200
+    assert "Leitor automático de cartas" in r_vazio.text
+    assert "Sem dados" in r_vazio.text
+    assert "Nenhuma execução registrada ainda." in r_vazio.text
+
+    # Banco corrompido: degradação segura sem erro 500 e sem vazar exceção.
+    db.write_bytes(b"arquivo corrompido artificial")
+    r_corromp = painel.get("/teses")
+    assert r_corromp.status_code == 200
+    assert "Leitor automático de cartas" in r_corromp.text
+    assert "Falhou" in r_corromp.text
+    assert "Não foi possível ler o histórico do leitor automático de cartas." in r_corromp.text
+
+
+def test_teses_exibe_importadas_e_lacunas_do_leitor_automatico(painel, home):
+    from datetime import UTC, datetime, time as dtime
+    from investir import saude
+    from investir.teses import oficina
+    from investir.teses.modelo import TeseGuiada
+
+    with closing_(oficina.abrir()) as c:
+        oficina.criar(
+            c,
+            TeseGuiada(
+                ticker="VULC3",
+                gestora="Guepardo",
+                titulo="Execução resiliente da Vulcabras",
+                resumo="Tese importada pelo leitor automático de cartas.",
+            ),
+            "leitor-cartas",
+            "importada automaticamente",
+        )
+
+    hoje_bahia = datetime.now(UTC).astimezone(saude.BAHIA).date()
+    t1_ini = datetime.combine(hoje_bahia, dtime(0, 1), tzinfo=saude.BAHIA).astimezone(UTC).isoformat()
+    t1_fim = datetime.combine(hoje_bahia, dtime(0, 2), tzinfo=saude.BAHIA).astimezone(UTC).isoformat()
+    t2_ini = datetime.combine(hoje_bahia, dtime(0, 3), tzinfo=saude.BAHIA).astimezone(UTC).isoformat()
+    t2_fim = datetime.combine(hoje_bahia, dtime(0, 4), tzinfo=saude.BAHIA).astimezone(UTC).isoformat()
+
+    _criar_banco_leitor(
+        home,
+        execucoes=[
+            {
+                "inicio": t1_ini,
+                "fim": t1_fim,
+                "status": "ok",
+                "provedor": "claude",
+                "modelo": "claude-sonnet",
+                "documentos_lidos": 3,
+                "chamadas_modelo": 4,
+                "teses_importadas": 1,
+                "descartes": 2,
+                "teto_documentos": 10,
+                "teto_chamadas": 20,
+            },
+            {
+                "inicio": t2_ini,
+                "fim": t2_fim,
+                "status": "teto",
+                "provedor": "claude",
+                "modelo": "claude-sonnet",
+                "documentos_lidos": 7,
+                "chamadas_modelo": 6,
+                "teses_importadas": 1,
+                "descartes": 3,
+                "teto_documentos": 10,
+                "teto_chamadas": 20,
+                "detalhe": "teto diário de documentos atingido",
+            },
+        ],
+        lacunas=[
+            {
+                "ts": t2_fim,
+                "tipo": "teto_documentos",
+                "detalhe": "Limite diário de 10 documentos atingido <script>alert(1)</script>",
+            },
+            {
+                "ts": t1_fim,
+                "tipo": "cli_indisponivel",
+                "detalhe": "CLI auxiliar indisponível na verificação",
+            },
+        ],
+    )
+
+    r = painel.get("/teses")
+    assert r.status_code == 200
+    html = r.text
+    assert "VULC3" in html and "Execução resiliente da Vulcabras" in html
+    assert "Leitor automático de cartas" in html
+    assert "Teto atingido" in html
+    assert "1 tese entrou na oficina · 3 candidatos descartados." in html
+    assert "Uso diário: 10/10 documentos · 10/20 chamadas." in html
+    assert "Lacunas recentes:" in html
+    assert "Teto diário de documentos atingido" in html
+    assert "CLI indisponível" in html
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+
+
+def test_saude_leitor_cartas_visivel_e_sem_vazamento_de_sentinelas(cliente, chave, home):
+    from datetime import UTC, datetime
+
+    agora = datetime.now(UTC)
+    ini = (agora - timedelta(minutes=15)).isoformat()
+    fim = (agora - timedelta(minutes=14)).isoformat()
+    _criar_banco_leitor(
+        home,
+        execucoes=[
+            {
+                "inicio": ini,
+                "fim": fim,
+                "status": "falhou",
+                "provedor": "PROVEDOR-SENTINELA",
+                "modelo": "MODELO-SENTINELA",
+                "documentos_lidos": 2,
+                "chamadas_modelo": 2,
+                "teses_importadas": 0,
+                "descartes": 4,
+                "detalhe": "GESTORA-SENTINELA CARTEIRASENTINELA11 /caminho/privado/SEGREDO-SENTINELA",
+                "resumo": {"ticker": "CARTEIRASENTINELA11", "gestora": "GESTORA-SENTINELA"},
+            }
+        ],
+        lacunas=[
+            {
+                "ts": fim,
+                "tipo": "falha_modelo",
+                "detalhe": "GESTORA-SENTINELA CARTEIRASENTINELA11 SEGREDO-SENTINELA",
+            }
+        ],
+    )
+    credencial = h(token(chave))
+    api = cliente.get("/api/saude", headers=credencial)
+    assert api.status_code == 200
+    lc = api.json()["componentes"]["leitor_cartas"]
+    assert lc["status"] == "falhou"
+    assert lc["cadencia"] == "Diária, às 13h30 (America/Bahia)"
+    assert lc["ultimo_sucesso"] is None
+    assert lc["contagens"] == {"teses_importadas": 0, "descartes": 4, "lacunas_recentes": 1}
+
+    det = cliente.get("/saude/detalhe", headers=credencial)
+    assert det.status_code == 200
+    assert "Leitor de cartas" in det.text
+    assert "0 teses importadas · 4 descartes · 1 lacuna recente." in det.text
+
+    for corpo in (api.text, det.text):
+        for sentinela in (
+            "PROVEDOR-SENTINELA",
+            "MODELO-SENTINELA",
+            "GESTORA-SENTINELA",
+            "CARTEIRASENTINELA11",
+            "SEGREDO-SENTINELA",
+            "/caminho/privado",
+        ):
+            assert sentinela not in corpo
