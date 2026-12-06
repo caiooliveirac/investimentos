@@ -1724,3 +1724,20 @@ def test_busca_por_termo_le_o_feed_inteiro_e_o_teto_vale_para_o_que_casa():
     f = {"nome": "N", "url": "u", "item": "lead", "dias": 7, "max": 3, "termos": ["Guepardo"]}
     assert [i.titulo for i in feeds.de_rss(f, xml, set(), hoje=date(2026, 12, 4))] == [
         "Guepardo compra 0", "Guepardo compra 1", "Guepardo compra 2"]
+
+
+def test_materia_que_casa_com_varias_buscas_fica_com_uma_so(sem_rede):
+    cfg, respostas = sem_rede
+    cfg["google_news"] = [{"nome": "Guepardo", "q": '"Guepardo"'}, {"nome": "Verde", "q": '"Verde Asset"'},
+                          {"nome": "SPX", "q": '"SPX"'}]
+    hoje = date.today().strftime("%a, %d %b %Y 12:00:00 GMT")
+    xml = f"""<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
+<item><title>Verde Asset compra Vale</title><description>Guepardo e SPX também citados</description>
+<link>https://fixture.invalid/n1</link><pubDate>{hoje}</pubDate></item>
+</channel></rss>""".encode()
+    respostas["https://fixture.invalid/noticias"] = httpx.Response(200, content=xml)
+    sub = coletor.rodar(["feeds"])["feeds"]["subfontes"]
+    assert sub["feed:Notícias · Verde"]["novos"] == 1
+    assert sub["feed:Notícias · Guepardo"]["novos"] == 0 and sub["feed:Notícias · SPX"]["novos"] == 0
+    sub = coletor.rodar(["feeds"])["feeds"]["subfontes"]
+    assert all(sub[f"feed:Notícias · {n}"]["novos"] == 0 for n in ("Verde", "Guepardo", "SPX"))

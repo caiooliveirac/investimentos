@@ -205,7 +205,7 @@ def test_recorte_comeca_na_frase_que_cita_a_empresa():
     assert recortar("Pague Menos", texto).startswith("Na Pague Menos, a margem")
     assert recortar("Grupo Mateus", "Indice 2 Nesse contexto, o Grupo Mateus abriu lojas.") == (
         "Nesse contexto, o Grupo Mateus abriu lojas.")
-    assert recortar("Ausente", "Texto sem a empresa.") == "Texto sem a empresa."
+    assert recortar("Ausente", "Texto sem a empresa.") == ""
 
 
 def test_cliente_citado_na_secao_de_outra_empresa_e_hub_sudeste_ficam_fora(home, monkeypatch):
@@ -232,3 +232,47 @@ def test_cliente_citado_na_secao_de_outra_empresa_e_hub_sudeste_ficam_fora(home,
         "empresa:ext:sudeste": ("Sudeste S.A.", ["OPSE3"])})
     tickers = {i.tickers[0] for i in trechos.montar(home, HOJE)}
     assert tickers == {"OPCT3"}
+
+
+def test_tabela_credito_de_grafico_e_frase_de_indice_nao_contam():
+    from investir.radar.trechos import assunto_principal, nome_no_texto, recortar
+
+    tabela = ("Contribuições Negativas no Trimestre Itaú -0,5% Track & Field -0,5% Compass -0,2% "
+              "O Itaú foi o maior detrator do trimestre.")
+    assert recortar("Compass", tabela) == ""
+    assert not nome_no_texto("BTG", "Fonte: HIX e BTG Ao mesmo tempo, os títulos de longo prazo subiram.")
+    macro = ("O Ibovespa ex-Petro e Vale negocia ao redor de 10x os lucros, abaixo da média histórica, "
+             "e o prêmio de risco segue elevado diante do quadro fiscal.")
+    assert not assunto_principal("Vale", recortar("Vale", macro))
+    assert assunto_principal("Compass", "A Compass foi uma das contribuições negativas no trimestre.")
+
+
+def test_pagina_com_titulo_de_secao_e_da_empresa_do_titulo(home, monkeypatch):
+    cab = "CARTA AOS INVESTIDORES: JULHO DE 2026 | HIX CAPITAL 20 OceanPact A fusão com a CBO cria o sexto maior operador. "
+    secao = ("Começamos prestando contas do que escrevemos: os contratos de RSV com a Petrobras entraram em operação, "
+             "e a OceanPact ganhou escala; a alavancagem cai e a diária média subiu 22%, com sete mobilizações.")
+    cliente = ("E o descomissionamento adiciona uma avenida inteira: a carteira da Petrobras é de aproximadamente "
+               "R$ 52 bilhões, e o projeto de pull-out da Petrobras, de cerca de R$ 400 milhões, abre a fila; "
+               "o contrato de pull-out da Petrobras são 100 km de um total de 1.800 km a remover.")
+    with closing(sqlite3.connect(home / "terminal" / "terminal.sqlite")) as c:
+        c.execute("DELETE FROM gt_mencoes")
+        c.executemany("INSERT INTO gt_mencoes VALUES (?,?,?,?,?,?,?,?,?,?)", [
+            ("o1", 1, "hix", "d1", "empresa:ext:oceanpact", "OceanPact", "resolvida", 20, cab + secao, None),
+            ("p1", 1, "hix", "d1", "empresa:cvm:9512", "Petrobras", "resolvida", 20, cliente, None),
+            ("p2", 1, "hix", "d1", "empresa:cvm:9512", "Petrobras", "resolvida", 20, cliente + " Mais.", None),
+            ("p3", 1, "hix", "d1", "empresa:cvm:9512", "Petrobras", "resolvida", 20, "Mais. " + cliente, None),
+        ])
+        c.commit()
+    monkeypatch.setattr(trechos, "_tickers_por_empresa", lambda h, ids: {
+        "empresa:ext:oceanpact": ("OceanPact", ["OPCT3"]), "empresa:cvm:9512": ("Petrobras", ["PETR4"])})
+    itens = trechos.montar(home, HOJE)
+    assert [i.tickers[0] for i in itens] == ["OPCT3"]
+    assert not itens[0].resumo.startswith("CARTA AOS")
+
+
+def test_janelas_sobrepostas_viram_uma_passagem():
+    from investir.radar.trechos import sobrepostas
+
+    base = "A Compass foi uma das contribuições negativas no trimestre. " * 5
+    assert sobrepostas(base, base[30:] + " E seguimos.")
+    assert not sobrepostas(base, "Outro texto qualquer sobre a Compass e o gás natural. " * 4)

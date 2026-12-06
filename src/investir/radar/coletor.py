@@ -161,6 +161,21 @@ def _com_falhas_de_publicacao(res: dict, falhas: list[str]) -> dict:
     return {**res, "status": PARCIAL, "detalhe": detalhe, "publicacoes_com_falha": falhas}
 
 
+def _donos_das_noticias(fontes: list[dict], conteudos: list[tuple[str, bytes]], validos) -> dict[str, str]:
+    """Link → nome da busca que fica com ele: a primeira cujo termo aparece no título, senão a primeira que casa."""
+    donos: dict[str, tuple[bool, str]] = {}
+    for fonte in fontes:
+        if not fonte["url"].startswith(feeds.BUSCA_LOCAL):
+            continue
+        for _, conteudo in conteudos:
+            for it in feeds.de_rss(fonte, conteudo, validos):
+                no_titulo = feeds.cita_termo(it.titulo, fonte.get("termos") or [])
+                atual = donos.get(it.url)
+                if atual is None or (no_titulo and not atual[0]):
+                    donos[it.url] = (no_titulo, fonte["nome"])
+    return {u: nome for u, (_, nome) in donos.items()}
+
+
 def _corte_semana() -> str:
     return (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
 
@@ -238,15 +253,25 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
     res = {}
     robots_cache: dict = {}
     corte_semana = _corte_semana()
+    # Uma matéria que cita várias casas ou gestoras casa com várias buscas: fica com uma só, a que o
+    # título cita (senão a primeira), e não volta se já foi gravada por outra busca de notícias.
+    dono_do_link: dict[str, str] = {}
     for fonte in fontes:
         def coletar():
             if fonte["url"].startswith(feeds.BUSCA_LOCAL):
                 conteudos, falhas = _conteudos_noticias(cli, cfg, robots_cache)
                 if not conteudos:
                     return {"status": ERRO, "detalhe": "Nenhuma publicação de notícias respondeu: " + "; ".join(falhas)}
+                if not dono_do_link:
+                    dono_do_link.update(_donos_das_noticias(fontes, conteudos, validos))
                 vistos: dict[str, base.Item] = {}
                 for _, conteudo in conteudos:
                     for it in feeds.de_rss(fonte, conteudo, validos):
+                        if dono_do_link.get(it.url, fonte["nome"]) != fonte["nome"]:
+                            continue
+                        if c.execute("SELECT 1 FROM itens WHERE url=? AND fonte LIKE 'Notícias%' AND fonte<>? LIMIT 1",
+                                     (it.url, fonte["nome"])).fetchone():
+                            continue
                         vistos.setdefault(it.chave, it)
                 itens = list(vistos.values())
                 if fonte.get("item") == "lead":
