@@ -290,3 +290,17 @@ def test_get_radar_nao_cria_banco_ausente_nem_escreve_e_preserva_guardas(home, m
 
     # POST sem cabeçalho de mesma origem continua bloqueado por CSRF.
     assert cli.post("/radar/1/triagem", data={"acao": "guardar"}).status_code == 405
+
+
+def test_vozes_nao_somem_com_cota_global_e_todos_tickers_ligam(home):
+    from investir.radar import jogo
+
+    ontem = HOJE - timedelta(days=1)
+    with closing(rb.abrir()) as c:
+        rb.gravar(c, [rb.Item(f"fato:{i}", "fato", "Mercado", "Fato", HOJE)
+                      for i in range(3000)])
+        rb.gravar(c, [rb.Item("lead:voz", "lead", "Newsletter", "Três empresas", ontem,
+                             tickers=["PRIO3", "VALE3", "PETR4"])])
+        f = jogo.feed(c, None, None, limite=100000)
+    assert [g["fonte"] for g in dossie.vozes(f["todos"], hoje=HOJE)] == ["Newsletter"]
+    assert {p.ticker for p in dossie.pautas(f["itens"], {}, {}, None, hoje=HOJE)} == {"PRIO3", "VALE3", "PETR4"}

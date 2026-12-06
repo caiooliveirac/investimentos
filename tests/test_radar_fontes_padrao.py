@@ -9,7 +9,6 @@ from datetime import date
 from importlib.resources import files
 from urllib.parse import urlsplit
 
-import pytest
 from starlette.testclient import TestClient
 
 from investir.radar import base as rb
@@ -40,19 +39,6 @@ HANDLE_BSKY_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a
 
 def _carregar_padrao() -> dict:
     return json.loads((files("investir.radar") / "padrao.json").read_text(encoding="utf-8"))
-
-
-def _vozes_suporta_lead_e_autor() -> bool:
-    """Detecta se t2 (#120) já habilitou `lead` e autores individuais em `dossie.vozes()`."""
-    hoje = date(2026, 12, 6)
-    amostra = [
-        {"id": 1, "tipo": "lead", "fonte": "Podcast Sonda", "titulo": "T", "url": "https://fixture.invalid/1",
-         "tickers": [], "data_evento": "2026-12-05", "estado": "novo", "reputacao": 1.0, "payload": {}},
-        {"id": 2, "tipo": "discussao", "fonte": "Bluesky · Autor Sonda", "titulo": "T", "url": "https://fixture.invalid/2",
-         "tickers": [], "data_evento": "2026-12-05", "estado": "novo", "reputacao": 1.0, "payload": {}},
-    ]
-    fontes = {g["fonte"] for g in dossie.vozes(amostra, hoje=hoje)}
-    return {"Podcast Sonda", "Bluesky · Autor Sonda"} <= fontes
 
 
 def test_padrao_json_integridade_e_minimo_de_fontes_novas():
@@ -242,11 +228,6 @@ def test_seis_categorias_com_ticker_ligam_a_empresa_em_pautas_e_radar(tmp_path, 
     assert "6 fontes independentes falando de PRIO3" in html
 
 
-@pytest.mark.xfail(
-    condition=not _vozes_suporta_lead_e_autor(),
-    reason="Aguarda integração de t2 (#120) em dossie.vozes() para exibir lead e autores individuais sem ticker",
-    strict=True,
-)
 def test_seis_categorias_sem_ticker_aparecem_em_vozes_e_secao_rd_vozes(tmp_path, monkeypatch):
     monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
     hoje = date.today()
@@ -264,3 +245,10 @@ def test_seis_categorias_sem_ticker_aparecem_em_vozes_e_secao_rd_vozes(tmp_path,
     secao_vozes = html.split('class="rd-vozes"', 1)[1].split("</section>", 1)[0]
     for fonte in esperadas:
         assert fonte in secao_vozes, f"Fonte sem ticker ausente em .rd-vozes: {fonte}"
+
+
+def test_rss_descarta_link_nao_http_sem_enclosure_valido():
+    xml = b"""<rss version="2.0"><channel><title>Fixture</title>
+    <item><title>Sem URL publica</title><link>urn:uuid:fixture</link></item>
+    </channel></rss>"""
+    assert feeds.de_rss({"nome": "Fixture", "item": "lead"}, xml, None) == []

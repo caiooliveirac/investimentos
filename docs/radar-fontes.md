@@ -80,7 +80,7 @@ investir-gestoras backup restaurar <pasta> --confirmar
 | Notícias por gestora/gestor (21 buscas, RSS das publicações) | Termos procurados nos feeds de Brazil Journal, InfoMoney, Money Times, Seu Dinheiro, E-Investidor e Exame, 7 dias, teto 5/semana | `lead` |
 | Notícias por papel vigiado (até 15, RSS das publicações) | Mesmos feeds, ticker ou nome de pregão no título/resumo, 2 dias, 1 ideia/dia | `discussao` |
 | Podcasts BR (10: Market Makers, Stock Pickers, Os Economistas, Touros e Ursos, Macro Review, Kinea Investimentos, Mind Asset · Itaú Asset, Itaú Views, Radar do Investidor · BTG, Terraço Econômico) | RSS do podcast, 14 dias, teto 5/semana (sem transcrição autorizada) | `lead` |
-| Podcasts internacionais de value/alocação/macro (11: Business Breakdowns, Invest Like the Best, We Study Billionaires, Value Investing with Legends, Masters in Business, Odd Lots · Bloomberg, Excess Returns, Animal Spirits, Rational Reminder, The Meb Faber Show, The Acquirers Podcast) | RSS do podcast, 14 dias, teto 5/semana; feeds sem `<link>` no item usam o `<enclosure>` oficial do episódio | `lead` |
+| Podcasts internacionais de value/alocação/macro (9: Business Breakdowns, Invest Like the Best, We Study Billionaires, Masters in Business, Odd Lots · Bloomberg, Excess Returns, Animal Spirits, The Meb Faber Show, The Acquirers Podcast) | RSS do podcast, 14 dias, teto 5/semana; feeds sem `<link>` no item usam o `<enclosure>` oficial do episódio | `lead` |
 | Newsletters, Substacks em domínio próprio e blogs independentes (16: Paulo Gala, Terraço Econômico, Dica de Hoje; Aswath Damodaran, Collaborative Fund, A Wealth of Common Sense, Of Dollars And Data, Abnormal Returns, TSOH Investment Research, Behind the Balance Sheet, Net Interest, Apricitas Economics, Clark Street Value, Rational Walk, Farnam Street, John H. Cochrane) | RSS/Atom público verificado com `permissao.UA` e `robots.txt`, 14 ou 30 dias, teto 5/semana | `lead` |
 | Blogs e insights públicos de gestoras (12: Santa Fé Investimentos, Versa Asset, Tag Investimentos, Perfin, XP Expert · Economia; Oakmark Funds, Smead Capital Management, Miller Value Partners, Vulcan Value Partners, Lyrical Asset Management, Kailash Concepts, Verdad Research) | RSS/Atom oficial da gestora/equipe econômica, 14 ou 30 dias, teto 5/semana (metadados/resumo curto, sem corpo completo nem LLM) | `lead` |
 | Portais e colunas de opinião BR (9: NeoFeed, Valor Investe, Valor · Opinião, Pipeline Valor, InfoMoney · Colunistas, Seu Dinheiro · Colunistas, Money Times · Colunas, InvestNews, Exame · Invest) | RSS público sem `exigir_ticker` (sem duplicar URLs já existentes), 7 dias, teto 5/semana | `lead` |
@@ -272,3 +272,12 @@ O placar histórico atual (`investir-radar historico`) e `reputacao_inicial` per
   - Excluídos por política do produto: Seeking Alpha, Google Notícias (veta `/rss`), YouTube novo (veta `/feeds/videos.xml`), GDELT (429 em IP de nuvem), raspagem de X/Twitter e LinkedIn.
 - **Perfis Bluesky e Mastodon descartados (06/12/2026):** contas sem posts próprios recentes (Tracy Alloway só reposts; Barry Ritholtz sem posts desde set/2026; Monica de Bolle desde out/2026; BNDES pausado desde jul/2026; IPEA/IBGE/FGV/CVM inativos), contas paródia ou pontes não oficiais (`.web.brid.gy`, `-bot.bsky.social`), e perfis Mastodon inativos ou 404 (Dean Baker parado em 2024, Arin Dube em 2023, Jason Furman em 2022, perfis de imprensa com `n=0`).
 - XP Asset como canal de gestora: vídeos de produto; entra apenas quando cita papel.
+
+### Rechecagem independente (#137, 06/12/2026)
+
+Removidos Value Investing with Legends e Rational Reminder: na rodada descartável,
+seus robots.txt ficaram indisponíveis e os feeds não foram consultados. Permanecem
+57 novos RSS/Atom e 16 autores Bluesky (73 fontes novas), com consulta válida nessa
+rodada. A indisponibilidade de robots de E-Investidor (fonte legada de notícias)
+foi registrada como lacuna parcial nas buscas locais; não é novidade nem sucesso integral.
+Veja [evidências da missão](evidencias/issue-116/README.md).

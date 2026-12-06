@@ -285,6 +285,14 @@ def placar_fontes(itens: list[dict], m: sqlite3.Connection | None, min_dias: int
 def feed(radar: sqlite3.Connection, mem: sqlite3.Connection | None, m: sqlite3.Connection | None,
          estado: str | None = "novo", tipo: str | None = None, limite: int = 60, hoje: date | None = None) -> dict[str, Any]:
     todos = [linha(r) for r in radar.execute("SELECT * FROM itens ORDER BY data_evento DESC LIMIT 3000")]
+    # A faixa de vozes é da quinzena inteira, mesmo se a cota geral de 3000
+    # sinais for preenchida por outras fontes mais frequentes.
+    corte_vozes = ((hoje or date.today()) - timedelta(days=14)).isoformat()
+    vistos = {i["id"] for i in todos}
+    todos.extend(linha(r) for r in radar.execute(
+        "SELECT * FROM itens WHERE tipo IN ('carta','analise','lead','discussao') "
+        "AND estado!='descartado' AND data_evento>=? ORDER BY data_evento DESC", (corte_vozes,))
+                 if r["id"] not in vistos)
     if tipo in (None, "guru"):
         # Um documento trimestral pode cair fora dos 3000 sinais mais recentes
         # de fontes diárias, inclusive logo na primeira coleta. Cota independente

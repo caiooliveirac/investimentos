@@ -58,7 +58,7 @@ def de_rss(fonte: dict, conteudo: bytes, validos: set[str] | None, hoje: date | 
             link = next(
                 (x.get("href") for x in (e.get("enclosures") or [])
                  if isinstance(x.get("href"), str) and x["href"].startswith(("http://", "https://"))),
-                raw_link,
+                None,
             )
         if not link:
             continue

@@ -484,3 +484,79 @@ def test_base_reconhece_registro_legado_bluesky_autor(home):
     assert saude["bluesky:Autor Legado"]["grupo"] == "discussoes"
     assert saude["bluesky:Autor Legado"]["status"] == rb.COM_NOVIDADES
     assert saude["bluesky:Autor Legado"]["ultimo_sucesso"] == ts
+
+
+def test_feed_parcial_nao_inventa_data_nem_atribui_posts_de_terceiros():
+    autor = {"nome": "Gestor", "handle": "gestor.bsky.social"}
+    sem_data = _post_feed("sem", "Texto")
+    sem_data["post"]["record"].pop("createdAt")
+    sem_data["post"]["indexedAt"] = "2026-12-06T00:00:00Z"
+    reply = _post_feed("reply", "Texto")
+    reply["post"]["record"]["reply"] = {}
+    valido = _post_feed("ok", "Texto", likes="inválido", reposts=-10, replies=2)
+    dados = {"feed": [None, {"post": {"author": []}}, sem_data,
+                      _post_feed("bad", "Texto", criado_em="ontem"),
+                      _post_feed("future", "Texto", criado_em="2027-01-01T00:00:00Z"),
+                      _post_feed("foreign", "Texto", handle="outro.bsky.social"),
+                      reply, valido]}
+    itens = discussoes.de_feed_autor_bluesky(autor, dados, None, HOJE)
+    assert [i.chave for i in itens] == ["bsky:post:gestor.bsky.social:ok"]
+    assert itens[0].payload["engajamento"] == 2
+    with pytest.raises(ValueError):
+        discussoes.de_feed_autor_bluesky(autor, {"feed": [sem_data]}, None, HOJE)
+
+
+@pytest.mark.parametrize("falha", [400, 404, "timeout", "json"])
+def test_autor_com_falha_nao_impede_o_seguinte(rede_simulada, falha):
+    cfg, respostas, chamadas = rede_simulada
+    cfg["bluesky_autores"] = [
+        {"nome": "Primeiro", "handle": "primeiro.bsky.social"},
+        {"nome": "Segundo", "handle": "gestor.bsky.social"},
+    ]
+    def responder(req):
+        if req.url.params["actor"] == "primeiro.bsky.social":
+            if falha == "timeout":
+                raise httpx.ReadTimeout("sentinela privada")
+            if falha == "json":
+                return httpx.Response(200, content=b"{")
+            return httpx.Response(falha)
+        return httpx.Response(200, json={"feed": [_post_feed("ok", "Texto", criado_em=datetime.now(UTC).isoformat())]})
+    respostas[discussoes.BSKY_AUTOR_FEED] = responder
+    res = coletor.rodar(["discussoes"])["discussoes"]["subfontes"]
+    assert res["bluesky:Primeiro"]["status"] == rb.ERRO
+    assert res["bluesky:Segundo"]["status"] == rb.COM_NOVIDADES
+    assert "sentinela privada" not in str(res)
+    with closing(rb.abrir()) as c:
+        assert "sentinela privada" not in str([tuple(r) for r in c.execute("SELECT * FROM coletas")])
+
+
+def test_redirecionamento_revalida_robots(rede_simulada):
+    cfg, respostas, chamadas = rede_simulada
+    url = "https://fixture.invalid/feed"
+    cfg["feeds"] = [{"nome": "Podcast", "url": url, "item": "lead"}]
+    respostas[url] = httpx.Response(302, headers={"Location": "https://outro.invalid/feed"})
+    respostas["https://outro.invalid/robots.txt"] = httpx.Response(200, text="User-agent: *\nDisallow: /feed")
+    res = coletor.rodar(["feeds"])["feeds"]["subfontes"]["feed:Podcast"]
+    assert res["status"] == rb.DESABILITADA
+    assert not any(str(r.url) == "https://outro.invalid/feed" for r in chamadas)
+
+
+def test_cota_nao_conta_duplicata_do_mesmo_lote(home):
+    A = rb.Item("a", "lead", "Fonte", "A", HOJE)
+    B = rb.Item("b", "lead", "Fonte", "B", HOJE)
+    with closing(rb.abrir()) as c:
+        assert coletor._cota_semanal(c, "Fonte", [A, A, B], coletor._corte_semana(), teto=2) == [A, B]
+
+
+def test_robots_avalia_query_e_mesmo_user_agent_do_autor(rede_simulada):
+    from investir.gestoras.fontes import permissao
+
+    cfg, respostas, chamadas = rede_simulada
+    cfg["bluesky_autores"] = [{"nome": "A", "handle": "a.bsky.social"}, {"nome": "B", "handle": "b.bsky.social"}]
+    respostas["https://public.api.bsky.app/robots.txt"] = httpx.Response(
+        200, text="User-agent: investir-pessoal\nDisallow: /xrpc/app.bsky.feed.getAuthorFeed?actor=a.bsky.social*")
+    respostas[discussoes.BSKY_AUTOR_FEED] = httpx.Response(200, json={"feed": []})
+    res = coletor.rodar(["discussoes"])["discussoes"]["subfontes"]
+    assert res["bluesky:A"]["status"] == rb.DESABILITADA
+    assert res["bluesky:B"]["status"] == rb.SEM_NOVIDADES
+    assert all(r.headers["User-Agent"] == permissao.UA for r in chamadas)
