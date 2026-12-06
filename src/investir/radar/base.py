@@ -259,7 +259,7 @@ def grupo_fonte(fonte: str) -> str | None:
         return "feeds"
     if fonte.startswith("13f:"):
         return "13f"
-    if fonte in ("bluesky", "x", "google_noticias") or fonte.startswith("youtube:"):
+    if fonte in ("bluesky", "x", "google_noticias") or fonte.startswith(("youtube:", "bluesky:")):
         return "discussoes"
     return None  # triagem da pesquisa não é uma coleta do Radar
 
@@ -289,7 +289,7 @@ def _resultado_registrado(r: sqlite3.Row) -> tuple[str, str, bool]:
     if grupo_fonte(fonte) == "13f" and n == 0:
         return "legado", "Registro antigo sem prova de dois relatórios comparáveis.", False
     if isinstance(n, int) and (
-        fonte.startswith(("feed:", "13f:", "youtube:"))
+        fonte.startswith(("feed:", "13f:", "youtube:", "bluesky:"))
         or (fonte in ("bluesky", "x", "google_noticias") and det.get("erros") == [])
         or (fonte == "cda" and isinstance(det.get("meses"), list) and len(det["meses"]) >= 2 and det.get("fundos"))
     ):

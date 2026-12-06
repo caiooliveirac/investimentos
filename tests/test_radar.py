@@ -915,6 +915,9 @@ def test_radar_discussoes_parcial_mesmo_sem_itens(sem_rede, monkeypatch):
     cfg, respostas = sem_rede
     cfg["bluesky"] = True
     cfg["google_news_papeis"] = True
+    monkeypatch.setenv("INVESTIR_BSKY_HANDLE", "conta.fixture.invalid")
+    monkeypatch.setenv("INVESTIR_BSKY_APP_PASSWORD", "senha-fixture-artificial")
+    monkeypatch.setattr(coletor, "_cliente_bluesky", lambda: httpx.Client())
     monkeypatch.setattr(discussoes, "alvos", lambda *a: ["TEST3", "TEST4"])
     def busca(cli, tk):
         if tk == "TEST4":
@@ -938,6 +941,7 @@ def test_radar_erro_de_login_nao_impede_outras_fontes_nem_vaza_segredo(sem_rede,
     cfg["bluesky"] = True
     cfg["google_news_papeis"] = True
     segredo = "CREDENCIAL_ARTIFICIAL_NAO_PUBLICAR"
+    monkeypatch.setenv("INVESTIR_BSKY_HANDLE", "conta.fixture.invalid")
     monkeypatch.setenv("INVESTIR_BSKY_APP_PASSWORD", segredo)
     monkeypatch.setattr(discussoes, "alvos", lambda *a: ["TEST3"])
 
