@@ -19,7 +19,7 @@ O registro de fontes oficiais vive em `src/investir/gestoras/fontes/registro.jso
 
 - **Fonte primária (`classe="primaria"`):** carta ou relatório oficial publicado pela própria gestora.
 - **Entrevista/transcrição (`classe="entrevista"`):** apenas com transcrição da própria gestora ou canal autorizado com permissão verificada.
-- **Notícia (`classe="noticia"`):** Google Notícias, podcasts sem transcrição autorizada e vídeos no YouTube entram no radar como **`tipo="lead"` ("Pista")**, nunca como `"carta"`, com cota semanal de 5 itens por fonte e `llm=false`.
+- **Notícia (`classe="noticia"`):** notícias via GDELT (o robots.txt do Google Notícias veta `/rss` desde 05/12/2026), podcasts sem transcrição autorizada e vídeos no YouTube entram no radar como **`tipo="lead"` ("Pista")**, nunca como `"carta"`, com cota semanal de 5 itens por fonte e `llm=false`.
 
 ## 3. CLI `investir-gestoras`
 
@@ -77,8 +77,8 @@ investir-gestoras backup restaurar <pasta> --confirmar
 
 | Fonte | Como | Tipo no feed |
 |---|---|---|
-| Google Notícias por gestora/gestor (21 buscas) | RSS de busca, 7 dias, teto 5/semana | `lead` |
-| Google Notícias por papel vigiado (até 15) | RSS de busca, 3 dias, 1 ideia/dia | `discussao` |
+| Notícias por gestora/gestor (21 buscas, GDELT) | API DOC do GDELT em RSS, 7 dias, teto 5/semana, 1 consulta a cada 5,5 s | `lead` |
+| Notícias por papel vigiado (até 15, GDELT) | API DOC do GDELT em RSS, 3 dias, 1 ideia/dia | `discussao` |
 | Market Makers, Stock Pickers | RSS do podcast, 14 dias, teto 5/semana | `lead` |
 | Verde, Encore, Kapitalo, Ibiuna (YouTube) | RSS do canal, sem transcrição autorizada | `lead` |
 | XP Asset, Clube do Valor, Fundamentei, Tiago Reis, Investidor Sardinha | RSS do canal, só com ticker | `discussao` |

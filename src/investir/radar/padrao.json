@@ -482,7 +482,7 @@
       "forca": 0.45
     }
   ],
-  "_google_news": "O que a imprensa publica sobre cada gestora/gestor (entrevistas, cartas citadas, apostas). Entra como 'lead' (pista, nunca carta), força 0.35, teto semanal de 5 por fonte, últimos 7 dias. Por papel, 'google_news_papeis' traz uma ideia por dia com as manchetes dos papéis vigiados.",
+  "_google_news": "O que a imprensa publica sobre cada gestora/gestor (entrevistas, cartas citadas, apostas). Entra como 'lead' (pista, nunca carta), força 0.35, teto semanal de 5 por fonte, últimos 7 dias. Por papel, 'google_news_papeis' traz uma ideia por dia com as manchetes dos papéis vigiados. Servido pela API DOC do GDELT (o robots.txt do Google Notícias veta /rss); a chave 'google_news' ficou pelo histórico.",
   "google_news_papeis": true,
   "google_news_max_papeis": 30,
   "reputacao_inicial": {
