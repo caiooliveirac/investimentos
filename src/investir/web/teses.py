@@ -467,7 +467,7 @@ def form_edicao(tid: int, n: int, d: dict, erro: str = "") -> str:
 <input type="hidden" name="base_n" value="{n}">
 <label class="largo">Título <input name="titulo" value="{_v(d, 'titulo')}" required maxlength="160"></label>
 <label>Gestora <input name="gestora" value="{_v(d, 'gestora')}" required maxlength="80"></label>
-<label>Emissor CVM <input name="emissor" value="{_v(d, 'emissor')}" placeholder="cvm:12345" maxlength="20"></label>
+<label>Emissor (CVM ou SEC) <input name="emissor" value="{_v(d, 'emissor')}" placeholder="cvm:12345 ou sec:0001326801" maxlength="20"></label>
 <label class="largo">A tese numa frase <textarea name="resumo" rows="2" required maxlength="1000">{_v(d, 'resumo')}</textarea></label>
 <label class="largo">O que o mercado não estaria vendo <textarea name="visao_divergente" rows="3" maxlength="3000">{_v(d, 'visao_divergente')}</textarea></label>
 <label class="largo">Riscos (um por linha) <textarea name="riscos" rows="3" maxlength="3000">{e(chr(10).join(d.get("riscos") or []))}</textarea></label>

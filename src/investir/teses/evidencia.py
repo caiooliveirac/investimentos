@@ -241,8 +241,9 @@ class Dados:
                     r = MF[nome](self.pesquisa, emissor, self.hoje) if nome in MF else None
                 except sqlite3.Error:
                     r = None
-                if r:
-                    return Leitura(float(r[0]), r[1], f"CVM DFP/ITR, fatos {', '.join(r[2][:3])}")
+                if r and _fato_recente(r[1], self.hoje):
+                    origem = "SEC 10-K/10-Q" if emissor.startswith("sec:") else "CVM DFP/ITR"
+                    return Leitura(float(r[0]), r[1], f"{origem}, fatos {', '.join(r[2][:3])}")
         elif fonte == "triagem":
             l = self.linha_triagem(ticker)
             if l:
@@ -299,6 +300,19 @@ def _cumpre(v: float, op: str, limiar: float) -> bool:
 
 def ref_de(m: Medida) -> str:
     return f"d:{m.metrica}" + (f":{m.parametro}" if m.parametro else "")
+
+
+FATO_IDADE_MAX_DIAS = 550  # um ano e meio: TTM mais velho que isso não descreve a empresa de hoje
+
+
+def _fato_recente(data: Any, hoje: Any) -> bool:
+    """Um fato de 2010 não pode valer como "12 meses" atual (ex.: banco que parou de reportar EBIT)."""
+    try:
+        d = date.fromisoformat(str(data)[:10])
+        h = hoje if isinstance(hoje, date) else date.fromisoformat(str(hoje)[:10])
+    except (TypeError, ValueError):
+        return False
+    return (h - d).days <= FATO_IDADE_MAX_DIAS
 
 
 def verificar(t: TeseGuiada, dados: Dados, raiz_artefatos: Path | None = None) -> dict[str, Any]:

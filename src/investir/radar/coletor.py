@@ -1,7 +1,7 @@
 """CLI investir-radar: roda as fontes do radar, cada uma isolada (uma falha não derruba as outras).
 
   investir-radar                 todas as fontes
-  investir-radar mercado feeds   só algumas (mercado, feeds, cda, 13f)
+  investir-radar mercado feeds   só algumas (mercado, feeds, cda, 13f, discussoes, historico, trechos)
 """
 
 from __future__ import annotations
@@ -815,6 +815,9 @@ def rodar(fontes: list[str] | None = None) -> dict:
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        print(__doc__)
+        return 0
     try:
         out = rodar(sys.argv[1:] or None)
         resumo = _consolidar(out, desabilitadas_contam=True)

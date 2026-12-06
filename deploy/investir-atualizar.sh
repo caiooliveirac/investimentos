@@ -64,14 +64,17 @@ gatilhos_ok() {
 }
 
 instalado_em_dia() {
-  local u d
+  local u d st
   for u in "${UNITS[@]}"; do
     [ -f "$REPO/deploy/$u" ] || continue
     cmp -s "$REPO/deploy/$u" "$SYSTEMD/$u" || return 1
   done
   cmp -s "$REPO/deploy/investir-atualizar.sh" "$SBIN/investir-atualizar" || return 1
   for d in "${DIRS[@]}"; do
-    [ -d "${d#*:}" ] && [ "$(stat -c '%U:%G:%a' "${d#*:}")" = "investir:investir:${d%%:*}" ] || return 1
+    # Só os bits rwx: setgid/sticky herdados não contam (o install -d numérico
+    # não os remove em diretório, e a comparação crua reaplicava o deploy a cada rodada).
+    [ -d "${d#*:}" ] && st=$(stat -c '%U:%G:%a' "${d#*:}") && [ "${st%:*}" = investir:investir ] &&
+      [ "$(printf '%o' $((8#${st##*:} & 8#777)))" = "${d%%:*}" ] || return 1
   done
   web_ok && gatilhos_ok
 }
