@@ -698,7 +698,7 @@ def test_pendentes_de_leitura_em_rodizio_e_teto_25_por_cento(home):
 def test_noticia_nao_vira_carta_cota_semanal_e_radar_leads(home):
     # 1. No motor de fontes: classe='noticia' vira lead no radar e respeita cota de 5/semana
     itens_rss = "\n".join(
-        f"<item><title>Noticia {i} sobre gestora</title><link>https://news.google.com/n{i}</link>"
+        f"<item><title>Noticia {i} sobre a Guepardo</title><link>https://news.test/n{i}</link>"
         f"<pubDate>Thu, 03 Dec 2026 12:00:00 GMT</pubDate></item>"
         for i in range(8)
     )
@@ -731,9 +731,11 @@ def test_noticia_nao_vira_carta_cota_semanal_e_radar_leads(home):
         tipos = {r["tipo"] for r in rc.execute("SELECT tipo FROM itens").fetchall()}
         assert tipos == {"lead"}
 
-    # 2. radar.coletor.rodar_feeds com Google News também grava como 'lead' (respeitando robots e cota 5/sem)
+    # 2. radar.coletor.rodar_feeds com as buscas de notícias (no RSS das publicações) também grava como
+    # 'lead', respeitando robots e cota 5/sem
     with rbase.abrir() as rc, httpx.Client(transport=httpx.MockTransport(handler)) as cli:
-        cfg = {"feeds": [], "google_news": [{"nome": "Guepardo", "q": "Guepardo", "max": 8}]}
+        cfg = {"feeds": [], "google_news": [{"nome": "Guepardo", "q": "Guepardo", "max": 8}],
+               "noticias_rss": [{"nome": "Publicação", "url": "https://news.test/rss"}]}
         res = rcoletor.rodar_feeds(rc, cfg, cli)
         assert res["subfontes"]["feed:Notícias · Guepardo"]["novos"] == 5
         rows = rc.execute("SELECT tipo FROM itens WHERE fonte='Notícias · Guepardo'").fetchall()

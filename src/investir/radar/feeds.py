@@ -16,6 +16,8 @@ import feedparser
 
 from .base import Item, achar_tickers
 
+NOTICIAS_FONTE = "Notícias"
+
 HREF_RE = re.compile(r"<a\b[^>]*?href=[\"']([^\"'#]+)[\"'][^>]*>(.*?)</a>", re.I | re.S)
 TAG_RE = re.compile(r"<[^>]+>")
 
@@ -59,6 +61,8 @@ def de_rss(fonte: dict, conteudo: bytes, validos: set[str] | None, hoje: date | 
         tks = achar_tickers(f"{titulo} {resumo}", validos)
         if fonte.get("exigir_ticker") and not tks:
             continue
+        if fonte.get("termos") and not cita_termo(f"{titulo} {resumo}", fonte["termos"]):
+            continue
         filtro = RECOMENDACAO if fonte.get("filtro") == "RECOMENDACAO" else fonte.get("filtro")
         if filtro and not re.search(filtro, f"{titulo} {resumo}", re.I):
             continue
@@ -92,70 +96,58 @@ def casa_citada(texto: str) -> str | None:
     return None
 
 
-# ---------- Google Notícias (RSS de busca, sem conta) ----------
+# ---------- RSS das próprias publicações ----------
+# Google Notícias e YouTube vetam robôs no robots.txt; o GDELT recusa (429) o IP de nuvem do servidor. As publicações financeiras
+# têm RSS aberto: baixamos cada uma uma vez por rodada e procuramos nelas os papéis e as gestoras.
 
-GNEWS = "https://news.google.com/rss/search?q={q}&hl=pt-BR&gl=BR&ceid=BR:pt-419"
-
-
-def google_news_url(termo: str, janela: str = "7d") -> str:
-    return GNEWS.format(q=quote_plus(f"{termo} when:{janela}"))
-
-
-# ---------- GDELT (API pública de notícias, sem conta) ----------
-# O robots.txt do Google Notícias veta /rss para todos os robôs desde dez/2026. A API DOC do GDELT
-# é aberta, sem robots.txt que a vete, e devolve RSS; pede no máximo uma consulta a cada 5 s.
-
-GDELT = "https://api.gdeltproject.org/api/v2/doc/doc?query={q}&mode=artlist&format=rss&sort=datedesc&maxrecords={n}&timespan={t}"
-GDELT_HOST = "api.gdeltproject.org"
-GDELT_INTERVALO_S = 12.0  # a API pede ≥ 5 s; com 5,5 s ainda vinha 429 em série
-GDELT_ESPERA_429_S = 60.0
-GDELT_MAX_429 = 2  # 429 seguidos na mesma rodada: para de consultar até a próxima
-NOTICIAS_FONTE = "Notícias (GDELT)"
+NOTICIAS_RSS_PADRAO = [
+    {"nome": "Brazil Journal", "url": "https://braziljournal.com/feed/"},
+    {"nome": "InfoMoney", "url": "https://www.infomoney.com.br/feed/"},
+    {"nome": "Money Times", "url": "https://www.moneytimes.com.br/feed/"},
+    {"nome": "Seu Dinheiro", "url": "https://www.seudinheiro.com/feed/"},
+    {"nome": "E-Investidor", "url": "https://einvestidor.estadao.com.br/feed/"},
+    {"nome": "Exame", "url": "https://exame.com/feed/"},
+]
+BUSCA_LOCAL = "rss-local:"
 
 
-def _janela_gdelt(janela: str) -> str:
-    """'7d' → '7d', '3d' → '3d', '24h' → '24h'; GDELT aceita minutos, horas, dias e semanas."""
-    j = (janela or "7d").strip().lower()
-    return j if re.fullmatch(r"\d+(min|h|d|w)", j) else "7d"
+def termos_da_busca(q: str) -> list[str]:
+    """'"Verde Asset" OR "Stuhlberger"' → ['Verde Asset', 'Stuhlberger']; sem aspas, a busca inteira."""
+    q = re.sub(r"\b(when|site):\S+", "", q or "")
+    frases = re.findall(r'"([^"]+)"', q)
+    if frases:
+        return [f.strip() for f in frases if f.strip()]
+    return [t.strip() for t in re.split(r"\s+OR\s+", q) if t.strip()]
 
 
-def gdelt_url(termo: str, janela: str = "7d", maximo: int = 40) -> str:
-    """Busca em notícias em português. `OR` precisa de parênteses no GDELT; `when:`/`site:` do Google não existem."""
-    q = re.sub(r"\bwhen:\S+", "", termo).replace("site:", "domain:").strip()
-    if re.search(r"\sOR\s", q) and not q.startswith("("):
-        q = f"({q})"
-    return GDELT.format(q=quote_plus(f"{q} sourcelang:portuguese"), n=maximo, t=_janela_gdelt(janela))
+def cita_termo(texto: str, termos: list[str]) -> bool:
+    return any(re.search(r"(?<!\w)" + re.escape(t) + r"(?!\w)", texto, re.IGNORECASE) for t in termos)
 
 
-def fontes_google_news(cfg: dict) -> list[dict]:
-    """Uma fonte de notícias por gestora/gestor de `google_news` (pista/`lead`, nunca `carta`), servida pelo GDELT."""
-    out = []
-    for g in cfg.get("google_news", []):
-        out.append({
-            "nome": f"Notícias · {g['nome']}", "url": gdelt_url(g["q"], g.get("janela", "7d")),
-            # Notícia de gestora é pista (`lead`), nunca `carta`; casas de análise entram como `analise`.
-            "item": "lead" if g.get("item", "lead") == "carta" else g.get("item", "lead"),
-            "max": g.get("max", 5), "dias": g.get("dias", 7),
-            "exigir_ticker": g.get("exigir_ticker", False), "forca": g.get("forca", 0.35),
-            **{k: g[k] for k in ("filtro", "detectar_casa") if k in g},
-        })
-    return out
-
-
-def noticias_do_papel(ticker: str, conteudo: bytes, hoje: date | None = None, dias: int = 2) -> Item | None:
-    """Uma ideia por papel e por dia com as manchetes recentes (não uma por notícia, para não virar clipping)."""
+def noticias_por_papel(ticker: str, conteudos: list[tuple[str, bytes]], validos: set[str] | None,
+                       hoje: date | None = None, dias: int = 2) -> Item | None:
+    """Manchetes das publicações que citam o papel (ticker ou nome de pregão), uma ideia por papel e por dia."""
     hoje = hoje or date.today()
-    d = ler_feed(conteudo)
-    manchetes = []
-    for e in d.entries[:40]:
-        t = e.get("published_parsed") or e.get("updated_parsed")
-        dia = datetime(*t[:6], tzinfo=UTC).date() if t else hoje
-        if dia < hoje - timedelta(days=dias) or not e.get("link"):
+    manchetes, vistos = [], set()
+    for veiculo, conteudo in conteudos:
+        try:
+            d = ler_feed(conteudo)
+        except ValueError:
             continue
-        fonte = (e.get("source") or {}).get("title", "") or (urlsplit(e["link"]).hostname or "").removeprefix("www.")
-        manchetes.append({"titulo": _limpo(e.get("title", "")), "url": e["link"], "veiculo": fonte, "data": dia.isoformat()})
+        for e in d.entries[:80]:
+            link = e.get("link")
+            t = e.get("published_parsed") or e.get("updated_parsed")
+            dia = datetime(*t[:6], tzinfo=UTC).date() if t else hoje
+            if not link or link in vistos or dia < hoje - timedelta(days=dias):
+                continue
+            titulo = _limpo(e.get("title", ""))
+            if ticker not in achar_tickers(f"{titulo} {_limpo(e.get('summary', ''))[:600]}", validos):
+                continue
+            vistos.add(link)
+            manchetes.append({"titulo": titulo, "url": link, "veiculo": veiculo, "data": dia.isoformat()})
     if not manchetes:
         return None
+    manchetes.sort(key=lambda m: m["data"], reverse=True)
     top = manchetes[:5]
     return Item(
         chave=f"gnews:{ticker}:{hoje.isoformat()}", tipo="discussao", fonte=NOTICIAS_FONTE, data_evento=hoje,
@@ -163,6 +155,22 @@ def noticias_do_papel(ticker: str, conteudo: bytes, hoje: date | None = None, di
         resumo=" · ".join(m["titulo"][:140] for m in top[:3]), url=top[0]["url"], tickers=[ticker],
         forca=min(0.55, 0.2 + len(manchetes) / 40), payload={"noticias": len(manchetes), "destaques": top},
     )
+
+
+def fontes_google_news(cfg: dict) -> list[dict]:
+    """Uma fonte de notícias por gestora/gestor de `google_news` (pista/`lead`, nunca `carta`): busca local
+    dos termos nas publicações de `noticias_rss`."""
+    out = []
+    for g in cfg.get("google_news", []):
+        out.append({
+            "nome": f"Notícias · {g['nome']}", "url": BUSCA_LOCAL + g["q"], "termos": termos_da_busca(g["q"]),
+            # Notícia de gestora é pista (`lead`), nunca `carta`; casas de análise entram como `analise`.
+            "item": "lead" if g.get("item", "lead") == "carta" else g.get("item", "lead"),
+            "max": g.get("max", 5), "dias": g.get("dias", 7),
+            "exigir_ticker": g.get("exigir_ticker", False), "forca": g.get("forca", 0.35),
+            **{k: g[k] for k in ("filtro", "detectar_casa") if k in g},
+        })
+    return out
 
 
 def de_pagina(fonte: dict, html: str, validos: set[str] | None, hoje: date | None = None) -> list[Item]:

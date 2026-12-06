@@ -87,7 +87,7 @@ _STATUS_FONTES = {
 }
 _NOMES_FONTES = {"mercado": "Mercado", "feeds": "Cartas e feeds", "cda": "CVM · CDA",
                  "13f": "SEC · 13F", "discussoes": "Discussões", "historico": "Histórico das gestoras", "trechos": "Trechos das cartas",
-                 "x": "X", "bluesky": "Bluesky", "google_noticias": "Notícias por papel (GDELT)"}
+                 "x": "X", "bluesky": "Bluesky", "google_noticias": "Notícias por papel"}
 _CADENCIA_FONTES = {"mercado": "Por pregão", "feeds": "Diária", "cda": "Mensal", "13f": "Trimestral",
                     "discussoes": "Diária", "historico": "Mensal", "trechos": "Diária"}
 
