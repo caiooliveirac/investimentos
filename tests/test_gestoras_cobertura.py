@@ -60,7 +60,8 @@ def test_cobertura_preserva_distribuicao_e_atribui_custo(tmp_path, monkeypatch):
 
     r = metricas.coletar(datetime.now(UTC))
     g = next(g for g in r["gestoras"] if g["slug"] == "guepardo")
-    assert len(r["gestoras"]) == 32
+    esperado_gestoras = len(registro.carregar_versionado().gestoras)
+    assert len(r["gestoras"]) == esperado_gestoras and esperado_gestoras >= 72
     assert g["documentos"]["indexados"] == 2
     assert g["documentos"]["uteis"] == 1
     assert g["leitura"]["lidos"] == 1
@@ -122,7 +123,8 @@ def test_redirecionamento_verifica_robots_do_destino(tmp_path, monkeypatch):
 def test_painel_e_metricas_nao_criam_banco_ou_config(tmp_path, monkeypatch):
     raiz = tmp_path / "ausente"
     monkeypatch.setenv("INVESTIR_HOME", str(raiz))
-    assert len(metricas.coletar()["gestoras"]) == 32
+    esperado_gestoras = len(registro.carregar_versionado().gestoras)
+    assert len(metricas.coletar()["gestoras"]) == esperado_gestoras and esperado_gestoras >= 72
     assert not raiz.exists()
     app = TestClient(create_app(require_auth=False))
     assert "Cobertura de gestoras" in app.get("/gestoras?dias=7").text

@@ -35,7 +35,7 @@ MESES: dict[str, int] = {
     "JUNHO": 6, "JUN": 6, "JUNE": 6,
     "JULHO": 7, "JUL": 7, "JULY": 7,
     "AGOSTO": 8, "AGO": 8, "AUGUST": 8, "AUG": 8,
-    "SETEMBRO": 9, "SET": 9, "SEPTEMBER": 9, "SEP": 9,
+    "SETEMBRO": 9, "SET": 9, "SEPTEMBER": 9, "SEPT": 9, "SEP": 9,
     "OUTUBRO": 10, "OUT": 10, "OCTOBER": 10, "OCT": 10,
     "NOVEMBRO": 11, "NOV": 11, "NOVEMBER": 11,
     "DEZEMBRO": 12, "DEZ": 12, "DECEMBER": 12, "DEC": 12,
@@ -89,7 +89,24 @@ def _dia_valido(ano: int, mes: int, dia: int) -> date | None:
 
 _INICIO_FUNDO_RE = re.compile(
     r"(?:DATA\s+DE\s+INICIO|INICIO\s+DO\s+FUNDO|INICIO\s+DA\s+CLASSE|INICIO\s+DAS\s+ATIVIDADES|"
-    r"DESDE\s+O\s+INICIO|DESDE|INICIO\s*:|CONSTITUICAO|FUNDACAO|CRIADO\s+EM)\s*[-:]?\s*$"
+    r"DESDE\s+O\s+INICIO|DESDE|INICIO\s*:|CONSTITUICAO|FUNDACAO|CRIADO\s+EM|"
+    r"SINCE\s+INCEPTION|INCEPTION(?:\s+DATE)?|LAUNCH\s+DATE|ESTABLISHED|FOUNDED(?:\s+IN)?)\s*[-:(]?\s*$"
+)
+
+_ORD_TRI: dict[str, int] = {
+    "1ST": 1, "FIRST": 1, "PRIMEIRO": 1,
+    "2ND": 2, "SECOND": 2, "SEGUNDO": 2,
+    "3RD": 3, "THIRD": 3, "TERCEIRO": 3,
+    "4TH": 4, "FOURTH": 4, "QUARTO": 4,
+}
+_ORD_SEM: dict[str, int] = {
+    "1ST": 1, "FIRST": 1, "PRIMEIRO": 1,
+    "2ND": 2, "SECOND": 2, "SEGUNDO": 2,
+}
+_DOC_ANUAL_EN_PAT = (
+    r"(?:ANNUAL(?:[\s\-_]+(?:SHAREHOLDERS?|INVESTORS?|PARTNERS?))?|"
+    r"SHAREHOLDERS?|INVESTORS?|PARTNERS?)[\s\-_]+(?:LETTER|REPORT|REVIEW)"
+    r"(?:[\s\-_]+(?:TO[\s\-_]+(?:SHAREHOLDERS?|INVESTORS?|PARTNERS?)|FOR))?"
 )
 
 
@@ -120,8 +137,8 @@ def _eh_data_inicio_fundo(norm: str, pos: int) -> bool:
 
 def _parse_data_extensa_ou_curta(norm: str, *, modo_arquivo: bool = False) -> tuple[date, str, str] | None:
     """Extrai (data, precisao, regra) de texto já normalizado (sem acento, maiúsculo)."""
-    # 1. Trimestre explícito: 2T26, 2T2026, 2Q10, 4T2022, 2026T1, Q3 2025
-    m = re.search(r"(?<![A-Z0-9])([1-4])\s*[TQ]\s*[-_/]?\s*(\d{4}|\d{2})(?!\d)", norm)
+    # 1. Trimestre explícito: 2T26, 2T2026, 2Q10, 4T2022, 2026T1, Q3 2025, 1st/First Quarter 2025
+    m = re.search(r"(?<![A-Z0-9])([1-4])\s*[TQ]\s*[-_/]?\s*(\d{4}|\d{2})(?![\d%]|[.,]\d|\s*%)", norm)
     if m:
         ano = _ano4(m.group(2))
         d = _fim_trimestre(ano, int(m.group(1))) if ano else None
@@ -133,6 +150,40 @@ def _parse_data_extensa_ou_curta(norm: str, *, modo_arquivo: bool = False) -> tu
         d = _fim_trimestre(ano, int(m.group(2))) if ano else None
         if d:
             return d, "trimestre", "AAAATn"
+    m = re.search(r"(?<![A-Z0-9])[QT]([1-4])(?:\s*[-_/\s']\s*(\d{4}|\d{2})(?![\d%]|[.,]\d|\s*%)|(\d{4})(?!\d))", norm)
+    if m:
+        ano_str = m.group(2) or m.group(3)
+        ano = _ano4(ano_str) if ano_str else None
+        d = _fim_trimestre(ano, int(m.group(1))) if ano else None
+        if d:
+            return d, "trimestre", "Qn_AAAA"
+    m = re.search(
+        r"(?<![A-Z0-9])(1ST|2ND|3RD|4TH|FIRST|SECOND|THIRD|FOURTH)[\s\-_]+QUARTER(?:[\s\-_]+OF)?[\s\-_/]+(\d{4}|\d{2})(?![\d%]|[.,]\d|\s*%)",
+        norm,
+    )
+    if m:
+        ano = _ano4(m.group(2))
+        d = _fim_trimestre(ano, _ORD_TRI[m.group(1)]) if ano else None
+        if d:
+            return d, "trimestre", "ord_quarter_AAAA"
+    m = re.search(
+        r"(?<![A-Z0-9])(\d{4})[\s\-_/]+(1ST|2ND|3RD|4TH|FIRST|SECOND|THIRD|FOURTH)[\s\-_]+QUARTER(?![A-Z0-9])",
+        norm,
+    )
+    if m:
+        ano = _ano4(m.group(1))
+        d = _fim_trimestre(ano, _ORD_TRI[m.group(2)]) if ano else None
+        if d:
+            return d, "trimestre", "AAAA_ord_quarter"
+    m = re.search(
+        r"(?<![A-Z0-9])QUARTER[\s\-_]*([1-4])(?:[\s\-_]+OF)?[\s\-_/]+(\d{4}|\d{2})(?![\d%]|[.,]\d|\s*%)",
+        norm,
+    )
+    if m:
+        ano = _ano4(m.group(2))
+        d = _fim_trimestre(ano, int(m.group(1))) if ano else None
+        if d:
+            return d, "trimestre", "quarter_n_AAAA"
     m = re.search(
         r"(?<![A-Z0-9])([1-4])[Oº°.]?\s*TRIMESTRE(?:\s+DE)?\s*[-_/]?\s*(\d{4}|\d{2})(?!\d)",
         norm,
@@ -142,6 +193,15 @@ def _parse_data_extensa_ou_curta(norm: str, *, modo_arquivo: bool = False) -> tu
         d = _fim_trimestre(ano, int(m.group(1))) if ano else None
         if d:
             return d, "trimestre", "n_trimestre_AAAA"
+    m = re.search(
+        r"(?<![A-Z0-9])(PRIMEIRO|SEGUNDO|TERCEIRO|QUARTO)[\s\-_]+TRIMESTRE(?:[\s\-_]+DE)?[\s\-_/]+(\d{4}|\d{2})(?![\d%]|[.,]\d|\s*%)",
+        norm,
+    )
+    if m:
+        ano = _ano4(m.group(2))
+        d = _fim_trimestre(ano, _ORD_TRI[m.group(1)]) if ano else None
+        if d:
+            return d, "trimestre", "ord_trimestre_AAAA"
     # Ex.: /2014/trimestre4.pdf (Alaska)
     m = re.search(r"(?<!\d)(\d{4})[/_\-\s]+TRIMESTRE\s*[-_]?([1-4])(?![A-Z0-9])", norm)
     if m:
@@ -150,8 +210,8 @@ def _parse_data_extensa_ou_curta(norm: str, *, modo_arquivo: bool = False) -> tu
         if d:
             return d, "trimestre", "AAAA_trimestre_n"
 
-    # 2. Semestre explícito: 1S26, 1H25, 2026S1, S2_2022, 1º semestre de 2026, 2o-semestre-2025, semestre1_2022
-    m = re.search(r"(?<![A-Z0-9])([12])\s*[SH]\s*[-_/]?\s*(\d{4}|\d{2})(?!\d)", norm)
+    # 2. Semestre explícito: 1S26, 1H25, 2026S1, H1 2025, S2_2022, First/Second Half 2025, Mid-Year/Year-End 2025
+    m = re.search(r"(?<![A-Z0-9])([12])\s*[SH]\s*[-_/]?\s*(\d{4}|\d{2})(?![\d%]|[.,]\d|\s*%)", norm)
     if m:
         ano = _ano4(m.group(2))
         d = _fim_semestre(ano, int(m.group(1))) if ano else None
@@ -163,12 +223,51 @@ def _parse_data_extensa_ou_curta(norm: str, *, modo_arquivo: bool = False) -> tu
         d = _fim_semestre(ano, int(m.group(2))) if ano else None
         if d:
             return d, "semestre", "AAAASn"
-    m = re.search(r"(?<![A-Z0-9])[SH]([12])\s*[-_/]\s*(\d{4}|\d{2})(?!\d)", norm)
+    m = re.search(r"(?<![A-Z0-9])[SH]([12])(?:\s*[-_/\s']\s*(\d{4}|\d{2})(?![\d%]|[.,]\d|\s*%)|(\d{4})(?!\d))", norm)
     if m:
-        ano = _ano4(m.group(2))
+        ano_str = m.group(2) or m.group(3)
+        ano = _ano4(ano_str) if ano_str else None
         d = _fim_semestre(ano, int(m.group(1))) if ano else None
         if d:
             return d, "semestre", "Sn_AAAA"
+    m = re.search(
+        r"(?<![A-Z0-9])(1ST|2ND|FIRST|SECOND)[\s\-_]+HALF(?:[\s\-_]+OF)?[\s\-_/]+(\d{4}|\d{2})(?![\d%]|[.,]\d|\s*%)",
+        norm,
+    )
+    if m:
+        ano = _ano4(m.group(2))
+        d = _fim_semestre(ano, _ORD_SEM[m.group(1)]) if ano else None
+        if d:
+            return d, "semestre", "ord_half_AAAA"
+    m = re.search(
+        r"(?<![A-Z0-9])(\d{4})[\s\-_/]+(1ST|2ND|FIRST|SECOND)[\s\-_]+HALF(?![A-Z0-9])",
+        norm,
+    )
+    if m:
+        ano = _ano4(m.group(1))
+        d = _fim_semestre(ano, _ORD_SEM[m.group(2)]) if ano else None
+        if d:
+            return d, "semestre", "AAAA_ord_half"
+    m = re.search(
+        r"(?<![A-Z0-9])MID[\s\-_]?YEAR(?:[\s\-_]+(?:LETTER|REPORT|REVIEW|UPDATE|OUTLOOK|COMMENTARY))?[\s\-_/,:]+(\d{4})(?!\d)",
+        norm,
+    )
+    if not m:
+        m = re.search(r"(?<![A-Z0-9])(\d{4})[\s\-_/]+MID[\s\-_]?YEAR(?![A-Z0-9])", norm)
+    if m:
+        ano = _ano4(m.group(1))
+        if ano:
+            return date(ano, 6, 30), "semestre", "mid_year_AAAA"
+    m = re.search(
+        r"(?<![A-Z0-9])YEAR[\s\-_]?END(?:[\s\-_]+(?:LETTER|REPORT|REVIEW|UPDATE|OUTLOOK|COMMENTARY))?[\s\-_/,:]+(\d{4})(?!\d)",
+        norm,
+    )
+    if not m:
+        m = re.search(r"(?<![A-Z0-9])(\d{4})[\s\-_/]+YEAR[\s\-_]?END(?![A-Z0-9])", norm)
+    if m:
+        ano = _ano4(m.group(1))
+        if ano:
+            return date(ano, 12, 31), "ano", "year_end_AAAA"
     m = re.search(
         r"(?:([12])[Oº°.]?|PRIMEIRO|SEGUNDO)\s*SEMESTRE(?:\s+DE)?\s*[-_/]?\s*(\d{4}|\d{2})(?!\d)",
         norm,
@@ -190,13 +289,31 @@ def _parse_data_extensa_ou_curta(norm: str, *, modo_arquivo: bool = False) -> tu
         if d:
             return d, "semestre", "semestre_n_AAAA"
 
-    # 3. Data completa por extenso ou numérica: "23 de agosto de 2026", "30/11/2026", "20.12.2024", "2026-10-30"
+    # 3. Data completa por extenso ou numérica: "23 de agosto de 2026", "October 28, 2025", "28 October 2025", "30/11/2026", "2026-10-30"
     for m in re.finditer(rf"(?<!\d)(\d{{1,2}})\s+DE\s+({_MESES_PAT})\s+DE\s+(\d{{4}})(?!\d)", norm):
         if not modo_arquivo and _eh_data_inicio_fundo(norm, m.start()):
             continue
         d = _dia_valido(int(m.group(3)), MESES[m.group(2)], int(m.group(1)))
         if d:
             return d, "dia", "DD_de_mes_de_AAAA"
+    for m in re.finditer(
+        rf"(?<![A-Z])({_MESES_PAT})\.?(?:\s+|[-_/])(\d{{1,2}})(?:ST|ND|RD|TH)?(?:\s*,\s*|\s+|[-_/])(\d{{4}})(?!\d)",
+        norm,
+    ):
+        if not modo_arquivo and _eh_data_inicio_fundo(norm, m.start()):
+            continue
+        d = _dia_valido(int(m.group(3)), MESES[m.group(1)], int(m.group(2)))
+        if d:
+            return d, "dia", "mes_DD_AAAA"
+    for m in re.finditer(
+        rf"(?<!\d)(\d{{1,2}})(?:ST|ND|RD|TH)?(?:\s+|[-_/])({_MESES_PAT})\.?(?:\s*,\s*|\s+|[-_/])(\d{{4}})(?!\d)",
+        norm,
+    ):
+        if not modo_arquivo and _eh_data_inicio_fundo(norm, m.start()):
+            continue
+        d = _dia_valido(int(m.group(3)), MESES[m.group(2)], int(m.group(1)))
+        if d:
+            return d, "dia", "DD_mes_AAAA"
     for m in re.finditer(r"(?<!\d)(\d{4})[-_/.](\d{2})[-_/.](\d{2})(?!\d)", norm):
         if not modo_arquivo and _eh_data_inicio_fundo(norm, m.start()):
             continue
@@ -265,7 +382,16 @@ def _parse_data_extensa_ou_curta(norm: str, *, modo_arquivo: bool = False) -> tu
     # 7. Ano isolado apenas quando claramente associado a carta/relatório anual ou nome do arquivo
     if modo_arquivo:
         nome_arq = norm.rsplit("/", 1)[-1]
-        m = re.search(r"(?:CARTA|ANUAL|RELATORIO|INVESTIDORES|PARTNERS|OCEANA|ALASKA|SQUADRA)[^0-9]*((?:199|20[0-3])\d)(?!\d)", nome_arq)
+        m = re.search(
+            r"(?:CARTA|ANUAL|RELATORIO|INVESTIDORES|PARTNERS|OCEANA|ALASKA|SQUADRA|"
+            r"ANNUAL|LETTER|SHAREHOLDERS?|INVESTORS?|REPORT|MEMO)[^0-9]*((?:199|20[0-3])\d)(?!\d)",
+            nome_arq,
+        )
+        if not m:
+            m = re.search(
+                r"(?:^|[_\-/\s])((?:199|20[0-3])\d)[_\-\s]+(?:ANNUAL|LETTER|SHAREHOLDERS?|INVESTORS?|REPORT|CARTA|ANUAL|RELATORIO)",
+                nome_arq,
+            )
         if not m:
             m = re.search(r"(?:^|[_\-/\s])((?:199|20[0-3])\d)(?:\.PDF)?$", nome_arq)
         if m:
@@ -273,11 +399,24 @@ def _parse_data_extensa_ou_curta(norm: str, *, modo_arquivo: bool = False) -> tu
             if ano:
                 return date(ano, 12, 31), "ano", "arquivo_AAAA"
     else:
-        m = re.search(r"CARTA\s+(?:ANUAL|DE\s+GESTAO)(?:\s+DE)?\s*[-–—:]?\s*((?:199|20[0-3])\d)(?!\d)", norm)
+        m = re.search(
+            r"(?:CARTA\s+(?:ANUAL|DE\s+GESTAO)|RELATORIO\s+ANUAL)(?:\s+DE)?\s*[-–—:]?\s*((?:199|20[0-3])\d)(?!\d)",
+            norm,
+        )
         if m:
             ano = _ano4(m.group(1))
             if ano:
                 return date(ano, 12, 31), "ano", "carta_anual_AAAA"
+        m = re.search(rf"(?<![A-Z0-9]){_DOC_ANUAL_EN_PAT}[\s\-–—:,/]+((?:199|20[0-3])\d)(?!\d)", norm)
+        if m:
+            ano = _ano4(m.group(1))
+            if ano:
+                return date(ano, 12, 31), "ano", "annual_letter_AAAA"
+        m = re.search(rf"(?<!\d)((?:199|20[0-3])\d)[\s\-–—:,/]+{_DOC_ANUAL_EN_PAT}(?![A-Z0-9])", norm)
+        if m:
+            ano = _ano4(m.group(1))
+            if ano:
+                return date(ano, 12, 31), "ano", "AAAA_annual_letter"
 
     return None
 

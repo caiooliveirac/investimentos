@@ -14,7 +14,17 @@ FONTE_ID_RE = r"^[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*$"
 
 ClasseDocumento = Literal["primaria", "entrevista", "noticia"]
 TipoDocumento = Literal["carta", "relatorio", "lamina", "entrevista", "transcricao", "video", "noticia"]
-TipoAdaptador = Literal["lista_html", "wp_media", "wp_posts", "rss", "json_indice", "graphql", "url_fixa", "manual"]
+TipoAdaptador = Literal[
+    "lista_html",
+    "wp_media",
+    "wp_posts",
+    "rss",
+    "json_indice",
+    "graphql",
+    "url_fixa",
+    "sitemap_xml",
+    "manual",
+]
 OrigemData = Literal["pdf_texto", "nome_arquivo", "rotulo_pagina", "api"]
 Retencao = Literal["integral", "efemera", "metadados"]
 EstadoFonte = Literal["ativa", "pausada", "candidata"]
@@ -102,11 +112,32 @@ class Fonte(Reg):
     def _regras(self) -> Fonte:
         if not self.id.startswith(self.gestora + "/"):
             raise ValueError("id da fonte deve começar pelo slug da gestora")
-        if padrao := self.parametros.get("excluir_url"):
-            try:
-                re.compile(padrao, re.I)
-            except (re.error, TypeError) as exc:
-                raise ValueError("parâmetro excluir_url inválido") from exc
+        for chave_rx in ("excluir_url", "padrao_link", "padrao_titulo", "excluir_titulo", "padrao_pdf", "padrao_sitemap"):
+            val_rx = self.parametros.get(chave_rx)
+            if val_rx is not None:
+                if not isinstance(val_rx, str):
+                    raise ValueError(f"parâmetro {chave_rx} inválido")
+                if val_rx:
+                    try:
+                        re.compile(val_rx, re.I)
+                    except re.error as exc:
+                        raise ValueError(f"parâmetro {chave_rx} inválido") from exc
+        if "filtro" in self.parametros and self.parametros["filtro"] is not None:
+            filtro = self.parametros["filtro"]
+            if not isinstance(filtro, dict):
+                raise ValueError("parâmetro filtro deve ser um objeto {campo: regex}")
+            for k_f, v_f in filtro.items():
+                if not isinstance(k_f, str) or not k_f or not isinstance(v_f, str):
+                    raise ValueError(f"parâmetro filtro[{k_f!r}] inválido")
+                try:
+                    re.compile(v_f, re.I)
+                except re.error as exc:
+                    raise ValueError(f"parâmetro filtro[{k_f!r}] inválido") from exc
+        if (metodo := self.parametros.get("metodo")) is not None:
+            if not isinstance(metodo, str) or metodo.upper() not in ("GET", "POST"):
+                raise ValueError("parâmetro metodo aceita apenas GET ou POST")
+        if (corpo := self.parametros.get("corpo_json")) is not None and not isinstance(corpo, (dict, list)):
+            raise ValueError("parâmetro corpo_json deve ser um objeto ou lista JSON")
         p = self.permissao
         if self.estado == "ativa" and p.estado != "verificada":
             raise ValueError("fonte ativa exige permissão verificada")
