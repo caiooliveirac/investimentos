@@ -77,7 +77,7 @@ investir-gestoras backup restaurar <pasta> --confirmar
 
 | Fonte | Como | Tipo no feed |
 |---|---|---|
-| Notícias por gestora/gestor (21 buscas, GDELT) | API DOC do GDELT em RSS, 7 dias, teto 5/semana, 1 consulta a cada 5,5 s | `lead` |
+| Notícias por gestora/gestor (21 buscas, GDELT) | API DOC do GDELT em RSS, 7 dias, teto 5/semana, 1 consulta a cada 12 s; para na rodada após 2 recusas 429 seguidas | `lead` |
 | Notícias por papel vigiado (até 15, GDELT) | API DOC do GDELT em RSS, 3 dias, 1 ideia/dia | `discussao` |
 | Market Makers, Stock Pickers | RSS do podcast, 14 dias, teto 5/semana | `lead` |
 | Verde, Encore, Kapitalo, Ibiuna (YouTube) | RSS do canal, sem transcrição autorizada | `lead` |

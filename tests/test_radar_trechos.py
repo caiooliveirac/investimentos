@@ -79,6 +79,20 @@ def test_itens_que_a_regra_nao_produz_mais_saem_se_nao_triados(home):
         assert {"trecho:guardado:x", "trecho:vinculado:x", "trecho:com_acao:x", "trecho:antigo:x"} <= chaves
 
 
+def test_empresa_citada_de_passagem_nao_vira_trecho_dela():
+    passagem = ("O mercado de embarcações de apoio segue apertado, as diárias de AHTS subiram de novo neste trimestre e "
+                "os contratos novos foram fechados com prazos mais longos e reajuste melhor, inclusive com a Petrobras.")
+    assert not trechos.assunto_principal("Petrobras", passagem)
+    assert trechos.assunto_principal("Empresa Teste", ARGUMENTO)
+
+
+def test_data_do_documento_nunca_no_futuro_nem_depois_da_publicacao():
+    hoje = date(2026, 12, 6)
+    assert trechos.dia_do_documento({"data_referencia": "2026-12-31", "data_publicacao": "2026-08-05"}, hoje) == "2026-08-05"
+    assert trechos.dia_do_documento({"data_referencia": "2026-12-31", "data_publicacao": None}, hoje) is None
+    assert trechos.dia_do_documento({"data_referencia": "2026-06-30", "data_publicacao": "2026-07-15"}, hoje) == "2026-06-30"
+
+
 def test_filtro_de_paragrafo_substantivo():
     assert trechos.substantivo(ARGUMENTO)
     assert not trechos.substantivo(TABELA)

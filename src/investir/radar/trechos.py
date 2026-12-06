@@ -49,6 +49,28 @@ def nome_no_texto(nome: str, trecho: str) -> bool:
     return re.search(r"(?<!\w)" + re.escape(nome) + r"(?!\w)", trecho) is not None
 
 
+def assunto_principal(nome: str, trecho: str) -> bool:
+    """A empresa é o assunto do parágrafo, não uma citação de passagem (cliente, concorrente, índice):
+    o nome abre o parágrafo ou volta a aparecer nele."""
+    padrao = re.compile(r"(?<!\w)" + re.escape((nome or "").strip()) + r"(?!\w)")
+    achados = [m.start() for m in padrao.finditer(trecho)]
+    return bool(achados) and (achados[0] < min(150, 0.3 * len(trecho)) or len(achados) >= 2)
+
+
+def dia_do_documento(d: dict, hoje: date) -> str | None:
+    """Referência não pode ser depois da publicação nem no futuro (datas de período estimadas pelo fim
+    do ano viravam "31 dez" numa carta de julho). Fica a menor data válida até hoje."""
+    datas = []
+    for k in ("data_referencia", "data_publicacao"):
+        try:
+            v = date.fromisoformat(str(d.get(k) or "")[:10])
+        except ValueError:
+            continue
+        if v <= hoje:
+            datas.append(v)
+    return min(datas).isoformat() if datas else None
+
+
 def _ro(p: Path) -> sqlite3.Connection | None:
     if not p.is_file():
         return None
@@ -148,10 +170,12 @@ def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
         d = docs.get(m["documento"])
         if d is None or d["duplicata_de"] or d["classe"] == "noticia":
             continue
-        dia = (d["data_referencia"] or d["data_publicacao"] or "")[:10]
+        dia = dia_do_documento(d, hoje)
         if not dia or dia < corte:
             continue
-        if not substantivo(m["trecho"]) or not nome_no_texto(m["nome_citado"], m["trecho"]):
+        texto_m = " ".join((m["trecho"] or "").split())
+        if (not substantivo(texto_m) or not nome_no_texto(m["nome_citado"], texto_m)
+                or not assunto_principal(m["nome_citado"], texto_m)):
             continue
         g = grupos.setdefault((m["documento"], m["empresa"]), [])
         texto = " ".join(m["trecho"].split())
@@ -176,8 +200,8 @@ def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
                             key=lambda p: (p["pagina"] or 0))
         gestora = nomes.get(d["gestora"], d["gestora"])
         tk = _ticker_principal(tks, liquidez)
-        dia = (d["data_referencia"] or d["data_publicacao"])[:10]
-        paginas = [p["pagina"] for p in escolhidos if p["pagina"] is not None]
+        dia = dia_do_documento(d, hoje)
+        paginas = sorted({p["pagina"] for p in escolhidos if p["pagina"] is not None})
         itens.append(Item(
             chave=f"trecho:{doc_id}:{eid}",
             tipo="carta",

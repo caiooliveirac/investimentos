@@ -388,14 +388,34 @@ def test_gdelt_respeita_ritmo_e_tenta_de_novo_apos_429():
 
     relogio, esperas = [100.0], []
     coletor._gdelt_ultimo[0] = 0.0
+    coletor._gdelt_429[0] = 0
     with httpx.Client(transport=httpx.MockTransport(responder)) as cli:
         def dormir(s):
             esperas.append(round(s, 1))
             relogio[0] += s
         r = coletor._get_gdelt(cli, "https://api.gdeltproject.org/x", sleep=dormir, monotonic=lambda: relogio[0])
-        assert r.content == b"ok" and len(pedidos) == 2 and esperas == [16.5]
+        assert r.content == b"ok" and len(pedidos) == 2 and esperas == [60.0]
         coletor._get_gdelt(cli, "https://api.gdeltproject.org/x", sleep=dormir, monotonic=lambda: relogio[0])
-        assert esperas[-1] == 5.5 and pedidos[-1].headers["User-Agent"].startswith("investir-pessoal")
+        assert esperas[-1] == 12.0 and pedidos[-1].headers["User-Agent"].startswith("investir-pessoal")
+
+
+def test_gdelt_para_de_insistir_depois_de_429_seguidos():
+    pedidos = []
+
+    def responder(req):
+        pedidos.append(req)
+        return httpx.Response(429)
+
+    coletor._gdelt_ultimo[0] = 0.0
+    coletor._gdelt_429[0] = 0
+    with httpx.Client(transport=httpx.MockTransport(responder)) as cli:
+        for _ in range(2):
+            with pytest.raises(httpx.HTTPStatusError):
+                coletor._get_gdelt(cli, "https://api.gdeltproject.org/x", sleep=lambda s: None, monotonic=lambda: 0.0)
+        with pytest.raises(coletor.GdeltSuspenso):
+            coletor._get_gdelt(cli, "https://api.gdeltproject.org/x", sleep=lambda s: None, monotonic=lambda: 0.0)
+    assert len(pedidos) == 4  # duas consultas com uma nova tentativa cada; a terceira nem sai
+    coletor._gdelt_429[0] = 0
 
 
 def test_padrao_json_podcasts_e_youtube_sao_lead():
