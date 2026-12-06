@@ -205,7 +205,7 @@ FONTES_RADAR = {
     "mercado": "Sinais de mercado", "feeds": "Cartas e feeds", "cda": "Carteiras CDA",
     "13f": "Carteiras 13F", "discussoes": "Discussões", "historico": "Histórico de gestoras",
     "trechos": "Trechos das cartas",
-    "bluesky": "Bluesky", "x": "X", "google_noticias": "Notícias por papel (GDELT)",
+    "bluesky": "Bluesky", "x": "X", "google_noticias": "Notícias por papel",
 }
 
 

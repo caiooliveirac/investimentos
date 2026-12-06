@@ -66,9 +66,6 @@ def _executar(c: sqlite3.Connection, fonte: str, coleta) -> dict:
         res = coleta()
         if res.get("status") not in base.STATUS_COLETA:
             raise ValueError("Resultado fora do contrato")
-    except GdeltSuspenso:
-        c.rollback()
-        res = {"status": DESABILITADA, "detalhe": "Suspensa nesta rodada: o GDELT recusou por limite de ritmo (429)."}
     except sec_contato.ErroConfiguracaoSEC as e:
         c.rollback()
         res = {"status": DESABILITADA, "detalhe": str(e), "motivo_configuracao": e.motivo}
@@ -131,33 +128,27 @@ def _bloqueio_robots(cli: httpx.Client, cache: dict, url: str) -> dict | None:
     return None
 
 
-_gdelt_ultimo = [0.0]
-_gdelt_429 = [0]
+_noticias_cache: dict[str, list[tuple[str, bytes]]] = {}
 
 
-class GdeltSuspenso(RuntimeError):
-    """O GDELT recusou por ritmo (429) várias vezes seguidas: não insistir nesta rodada."""
-
-
-def _get_gdelt(cli: httpx.Client, url: str, *, sleep=time.sleep, monotonic=time.monotonic) -> httpx.Response:
-    """Respeita o ritmo do GDELT, espera um minuto e tenta de novo uma vez após 429, e para de consultar
-    na rodada depois de GDELT_MAX_429 recusas seguidas (insistir só prolonga a penalidade do IP)."""
-    if _gdelt_429[0] >= feeds.GDELT_MAX_429:
-        raise GdeltSuspenso("GDELT suspenso nesta rodada por excesso de 429.")
-    for tentativa in range(2):
-        intervalo = feeds.GDELT_ESPERA_429_S if tentativa else feeds.GDELT_INTERVALO_S
-        espera = _gdelt_ultimo[0] + intervalo - monotonic()
-        if espera > 0:
-            sleep(espera)
-        r = cli.get(url, headers={"User-Agent": _ua_coleta()})
-        _gdelt_ultimo[0] = monotonic()
-        if r.status_code != 429:
-            _gdelt_429[0] = 0
-            break
-    else:
-        _gdelt_429[0] += 1
-    r.raise_for_status()
-    return r
+def _conteudos_noticias(cli: httpx.Client, cfg: dict, robots_cache: dict) -> list[tuple[str, bytes]]:
+    """Baixa uma vez por rodada o RSS de cada publicação de `noticias_rss` que o robots.txt permite.
+    Publicação que falha fica de fora (as outras seguem); a lista vazia vira erro em quem a usa."""
+    if "conteudos" in _noticias_cache:
+        return _noticias_cache["conteudos"]
+    out = []
+    for pub in cfg.get("noticias_rss", feeds.NOTICIAS_RSS_PADRAO):
+        try:
+            if _bloqueio_robots(cli, robots_cache, pub["url"]):
+                continue
+            r = cli.get(pub["url"], headers={"User-Agent": _ua_coleta()})
+            r.raise_for_status()
+            feeds.ler_feed(r.content)
+            out.append((pub["nome"], r.content))
+        except (httpx.HTTPError, ValueError) as e:
+            log.warning("notícias %s: %s", pub["nome"], _falha(e))
+    _noticias_cache["conteudos"] = out
+    return out
 
 
 def _corte_semana() -> str:
@@ -239,6 +230,20 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
     corte_semana = _corte_semana()
     for fonte in fontes:
         def coletar():
+            if fonte["url"].startswith(feeds.BUSCA_LOCAL):
+                conteudos = _conteudos_noticias(cli, cfg, robots_cache)
+                if not conteudos:
+                    return {"status": ERRO, "detalhe": "Nenhuma publicação de notícias respondeu."}
+                vistos: dict[str, base.Item] = {}
+                for _, conteudo in conteudos:
+                    for it in feeds.de_rss(fonte, conteudo, validos):
+                        vistos.setdefault(it.chave, it)
+                itens = list(vistos.values())
+                if fonte.get("item") == "lead":
+                    itens = _cota_de_leads(c, fonte["nome"], itens, corte_semana)
+                n = gravar(c, itens, commit=False)
+                c.commit()
+                return _sucesso(n, itens=len(itens), publicacoes=len(conteudos))
             if sec_contato.eh_sec(urlsplit(fonte["url"]).hostname):
                 # EDGAR segue a política própria de acesso (contato privado e ritmo):
                 # sem contato válido não há requisição alguma, nem ao robots.txt.
@@ -247,12 +252,9 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
                 bloqueio = _bloqueio_robots(cli, robots_cache, fonte["url"])
                 if bloqueio:
                     return bloqueio
-            if urlsplit(fonte["url"]).hostname == feeds.GDELT_HOST:
-                r = _get_gdelt(cli, fonte["url"])
-            else:
-                # Em host SEC o contato privado substitui este cabeçalho; ele não vai a terceiros.
-                r = sec_contato.get(cli, fonte["url"], headers={"User-Agent": _ua_coleta()})
-                r.raise_for_status()
+            # Em host SEC o contato privado substitui este cabeçalho; ele não vai a terceiros.
+            r = sec_contato.get(cli, fonte["url"], headers={"User-Agent": _ua_coleta()})
+            r.raise_for_status()
             primeira = not c.execute("SELECT 1 FROM itens WHERE fonte=? LIMIT 1", (fonte["nome"],)).fetchone()
             if fonte.get("tipo") == "pagina":
                 itens = feeds.de_pagina(fonte, r.text, validos)
@@ -571,15 +573,10 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
         papeis = alvos[: int(cfg.get("google_news_max_papeis", 15))]
         if not papeis:
             return sem_alvos
-        # Todas as buscas usam o mesmo caminho: uma consulta ao robots.txt decide o grupo.
-        bloqueio = _bloqueio_robots(cli, robots_cache, feeds.gdelt_url(papeis[0], "3d"))
-        if bloqueio:
-            return bloqueio
-
-        def buscar(tk):
-            r = _get_gdelt(cli, feeds.gdelt_url(tk, "3d"))
-            return feeds.noticias_do_papel(tk, r.content)
-        return _por_papel(c, papeis, buscar)
+        conteudos = _conteudos_noticias(cli, cfg, robots_cache)
+        if not conteudos:
+            return {"status": ERRO, "detalhe": "Nenhuma publicação de notícias respondeu."}
+        return _por_papel(c, papeis, lambda tk: feeds.noticias_por_papel(tk, conteudos, validos))
 
     res = {f: _executar(c, f, coleta) for f, coleta in
            (("bluesky", bsky), ("x", x), ("google_noticias", google))}
@@ -810,7 +807,7 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
 
 
 def rodar(fontes: list[str] | None = None) -> dict:
-    _gdelt_429[0] = 0
+    _noticias_cache.clear()
     fontes = list(dict.fromkeys(fontes or base.CADENCIAS))
     cfg, erro_cfg = {}, None
     try:

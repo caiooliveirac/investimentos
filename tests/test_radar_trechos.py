@@ -195,3 +195,40 @@ def test_radar_mostra_o_texto_do_gestor_por_empresa(home):
     assert "O que os gestores escreveram nas cartas" in html
     assert "reduziu a alavancagem de 3,1x para 2,2x" in html
     assert "Carta de outubro" in html and "p. 3" in html
+
+
+def test_recorte_comeca_na_frase_que_cita_a_empresa():
+    from investir.radar.trechos import recortar
+
+    texto = ("A Track & Field segue entregando crescimento de vendas mesmas lojas. "
+             "Na Pague Menos, a margem bruta voltou a subir com a melhora do mix. A Pague Menos ainda negocia barato.")
+    assert recortar("Pague Menos", texto).startswith("Na Pague Menos, a margem")
+    assert recortar("Grupo Mateus", "Indice 2 Nesse contexto, o Grupo Mateus abriu lojas.") == (
+        "Nesse contexto, o Grupo Mateus abriu lojas.")
+    assert recortar("Ausente", "Texto sem a empresa.") == "Texto sem a empresa."
+
+
+def test_cliente_citado_na_secao_de_outra_empresa_e_hub_sudeste_ficam_fora(home, monkeypatch):
+    cliente = ("A carteira da Petrobras é de aproximadamente R$ 52 bilhões, e o projeto de pull-out da Petrobras "
+               "abre espaço para contratos mais longos, com reajuste anual, prazo de cinco anos e taxa diária "
+               "maior que a média histórica, o que protege a margem da frota.")
+    secao = ("A OceanPact concluiu a fusão com a CBO, ganhou escala na frota de apoio e passou a disputar "
+             "contratos de longo prazo; a alavancagem cai com o caixa das novas embarcações, e vemos a "
+             "companhia negociando a um múltiplo que não reflete a nova geração de caixa.")
+    hub = ("Os hubs Ceará e Sudeste preveem entrada de sócios, e o Hub Sudeste antecipou marcos de turbinas, "
+           "com cronograma de obras mantido, licenças emitidas e contratos de gás assinados para o período "
+           "seguinte, o que reduz o risco de execução do projeto inteiro.")
+    with closing(sqlite3.connect(home / "terminal" / "terminal.sqlite")) as c:
+        c.execute("DELETE FROM gt_mencoes")
+        linhas = [(f"o{i}", 1, "hix", "d1", "empresa:ext:oceanpact", "OceanPact", "resolvida", 20, secao + f" {i}.", None)
+                  for i in range(4)]
+        linhas += [(f"p{i}", 1, "hix", "d1", "empresa:cvm:9512", "Petrobras", "resolvida", 20, cliente + f" {i}.", None)
+                   for i in range(2)]
+        linhas += [("s1", 1, "hix", "d1", "empresa:ext:sudeste", "Sudeste", "resolvida", 12, hub, None)]
+        c.executemany("INSERT INTO gt_mencoes VALUES (?,?,?,?,?,?,?,?,?,?)", linhas)
+        c.commit()
+    monkeypatch.setattr(trechos, "_tickers_por_empresa", lambda h, ids: {
+        "empresa:ext:oceanpact": ("OceanPact", ["OPCT3"]), "empresa:cvm:9512": ("Petrobras", ["PETR4"]),
+        "empresa:ext:sudeste": ("Sudeste S.A.", ["OPSE3"])})
+    tickers = {i.tickers[0] for i in trechos.montar(home, HOJE)}
+    assert tickers == {"OPCT3"}

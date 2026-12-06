@@ -361,69 +361,18 @@ GNEWS_XML = """<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
 </channel></rss>""".encode()
 
 
-def test_noticias_vem_do_gdelt_e_fontes():
-    """O robots.txt do Google Notícias veta /rss; as buscas de notícia usam a API DOC do GDELT."""
-    from urllib.parse import parse_qs, urlsplit
-
+def test_noticias_por_busca_local_nas_publicacoes():
+    """Google Notícias (robots) e GDELT (429 no IP de nuvem) ficaram de fora: busca local no RSS das publicações."""
     from investir.radar import feeds
 
-    u = urlsplit(feeds.gdelt_url('"Verde Asset" OR "Stuhlberger" when:7d', "3d"))
-    assert u.hostname == feeds.GDELT_HOST
-    q = parse_qs(u.query)
-    assert q["query"] == ['("Verde Asset" OR "Stuhlberger") sourcelang:portuguese']
-    assert q["format"] == ["rss"] and q["timespan"] == ["3d"] and q["mode"] == ["artlist"]
-    assert parse_qs(urlsplit(feeds.gdelt_url("x", "lixo")).query)["timespan"] == ["7d"]
+    assert feeds.termos_da_busca('"Verde Asset" OR "Stuhlberger" when:7d') == ["Verde Asset", "Stuhlberger"]
     fs = feeds.fontes_google_news({"google_news": [{"nome": "Guepardo", "q": '"Guepardo Investimentos"'}]})
     assert fs[0]["nome"] == "Notícias · Guepardo" and fs[0]["item"] == "lead" and fs[0]["dias"] == 7
-    assert urlsplit(fs[0]["url"]).hostname == feeds.GDELT_HOST
-
-
-def test_gdelt_respeita_ritmo_e_tenta_de_novo_apos_429():
-    respostas = [httpx.Response(429), httpx.Response(200, content=b"ok"), httpx.Response(200, content=b"ok2")]
-    pedidos = []
-
-    def responder(req):
-        pedidos.append(req)
-        return respostas.pop(0)
-
-    relogio, esperas = [100.0], []
-    coletor._gdelt_ultimo[0] = 0.0
-    coletor._gdelt_429[0] = 0
-    with httpx.Client(transport=httpx.MockTransport(responder)) as cli:
-        def dormir(s):
-            esperas.append(round(s, 1))
-            relogio[0] += s
-        r = coletor._get_gdelt(cli, "https://api.gdeltproject.org/x", sleep=dormir, monotonic=lambda: relogio[0])
-        assert r.content == b"ok" and len(pedidos) == 2 and esperas == [60.0]
-        coletor._get_gdelt(cli, "https://api.gdeltproject.org/x", sleep=dormir, monotonic=lambda: relogio[0])
-        assert esperas[-1] == 12.0 and pedidos[-1].headers["User-Agent"].startswith("investir-pessoal")
-
-
-def test_gdelt_para_de_insistir_depois_de_429_seguidos():
-    pedidos = []
-
-    def responder(req):
-        pedidos.append(req)
-        return httpx.Response(429)
-
-    coletor._gdelt_ultimo[0] = 0.0
-    coletor._gdelt_429[0] = 0
-    with httpx.Client(transport=httpx.MockTransport(responder)) as cli:
-        for _ in range(2):
-            with pytest.raises(httpx.HTTPStatusError):
-                coletor._get_gdelt(cli, "https://api.gdeltproject.org/x", sleep=lambda s: None, monotonic=lambda: 0.0)
-        with pytest.raises(coletor.GdeltSuspenso):
-            coletor._get_gdelt(cli, "https://api.gdeltproject.org/x", sleep=lambda s: None, monotonic=lambda: 0.0)
-    assert len(pedidos) == 4  # duas consultas com uma nova tentativa cada; a terceira nem sai
-    coletor._gdelt_429[0] = 0
-
-
-def test_gdelt_suspenso_aparece_como_suspensao_e_nao_falha_generica(home):
-    def coleta():
-        raise coletor.GdeltSuspenso("x")
-    with closing(rb.abrir()) as c:
-        r = coletor._executar(c, "google_noticias", coleta)
-    assert r["status"] == rb.DESABILITADA and "429" in r["detalhe"]
+    assert fs[0]["url"].startswith(feeds.BUSCA_LOCAL) and fs[0]["termos"] == ["Guepardo Investimentos"]
+    xml = GNEWS_XML.replace("Calçados: setor cresce".encode(), "Guepardo Investimentos eleva aposta em calçados".encode())
+    f = {**fs[0], "item": "carta", "dias": 7}
+    assert [i.titulo for i in feeds.de_rss(f, xml, {"VULC3"}, hoje=date(2026, 12, 4))] == [
+        "Guepardo Investimentos eleva aposta em calçados"]
 
 
 def test_padrao_json_podcasts_e_youtube_sao_lead():
@@ -450,13 +399,15 @@ def test_de_rss_dias_exigir_ticker_e_resumo_repetido():
     assert len(sem) == 2
 
 
-def test_noticias_do_papel_agrega_por_dia():
+def test_noticias_por_papel_junta_publicacoes_e_agrega_por_dia():
     from investir.radar import feeds
 
-    it = feeds.noticias_do_papel("VULC3", GNEWS_XML, hoje=date(2026, 12, 4), dias=2)
-    assert it.chave == "gnews:VULC3:2026-12-04" and it.tipo == "discussao"
-    assert it.payload["noticias"] == 2 and it.payload["destaques"][0]["veiculo"] == "InfoMoney"
-    assert feeds.noticias_do_papel("VULC3", GNEWS_XML, hoje=date(2027, 1, 30)) is None
+    outra = GNEWS_XML.replace(b"news.google.com/a1", b"exemplo.invalid/b1")
+    it = feeds.noticias_por_papel("VULC3", [("InfoMoney", GNEWS_XML), ("Money Times", outra), ("Quebrado", b"<html>")],
+                                  {"VULC3"}, hoje=date(2026, 12, 4), dias=2)
+    assert it.chave == "gnews:VULC3:2026-12-04" and it.tipo == "discussao" and it.fonte == "Notícias"
+    assert it.payload["noticias"] == 2 and {d["veiculo"] for d in it.payload["destaques"]} == {"InfoMoney", "Money Times"}
+    assert feeds.noticias_por_papel("VULC3", [("InfoMoney", GNEWS_XML)], {"VULC3"}, hoje=date(2027, 1, 30)) is None
 
 
 YT_XML = """<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">
@@ -831,11 +782,12 @@ def sem_rede(home, monkeypatch):
     """Qualquer tentativa de rede inesperada falha o teste, inclusive X e login Bluesky."""
     cliente_real = httpx.Client
     cfg = {"feeds": [], "google_news": [], "gurus": [], "gestoras": [],
+           "noticias_rss": [{"nome": "Publicação artificial", "url": "https://fixture.invalid/noticias"}],
            "bluesky": False, "google_news_papeis": False, "youtube": []}
     respostas = {}
 
     def responder(req):
-        if req.url.host not in ("fixture.invalid", "public.api.bsky.app", "news.google.com", "api.gdeltproject.org", "data.sec.gov", "www.sec.gov"):
+        if req.url.host not in ("fixture.invalid", "public.api.bsky.app", "news.google.com", "data.sec.gov", "www.sec.gov"):
             pytest.fail("Host inesperado no teste")
         chave = str(req.url)
         if req.url.path == "/robots.txt" and chave not in respostas:
@@ -848,7 +800,6 @@ def sem_rede(home, monkeypatch):
         return resp
 
     monkeypatch.setattr(coletor, "carregar_config", lambda: cfg)
-    monkeypatch.setattr(feeds, "GDELT_INTERVALO_S", 0)
     monkeypatch.setattr(httpx, "Client", lambda *a, **kw: cliente_real(
         *a, **kw, transport=httpx.MockTransport(responder)))
     monkeypatch.setattr(httpx, "post", lambda *a, **kw: pytest.fail("Login inesperado"))
@@ -971,8 +922,7 @@ def test_radar_discussoes_parcial_mesmo_sem_itens(sem_rede, monkeypatch):
         return None
 
     monkeypatch.setattr(discussoes, "bluesky", busca)
-    for tk in ("TEST3", "TEST4"):
-        respostas[feeds.gdelt_url(tk, "3d")] = httpx.Response(200, content=RSS_VAZIO)
+    respostas["https://fixture.invalid/noticias"] = httpx.Response(200, content=RSS_VAZIO)
     r = coletor.rodar(["discussoes"])["discussoes"]
     assert r["status"] == rb.PARCIAL and r["novos"] == 0
     b = r["subfontes"]["bluesky"]
@@ -995,7 +945,7 @@ def test_radar_erro_de_login_nao_impede_outras_fontes_nem_vaza_segredo(sem_rede,
         raise RuntimeError(segredo)
 
     monkeypatch.setattr(coletor, "_cliente_bluesky", login)
-    respostas[feeds.gdelt_url("TEST3", "3d")] = httpx.Response(200, content=RSS_VAZIO)
+    respostas["https://fixture.invalid/noticias"] = httpx.Response(200, content=RSS_VAZIO)
     codigo, r = _cli(monkeypatch, capsys, "discussoes")
     assert codigo == 0 and r["status"] == rb.PARCIAL
     assert r["fontes"]["discussoes"]["subfontes"]["google_noticias"]["status"] == rb.SEM_NOVIDADES
@@ -1719,3 +1669,23 @@ def test_radar_ideia_qualidade_legada_nao_renderiza_vnone(home):
     html = TestClient(create_app(require_auth=False)).get(f"/radar/ideia/{iid}").text
     assert "vNone" not in html and "extração None" not in html
     assert "versão legada" in html and "não registrada" in html
+
+
+def test_noticias_das_gestoras_e_dos_papeis_saem_das_publicacoes(sem_rede, monkeypatch):
+    cfg, respostas = sem_rede
+    cfg["google_news"] = [{"nome": "Guepardo", "q": '"Guepardo Investimentos"'}, {"nome": "Verde", "q": '"Verde Asset"'}]
+    cfg["google_news_papeis"] = True
+    monkeypatch.setattr(discussoes, "alvos", lambda *a: ["VULC3"])
+    hoje = date.today().strftime("%a, %d %b %Y 12:00:00 GMT")
+    xml = f"""<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
+<item><title>Guepardo Investimentos aumenta aposta</title><link>https://fixture.invalid/n1</link><pubDate>{hoje}</pubDate></item>
+<item><title>Vulcabras (VULC3) bate recorde</title><link>https://fixture.invalid/n2</link><pubDate>{hoje}</pubDate></item>
+</channel></rss>""".encode()
+    respostas["https://fixture.invalid/noticias"] = httpx.Response(200, content=xml)
+    r = coletor.rodar(["feeds", "discussoes"])
+    sub = r["feeds"]["subfontes"]
+    assert sub["feed:Notícias · Guepardo"]["novos"] == 1 and sub["feed:Notícias · Verde"]["novos"] == 0
+    assert r["discussoes"]["subfontes"]["google_noticias"]["novos"] == 1
+    with closing(rb.abrir_leitura()) as c:
+        fontes = {x[0] for x in c.execute("SELECT fonte FROM itens")}
+    assert {"Notícias · Guepardo", "Notícias"} <= fontes

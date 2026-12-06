@@ -37,8 +37,15 @@ _RUIDO = re.compile(
 
 
 # Índices e nomes que casam com palavras comuns: a triagem resolve, mas quase nunca é a empresa.
-_TICKERS_FORA = re.compile(r"^(IBOV|IBXX|IBXL|SMLL|IDIV|IFIX|BOVA|IVVB)")
-_NOMES_FORA = {"b3", "bolsa", "ibovespa"}
+# "B3" também é o ticker que mercado.emissores dá à Plascar.
+_TICKERS_FORA = re.compile(r"^(IBOV|IBXX|IBXL|SMLL|IDIV|IFIX|BOVA|IVVB|B3$)")
+# Razões sociais que são palavras comuns: "hub Sudeste" virava SUDESTE S.A. (OPSE3), "fica" e "viver"
+# viravam incorporadoras. Só contam com a razão social completa ou outro apelido.
+_NOMES_FORA = {"b3", "bolsa", "ibovespa", "sudeste", "nordeste", "sul", "norte", "fica", "viver", "plascar",
+               "mercado", "brasil", "energia", "capital"}
+# Outra empresa com pelo menos esta proporção de menções nas páginas vizinhas é o assunto da seção:
+# a Petrobras citada como cliente na seção da OceanPact não vira trecho da Petrobras.
+DOMINANCIA = 1.5
 
 
 def nome_no_texto(nome: str, trecho: str) -> bool:
@@ -57,6 +64,30 @@ _HIFEN = re.compile(r"(\w)- (?=[a-zà-ú])")
 def limpar(trecho: str) -> str:
     """Espaços normalizados e hifenização de PDF desfeita ("veloci- dade" → "velocidade")."""
     return _HIFEN.sub(r"\1", " ".join((trecho or "").split()))
+
+
+# Cabeçalhos que o PDF cola no início do parágrafo ("Índice 2", "Indice 3 Nesse contexto ...").
+_CABECALHO = re.compile(r"^(?:[ÍI]ndice|Sum[áa]rio)\s*\d*\s*", re.IGNORECASE)
+# Fim de frase seguido de início de frase (maiúscula, número ou aspas).
+_FRASE = re.compile(r"(?<=[.!?;])\s+(?=[\"“(]?[A-ZÀ-Ú0-9])")
+
+
+def recortar(nome: str, trecho: str) -> str:
+    """O trecho começa na primeira frase que cita a empresa.
+
+    A janela da triagem às vezes começa no parágrafo anterior (fim do texto sobre outra empresa) ou num
+    cabeçalho de página; o que vem antes da primeira citação não é sobre ela."""
+    t = _CABECALHO.sub("", trecho or "").strip()
+    padrao = re.compile(r"(?<!\w)" + re.escape((nome or "").strip()) + r"(?!\w)")
+    m = padrao.search(t)
+    if not nome or m is None:
+        return t
+    inicio = 0
+    for f in _FRASE.finditer(t):
+        if f.end() > m.start():
+            break
+        inicio = f.end()
+    return t[inicio:]
 
 
 def contagem(nome: str, trecho: str) -> int:
@@ -184,6 +215,24 @@ def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
             "SELECT documento, empresa, nome_citado, pagina, trecho FROM gt_mencoes "
             "WHERE resolucao='resolvida' AND empresa IS NOT NULL ORDER BY documento, pagina").fetchall()
     corte = (hoje - timedelta(days=JANELA_DIAS)).isoformat()
+    # Menções por documento, página e empresa (só nomes próprios específicos), para saber de quem é a seção.
+    por_pagina: dict[tuple[str, int], dict[str, int]] = {}
+    for m in mencoes:
+        if m["pagina"] is None or not nome_no_texto(m["nome_citado"], m["trecho"] or ""):
+            continue
+        n = por_pagina.setdefault((m["documento"], m["pagina"]), {})
+        n[m["empresa"]] = n.get(m["empresa"], 0) + 1
+
+    def dono_da_secao(doc: str, pagina: int | None, empresa: str) -> bool:
+        if pagina is None:
+            return True
+        soma: dict[str, int] = {}
+        for p in (pagina - 1, pagina, pagina + 1):
+            for e, k in por_pagina.get((doc, p), {}).items():
+                soma[e] = soma.get(e, 0) + k
+        minha = soma.get(empresa, 0)
+        return all(k < DOMINANCIA * max(minha, 1) for e, k in soma.items() if e != empresa)
+
     grupos: dict[tuple[str, str], list[dict[str, Any]]] = {}
     candidatos: list[tuple[str, str, str, int | None, str]] = []
     for m in mencoes:
@@ -193,19 +242,21 @@ def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
         dia = dia_do_documento(d, hoje)
         if not dia or dia < corte:
             continue
-        texto_m = limpar(m["trecho"])
+        original = limpar(m["trecho"])
+        texto_m = recortar(m["nome_citado"], original)
         if (not substantivo(texto_m) or not nome_no_texto(m["nome_citado"], texto_m)
-                or not assunto_principal(m["nome_citado"], texto_m)):
+                or not assunto_principal(m["nome_citado"], texto_m)
+                or not dono_da_secao(m["documento"], m["pagina"], m["empresa"])):
             continue
-        candidatos.append((m["documento"], m["empresa"], texto_m, m["pagina"], m["nome_citado"]))
+        candidatos.append((m["documento"], m["empresa"], original, texto_m, m["pagina"], m["nome_citado"]))
     # Um mesmo parágrafo (tabela de contribuição, página com várias empresas) fica só com a empresa
     # que ele mais cita; empate é parágrafo de várias empresas e não vai para nenhuma.
     por_paragrafo: dict[tuple[str, str], dict[str, int]] = {}
-    for doc, emp, texto, _, nome in candidatos:
-        n = por_paragrafo.setdefault((doc, texto), {})
-        n[emp] = max(n.get(emp, 0), contagem(nome, texto))
-    for doc, emp, texto, pagina, nome in candidatos:
-        n = por_paragrafo[(doc, texto)]
+    for doc, emp, original, _, _, nome in candidatos:
+        n = por_paragrafo.setdefault((doc, original), {})
+        n[emp] = max(n.get(emp, 0), contagem(nome, original))
+    for doc, emp, original, texto, pagina, nome in candidatos:
+        n = por_paragrafo[(doc, original)]
         melhor = max(n.values())
         if n[emp] < melhor or sum(1 for v in n.values() if v == melhor) > 1:
             continue
