@@ -1,0 +1,1510 @@
+{
+  "schema_version": "gestoras-1",
+  "gestoras": [
+    {
+      "slug": "4um",
+      "nome": "4UM Investimentos",
+      "site": "https://www.4um.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "4UM"
+      ],
+      "fontes": [
+        {
+          "id": "4um/cartas",
+          "gestora": "4um",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://www.4um.com.br/negocios/asset-management/relatorios-de-gestao/",
+          "parametros": {
+            "padrao_link": "mziq\\.com/(?:mzfilemanager/v2/d/|published/)"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.4um.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 95,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://www.4um.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Cartas ao Investidor trimestrais públicas hospedadas na CDN MZIQ (api.mziq.com e filemanager-cdn.mziq.com sem robots restritivo; HTTP 404). PDFs trazem selo 'Público - Sem restrição de uso'."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "arbor",
+      "nome": "Arbor Capital (Arbor Gestão de Recursos Ltda.)",
+      "site": "https://www.arborcapital.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Arbor"
+      ],
+      "fontes": [
+        {
+          "id": "arbor/cartas",
+          "gestora": "arbor",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://www.arborcapital.com.br/",
+          "parametros": {
+            "padrao_link": "comentario-mensal.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.arborcapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://www.arborcapital.com.br/",
+            "termos_restricao": "sem_redistribuicao",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "efemera",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://www.arborcapital.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Comentários mensais do Arbor FIC FIA / FIA II. Disclaimer no rodapé veda reprodução/redistribuição sem consentimento escrito -> retencao=efemera (7 dias)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "artica",
+      "nome": "Ártica Investimentos (Ártica Asset Management)",
+      "site": "https://artica.capital/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Ártica"
+      ],
+      "fontes": [
+        {
+          "id": "artica/cartas",
+          "gestora": "artica",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "wp_posts",
+          "url": "https://artica.capital/wp-json/wp/v2/cartas?per_page=100",
+          "parametros": {
+            "extrair_pdf": true,
+            "fallback_html": true
+          },
+          "data_ordem": [
+            "api",
+            "pdf_texto",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://artica.capital/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://artica.capital/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Custom post type WordPress /wp-json/wp/v2/cartas com texto integral das cartas mensais e temáticas de ações (Ártica Long Term)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "bayes",
+      "nome": "Bayes Capital Management",
+      "site": "https://bayescm.com/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Bayes"
+      ],
+      "fontes": [
+        {
+          "id": "bayes/relatorios",
+          "gestora": "bayes",
+          "classe": "primaria",
+          "tipo_documento": "relatorio",
+          "adaptador": "wp_media",
+          "url": "https://bayescm.com/wp-json/wp/v2/media?per_page=100&mime_type=application/pdf&search=Informativo",
+          "parametros": {
+            "padrao_link": "Informativo.*(?:Acoes|Long-Biased|Long-Short).*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "api"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://bayescm.com/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://bayescm.com/content/legal/",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://bayescm.com/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Informativos mensais dos fundos sistemáticos de ações (5 páginas, incluindo 3 páginas de análise discursiva de mercados globais, fatores e portfólio)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "dahlia",
+      "nome": "Dahlia Capital",
+      "site": "https://www.dahliacapital.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Dahlia"
+      ],
+      "fontes": [
+        {
+          "id": "dahlia/cartas",
+          "gestora": "dahlia",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "rss",
+          "url": "https://www.dahliacapital.com.br/blog-feed.xml",
+          "parametros": {
+            "excluir_url": "historia-da-dahlia"
+          },
+          "data_ordem": [
+            "api",
+            "pdf_texto",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.dahliacapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://www.dahliacapital.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Feed RSS oficial do blog com cartas mensais e comentários de mercado da equipe Dahlia em HTML completo."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "fama",
+      "nome": "Fama re.capital",
+      "site": "https://famarecapital.com/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Fama"
+      ],
+      "fontes": [
+        {
+          "id": "fama/relatorios",
+          "gestora": "fama",
+          "classe": "primaria",
+          "tipo_documento": "relatorio",
+          "adaptador": "wp_media",
+          "url": "https://famarecapital.com/wp-json/wp/v2/media?per_page=100&mime_type=application/pdf&search=Relatorio-de-Gestao",
+          "parametros": {
+            "padrao_link": "(?:CTF|Climate-Turnaround|FAMA-FIC-FIA|Equities).*Relatorio.*Gestao.*\\.pdf",
+            "excluir_url": "FIDC|RF-CP"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "api"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://famarecapital.com/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 95,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://famarecapital.com/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Relatórios de Gestão trimestrais dos fundos de ações (Fama LatAm Climate Turnaround FIA / FAMA FIC FIA), contendo Carta do CIO e análises das teses."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "forpus",
+      "nome": "Forpus Capital",
+      "site": "https://www.forpuscapital.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Forpus"
+      ],
+      "fontes": [
+        {
+          "id": "forpus/cartas",
+          "gestora": "forpus",
+          "classe": "primaria",
+          "tipo_documento": "relatorio",
+          "adaptador": "lista_html",
+          "url": "https://www.forpuscapital.com.br/relatorios-mensais",
+          "parametros": {
+            "padrao_link": "Download\\.aspx\\?Arquivo="
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "rotulo_pagina",
+            "nome_arquivo"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.forpuscapital.com.br/robots.txt",
+            "robots_http": 404,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://www.forpuscapital.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Relatórios mensais completos do Forpus Ações FIC FIA em PDF via Download.aspx (133 edições listadas; robots.txt 404)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "galt",
+      "nome": "Galt Capital",
+      "site": "https://galt.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Galt"
+      ],
+      "fontes": [
+        {
+          "id": "galt/cartas",
+          "gestora": "galt",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "wp_media",
+          "url": "https://galt.com.br/wp-json/wp/v2/media?per_page=100&mime_type=application/pdf&search=Comentario",
+          "parametros": {
+            "padrao_link": "Comentario.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "api"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://galt.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://galt.com.br/pb/termo-de-consentimento/",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://galt.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Comentários mensais da Galt Capital em PDF via API pública de mídia WordPress."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "indie",
+      "nome": "Indie Capital",
+      "site": "https://indiecapital.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Indie"
+      ],
+      "fontes": [
+        {
+          "id": "indie/cartas",
+          "gestora": "indie",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "wp_media",
+          "url": "https://indiecapital.com.br/wp-json/wp/v2/media?per_page=100&mime_type=application/pdf&search=Comentario",
+          "parametros": {
+            "padrao_link": "Comentario.*\\.pdf"
+          },
+          "data_ordem": [
+            "nome_arquivo",
+            "api",
+            "pdf_texto"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://indiecapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://indiecapital.com.br/wp-content/uploads/2026/02/Pol%C3%ADtica-de-Privacidade-Indie-Capital-2025.pdf",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://indiecapital.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Comentários mensais da Indie Capital via WP media. data_ordem prioriza nome_arquivo porque edições recentes trazem erro de template ('outubro 2020') no cabeçalho da 1ª página."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "leblon",
+      "nome": "Leblon Equities",
+      "site": "https://leblonequities.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Leblon"
+      ],
+      "fontes": [
+        {
+          "id": "leblon/cartas",
+          "gestora": "leblon",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "wp_media",
+          "url": "https://leblonequities.com.br/wp-json/wp/v2/media?per_page=100&mime_type=application/pdf&search=Carta",
+          "parametros": {
+            "padrao_link": "carta.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "api"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://leblonequities.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 95,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://leblonequities.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Cartas aos investidores da Leblon Equities (domínio apex leblonequities.com.br; www tem mismatch TLS) via API pública WordPress."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "mantaro",
+      "nome": "Mantaro Capital",
+      "site": "https://mantarocapital.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Mantaro"
+      ],
+      "fontes": [
+        {
+          "id": "mantaro/cartas",
+          "gestora": "mantaro",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://mantarocapital.com.br/relatorios/",
+          "parametros": {
+            "padrao_link": "\\.pdf",
+            "excluir_url": "Formulario|Politica|Codigo|Manual|Regulamento|Lamina"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://mantarocapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://mantarocapital.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Comentários mensais de gestão e estudos temáticos públicos da Mantaro Capital (47 PDFs listados em /relatorios/)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "mar-asset",
+      "nome": "Mar Asset Management",
+      "site": "https://www.marasset.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Mar Asset"
+      ],
+      "fontes": [
+        {
+          "id": "mar-asset/cartas",
+          "gestora": "mar-asset",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://www.marasset.com.br/conteudo-mar/",
+          "parametros": {
+            "padrao_link": "/document/",
+            "excluir_url": "podcast|entrevista|conversa|artigo-escrito-pelo"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.marasset.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://www.marasset.com.br/conteudo-mar/",
+            "termos_restricao": "sem_redistribuicao",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "efemera",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 65,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://www.marasset.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Cartas e estudos da Mar Asset servidos em PDF sob /document/. Rodapé veda reprodução/cópia/distribuição para terceiros -> retencao=efemera (7 dias)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "miles",
+      "nome": "Miles Capital",
+      "site": "https://www.milescapital.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Miles"
+      ],
+      "fontes": [
+        {
+          "id": "miles/cartas",
+          "gestora": "miles",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "rss",
+          "url": "https://www.milescapital.com.br/cartas/feed/",
+          "parametros": {},
+          "data_ordem": [
+            "api",
+            "pdf_texto",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.milescapital.com.br/robots.txt",
+            "robots_http": 404,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://www.milescapital.com.br/cartas/",
+            "termos_restricao": "sem_redistribuicao",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "efemera",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 180,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://www.milescapital.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Feed RSS de cartas temáticas da Miles Capital (publicação esporádica; URLs das cartas entregam PDF completo). Rodapé veda reprodução/distribuição -> retencao=efemera."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "norte",
+      "nome": "Norte Asset Management",
+      "site": "https://norteasset.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Norte"
+      ],
+      "fontes": [
+        {
+          "id": "norte/cartas",
+          "gestora": "norte",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://norteasset.com.br/news/",
+          "parametros": {
+            "padrao_link": "Carta.*\\.pdf"
+          },
+          "data_ordem": [
+            "nome_arquivo",
+            "pdf_texto",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://norteasset.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://norteasset.com.br/wp-content/uploads/2022/02/Norte-Asset-Termo-de-Uso-e-Politica-de-Privacidade-07-12-21-Versao-Final.pdf",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 365,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://norteasset.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Cartas Anuais da Norte Asset (1ª a 5ª edição, 2022-2026) publicadas em PDF na página /news/."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "polo",
+      "nome": "Polo Capital Gestão de Recursos",
+      "site": "https://www.polocapital.com/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Polo"
+      ],
+      "fontes": [
+        {
+          "id": "polo/cartas",
+          "gestora": "polo",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "wp_media",
+          "url": "https://www.polocapital.com/wp-json/wp/v2/media?per_page=100&mime_type=application/pdf&search=Carta",
+          "parametros": {
+            "padrao_link": "Carta.*\\.pdf",
+            "excluir_url": "PORD11|FII|Cr[eé]dito|Total-Credit"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "api"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.polocapital.com/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 95,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://www.polocapital.com/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Cartas da Gestão de renda variável da Polo Capital via WP media (excluindo cartas de FII/PORD11 e Crédito)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "prumo",
+      "nome": "Prumo Capital",
+      "site": "https://prumocapital.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Prumo"
+      ],
+      "fontes": [
+        {
+          "id": "prumo/relatorios",
+          "gestora": "prumo",
+          "classe": "primaria",
+          "tipo_documento": "relatorio",
+          "adaptador": "wp_media",
+          "url": "https://prumocapital.com.br/wp-json/wp/v2/media?per_page=100&mime_type=application/pdf&search=Relatorio-Mensal-de-Gestao",
+          "parametros": {
+            "padrao_link": "Relatorio-Mensal-de-Gestao.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "api"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://prumocapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://prumocapital.com.br/disclaimer/",
+            "termos_restricao": "sem_redistribuicao",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "efemera",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://prumocapital.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Relatórios Mensais de Gestão dos FIAs da Prumo Capital (com comentário macro e de portfólio). Disclaimer veda reprodução/publicação sem autorização -> retencao=efemera."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "reach",
+      "nome": "Reach Capital",
+      "site": "https://reachcapital.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Reach"
+      ],
+      "fontes": [
+        {
+          "id": "reach/cartas",
+          "gestora": "reach",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://reachcapital.com.br/conteudo/",
+          "parametros": {
+            "padrao_link": "(?:Comentario|Carta|Panorama).*\\.pdf",
+            "excluir_url": "Politica|Privacidade|Formulario|Manual"
+          },
+          "data_ordem": [
+            "nome_arquivo",
+            "pdf_texto",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://reachcapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://reachcapital.com.br/wp-content/uploads/2026/06/Politica-de-Privacidade-Site-Reach-Capital-1.pdf",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://reachcapital.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Comentários mensais da gestão, Comentários Trimestrais Reach Small Caps e Panorama Macroeconômico em PDF na página /conteudo/."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "safari",
+      "nome": "Safari Capital",
+      "site": "https://safaricapital.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Safari"
+      ],
+      "fontes": [
+        {
+          "id": "safari/cartas",
+          "gestora": "safari",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "wp_posts",
+          "url": "https://safaricapital.com.br/wp-json/wp/v2/posts?categories=16&per_page=100",
+          "parametros": {
+            "extrair_pdf": true,
+            "fallback_html": true
+          },
+          "data_ordem": [
+            "rotulo_pagina",
+            "api",
+            "pdf_texto"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://safaricapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://safaricapital.com.br/politica-de-privacidade-de-dados/",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 95,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://safaricapital.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Categoria WordPress 'cartas-de-gestao' (id=16) com texto integral das cartas em HTML."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "stk",
+      "nome": "STK Capital",
+      "site": "https://stkcapital.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "STK"
+      ],
+      "fontes": [
+        {
+          "id": "stk/cartas",
+          "gestora": "stk",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://stkcapital.com.br/conteudo-comentarios-mensais/",
+          "parametros": {
+            "padrao_link": "Comentario-Mensal.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://stkcapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://stkcapital.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Comentários Mensais públicos dos fundos STK Long Biased e STK Long Only (40 PDFs listados)."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "studio",
+      "nome": "Studio Investimentos",
+      "site": "https://studioinvestimentos.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Studio"
+      ],
+      "fontes": [
+        {
+          "id": "studio/cartas",
+          "gestora": "studio",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://studioinvestimentos.com.br/cartas-anuais/",
+          "parametros": {
+            "padrao_link": "Carta.*\\.pdf"
+          },
+          "data_ordem": [
+            "nome_arquivo",
+            "rotulo_pagina",
+            "pdf_texto"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://studioinvestimentos.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": "https://studioinvestimentos.com.br/politica-de-privacidade/",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 365,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://studioinvestimentos.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Arquivo de 23 cartas anuais/trimestrais (última pública: Carta 2023 publicada em mar/2024). data_ordem prioriza nome_arquivo para evitar captura de datas de gráficos históricos na 1ª página."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "vista",
+      "nome": "Vista Capital",
+      "site": "https://vistacapital.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Vista"
+      ],
+      "fontes": [
+        {
+          "id": "vista/cartas",
+          "gestora": "vista",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://vistacapital.com.br/relatorios/",
+          "parametros": {
+            "padrao_link": "Carta.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://vistacapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 95,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://vistacapital.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Arquivo público de 86 Cartas do Gestor (2017 a abr/2024) em PDF; mantido ativo para monitoramento caso novas cartas voltem a ser publicadas."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "vokin",
+      "nome": "Vokin Administração de Recursos",
+      "site": "https://www.vokin.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_only",
+      "nomes_radar": [
+        "Vokin"
+      ],
+      "fontes": [
+        {
+          "id": "vokin/cartas",
+          "gestora": "vokin",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "wp_media",
+          "url": "https://www.vokin.com.br/wp-json/wp/v2/media?per_page=100&mime_type=application/pdf&search=Carta",
+          "parametros": {
+            "padrao_link": "Carta.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "api"
+          ],
+          "permissao": {
+            "estado": "verificada",
+            "robots_url": "https://www.vokin.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": false,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "integral",
+          "llm": true,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2025-01",
+          "estado": "ativa",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://www.vokin.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Cartas mensais numeradas da Vokin (até #262 nov/2026, ~19 páginas com comentário de gestão e teses) via WP media."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "esh",
+      "nome": "Esh Capital",
+      "site": "https://www.eshcapital.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Esh"
+      ],
+      "fontes": [
+        {
+          "id": "esh/cartas",
+          "gestora": "esh",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://www.eshcapital.com.br/conteudos/",
+          "parametros": {
+            "padrao_link": "\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "vetada",
+            "robots_url": "https://www.eshcapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": true,
+            "termos_url": "https://www.eshcapital.com.br/politica-de-privacidade",
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "metadados",
+          "llm": false,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 95,
+          "backfill_desde": "2025-01",
+          "estado": "pausada",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://www.eshcapital.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Vetada por robots.txt: bloqueia explicitamente GPTBot, CCBot e Google-Extended (Disallow: /). Pausada sem coleta."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "logos",
+      "nome": "Logos Capital",
+      "site": "https://logoscapital.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Logos"
+      ],
+      "fontes": [
+        {
+          "id": "logos/cartas",
+          "gestora": "logos",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://logoscapital.com.br/",
+          "parametros": {
+            "padrao_link": "Carta.*\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "vetada",
+            "robots_url": "https://logoscapital.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": true,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "metadados",
+          "llm": false,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2025-01",
+          "estado": "pausada",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://logoscapital.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Vetada por robots.txt: política Cloudflare Content-Signal veta uso por IA (ai-train=no). Pausada sem coleta."
+        }
+      ],
+      "sem_arquivo": null
+    },
+    {
+      "slug": "versa",
+      "nome": "Versa Asset Management",
+      "site": "https://versaasset.com.br/",
+      "cnpj_gestora": [],
+      "mandato_principal": "long_bias",
+      "nomes_radar": [
+        "Versa"
+      ],
+      "fontes": [
+        {
+          "id": "versa/cartas",
+          "gestora": "versa",
+          "classe": "primaria",
+          "tipo_documento": "carta",
+          "adaptador": "lista_html",
+          "url": "https://versaasset.com.br/categoria/cartas/",
+          "parametros": {
+            "padrao_link": "\\.pdf"
+          },
+          "data_ordem": [
+            "pdf_texto",
+            "nome_arquivo",
+            "rotulo_pagina"
+          ],
+          "permissao": {
+            "estado": "vetada",
+            "robots_url": "https://versaasset.com.br/robots.txt",
+            "robots_http": 200,
+            "robots_permite_caminho": true,
+            "robots_veta_ia": true,
+            "termos_url": null,
+            "termos_restricao": "nenhuma",
+            "exige_login": false,
+            "verificado_em": "2026-12-06",
+            "verificado_por": "agente:issue-115 (autonomia Caio 2026-12-06)",
+            "autorizacao": null
+          },
+          "retencao": "metadados",
+          "llm": false,
+          "limites": {
+            "intervalo_s": 5.0,
+            "max_docs_rodada": 5,
+            "max_bytes": 40000000
+          },
+          "frequencia_dias": 35,
+          "backfill_desde": "2025-01",
+          "estado": "pausada",
+          "origem": {
+            "tipo": "semente",
+            "agente": "agente:issue-115/t2",
+            "url_origem": "https://versaasset.com.br/",
+            "regra": "mapa_issue_115",
+            "data": "2026-12-06"
+          },
+          "nota": "Vetada por robots.txt: bloqueia explicitamente GPTBot, CCBot e Google-Extended (Disallow: /) além de /wp-json/. Pausada sem coleta."
+        }
+      ],
+      "sem_arquivo": null
+    }
+  ]
+}
