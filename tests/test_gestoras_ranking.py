@@ -92,14 +92,28 @@ def _serie_diaria_de_retornos_mensais(
 
 
 def test_veiculos_json_versionado_valido_e_regras_mandato():
+    from investir.gestoras.fontes import registro as reg_fontes
+
     reg = veiculos.carregar_veiculos()
     assert reg["schema_version"] == "veiculos-1"
-    assert len(reg["gestores"]) == 32
+    assert len(reg["gestores"]) >= 32
     assert len(reg["estrategias"]) >= 40
     mandatos = {e["mandato"] for e in reg["estrategias"]}
     assert mandatos == {"long_only", "long_bias", "long_short", "macro"}
 
+    # Integridade cruzada com registro.json: todo slug em veiculos.json existe em registro.json
+    # e corresponde a gestora brasileira (com cnpj_gestora confirmado; internacionais não entram).
+    fontes_por_slug = reg_fontes.carregar_versionado().por_slug()
+    slugs_gestores_v = {g["slug"] for g in reg["gestores"]}
+    assert slugs_gestores_v <= set(fontes_por_slug), f"slugs fora de registro.json: {sorted(slugs_gestores_v - set(fontes_por_slug))}"
+    for g in reg["gestores"]:
+        g_reg = fontes_por_slug[g["slug"]]
+        assert g_reg.cnpj_gestora, f"{g['slug']} está em veiculos.json mas não possui cnpj_gestora em registro.json"
+        cnpjs_reg = {veiculos.so_digitos(c) for c in g_reg.cnpj_gestora}
+        assert set(g["cnpjs_gestor"]) & cnpjs_reg, f"{g['slug']}: nenhum CNPJ em comum com registro.json"
+
     for est in reg["estrategias"]:
+        assert est["gestora"] in slugs_gestores_v
         if est["mandato"] in ("macro", "long_short"):
             assert est["benchmark"] == "CDI"
         else:
