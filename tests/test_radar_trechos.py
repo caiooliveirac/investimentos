@@ -91,6 +91,19 @@ def test_data_do_documento_nunca_no_futuro_nem_depois_da_publicacao():
     assert trechos.dia_do_documento({"data_referencia": "2026-12-31", "data_publicacao": "2026-08-05"}, hoje) == "2026-08-05"
     assert trechos.dia_do_documento({"data_referencia": "2026-12-31", "data_publicacao": None}, hoje) is None
     assert trechos.dia_do_documento({"data_referencia": "2026-06-30", "data_publicacao": "2026-07-15"}, hoje) == "2026-06-30"
+    assert trechos.dia_do_documento({"data_referencia": "2026-12-31", "data_publicacao": None,
+                                     "data_versao": "2026-07-31"}, hoje) == "2026-07-31"
+
+
+def test_carta_com_data_so_na_versao_entra(home):
+    """Nome do arquivo dá 2026-12-31 (futuro) e sem publicação; a data lida no PDF está na versão."""
+    with closing(sqlite3.connect(home / "gestoras" / "fontes.sqlite")) as c:
+        c.execute("CREATE TABLE versoes (documento TEXT, n INTEGER, data_referencia TEXT)")
+        c.execute("UPDATE documentos SET data_referencia='2026-12-31', data_publicacao=NULL WHERE id='d1'")
+        c.execute("INSERT INTO versoes VALUES ('d1', 1, '2026-07-31')")
+        c.commit()
+    itens = trechos.montar(home, HOJE)
+    assert len(itens) == 1 and str(itens[0].data_evento) == "2026-07-31"
 
 
 def test_item_ja_gravado_e_intocado_recebe_data_e_paginas_corrigidas(home):

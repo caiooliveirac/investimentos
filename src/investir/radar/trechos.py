@@ -61,7 +61,7 @@ def dia_do_documento(d: dict, hoje: date) -> str | None:
     """Referência não pode ser depois da publicação nem no futuro (datas de período estimadas pelo fim
     do ano viravam "31 dez" numa carta de julho). Fica a menor data válida até hoje."""
     datas = []
-    for k in ("data_referencia", "data_publicacao"):
+    for k in ("data_versao", "data_referencia", "data_publicacao"):
         try:
             v = date.fromisoformat(str(d.get(k) or "")[:10])
         except ValueError:
@@ -159,8 +159,13 @@ def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
     with closing(ct), closing(cf):
         if "gt_mencoes" not in _tabelas(ct) or "documentos" not in _tabelas(cf):
             raise BasesAusentes("Extração das cartas ainda não inicializada.")
+        # A data lida no PDF fica na versão; a do documento pode ser estimada pelo nome do arquivo
+        # (fim do ano, no futuro). Mesma precedência de ingestao.pendentes_de_leitura.
+        versao = ("(SELECT v.data_referencia FROM versoes v WHERE v.documento=d.id AND v.data_referencia IS NOT NULL"
+                  " ORDER BY v.n DESC LIMIT 1)" if "versoes" in _tabelas(cf) else "NULL")
         docs = {r["id"]: dict(r) for r in cf.execute(
-            "SELECT id, gestora, url, titulo, tipo, classe, data_referencia, data_publicacao, duplicata_de FROM documentos")}
+            "SELECT d.id, d.gestora, d.url, d.titulo, d.tipo, d.classe, d.data_referencia, d.data_publicacao,"
+            f" d.duplicata_de, {versao} AS data_versao FROM documentos d")}
         mencoes = ct.execute(
             "SELECT documento, empresa, nome_citado, pagina, trecho FROM gt_mencoes "
             "WHERE resolucao='resolvida' AND empresa IS NOT NULL ORDER BY documento, pagina").fetchall()
