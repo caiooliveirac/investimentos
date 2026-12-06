@@ -93,6 +93,20 @@ def test_data_do_documento_nunca_no_futuro_nem_depois_da_publicacao():
     assert trechos.dia_do_documento({"data_referencia": "2026-06-30", "data_publicacao": "2026-07-15"}, hoje) == "2026-06-30"
 
 
+def test_item_ja_gravado_e_intocado_recebe_data_e_paginas_corrigidas(home):
+    with closing(rb.abrir()) as c:
+        for chave, estado in (("trecho:d1:empresa:cvm:1", "novo"),):
+            rb.gravar(c, [rb.Item(chave=chave, tipo="carta", fonte="Guepardo", titulo="velho", data_evento="2026-12-31",
+                                  tickers=["TEST3"], payload={"paginas": [3, 3]})])
+        trechos.coletar(c, home, HOJE)
+        r = c.execute("SELECT data_evento, payload, tickers FROM itens WHERE chave='trecho:d1:empresa:cvm:1'").fetchone()
+        assert r[0] == "2026-10-31" and '"paginas": [3]' in r[1] and r[2] == '["TEST4"]'
+        c.execute("UPDATE itens SET estado='guardado', data_evento='2026-12-31' WHERE chave='trecho:d1:empresa:cvm:1'")
+        c.commit()
+        trechos.coletar(c, home, HOJE)
+        assert c.execute("SELECT data_evento FROM itens WHERE chave='trecho:d1:empresa:cvm:1'").fetchone()[0] == "2026-12-31"
+
+
 def test_filtro_de_paragrafo_substantivo():
     assert trechos.substantivo(ARGUMENTO)
     assert not trechos.substantivo(TABELA)

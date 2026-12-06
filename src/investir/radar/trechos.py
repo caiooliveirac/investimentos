@@ -225,6 +225,15 @@ def coletar(c: sqlite3.Connection, home: Path | None = None, hoje: date | None =
     except BasesAusentes as e:
         return {"status": ERRO, "detalhe": str(e)}
     novos = gravar(c, itens, commit=False)
+    # Os já gravados e intocados recebem a versão atual (data, páginas, papel, texto); triados,
+    # vinculados a tese ou com ação registrada ficam como estão.
+    intocado = ("estado='novo' AND tese_id IS NULL AND triado_em IS NULL"
+                " AND NOT EXISTS (SELECT 1 FROM acoes a WHERE a.item_id=itens.id)")
+    for it in itens:
+        c.execute(
+            f"UPDATE itens SET titulo=?, resumo=?, url=?, tickers=?, data_evento=?, payload=? WHERE chave=? AND {intocado}",
+            (it.titulo[:300], it.resumo[:2000], it.url, json.dumps(sorted(set(it.tickers))), str(it.data_evento)[:10],
+             json.dumps(it.payload, ensure_ascii=False, default=str), it.chave))
     # Itens de trecho são derivados: os que a regra atual não produz mais saem, desde que ninguém
     # tenha mexido neles (sem triagem, sem vínculo com tese, sem ação registrada). Os que só saíram
     # da janela de datas ficam: envelhecer não é motivo para apagar.
