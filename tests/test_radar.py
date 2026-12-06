@@ -1689,3 +1689,38 @@ def test_noticias_das_gestoras_e_dos_papeis_saem_das_publicacoes(sem_rede, monke
     with closing(rb.abrir_leitura()) as c:
         fontes = {x[0] for x in c.execute("SELECT fonte FROM itens")}
     assert {"Notícias · Guepardo", "Notícias"} <= fontes
+
+
+def test_publicacao_fora_do_ar_deixa_as_noticias_parciais(sem_rede, monkeypatch):
+    cfg, respostas = sem_rede
+    cfg["google_news"] = [{"nome": "Guepardo", "q": '"Guepardo Investimentos"'}]
+    cfg["google_news_papeis"] = True
+    cfg["noticias_rss"] = [{"nome": "Boa", "url": "https://fixture.invalid/noticias"},
+                           {"nome": "Fora", "url": "https://fixture.invalid/fora"}]
+    monkeypatch.setattr(discussoes, "alvos", lambda *a: ["VULC3"])
+    hoje = date.today().strftime("%a, %d %b %Y 12:00:00 GMT")
+    xml = f"""<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
+<item><title>Guepardo Investimentos aumenta aposta</title><link>https://fixture.invalid/n1</link><pubDate>{hoje}</pubDate></item>
+<item><title>Vulcabras (VULC3) bate recorde</title><link>https://fixture.invalid/n2</link><pubDate>{hoje}</pubDate></item>
+</channel></rss>""".encode()
+    respostas["https://fixture.invalid/noticias"] = httpx.Response(200, content=xml)
+    respostas["https://fixture.invalid/fora"] = httpx.Response(503)
+    r = coletor.rodar(["feeds", "discussoes"])
+    gestora = r["feeds"]["subfontes"]["feed:Notícias · Guepardo"]
+    papel = r["discussoes"]["subfontes"]["google_noticias"]
+    assert gestora["status"] == rb.PARCIAL and gestora["novos"] == 1 and "Fora" in gestora["detalhe"]
+    assert papel["status"] == rb.PARCIAL and papel["novos"] == 1
+
+
+def test_busca_por_termo_le_o_feed_inteiro_e_o_teto_vale_para_o_que_casa():
+    from investir.radar import feeds
+
+    hoje = "Fri, 04 Dec 2026 12:00:00 GMT"
+    itens = "".join(f"<item><title>Notícia geral {i}</title><link>https://x.invalid/{i}</link><pubDate>{hoje}</pubDate></item>"
+                    for i in range(10))
+    itens += "".join(f"<item><title>Guepardo compra {i}</title><link>https://x.invalid/g{i}</link><pubDate>{hoje}</pubDate></item>"
+                     for i in range(4))
+    xml = f'<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>{itens}</channel></rss>'.encode()
+    f = {"nome": "N", "url": "u", "item": "lead", "dias": 7, "max": 3, "termos": ["Guepardo"]}
+    assert [i.titulo for i in feeds.de_rss(f, xml, set(), hoje=date(2026, 12, 4))] == [
+        "Guepardo compra 0", "Guepardo compra 1", "Guepardo compra 2"]
