@@ -19,7 +19,7 @@ from starlette.responses import HTMLResponse, PlainTextResponse, RedirectRespons
 
 from ..mercado import base as mbase
 from ..radar import base as rbase
-from ..radar import dossie, sec13f
+from ..radar import dossie, sec13f, trechos
 from ..radar import cda_revalidacao as cda_rev
 from ..radar import jogo
 from ..radar import historico as rhist
@@ -86,10 +86,10 @@ _STATUS_FONTES = {
     "legado": "Não confirmado",
 }
 _NOMES_FONTES = {"mercado": "Mercado", "feeds": "Cartas e feeds", "cda": "CVM · CDA",
-                 "13f": "SEC · 13F", "discussoes": "Discussões", "historico": "Histórico das gestoras",
+                 "13f": "SEC · 13F", "discussoes": "Discussões", "historico": "Histórico das gestoras", "trechos": "Trechos das cartas",
                  "x": "X", "bluesky": "Bluesky", "google_noticias": "Google Notícias (papéis)"}
 _CADENCIA_FONTES = {"mercado": "Por pregão", "feeds": "Diária", "cda": "Mensal", "13f": "Trimestral",
-                    "discussoes": "Diária", "historico": "Mensal"}
+                    "discussoes": "Diária", "historico": "Mensal", "trechos": "Diária"}
 
 
 def _data_coleta(ts: str | None) -> str:
@@ -128,7 +128,7 @@ def _fontes(saude: dict) -> str:
         <tbody>{''.join(linha(f) for f in fontes)}</tbody></table></div>"""
 
     por_fonte = {f["fonte"]: f for f in saude["fontes"]}
-    principais = [por_fonte[f] for f in ("mercado", "feeds", "cda", "13f", "discussoes", "x", "historico")]
+    principais = [por_fonte[f] for f in ("mercado", "feeds", "cda", "13f", "discussoes", "x", "historico", "trechos")]
     sub = [f for f in saude["fontes"] if f not in principais]
     alerta = {"base_ausente": "Base do Radar ausente. Nenhuma coleta registrada.",
               "erro": "Não foi possível ler os registros de coleta."}.get(saude["status"])
@@ -275,6 +275,45 @@ ACAO_ROTULO = {"revisar": "Revisar tese", "estudar": "Vale estudar", "ler": "Ler
 RELACAO = {"tese": "Sua tese", "universo": "Seu universo", "nova": "Ideia nova"}
 
 
+def _citacao(i: dict, curto: int = 700, com_empresa: bool = False) -> str:
+    """O que o gestor escreveu, literal, com a carta, a data e a página."""
+    pl = i["payload"]
+    texto = i["resumo"] if len(i["resumo"]) <= curto else i["resumo"][:curto].rsplit(" ", 1)[0] + " …"
+    pags = ", ".join(f"p. {x}" for x in pl.get("paginas") or [])
+    empresa = (f'<a class="rd-tk" href="/ativo/{e(i["tickers"][0])}">{e(i["tickers"][0])}</a> '
+               if com_empresa and i["tickers"] else "")
+    fonte = (f'<a href="{e(i["url"])}" rel="noopener noreferrer" target="_blank">{e(pl.get("titulo_documento") or "carta")}</a>'
+             if i.get("url") else e(pl.get("titulo_documento") or "carta"))
+    paragrafos = "".join(f"<p>{e(x)}</p>" for x in texto.split("\n\n") if x.strip())
+    return (f'<figure class="rd-trecho"><blockquote>{paragrafos}</blockquote>'
+            f'<figcaption>{empresa}<strong>{e(i["fonte"])}</strong> · {fonte} · {_dia(i["data_evento"])}'
+            f'{" · " + e(pags) if pags else ""}</figcaption></figure>')
+
+
+def _e_trecho(i: dict) -> bool:
+    return i["tipo"] == "carta" and i["payload"].get("origem") == trechos.ORIGEM
+
+
+def _cartas_por_empresa(todos: list[dict], limite: int = 8) -> str:
+    """Faixa no topo: o que os gestores escreveram nas cartas, uma empresa por bloco, mais recentes primeiro."""
+    its = sorted((i for i in todos if _e_trecho(i) and i["estado"] != "descartado"),
+                 key=lambda i: (i["data_evento"], len(i["resumo"])), reverse=True)
+    vistos, escolhidos = set(), []
+    for i in its:
+        tk = i["tickers"][0] if i["tickers"] else i["titulo"]
+        if tk in vistos:
+            continue
+        vistos.add(tk)
+        escolhidos.append(i)
+    if not escolhidos:
+        return ""
+    gestoras = len({i["fonte"] for i in its})
+    return f"""<section class="rd-cartas"><header><h2>O que os gestores escreveram nas cartas</h2>
+  <span class="rd-sub">{len(vistos)} empresas comentadas por {gestoras} gestoras nos últimos meses · trecho literal, com página</span></header>
+  <div class="rd-cartas-grade">{"".join(_citacao(i, 520, com_empresa=True) for i in escolhidos[:limite])}</div>
+  <p class="rd-dica">Opinião de quem escreveu, recortada do documento original. Serve para estudar a empresa, não é sinal de compra.</p></section>"""
+
+
 def _pauta(p: dossie.Pauta, volta: str, aberta: bool = False) -> str:
     """Um cartão por empresa: por que está aqui, o que aconteceu, o que muda, próximo passo."""
     ids = [i["id"] for i in p.itens]
@@ -290,6 +329,12 @@ def _pauta(p: dossie.Pauta, volta: str, aberta: bool = False) -> str:
     mais = f'<li class="rd-sub">e mais {len(p.itens) - 4} sobre {e(p.ticker)}</li>' if len(p.itens) > 4 else ""
     muda = "".join(f"<li>{e(x)}</li>" for x in p.muda) or '<li class="rd-sub">Sem nota da metodologia nem preço para este papel ainda.</li>'
     contra = "".join(f"<li>{e(x)}</li>" for x in p.contra)
+    cits = [i for i in p.itens if _e_trecho(i)]
+    cits.sort(key=lambda i: i["data_evento"], reverse=True)
+    escreveram = (f'<section class="rd-escreveram"><h4>O que os gestores escreveram ({len(cits)})</h4>'
+                  + "".join(_citacao(i) for i in cits[:2])
+                  + (f'<p class="rd-sub">e mais {len(cits) - 2} cartas sobre {e(p.ticker)}</p>' if len(cits) > 2 else "")
+                  + "</section>") if cits else ""
     botoes = "".join(
         f'<button name="acao" value="{k}" class="rd-b {k}">{v}</button>'
         for k, v in (("descartar", "Ignorar"), ("guardar", "Guardar"), ("promover", "Virar tese"))
@@ -307,6 +352,7 @@ def _pauta(p: dossie.Pauta, volta: str, aberta: bool = False) -> str:
     <section><h4>O que aconteceu</h4><ul class="rd-fatos">{fatos}{mais}</ul></section>
     <section><h4>O que muda para você</h4><ul class="rd-muda">{muda}</ul></section>
   </div>
+  {escreveram}
   <p class="rd-proximo"><strong>{ACAO_ROTULO[p.acao_tipo]}.</strong> {e(p.acao)}</p>
   <details class="rd-contra"{" open" if aberta else ""}><summary>Contra ({len(p.contra)})</summary><ul>{contra}</ul></details>
   <footer><form method="post" action="/radar/{ids[0]}/triagem" class="rd-acoes">
@@ -487,7 +533,7 @@ def tela(request: Request) -> Response:
             cartoes += _gestores(f["itens"], saude, ctx, m, volta)
             leituras = ""
             todas_vozes = dossie.vozes(f["todos"], limite=1000)
-            cartoes = _vozes(todas_vozes[:8], len(todas_vozes)) + cartoes
+            cartoes = _cartas_por_empresa(f["todos"]) + _vozes(todas_vozes[:8], len(todas_vozes)) + cartoes
             n_rev = sum(1 for x in ps if x.acao_tipo == "revisar")
             n_est = sum(1 for x in ps if x.acao_tipo == "estudar")
             resumo = (f"<strong>{n_rev}</strong> tese{'s' if n_rev != 1 else ''} sua{'s' if n_rev != 1 else ''} com fato novo · "

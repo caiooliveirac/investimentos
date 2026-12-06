@@ -1,0 +1,180 @@
+"""Trechos das cartas de gestoras, por empresa, levados ao Radar.
+
+A frente de gestoras baixa as cartas (gestoras/fontes.sqlite) e a triagem determinística acha em que
+parágrafo cada empresa aparece (terminal.sqlite, tabela gt_mencoes, com página e trecho literal).
+Aqui esses parágrafos viram itens `carta` no radar.sqlite, um por carta e empresa, com o texto que o
+gestor escreveu. Sem LLM: só seleção por regra (parágrafo com argumento, não tabela nem aviso legal).
+
+Somente leitura em terminal.sqlite, gestoras/fontes.sqlite, pesquisa.sqlite e mercado.sqlite.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from contextlib import closing
+from datetime import date, timedelta
+from importlib.resources import files
+from pathlib import Path
+from typing import Any
+
+from .. import config
+from .base import COM_NOVIDADES, ERRO, SEM_NOVIDADES, Item, gravar
+
+ORIGEM = "gestoras.trechos"
+MIN_CARACTERES = 220
+MAX_POR_CARTA = 2
+JANELA_DIAS = 200
+
+# Parágrafos que não dizem nada sobre a empresa: avisos legais, tabelas de atribuição, rodapés.
+_RUIDO = re.compile(
+    r"rentabilidade passada|não (?:é|representa) garantia|fundo garantidor|leia o (?:prospecto|regulamento)|"
+    r"lâmina de informações|não constitui (?:oferta|recomendação)|disclaimer|ouvidoria|cnpj[:\s]|"
+    r"material (?:de divulgação|meramente informativo)|supervisão e fiscalização|www\.|@",
+    re.IGNORECASE,
+)
+
+
+def _ro(p: Path) -> sqlite3.Connection | None:
+    if not p.is_file():
+        return None
+    c = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def _tabelas(c: sqlite3.Connection) -> set[str]:
+    return {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+
+def substantivo(trecho: str) -> bool:
+    """Parágrafo com argumento: comprido, com frases, poucos números soltos e sem aviso legal."""
+    t = " ".join((trecho or "").split())
+    if len(t) < MIN_CARACTERES or _RUIDO.search(t):
+        return False
+    letras = sum(ch.isalpha() for ch in t)
+    digitos = sum(ch.isdigit() for ch in t)
+    if letras < 0.6 * len(t) or digitos > 0.12 * len(t):
+        return False
+    palavras = t.split()
+    curtas = sum(1 for p in palavras if len(p) <= 2)
+    # Tabelas extraídas de PDF viram sequências de palavras soltas sem pontuação.
+    return t.count(".") + t.count(";") + t.count(",") >= 3 and curtas < 0.45 * len(palavras)
+
+
+def nomes_gestoras() -> dict[str, str]:
+    """slug → nome curto que o Radar usa (o mesmo de `nomes_radar`, quando houver)."""
+    try:
+        reg = json.loads(files("investir.gestoras.fontes").joinpath("registro.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for g in reg.get("gestoras", []):
+        nome = (g.get("nomes_radar") or [None])[0] or re.split(r"\s*[(\-–]", g.get("nome") or g["slug"])[0]
+        out[g["slug"]] = nome.strip() or g["slug"]
+    return out
+
+
+def _tickers_por_empresa(home: Path, ids: set[str]) -> dict[str, tuple[str, list[str]]]:
+    """id da entidade → (nome, tickers), usando o mesmo dicionário da triagem."""
+    from ..gestoras.teses import entidades
+
+    dic = entidades.dicionario(home=home)
+    out = {}
+    for eid in ids:
+        ent = dic.entidades.get(eid)
+        if ent is not None and ent.tickers:
+            out[eid] = (ent.nome, [t.upper() for t in ent.tickers])
+    return out
+
+
+def _ticker_principal(tickers: list[str], liquidez: dict[str, float]) -> str:
+    """Um papel por empresa (PETR4, não PETR3 e PETR4), para cair num só cartão."""
+    return max(tickers, key=lambda t: (liquidez.get(t, -1.0), t.endswith(("4", "11")), -len(t)))
+
+
+def _liquidez(home: Path) -> dict[str, float]:
+    m = _ro(home / "mercado.sqlite")
+    if m is None:
+        return {}
+    with closing(m):
+        try:
+            return {r[0]: float(r[1] or 0) for r in m.execute(
+                "SELECT ticker, liquidez_2m FROM fundamentos f WHERE data=(SELECT MAX(data) FROM fundamentos g WHERE g.ticker=f.ticker)")}
+        except sqlite3.Error:
+            return {}
+
+
+def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
+    home = home or config.home()
+    hoje = hoje or date.today()
+    ct = _ro(home / "terminal" / "terminal.sqlite")
+    cf = _ro(home / "gestoras" / "fontes.sqlite")
+    if ct is None or cf is None:
+        return []
+    with closing(ct), closing(cf):
+        if "gt_mencoes" not in _tabelas(ct) or "documentos" not in _tabelas(cf):
+            return []
+        docs = {r["id"]: dict(r) for r in cf.execute(
+            "SELECT id, gestora, url, titulo, tipo, classe, data_referencia, data_publicacao, duplicata_de FROM documentos")}
+        mencoes = ct.execute(
+            "SELECT documento, empresa, nome_citado, pagina, trecho FROM gt_mencoes "
+            "WHERE resolucao='resolvida' AND empresa IS NOT NULL ORDER BY documento, pagina").fetchall()
+    corte = (hoje - timedelta(days=JANELA_DIAS)).isoformat()
+    grupos: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for m in mencoes:
+        d = docs.get(m["documento"])
+        if d is None or d["duplicata_de"] or d["classe"] == "noticia":
+            continue
+        dia = (d["data_referencia"] or d["data_publicacao"] or "")[:10]
+        if not dia or dia < corte:
+            continue
+        if not substantivo(m["trecho"]):
+            continue
+        g = grupos.setdefault((m["documento"], m["empresa"]), [])
+        texto = " ".join(m["trecho"].split())
+        if all(texto != x["texto"] for x in g):
+            g.append({"texto": texto, "pagina": m["pagina"], "nome_citado": m["nome_citado"]})
+    if not grupos:
+        return []
+    empresas = _tickers_por_empresa(home, {e for _, e in grupos})
+    liquidez = _liquidez(home)
+    nomes = nomes_gestoras()
+    itens = []
+    for (doc_id, eid), paragrafos in grupos.items():
+        if eid not in empresas:
+            continue
+        nome, tks = empresas[eid]
+        d = docs[doc_id]
+        # Os mais longos primeiro: são os que explicam a tese; depois volta à ordem do documento.
+        escolhidos = sorted(sorted(paragrafos, key=lambda p: -len(p["texto"]))[:MAX_POR_CARTA],
+                            key=lambda p: (p["pagina"] or 0))
+        gestora = nomes.get(d["gestora"], d["gestora"])
+        tk = _ticker_principal(tks, liquidez)
+        dia = (d["data_referencia"] or d["data_publicacao"])[:10]
+        paginas = [p["pagina"] for p in escolhidos if p["pagina"] is not None]
+        itens.append(Item(
+            chave=f"trecho:{doc_id}:{eid}",
+            tipo="carta",
+            fonte=gestora,
+            titulo=f"{gestora} escreveu sobre {escolhidos[0]['nome_citado'] or nome} · {d['titulo']}"[:300],
+            resumo="\n\n".join(p["texto"] for p in escolhidos)[:2000],
+            url=d["url"],
+            tickers=[tk],
+            data_evento=dia,
+            forca=0.6,
+            payload={"origem": ORIGEM, "documento": doc_id, "empresa": eid, "nome": nome, "paginas": paginas,
+                     "gestora_slug": d["gestora"], "titulo_documento": d["titulo"]},
+        ))
+    return itens
+
+
+def coletar(c: sqlite3.Connection, home: Path | None = None, hoje: date | None = None) -> dict[str, Any]:
+    """Grava os trechos novos no radar.sqlite. Sem as bases das gestoras, é erro (lacuna), não sucesso."""
+    home = home or config.home()
+    if not (home / "terminal" / "terminal.sqlite").is_file() or not (home / "gestoras" / "fontes.sqlite").is_file():
+        return {"status": ERRO, "detalhe": "Bases das cartas de gestoras ausentes."}
+    itens = montar(home, hoje)
+    novos = gravar(c, itens)
+    return {"status": COM_NOVIDADES if novos else SEM_NOVIDADES, "novos": novos, "trechos": len(itens)}

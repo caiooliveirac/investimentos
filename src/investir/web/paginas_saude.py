@@ -109,7 +109,7 @@ def tela(s: dict) -> str:
     # Mantém cada grupo junto das suas subfontes, com rótulos anônimos.
     linhas_radar = "".join(
         _linha(f["nome"], f, agora, subfonte=k != grupo)
-        for grupo in ("mercado", "feeds", "cda", "13f", "discussoes", "historico")
+        for grupo in ("mercado", "feeds", "cda", "13f", "discussoes", "historico", "trechos")
         for k, f in fontes.items() if f["grupo"] == grupo
     )
     tabela_radar = _tabela(linhas_radar) if linhas_radar else f'<p>{e(radar["detalhe"])}</p>'

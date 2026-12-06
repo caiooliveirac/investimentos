@@ -136,6 +136,21 @@ def test_evidencia_de_fato_herda_datas(base, entrada):
         evidencia.registrar_afirmacao(ct, Afirmacao(**declaracao, valor=50), "teste", cp)
 
 
+def test_fatos_diferentes_no_mesmo_arquivo_e_conta_nao_colidem(base, entrada):
+    """O zip anual da CVM repete arquivo e conta entre trimestres; dois fatos não podem virar a mesma evidência."""
+    ct, cp = base
+    comum = {"emissor": "sec:0000000001", "conceito": "caixa", "valor": 0, "unidade": "USD",
+             "documento": "10-Q", "artefato": entrada.sha256, "localizador": "conta 1.01.02", "origem": "Cash"}
+    fatos.gravar(cp, [comum | {"inicio": "2025-01-01", "fim": "2025-03-31", "publicado_em": "2025-05-05"}])
+    fatos.gravar(cp, [comum | {"inicio": "2025-04-01", "fim": "2025-06-30", "publicado_em": "2025-08-10"}])
+    ids = [r["id"] for r in cp.execute("SELECT id FROM fatos ORDER BY fim")]
+    assert len(ids) == 2
+    evs = [evidencia.registrar(ct, EvidenciaEntrada(fonte="sec", fato_id=f, localizador="conta 1.01.02"), cp) for f in ids]
+    assert evs[0].id != evs[1].id
+    assert [e.as_of for e in evs] == [date(2025, 3, 31), date(2025, 6, 30)]
+    assert evidencia.registrar(ct, EvidenciaEntrada(fonte="sec", fato_id=ids[0], localizador="conta 1.01.02"), cp) == evs[0]
+
+
 
 def test_registro_por_sha_reutiliza_oficina(base):
     ct, _ = base
