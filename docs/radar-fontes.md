@@ -79,11 +79,17 @@ investir-gestoras backup restaurar <pasta> --confirmar
 |---|---|---|
 | Notícias por gestora/gestor (21 buscas, RSS das publicações) | Termos procurados nos feeds de Brazil Journal, InfoMoney, Money Times, Seu Dinheiro, E-Investidor e Exame, 7 dias, teto 5/semana | `lead` |
 | Notícias por papel vigiado (até 15, RSS das publicações) | Mesmos feeds, ticker ou nome de pregão no título/resumo, 2 dias, 1 ideia/dia | `discussao` |
-| Market Makers, Stock Pickers | RSS do podcast, 14 dias, teto 5/semana | `lead` |
+| Podcasts BR (10: Market Makers, Stock Pickers, Os Economistas, Touros e Ursos, Macro Review, Kinea Investimentos, Mind Asset · Itaú Asset, Itaú Views, Radar do Investidor · BTG, Terraço Econômico) | RSS do podcast, 14 dias, teto 5/semana (sem transcrição autorizada) | `lead` |
+| Podcasts internacionais de value/alocação/macro (11: Business Breakdowns, Invest Like the Best, We Study Billionaires, Value Investing with Legends, Masters in Business, Odd Lots · Bloomberg, Excess Returns, Animal Spirits, Rational Reminder, The Meb Faber Show, The Acquirers Podcast) | RSS do podcast, 14 dias, teto 5/semana; feeds sem `<link>` no item usam o `<enclosure>` oficial do episódio | `lead` |
+| Newsletters, Substacks em domínio próprio e blogs independentes (16: Paulo Gala, Terraço Econômico, Dica de Hoje; Aswath Damodaran, Collaborative Fund, A Wealth of Common Sense, Of Dollars And Data, Abnormal Returns, TSOH Investment Research, Behind the Balance Sheet, Net Interest, Apricitas Economics, Clark Street Value, Rational Walk, Farnam Street, John H. Cochrane) | RSS/Atom público verificado com `permissao.UA` e `robots.txt`, 14 ou 30 dias, teto 5/semana | `lead` |
+| Blogs e insights públicos de gestoras (12: Santa Fé Investimentos, Versa Asset, Tag Investimentos, Perfin, XP Expert · Economia; Oakmark Funds, Smead Capital Management, Miller Value Partners, Vulcan Value Partners, Lyrical Asset Management, Kailash Concepts, Verdad Research) | RSS/Atom oficial da gestora/equipe econômica, 14 ou 30 dias, teto 5/semana (metadados/resumo curto, sem corpo completo nem LLM) | `lead` |
+| Portais e colunas de opinião BR (9: NeoFeed, Valor Investe, Valor · Opinião, Pipeline Valor, InfoMoney · Colunistas, Seu Dinheiro · Colunistas, Money Times · Colunas, InvestNews, Exame · Invest) | RSS público sem `exigir_ticker` (sem duplicar URLs já existentes), 7 dias, teto 5/semana | `lead` |
+| Mastodon RSS de economistas (3 em `econtwitter.net`: Tim Harford, Stephen Kirchner, Economic Thought) | RSS público de perfil (`/@usuario.rss`), 7 dias, teto 5/semana; posts sem `<title>` usam o início do texto | `lead` |
+| Bluesky por autor (`bluesky_autores`, 16 perfis curados: 4 BR — Paulo Gala, Thais Carrança, InfoMoney Oficial, USP Economia — e 12 internacionais — Nick Timiraos, Joey Politano, Bill McBride, Claudia Sahm, Jason Furman, Justin Wolfers, Mohamed El-Erian, Matt Levine, Joe Weisenthal, Robin Wigglesworth, FT Alphaville, Ben Carlson) | AppView pública `public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed` sem login, 7 dias, teto 5/semana; busca por ticker (`searchPosts`) continua opcional com `INVESTIR_BSKY_*` | `discussao` |
 | Verde, Encore, Kapitalo, Ibiuna (YouTube) | RSS do canal, sem transcrição autorizada | `lead` |
 | XP Asset, Clube do Valor, Fundamentei, Tiago Reis, Investidor Sardinha | RSS do canal, só com ticker | `discussao` |
 | Brazil Journal | RSS, 3 dias, só com ticker | `mercado` |
-| Casas de análise: BTG, XP, Itaú BBA, Bradesco BBI, Safra, Genial, Empiricus, bancos estrangeiros (Google Notícias) e Money Times, InfoMoney, Seu Dinheiro, Genial Analisa (RSS) | só com ticker e verbo de recomendação (eleva, rebaixa, preço-alvo, inicia cobertura); a fonte vira o nome da casa citada | `analise` |
+| Casas de análise: BTG, XP, Itaú BBA, Bradesco BBI, Safra, Genial, Empiricus, bancos estrangeiros (busca nas publicações) e Money Times, InfoMoney, Seu Dinheiro (RSS) | só com ticker e verbo de recomendação (eleva, rebaixa, preço-alvo, inicia cobertura); a fonte vira o nome da casa citada | `analise` |
 | Oaktree, Berkshire | página de cartas | `carta` |
 | Dynamo (cartas) | índice de links/títulos apenas (política ADR 004: sem corpo/LLM) | `carta` |
 | CVM CDA (17 gestoras), SEC 13F (7 gurus), fatos relevantes | ver README | `gestora`/`guru`/`fato` |
@@ -248,5 +254,21 @@ O placar histórico atual (`investir-radar historico`) e `reputacao_inicial` per
 ## Testado e descartado
 
 - Agregadores (Quem Tem Boca Investe, Endurion, Ledge, Plutocrata): termos proíbem automação ou não possuem cartas; usados apenas para descoberta manual (`agregador_manual`).
-- Substacks (Brazil Stocks, Socratic Loop, O Investidor): devolvem 403.
+- **Genial Analisa (removida de `padrao.json` em 06/12/2026):** `https://analisa.genialinvestimentos.com.br/feed/` (assim como `/rss.xml`, `/feed.xml`, `/atom.xml` e `/relatorios/feed/`) redireciona para a página HTML sem oferecer feed RSS/Atom; `blog.genialinvestimentos.com.br/robots.txt` veta explicitamente `*/feed/` e `*/atom/`. A cobertura de recomendações da Genial permanece via busca de notícias (`Genial (análise)`).
+- **Substacks hospedados em `*.substack.com/feed`** (ex.: Brazil Stocks, Socratic Loop, O Investidor, Investidor em Valor, Suricato Investidor, Laboratório do Investimento, Brazil Investor, Doomberg, Neckar, Kyla Scanlon, Stay-At-Home Macro, Compounding Quality via `.substack.com`, Paul Krugman via `.substack.com`): devolvem HTTP 403 já no `robots.txt` para `permissao.UA`. Somente newsletters em domínio próprio com HTTP 200 e RSS válido foram cadastradas.
+- **Podcasts testados e descartados (06/12/2026):**
+  - *Outliers (XP)*: `spreaker.com/show/4330197/episodes/feed` devolve HTTP 404.
+  - *Acquired*: `feeds.transistor.fm/robots.txt` devolve HTTP 400 (tratado como falha pelo parser de `robots.txt`).
+  - *Capital Allocators*: `rss.libsyn.com/robots.txt` devolve HTTP 403 e `capitalallocators.libsyn.com/rss` devolve HTTP 404.
+  - *Yet Another Value Podcast / Blog*: encerrou publicações em out/2026 ("Farewell").
+  - *Like a Boss* e canais puramente motivacionais/varejo: fora do escopo editorial.
+- **Blogs, portais e gestoras descartados na sonda ao vivo (06/12/2026):**
+  - HTTP 403 no `robots.txt` ou no feed: Alpha Architect, 25iq, Stratechery, MicroCapClub, Conversable Economist, Novel Investor, Fundsmith, IMF Blog, Morningstar, Status Invest, Nord Research, Investing.com Brasil, Yubb.
+  - Veto explícito em `robots.txt`: Naked Capitalism (`Disallow`), `blog.genialinvestimentos.com.br/feed/`.
+  - Instabilidade/timeout ou 5xx/429 no `robots.txt`/feed: E-Investidor (subfeeds de colunas/mercado deram 503 em `robots.txt`), Trígono Capital (timeout recorrente), Wolf Street (timeout em `robots.txt`), Kovitz (timeout), Giant Steps (429 em `robots.txt`), Guide (503), Warren (504), Alaska e Ibiuna (500).
+  - Sem RSS público válido (404 ou HTML): GMO Insights, Research Affiliates, Man Institute, Baillie Gifford, Oaktree Insights RSS, AQR, OSAM, Blog do IBRE (FGV), Kinea blog, Real Investor, Guepardo, HIX, Dahlia, Verde, Atmos, Encore, Genoa, IP Capital, Opportunity, Brasil Capital, Velt, BTG Content Research, Bloomberg Línea Brasil, NeoFeed subfeeds `/colunas/` e `/opiniao/`.
+  - Feed vazio ou abandonado: Bogari RSS (parado em 2015), Constellation RSS (2020), Clube do Valor blog (2020), Equitas (2024), Squadra/Kapitalo/Legacy/Navi/Oceana/Sharp/Charles River/Gávea/Indie/Leblon/Miles/Turim/Vokin (`n=0`), Organon/Tarpon (apenas post padrão "Olá, mundo!"), InfoMoney `/mercados/` e `/economia/` (`n=0`).
+  - Duplicata de feed já cadastrado: Brazil Journal `/categoria/colunas/feed/`, `/categoria/opiniao/feed/` e `/tag/opiniao/feed/` devolvem o mesmo conteúdo do feed principal `/feed/`.
+  - Excluídos por política do produto: Seeking Alpha, Google Notícias (veta `/rss`), YouTube novo (veta `/feeds/videos.xml`), GDELT (429 em IP de nuvem), raspagem de X/Twitter e LinkedIn.
+- **Perfis Bluesky e Mastodon descartados (06/12/2026):** contas sem posts próprios recentes (Tracy Alloway só reposts; Barry Ritholtz sem posts desde set/2026; Monica de Bolle desde out/2026; BNDES pausado desde jul/2026; IPEA/IBGE/FGV/CVM inativos), contas paródia ou pontes não oficiais (`.web.brid.gy`, `-bot.bsky.social`), e perfis Mastodon inativos ou 404 (Dean Baker parado em 2024, Arin Dube em 2023, Jason Furman em 2022, perfis de imprensa com `n=0`).
 - XP Asset como canal de gestora: vídeos de produto; entra apenas quando cita papel.
