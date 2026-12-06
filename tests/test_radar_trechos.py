@@ -1,0 +1,106 @@
+"""Trechos literais das cartas de gestoras viram itens do Radar, um por carta e empresa."""
+
+import sqlite3
+from contextlib import closing
+from datetime import date
+
+import pytest
+from starlette.testclient import TestClient
+
+from investir.radar import base as rb
+from investir.radar import trechos
+from investir.web.app import create_app
+
+HOJE = date(2026, 12, 6)
+ARGUMENTO = (
+    "Seguimos confiantes na Empresa Teste. A companhia reduziu a alavancagem de 3,1x para 2,2x, "
+    "a geração de caixa livre melhorou com o fim do ciclo de investimentos e a administração passou a "
+    "priorizar retorno ao acionista; acreditamos que o mercado ainda não reconhece essa mudança de perfil."
+)
+TABELA = "Empresa Teste 12,3% 4,5% 1,2 0,8 3,4 2,2 1,1 9,9 8,8 7,7 6,6 5,5 4,4 3,3 2,2 1,1 0,5 0,4 0,3 0,2"
+AVISO = ("Empresa Teste aparece neste material de divulgação. Rentabilidade passada não é garantia de "
+         "rentabilidade futura, e o fundo não conta com garantia do fundo garantidor de créditos, leia o regulamento.")
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    (tmp_path / "terminal").mkdir()
+    (tmp_path / "gestoras").mkdir()
+    with closing(sqlite3.connect(tmp_path / "gestoras" / "fontes.sqlite")) as c:
+        c.execute("""CREATE TABLE documentos (id TEXT PRIMARY KEY, gestora TEXT, url TEXT, titulo TEXT, tipo TEXT,
+                     classe TEXT, data_referencia TEXT, data_publicacao TEXT, duplicata_de TEXT)""")
+        c.executemany("INSERT INTO documentos VALUES (?,?,?,?,?,?,?,?,?)", [
+            ("d1", "guepardo", "https://exemplo.invalid/carta-out.pdf", "Carta de outubro", "carta", "primaria",
+             "2026-10-31", "2026-11-10", None),
+            ("d2", "guepardo", "https://exemplo.invalid/carta-2024.pdf", "Carta antiga", "carta", "primaria",
+             "2024-01-31", "2024-02-10", None),
+            ("d3", "guepardo", "https://exemplo.invalid/copia.pdf", "Cópia", "carta", "primaria",
+             "2026-10-31", "2026-11-10", "d1"),
+        ])
+        c.commit()
+    with closing(sqlite3.connect(tmp_path / "terminal" / "terminal.sqlite")) as c:
+        c.execute("""CREATE TABLE gt_mencoes (id TEXT PRIMARY KEY, leitura INTEGER, gestora TEXT, documento TEXT,
+                     empresa TEXT, nome_citado TEXT, resolucao TEXT, pagina INTEGER, trecho TEXT, evidencia TEXT)""")
+        c.executemany("INSERT INTO gt_mencoes VALUES (?,?,?,?,?,?,?,?,?,?)", [
+            ("m1", 1, "guepardo", "d1", "empresa:cvm:1", "Empresa Teste", "resolvida", 3, ARGUMENTO, None),
+            ("m2", 1, "guepardo", "d1", "empresa:cvm:1", "Empresa Teste", "resolvida", 7, TABELA, None),
+            ("m3", 1, "guepardo", "d1", "empresa:cvm:1", "Empresa Teste", "resolvida", 9, AVISO, None),
+            ("m4", 1, "guepardo", "d1", "empresa:cvm:2", "Outra", "ambigua", 3, ARGUMENTO, None),
+            ("m5", 2, "guepardo", "d2", "empresa:cvm:1", "Empresa Teste", "resolvida", 2, ARGUMENTO, None),
+            ("m6", 3, "guepardo", "d3", "empresa:cvm:1", "Empresa Teste", "resolvida", 3, ARGUMENTO, None),
+        ])
+        c.commit()
+    monkeypatch.setattr(trechos, "_tickers_por_empresa",
+                        lambda h, ids: {"empresa:cvm:1": ("Empresa Teste S.A.", ["TEST3", "TEST4"])})
+    return tmp_path
+
+
+def test_filtro_de_paragrafo_substantivo():
+    assert trechos.substantivo(ARGUMENTO)
+    assert not trechos.substantivo(TABELA)
+    assert not trechos.substantivo(AVISO)
+    assert not trechos.substantivo("Empresa Teste, curto demais.")
+
+
+def test_um_item_por_carta_e_empresa_so_com_argumento(home):
+    itens = trechos.montar(home, HOJE)
+    assert len(itens) == 1  # carta antiga, duplicata e menção ambígua ficam de fora
+    it = itens[0]
+    assert it.tipo == "carta" and it.fonte == "Guepardo" and it.tickers == ["TEST4"]
+    assert it.resumo == " ".join(ARGUMENTO.split())
+    assert it.payload["paginas"] == [3] and it.payload["origem"] == trechos.ORIGEM
+    assert str(it.data_evento) == "2026-10-31"
+
+
+def test_coleta_e_idempotente_e_sem_bases_e_erro(home, tmp_path_factory):
+    with closing(rb.abrir()) as c:
+        assert trechos.coletar(c, home, HOJE)["novos"] == 1
+        r = trechos.coletar(c, home, HOJE)
+        assert r["status"] == rb.SEM_NOVIDADES and r["novos"] == 0
+        vazio = tmp_path_factory.mktemp("vazio")
+        assert trechos.coletar(c, vazio, HOJE)["status"] == rb.ERRO
+        (vazio / "terminal").mkdir()
+        (vazio / "gestoras").mkdir()
+        sqlite3.connect(vazio / "terminal" / "terminal.sqlite").close()
+        sqlite3.connect(vazio / "gestoras" / "fontes.sqlite").close()
+        r = trechos.coletar(c, vazio, HOJE)
+        assert r["status"] == rb.ERRO and "não inicializada" in r["detalhe"]
+
+
+def test_ticker_principal_pela_liquidez_do_payload(home):
+    from investir.mercado import base as mbase
+    with closing(mbase.abrir()) as m:
+        m.execute("INSERT INTO fundamentos (data, ticker, fonte, payload) VALUES ('2026-12-05','TEST3','x','{\"liquidez_2m\": 9e7}')")
+        m.execute("INSERT INTO fundamentos (data, ticker, fonte, payload) VALUES ('2026-12-05','TEST4','x','{\"liquidez_2m\": 1e6}')")
+        m.commit()
+    assert trechos.montar(home, HOJE)[0].tickers == ["TEST3"]
+
+
+def test_radar_mostra_o_texto_do_gestor_por_empresa(home):
+    with closing(rb.abrir()) as c:
+        trechos.coletar(c, home, HOJE)
+    html = TestClient(create_app(require_auth=False)).get("/radar").text
+    assert "O que os gestores escreveram nas cartas" in html
+    assert "reduziu a alavancagem de 3,1x para 2,2x" in html
+    assert "Carta de outubro" in html and "p. 3" in html

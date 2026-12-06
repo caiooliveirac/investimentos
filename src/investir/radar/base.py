@@ -47,7 +47,7 @@ STATUS_COLETA = (*SUCESSOS, PARCIAL, ERRO, DESABILITADA, SEM_COMPARAVEIS)
 
 # Cadências de publicação/coleta, em dias corridos. Mercado tem folga para fins de semana;
 # mês/trimestre têm folga para sua duração variável. Não medem o frescor do mercado.sqlite.
-CADENCIAS = {"mercado": 1, "feeds": 1, "cda": 31, "13f": 93, "discussoes": 1, "historico": 31}
+CADENCIAS = {"mercado": 1, "feeds": 1, "cda": 31, "13f": 93, "discussoes": 1, "historico": 31, "trechos": 7}
 LIMITES_DIAS = CADENCIAS | {"mercado": 3}
 
 # O CHECK original não aceita os novos estados. Mantemos os antigos para leitura de

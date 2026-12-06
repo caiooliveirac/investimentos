@@ -204,6 +204,7 @@ def _mercado(agora: datetime) -> tuple[dict, dict]:
 FONTES_RADAR = {
     "mercado": "Sinais de mercado", "feeds": "Cartas e feeds", "cda": "Carteiras CDA",
     "13f": "Carteiras 13F", "discussoes": "Discussões", "historico": "Histórico de gestoras",
+    "trechos": "Trechos das cartas",
     "bluesky": "Bluesky", "x": "X", "google_noticias": "Google Notícias",
 }
 
@@ -214,7 +215,7 @@ def _radar(agora: datetime) -> dict:
     for f in rad["fontes"]:
         nome, grupo = f["fonte"], f["grupo"]
         cadencia = {"mercado": "Por pregão", "feeds": "Diária", "discussoes": "Diária",
-                    "cda": "Mensal", "historico": "Mensal", "13f": "Trimestral"}[grupo]
+                    "cda": "Mensal", "historico": "Mensal", "13f": "Trimestral", "trechos": "Diária"}[grupo]
         if nome in FONTES_RADAR:
             chave, rotulo = nome, FONTES_RADAR[nome]
         else:

@@ -23,7 +23,7 @@ import httpx
 
 from .. import config, sec_contato
 from ..mercado import base as mbase
-from . import cda, cda_revalidacao as rev, discussoes, feeds, historico, sec13f
+from . import cda, cda_revalidacao as rev, discussoes, feeds, historico, sec13f, trechos
 from . import mercado as mk
 from . import base
 from .base import (
@@ -800,6 +800,7 @@ def rodar(fontes: list[str] | None = None) -> dict:
             "13f": lambda: rodar_13f(c, cfg),
             "discussoes": lambda: com_http(rodar_discussoes),
             "historico": lambda: com_http(rodar_historico),
+            "trechos": lambda: trechos.coletar(c),
         }
 
         def coleta(f):

@@ -28,8 +28,13 @@ HOSTS = {
 }
 
 
-def evidencia_id(conteudo_sha: str, localizador: str, trecho: str) -> str:
+def evidencia_id(conteudo_sha: str, localizador: str, trecho: str, fato_id: str | None = None) -> str:
+    """Id estável da evidência. Fatos da pesquisa não têm trecho e o localizador (arquivo e conta do
+    zip anual da CVM) se repete entre trimestres e companhias com o mesmo valor; o fato entra na chave
+    para que dois fatos diferentes não colidam."""
     chave = f"{conteudo_sha}|{localizador}|{oficina.normalizar(trecho)}"
+    if fato_id:
+        chave += f"|fato:{fato_id}"
     return "e" + hashlib.sha256(chave.encode()).hexdigest()[:15]
 
 
@@ -315,7 +320,7 @@ def registrar(c, entrada: EvidenciaEntrada, c_pesq=None, client=None, *, offline
         termos += f" Gravação offline ({row['tipo'].removeprefix('recorte/')}), hash dos bytes gravados."
         localizador += " · recorte gravado"
     item = Evidencia(
-        id=evidencia_id(sha, localizador, trecho), fonte=entrada.fonte, url=url or row["url"],
+        id=evidencia_id(sha, localizador, trecho, entrada.fato_id), fonte=entrada.fonte, url=url or row["url"],
         localizador=localizador, publicado_em=publicado, as_of=periodo,
         coletado_em=datetime.fromisoformat(row["coletado_em"]).astimezone(UTC),
         registrado_em=agora(), conteudo_sha256=sha, armazem=armazem, trecho=trecho,
