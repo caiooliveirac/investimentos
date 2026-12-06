@@ -202,7 +202,7 @@ def _baixar_com_retries(
     max_bytes: int | None = None,
     esperando_pdf: bool = False,
     metodo: str = "GET",
-    corpo_json: dict[str, Any] | None = None,
+    corpo_json: Any = None,
     sleep: Callable[[float], None] = time.sleep,
     robots_cache: dict[str, permissao.Robots] | None = None,
 ) -> tuple[int, bytes, httpx.Headers, int, int]:
@@ -506,6 +506,23 @@ def indexar(
                 headers_extra=hdrs_gql,
                 metodo="POST",
                 corpo_json={"query": params.get("query", "")},
+                sleep=sleep,
+                robots_cache=rcache,
+            )
+            return raw
+        params_req = fonte.parametros or {}
+        if fonte.adaptador == "json_indice" and str(params_req.get("metodo") or "GET").upper() == "POST":
+            hdrs_post = {**headers_extra, "Content-Type": "application/json"}
+            corpo = params_req.get("corpo_json")
+            _, raw, _, _, _ = _baixar_com_retries(
+                cli,
+                url_req,
+                fonte=fonte,
+                robots=rob_req,
+                limitador=lim,
+                headers_extra=hdrs_post,
+                metodo="POST",
+                corpo_json=corpo if isinstance(corpo, (dict, list)) else {},
                 sleep=sleep,
                 robots_cache=rcache,
             )
