@@ -1,4 +1,6 @@
 /* Radar: feed de ideias. Usa os tokens de painel.css. */
+:root { --cor-lead: #1f7a6e; }
+@media (prefers-color-scheme: dark) { :root { --cor-lead: #5cb8ac; } }
 .rd-cabeca p { color: var(--tinta-2); max-width: 64ch; }
 
 .rd-fontes { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio);
@@ -69,7 +71,7 @@
 .rd-card:hover { transform: translateY(-2px); border-color: var(--linha-forte); box-shadow: 0 8px 24px -16px rgb(0 0 0 / .35); }
 .rd-card::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0; background: var(--cor); }
 .t-gestora { --cor: var(--verde); } .t-guru { --cor: #6b4fa3; } .t-fato { --cor: var(--tijolo); }
-.t-insider { --cor: var(--ocre); } .t-carta { --cor: #2f6a8a; } .t-mercado { --cor: var(--tinta-2); } .t-manual { --cor: #a3487a; } .t-discussao { --cor: #1185fe; } .t-analise { --cor: #8a5a2f; }
+.t-insider { --cor: var(--ocre); } .t-carta { --cor: #2f6a8a; } .t-lead { --cor: var(--cor-lead); } .t-mercado { --cor: var(--tinta-2); } .t-manual { --cor: #a3487a; } .t-discussao { --cor: #1185fe; } .t-analise { --cor: #8a5a2f; }
 .rd-card header { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--tinta-3); }
 .rd-ico { color: var(--cor); font-size: 14px; width: 16px; text-align: center; }
 .rd-tipo { text-transform: uppercase; letter-spacing: .06em; color: var(--cor); font-weight: 600; }
@@ -153,7 +155,7 @@
 .rd-fatos .rd-quando { font: 12px var(--mono); color: var(--tinta-3); margin: 0; }
 .rd-fatos .rd-ico { display: inline-block; width: 14px; }
 .rd-fatos .t-gestora { color: var(--verde); } .rd-fatos .t-insider { color: var(--ocre); } .rd-fatos .t-fato { color: var(--tijolo); }
-.rd-fatos .t-carta { color: #2f6a8a; } .rd-fatos .t-discussao { color: #1185fe; } .rd-fatos .t-guru { color: #6b4fa3; } .rd-fatos .t-analise { color: #8a5a2f; }
+.rd-fatos .t-carta { color: #2f6a8a; } .rd-fatos .t-lead { color: var(--cor-lead); } .rd-fatos .t-discussao { color: #1185fe; } .rd-fatos .t-guru { color: #6b4fa3; } .rd-fatos .t-analise { color: #8a5a2f; }
 .rd-proximo { margin: 0; font-size: 14px; background: var(--trilho); border-radius: 10px; padding: 9px 12px; }
 .rd-proximo strong { color: var(--cor); }
 .rd-pauta footer { display: flex; justify-content: flex-end; }
@@ -184,7 +186,16 @@
 .rd-voz li a:first-child { text-decoration: none; } .rd-voz li a:first-child:hover { text-decoration: underline; }
 .rd-voz .rd-tk { font-size: 11px; padding: 2px 5px; }
 .rd-peso { font: 500 11px var(--mono); color: var(--tinta-3); }
-.rd-voz.t-analise { --cor: #8a5a2f; } .rd-voz.t-carta { --cor: #2f6a8a; } .rd-voz.t-discussao { --cor: #1185fe; }
+.rd-voz.t-analise { --cor: #8a5a2f; } .rd-voz.t-carta { --cor: #2f6a8a; } .rd-voz.t-discussao { --cor: #1185fe; } .rd-voz.t-lead { --cor: var(--cor-lead); }
+.rd-vozes-mais { margin-top: 14px; padding-top: 10px; border-top: 1px dashed var(--linha); }
+.rd-vozes-mais summary { cursor: pointer; font-size: 13px; font-weight: 500; color: var(--tinta-2); width: fit-content; padding: 2px 0; }
+.rd-vozes-mais summary:hover { color: var(--tinta); }
+.rd-vozes-mais summary:focus-visible { outline: 2px solid var(--serie-1); outline-offset: 2px; border-radius: 4px; }
+.rd-vozes-mais .rd-vozes-grade { margin-top: 12px; }
+@media (max-width: 520px) {
+  .rd-vozes { padding: 12px 14px 14px; }
+  .rd-vozes-grade { grid-template-columns: 1fr; }
+}
 /* ponte com catalisadores, teses e laboratório */
 .rd-ponte { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 16px 20px; margin: 0 0 20px; font-size: 14px; }
 .rd-ponte h2 { font: 600 12px/1 var(--sans); text-transform: uppercase; letter-spacing: .06em; color: var(--tinta-3); margin: 0 0 10px; }
