@@ -675,3 +675,24 @@ def test_leitor_cartas_estados_cadencia_sucesso_e_privacidade(home):
     corrompido = componentes()["leitor_cartas"]
     assert corrompido["status"] == "falhou"
     assert all(v not in json.dumps(corrompido) for v in (SENTINELA, TICKER))
+
+
+def test_radar_subfonte_bluesky_autor_anonimizada_em_saude(home):
+    radar(AGORA - timedelta(hours=1))
+    handle_sentinela = f"{SENTINELA}.bsky.social"
+    with closing(rbase.abrir()) as c:
+        rbase.registrar_coleta(
+            c,
+            f"bluesky:{handle_sentinela}",
+            rbase.COM_NOVIDADES,
+            {"versao_status": 1, "novos": 2, "detalhe": SENTINELA},
+            ts=ts(AGORA - timedelta(minutes=30)),
+        )
+    s = saude.resumo(agora_em=AGORA)
+    fontes = s["componentes"]["radar"]["fontes"]
+    assert "bluesky:1" in fontes
+    assert fontes["bluesky:1"]["nome"] == "Autor Bluesky 1"
+    assert fontes["bluesky:1"]["grupo"] == "discussoes"
+    assert fontes["bluesky:1"]["status"] == "ok"
+    payload = json.dumps(s)
+    assert SENTINELA not in payload and handle_sentinela not in payload

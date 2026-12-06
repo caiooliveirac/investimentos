@@ -128,6 +128,21 @@ def _bloqueio_robots(cli: httpx.Client, cache: dict, url: str) -> dict | None:
     return None
 
 
+def _get_publico(cli: httpx.Client, cache: dict, url: str) -> tuple[httpx.Response | None, dict | None]:
+    """Revalida robots antes de cada salto de um feed público."""
+    for _ in range(cli.max_redirects + 1):
+        if sec_contato.eh_sec(urlsplit(url).hostname):
+            raise ValueError("Feed público redirecionado para SEC.")
+        bloqueio = _bloqueio_robots(cli, cache, url)
+        if bloqueio:
+            return None, bloqueio
+        r = cli.get(url, headers={"User-Agent": _ua_coleta()}, follow_redirects=False)
+        if not cli.follow_redirects or r.next_request is None:
+            return r, None
+        url = str(r.next_request.url)
+    raise httpx.TooManyRedirects("Limite de redirecionamentos atingido.")
+
+
 _noticias_cache: dict[str, tuple[list[tuple[str, bytes]], list[str]]] = {}
 
 
@@ -141,9 +156,11 @@ def _conteudos_noticias(cli: httpx.Client, cfg: dict, robots_cache: dict) -> tup
     falhas: list[str] = []
     for pub in cfg.get("noticias_rss", feeds.NOTICIAS_RSS_PADRAO):
         try:
-            if _bloqueio_robots(cli, robots_cache, pub["url"]):
-                continue  # veto é regra da publicação, não falha: tirar da lista em radar.json
-            r = cli.get(pub["url"], headers={"User-Agent": _ua_coleta()})
+            r, bloqueio = _get_publico(cli, robots_cache, pub["url"])
+            if bloqueio:
+                if bloqueio["status"] == ERRO:
+                    falhas.append(f"{pub['nome']}: {bloqueio['detalhe']}")
+                continue
             r.raise_for_status()
             feeds.ler_feed(r.content)
             out.append((pub["nome"], r.content))
@@ -180,12 +197,46 @@ def _corte_semana() -> str:
     return (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
 
 
-def _cota_de_leads(c: sqlite3.Connection, fonte: str, itens: list, corte: str, teto: int = 5) -> list:
-    """Notícias, podcasts e vídeos são pistas: no máximo `teto` novas por fonte por semana.
-    Tira as já gravadas antes de cortar, para a cota não ficar presa nas mesmas manchetes."""
-    ja = c.execute("SELECT COUNT(*) FROM itens WHERE fonte=? AND tipo='lead' AND coletado_em>=?", (fonte, corte)).fetchone()[0] or 0
+def _teto_semanal(cfg_fonte: dict, *, padrao_lead: int = 5, sempre: bool = False) -> int | None:
+    if "cota_semanal" in cfg_fonte and cfg_fonte["cota_semanal"] is not None:
+        return int(cfg_fonte["cota_semanal"])
+    if sempre or cfg_fonte.get("item") == "lead":
+        return padrao_lead
+    return None
+
+
+def _cota_semanal(
+    c: sqlite3.Connection,
+    fonte: str,
+    itens: list,
+    corte: str,
+    teto: int = 5,
+    *,
+    tipo: str | None = None,
+) -> list:
+    """No máximo `teto` itens novos por fonte por semana (opcionalmente filtrado por `tipo`).
+    Tira os já gravados antes de cortar, para a cota não ficar presa nos mesmos itens."""
+    if tipo is not None:
+        ja = c.execute(
+            "SELECT COUNT(*) FROM itens WHERE fonte=? AND tipo=? AND coletado_em>=?",
+            (fonte, tipo, corte),
+        ).fetchone()[0] or 0
+    else:
+        ja = c.execute(
+            "SELECT COUNT(*) FROM itens WHERE fonte=? AND coletado_em>=?",
+            (fonte, corte),
+        ).fetchone()[0] or 0
     existentes = {r[0] for r in c.execute("SELECT chave FROM itens WHERE fonte=?", (fonte,))}
-    return [it for it in itens if it.chave not in existentes][: max(0, teto - int(ja))]
+    novos = {}
+    for it in itens:
+        if it.chave not in existentes:
+            novos.setdefault(it.chave, it)
+    return list(novos.values())[: max(0, int(teto) - int(ja))]
+
+
+def _cota_de_leads(c: sqlite3.Connection, fonte: str, itens: list, corte: str, teto: int = 5) -> list:
+    """Notícias, podcasts e vídeos são pistas: no máximo `teto` novas por fonte por semana."""
+    return _cota_semanal(c, fonte, itens, corte, teto=teto, tipo="lead")
 
 
 def carregar_config() -> dict:
@@ -274,8 +325,9 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
                             continue
                         vistos.setdefault(it.chave, it)
                 itens = list(vistos.values())
-                if fonte.get("item") == "lead":
-                    itens = _cota_de_leads(c, fonte["nome"], itens, corte_semana)
+                teto = _teto_semanal(fonte)
+                if teto is not None:
+                    itens = _cota_semanal(c, fonte["nome"], itens, corte_semana, teto=teto, tipo=fonte.get("item", "carta"))
                 n = gravar(c, itens, commit=False)
                 c.commit()
                 return _com_falhas_de_publicacao(_sucesso(n, itens=len(itens), publicacoes=len(conteudos)), falhas)
@@ -283,20 +335,21 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
                 # EDGAR segue a política própria de acesso (contato privado e ritmo):
                 # sem contato válido não há requisição alguma, nem ao robots.txt.
                 sec_contato.contato()
+                # Em host SEC o contato privado substitui o cabeçalho; não vai a terceiros.
+                r = sec_contato.get(cli, fonte["url"], headers={"User-Agent": _ua_coleta()})
             else:
-                bloqueio = _bloqueio_robots(cli, robots_cache, fonte["url"])
+                r, bloqueio = _get_publico(cli, robots_cache, fonte["url"])
                 if bloqueio:
                     return bloqueio
-            # Em host SEC o contato privado substitui este cabeçalho; ele não vai a terceiros.
-            r = sec_contato.get(cli, fonte["url"], headers={"User-Agent": _ua_coleta()})
             r.raise_for_status()
             primeira = not c.execute("SELECT 1 FROM itens WHERE fonte=? LIMIT 1", (fonte["nome"],)).fetchone()
             if fonte.get("tipo") == "pagina":
                 itens = feeds.de_pagina(fonte, r.text, validos)
             else:
                 itens = feeds.de_rss(fonte, r.content, validos)
-            if fonte.get("item") == "lead":
-                itens = _cota_de_leads(c, fonte["nome"], itens, corte_semana)
+            teto = _teto_semanal(fonte)
+            if teto is not None:
+                itens = _cota_semanal(c, fonte["nome"], itens, corte_semana, teto=teto, tipo=fonte.get("item", "carta"))
             n = gravar(c, itens, commit=False)
             if primeira and fonte.get("tipo") == "pagina" and n:
                 # acervo antigo não entra no feed como novidade
@@ -514,11 +567,12 @@ def rodar_13f(c: sqlite3.Connection, cfg: dict) -> dict:
 
 
 def _cliente_bluesky() -> httpx.Client:
-    """Busca pública; se a Bluesky exigir login, usa uma conta grátis (INVESTIR_BSKY_HANDLE e
+    """Sessão autenticada no Bluesky via conta grátis (INVESTIR_BSKY_HANDLE e
     INVESTIR_BSKY_APP_PASSWORD, senha de app) em /etc/investir/radar.env."""
-    h, senha = os.environ.get("INVESTIR_BSKY_HANDLE"), os.environ.get("INVESTIR_BSKY_APP_PASSWORD")
+    h = (os.environ.get("INVESTIR_BSKY_HANDLE") or "").strip()
+    senha = (os.environ.get("INVESTIR_BSKY_APP_PASSWORD") or "").strip()
     if not (h and senha):
-        return httpx.Client(timeout=30, headers=UA_PADRAO)
+        raise ValueError("Credenciais do Bluesky incompletas.")
     r = httpx.post("https://bsky.social/xrpc/com.atproto.server.createSession",
                    json={"identifier": h, "password": senha}, timeout=30)
     r.raise_for_status()
@@ -567,6 +621,18 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
     def bsky():
         if not cfg.get("bluesky", True):
             return {"status": DESABILITADA, "detalhe": "Bluesky desabilitada em radar.json."}
+        handle = (os.environ.get("INVESTIR_BSKY_HANDLE") or "").strip()
+        senha = (os.environ.get("INVESTIR_BSKY_APP_PASSWORD") or "").strip()
+        if not handle and not senha:
+            return {
+                "status": DESABILITADA,
+                "detalhe": "Busca por ticker no Bluesky exige INVESTIR_BSKY_HANDLE e INVESTIR_BSKY_APP_PASSWORD.",
+            }
+        if not (handle and senha):
+            return {
+                "status": ERRO,
+                "detalhe": "Configuração incompleta do Bluesky: defina INVESTIR_BSKY_HANDLE e INVESTIR_BSKY_APP_PASSWORD.",
+            }
         if erro_contexto or not alvos:
             return erro_contexto or sem_alvos
         with _cliente_bluesky() as bc:
@@ -616,8 +682,23 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
 
     res = {f: _executar(c, f, coleta) for f, coleta in
            (("bluesky", bsky), ("x", x), ("google_noticias", google))}
+    for autor in cfg.get("bluesky_autores", []):
+        def bluesky_autor(autor=autor):
+            bloqueio = _bloqueio_robots(cli, robots_cache, discussoes.url_bluesky_autor(autor))
+            if bloqueio:
+                return bloqueio
+            itens = discussoes.bluesky_autor(cli, autor, validos)
+            teto = _teto_semanal(autor, sempre=True)
+            tipo_autor = autor.get("item", "lead")
+            if teto is not None:
+                itens = _cota_semanal(c, f"Bluesky · {autor['nome']}", itens, corte_semana, teto=teto, tipo=tipo_autor)
+            n = gravar(c, itens, commit=False)
+            c.commit()
+            return _sucesso(n, itens=len(itens))
+        chave = f"bluesky:{autor['nome']}"
+        res[chave] = _executar(c, chave, bluesky_autor)
     for canal in cfg.get("youtube", []):
-        def youtube():
+        def youtube(canal=canal):
             url = discussoes.YT_RSS.format(cid=canal["channel_id"])
             bloqueio = _bloqueio_robots(cli, robots_cache, url)
             if bloqueio:
@@ -625,8 +706,9 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
             r = cli.get(url, headers={"User-Agent": _ua_coleta()})
             r.raise_for_status()
             itens = discussoes.youtube(r.content, canal, validos)
-            if canal.get("item") == "lead":
-                itens = _cota_de_leads(c, f"YouTube · {canal['nome']}", itens, corte_semana)
+            teto = _teto_semanal(canal)
+            if teto is not None:
+                itens = _cota_semanal(c, f"YouTube · {canal['nome']}", itens, corte_semana, teto=teto, tipo=canal.get("item", "discussao"))
             return _sucesso(gravar(c, itens))
         chave = f"youtube:{canal['nome']}"
         res[chave] = _executar(c, chave, youtube)
@@ -866,17 +948,17 @@ def _rodar(fontes: list[str] | None) -> dict:
         with closing(m):
             definir_apelidos(mk.apelidos(m))
     with closing(abrir()) as c:
-        def com_http(fn):
-            with httpx.Client(timeout=600, headers=UA_PADRAO, follow_redirects=True) as cli:
+        def com_http(fn, *, timeout: float = 600):
+            with httpx.Client(timeout=timeout, headers=UA_PADRAO, follow_redirects=True) as cli:
                 return fn(c, cfg, cli)
 
         coletas = {
             "mercado": lambda: rodar_mercado(c),
-            "feeds": lambda: com_http(rodar_feeds),
-            "cda": lambda: com_http(rodar_cda),
+            "feeds": lambda: com_http(rodar_feeds, timeout=30),
+            "cda": lambda: com_http(rodar_cda, timeout=600),
             "13f": lambda: rodar_13f(c, cfg),
-            "discussoes": lambda: com_http(rodar_discussoes),
-            "historico": lambda: com_http(rodar_historico),
+            "discussoes": lambda: com_http(rodar_discussoes, timeout=30),
+            "historico": lambda: com_http(rodar_historico, timeout=600),
             "trechos": lambda: trechos.coletar(c),
         }
 
