@@ -737,9 +737,12 @@ def test_noticia_nao_vira_carta_cota_semanal_e_radar_leads(home):
         cfg = {"feeds": [], "google_news": [{"nome": "Guepardo", "q": "Guepardo", "max": 8}],
                "noticias_rss": [{"nome": "Publicação", "url": "https://news.test/rss"}]}
         res = rcoletor.rodar_feeds(rc, cfg, cli)
-        assert res["subfontes"]["feed:Notícias · Guepardo"]["novos"] == 5
+        # As 5 matérias que o motor de fontes já gravou não voltam por outra busca: entram as 3 restantes.
+        assert res["subfontes"]["feed:Notícias · Guepardo"]["novos"] == 3
         rows = rc.execute("SELECT tipo FROM itens WHERE fonte='Notícias · Guepardo'").fetchall()
-        assert len(rows) == 5 and all(r["tipo"] == "lead" for r in rows)
+        assert len(rows) == 3 and all(r["tipo"] == "lead" for r in rows)
+        urls = [r[0] for r in rc.execute("SELECT url FROM itens")]
+        assert len(urls) == len(set(urls))
 
 
 def test_reclassificar_noticias_exige_backup_e_reverte(home):

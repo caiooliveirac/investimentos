@@ -48,12 +48,30 @@ _NOMES_FORA = {"b3", "bolsa", "ibovespa", "sudeste", "nordeste", "sul", "norte",
 DOMINANCIA = 1.5
 
 
+def ocorrencias(nome: str, trecho: str) -> list[re.Match]:
+    """Citações do nome que contam: fora crédito de gráfico ("Fonte: HIX e BTG") e linha de tabela
+    ("Compass -0,2%"), que não dizem nada sobre a empresa."""
+    nome = (nome or "").strip()
+    if not nome:
+        return []
+    out = []
+    for m in re.finditer(r"(?<!\w)" + re.escape(nome) + r"(?!\w)", trecho or ""):
+        if _FONTE.search(trecho[max(0, m.start() - 40):m.start()]) or _NUMERO_DE_TABELA.match(trecho, m.end()):
+            continue
+        out.append(m)
+    return out
+
+
+_FONTE = re.compile(r"\bFontes?:")
+_NUMERO_DE_TABELA = re.compile(r"\s*[-+−]?\s?\d+(?:[,.]\d+)?\s*(?:%|p\.?p\.?|bps)")
+
+
 def nome_no_texto(nome: str, trecho: str) -> bool:
     """O nome aparece como nome próprio (com maiúscula e palavra inteira), não como palavra comum ("viver")."""
     nome = (nome or "").strip()
     if len(nome) < 3 or nome.lower() in _NOMES_FORA or not nome[0].isupper() and not nome[0].isdigit():
         return False
-    return re.search(r"(?<!\w)" + re.escape(nome) + r"(?!\w)", trecho) is not None
+    return bool(ocorrencias(nome, trecho))
 
 
 # Material de crédito/renda fixa fala de emissores de dívida, não de tese em ações.
@@ -66,40 +84,82 @@ def limpar(trecho: str) -> str:
     return _HIFEN.sub(r"\1", " ".join((trecho or "").split()))
 
 
-# Cabeçalhos que o PDF cola no início do parágrafo ("Índice 2", "Indice 3 Nesse contexto ...").
+# Cabeçalhos que o PDF cola no início do parágrafo ("Índice 2", "Indice 3 Nesse contexto ...") e o
+# cabeçalho de página das cartas ("CARTA AOS INVESTIDORES: JULHO DE 2026 | HIX CAPITAL 20 OceanPact ...").
 _CABECALHO = re.compile(r"^(?:[ÍI]ndice|Sum[áa]rio)\s*\d*\s*", re.IGNORECASE)
+_CABECALHO_PAGINA = re.compile(r"^\s*CARTAS? (?:AOS?|DO|DE) [^|]{0,80}\|[^0-9|]{0,40}?\b\d{1,3}\s+")
 # Fim de frase seguido de início de frase (maiúscula, número ou aspas).
 _FRASE = re.compile(r"(?<=[.!?;])\s+(?=[\"“(]?[A-ZÀ-Ú0-9])")
+# Frase de mercado em geral: a empresa entra como parte do índice ("Ibovespa ex-Petro e Vale").
+_MACRO = re.compile(r"Ibovespa|\bIBOV\b|\bíndice\b|\bex-[A-Z]|S&P", re.IGNORECASE)
+
+
+def abre_a_secao(nome: str, titulo: str) -> bool:
+    """O nome abre o título da seção ("OceanPact A fusão..."), ou o abre depois de um rótulo em
+    maiúsculas ("INCORPORADORAS MINHA CASA MINHA VIDA | TENDA E PLANO&PLANO"). Empresa citada na prosa
+    que segue o título não é dona da seção."""
+    inicios = [titulo]
+    partes = titulo.split("|")
+    for i in range(1, len(partes)):
+        rotulo = "|".join(partes[:i])
+        if rotulo.strip() and rotulo == rotulo.upper():
+            inicios.append(partes[i] if i == len(partes) - 1 else "|".join(partes[i:]))
+    padrao = re.compile(re.escape(nome) + r"(?!\w)", re.IGNORECASE)
+    return any(padrao.match(s.lstrip()) for s in inicios)
+
+
+def titulo_da_pagina(trecho: str) -> str | None:
+    """Título da seção logo depois do cabeçalho de página, quando a janela começa nele."""
+    m = _CABECALHO_PAGINA.match(trecho or "")
+    return trecho[m.end():m.end() + 70] if m else None
+
+
+def _sem_cabecalho(trecho: str) -> str:
+    t = _CABECALHO_PAGINA.sub("", trecho or "")
+    return _CABECALHO.sub("", t).strip()
 
 
 def recortar(nome: str, trecho: str) -> str:
-    """O trecho começa na primeira frase que cita a empresa.
+    """O trecho começa na frase da primeira citação que conta (fora tabela e crédito de gráfico).
 
-    A janela da triagem às vezes começa no parágrafo anterior (fim do texto sobre outra empresa) ou num
-    cabeçalho de página; o que vem antes da primeira citação não é sobre ela."""
-    t = _CABECALHO.sub("", trecho or "").strip()
-    padrao = re.compile(r"(?<!\w)" + re.escape((nome or "").strip()) + r"(?!\w)")
-    m = padrao.search(t)
-    if not nome or m is None:
-        return t
+    A janela da triagem é uma fatia de texto que às vezes começa no parágrafo anterior (fim do texto sobre
+    outra empresa), numa tabela ou num cabeçalho de página; o que vem antes não é sobre ela. Sem citação
+    que conte, devolve vazio."""
+    t = _sem_cabecalho(trecho)
+    achados = ocorrencias(nome, t)
+    if not achados:
+        return ""
     inicio = 0
     for f in _FRASE.finditer(t):
-        if f.end() > m.start():
+        if f.end() > achados[0].start():
             break
         inicio = f.end()
     return t[inicio:]
 
 
 def contagem(nome: str, trecho: str) -> int:
-    return len(re.findall(r"(?<!\w)" + re.escape((nome or "").strip()) + r"(?!\w)", trecho)) if nome else 0
+    return len(ocorrencias(nome, trecho))
 
 
 def assunto_principal(nome: str, trecho: str) -> bool:
     """A empresa é o assunto do parágrafo, não uma citação de passagem (cliente, concorrente, índice):
-    o nome abre o parágrafo ou volta a aparecer nele."""
-    padrao = re.compile(r"(?<!\w)" + re.escape((nome or "").strip()) + r"(?!\w)")
-    achados = [m.start() for m in padrao.finditer(trecho)]
-    return bool(achados) and (achados[0] < min(150, 0.3 * len(trecho)) or len(achados) >= 2)
+    o nome abre o parágrafo, fora de frase sobre o mercado em geral, ou volta a aparecer nele."""
+    achados = ocorrencias(nome, trecho)
+    if not achados:
+        return False
+    if len(achados) >= 2:
+        return True
+    # Só a parte da frase logo antes do nome: "Ibovespa ex-Petro e Vale" é a Vale como parte do índice;
+    # "A Compass negocia com desconto em relação ao índice" continua sendo sobre a Compass.
+    antes = trecho[:achados[0].start()].rsplit(". ", 1)[-1][-40:]
+    return achados[0].start() < min(150, 0.3 * len(trecho)) and not _MACRO.search(antes)
+
+
+def sobrepostas(a: str, b: str, n: int = 120) -> bool:
+    """Duas janelas cobrem a mesma passagem quando um pedaço do começo ou do fim de uma está na outra."""
+    curta, longa = sorted((a, b), key=len)
+    pedacos = [curta[:n], curta[-n:]] if len(curta) > n else [curta]
+    return any(p in longa for p in pedacos)
 
 
 def dia_do_documento(d: dict, hoje: date) -> str | None:
@@ -217,6 +277,14 @@ def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
     corte = (hoje - timedelta(days=JANELA_DIAS)).isoformat()
     # Menções por documento, página e empresa (só nomes próprios específicos), para saber de quem é a seção.
     por_pagina: dict[tuple[str, int], dict[str, int]] = {}
+    # Página que abre com título de seção ("... | HIX CAPITAL 20 OceanPact A fusão com a CBO") é dessa empresa.
+    donos_pagina: dict[tuple[str, int], set[str]] = {}
+    for m in mencoes:
+        titulo = titulo_da_pagina(limpar(m["trecho"]))
+        nome = (m["nome_citado"] or "").strip()
+        if (m["pagina"] is not None and titulo and len(nome) >= 3 and nome.lower() not in _NOMES_FORA
+                and abre_a_secao(nome, titulo)):
+            donos_pagina.setdefault((m["documento"], m["pagina"]), set()).add(m["empresa"])
     for m in mencoes:
         if m["pagina"] is None or not nome_no_texto(m["nome_citado"], m["trecho"] or ""):
             continue
@@ -226,6 +294,9 @@ def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
     def dono_da_secao(doc: str, pagina: int | None, empresa: str) -> bool:
         if pagina is None:
             return True
+        donos = donos_pagina.get((doc, pagina))
+        if donos:
+            return empresa in donos
         soma: dict[str, int] = {}
         for p in (pagina - 1, pagina, pagina + 1):
             for e, k in por_pagina.get((doc, p), {}).items():
@@ -261,8 +332,12 @@ def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
         if n[emp] < melhor or sum(1 for v in n.values() if v == melhor) > 1:
             continue
         g = grupos.setdefault((doc, emp), [])
-        if all(texto != x["texto"] for x in g):
+        # Janelas vizinhas se sobrepõem: fica a mais longa de cada passagem.
+        repetida = next((x for x in g if sobrepostas(texto, x["texto"])), None)
+        if repetida is None:
             g.append({"texto": texto, "pagina": pagina, "nome_citado": nome})
+        elif len(texto) > len(repetida["texto"]):
+            repetida.update(texto=texto, pagina=pagina)
     if not grupos:
         return []
     empresas = _tickers_por_empresa(home, {e for _, e in grupos})
