@@ -108,3 +108,25 @@ Nada foi implantado ou aceito operacionalmente nesta revisão.
   `python3 scripts/checar_pr.py --base origin/mission/116`: exit 0,
   669 arquivos, zero ocorrências após inclusão dos relatórios.
 - Resultados focados e limitações em [#137](../issue-137/README.md).
+
+## Resolução de conflito com `main` (PR #142)
+
+Após o merge da PR #140 na `main` (`d61b8dc05f1f4cdc05362e9c50308093970ec944`,
+leitor automático de cartas), a mesclagem em `mission/116` (a partir de
+`cc31e21d074b85d75dfc5fab9d1f899579499436`) resultou em auto-merge limpo de
+`src/investir/saude.py` e conflito no final de `tests/test_saude.py`.
+
+- **Resolução (`22614fc`):** preservadas integralmente as duas intenções —
+  asserções de singular/plural e `test_leitor_cartas_estados_cadencia_sucesso_e_privacidade`
+  da `main`, juntamente com `test_radar_subfonte_bluesky_autor_anonimizada_em_saude`
+  da missão #116 (e `"bluesky": "Autor Bluesky"` ao lado de `leitor_cartas` em
+  `src/investir/saude.py`).
+- **Testes focados após resolução:**
+  `uv run pytest -q tests/test_saude.py tests/test_radar_bluesky.py tests/test_radar_vozes.py tests/test_radar_fontes_padrao.py tests/test_leitor_cartas.py tests/test_deploy.py`
+  -> **113 passed, 1 warning in 280.75s**, exit 0.
+- **Suíte completa (UID 1000, candidato de código `22614fc`):**
+  `uv run pytest -q` -> **763 passed, 1 skipped, 1 warning in 430.97s**, exit 0.
+- **Checagens de PR:** `git diff --check` exit 0;
+  `python3 scripts/checar_pr.py --base origin/main` e
+  `python3 scripts/checar_pr.py --base origin/mission/116` -> exit 0,
+  675 arquivos, 0 ocorrências.
