@@ -10,7 +10,7 @@ import hashlib
 import re
 from datetime import UTC, date, datetime, timedelta
 from html import unescape
-from urllib.parse import quote_plus, urljoin
+from urllib.parse import quote_plus, urljoin, urlsplit
 
 import feedparser
 
@@ -101,12 +101,36 @@ def google_news_url(termo: str, janela: str = "7d") -> str:
     return GNEWS.format(q=quote_plus(f"{termo} when:{janela}"))
 
 
+# ---------- GDELT (API pública de notícias, sem conta) ----------
+# O robots.txt do Google Notícias veta /rss para todos os robôs desde dez/2026. A API DOC do GDELT
+# é aberta, sem robots.txt que a vete, e devolve RSS; pede no máximo uma consulta a cada 5 s.
+
+GDELT = "https://api.gdeltproject.org/api/v2/doc/doc?query={q}&mode=artlist&format=rss&sort=datedesc&maxrecords={n}&timespan={t}"
+GDELT_HOST = "api.gdeltproject.org"
+GDELT_INTERVALO_S = 5.5
+NOTICIAS_FONTE = "Notícias (GDELT)"
+
+
+def _janela_gdelt(janela: str) -> str:
+    """'7d' → '7d', '3d' → '3d', '24h' → '24h'; GDELT aceita minutos, horas, dias e semanas."""
+    j = (janela or "7d").strip().lower()
+    return j if re.fullmatch(r"\d+(min|h|d|w)", j) else "7d"
+
+
+def gdelt_url(termo: str, janela: str = "7d", maximo: int = 40) -> str:
+    """Busca em notícias em português. `OR` precisa de parênteses no GDELT; `when:`/`site:` do Google não existem."""
+    q = re.sub(r"\bwhen:\S+", "", termo).replace("site:", "domain:").strip()
+    if re.search(r"\sOR\s", q) and not q.startswith("("):
+        q = f"({q})"
+    return GDELT.format(q=quote_plus(f"{q} sourcelang:portuguese"), n=maximo, t=_janela_gdelt(janela))
+
+
 def fontes_google_news(cfg: dict) -> list[dict]:
-    """Uma fonte RSS por gestora/gestor de `google_news` (notícia é pista/`lead`, nunca `carta`)."""
+    """Uma fonte de notícias por gestora/gestor de `google_news` (pista/`lead`, nunca `carta`), servida pelo GDELT."""
     out = []
     for g in cfg.get("google_news", []):
         out.append({
-            "nome": f"Notícias · {g['nome']}", "url": google_news_url(g["q"], g.get("janela", "7d")),
+            "nome": f"Notícias · {g['nome']}", "url": gdelt_url(g["q"], g.get("janela", "7d")),
             # Notícia de gestora é pista (`lead`), nunca `carta`; casas de análise entram como `analise`.
             "item": "lead" if g.get("item", "lead") == "carta" else g.get("item", "lead"),
             "max": g.get("max", 5), "dias": g.get("dias", 7),
@@ -126,13 +150,13 @@ def noticias_do_papel(ticker: str, conteudo: bytes, hoje: date | None = None, di
         dia = datetime(*t[:6], tzinfo=UTC).date() if t else hoje
         if dia < hoje - timedelta(days=dias) or not e.get("link"):
             continue
-        fonte = (e.get("source") or {}).get("title", "")
+        fonte = (e.get("source") or {}).get("title", "") or (urlsplit(e["link"]).hostname or "").removeprefix("www.")
         manchetes.append({"titulo": _limpo(e.get("title", "")), "url": e["link"], "veiculo": fonte, "data": dia.isoformat()})
     if not manchetes:
         return None
     top = manchetes[:5]
     return Item(
-        chave=f"gnews:{ticker}:{hoje.isoformat()}", tipo="discussao", fonte="Google Notícias", data_evento=hoje,
+        chave=f"gnews:{ticker}:{hoje.isoformat()}", tipo="discussao", fonte=NOTICIAS_FONTE, data_evento=hoje,
         titulo=f"{len(manchetes)} notícias sobre {ticker} em {dias} dias",
         resumo=" · ".join(m["titulo"][:140] for m in top[:3]), url=top[0]["url"], tickers=[ticker],
         forca=min(0.55, 0.2 + len(manchetes) / 40), payload={"noticias": len(manchetes), "destaques": top},

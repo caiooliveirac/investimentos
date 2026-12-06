@@ -361,13 +361,41 @@ GNEWS_XML = """<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
 </channel></rss>""".encode()
 
 
-def test_google_news_url_e_fontes():
+def test_noticias_vem_do_gdelt_e_fontes():
+    """O robots.txt do Google Notícias veta /rss; as buscas de notícia usam a API DOC do GDELT."""
+    from urllib.parse import parse_qs, urlsplit
+
     from investir.radar import feeds
 
-    u = feeds.google_news_url('"Guepardo Investimentos"')
-    assert u.startswith("https://news.google.com/rss/search?q=%22Guepardo+Investimentos%22+when%3A7d")
+    u = urlsplit(feeds.gdelt_url('"Verde Asset" OR "Stuhlberger" when:7d', "3d"))
+    assert u.hostname == feeds.GDELT_HOST
+    q = parse_qs(u.query)
+    assert q["query"] == ['("Verde Asset" OR "Stuhlberger") sourcelang:portuguese']
+    assert q["format"] == ["rss"] and q["timespan"] == ["3d"] and q["mode"] == ["artlist"]
+    assert parse_qs(urlsplit(feeds.gdelt_url("x", "lixo")).query)["timespan"] == ["7d"]
     fs = feeds.fontes_google_news({"google_news": [{"nome": "Guepardo", "q": '"Guepardo Investimentos"'}]})
     assert fs[0]["nome"] == "Notícias · Guepardo" and fs[0]["item"] == "lead" and fs[0]["dias"] == 7
+    assert urlsplit(fs[0]["url"]).hostname == feeds.GDELT_HOST
+
+
+def test_gdelt_respeita_ritmo_e_tenta_de_novo_apos_429():
+    respostas = [httpx.Response(429), httpx.Response(200, content=b"ok"), httpx.Response(200, content=b"ok2")]
+    pedidos = []
+
+    def responder(req):
+        pedidos.append(req)
+        return respostas.pop(0)
+
+    relogio, esperas = [100.0], []
+    coletor._gdelt_ultimo[0] = 0.0
+    with httpx.Client(transport=httpx.MockTransport(responder)) as cli:
+        def dormir(s):
+            esperas.append(round(s, 1))
+            relogio[0] += s
+        r = coletor._get_gdelt(cli, "https://api.gdeltproject.org/x", sleep=dormir, monotonic=lambda: relogio[0])
+        assert r.content == b"ok" and len(pedidos) == 2 and esperas == [16.5]
+        coletor._get_gdelt(cli, "https://api.gdeltproject.org/x", sleep=dormir, monotonic=lambda: relogio[0])
+        assert esperas[-1] == 5.5 and pedidos[-1].headers["User-Agent"].startswith("investir-pessoal")
 
 
 def test_padrao_json_podcasts_e_youtube_sao_lead():
@@ -779,7 +807,7 @@ def sem_rede(home, monkeypatch):
     respostas = {}
 
     def responder(req):
-        if req.url.host not in ("fixture.invalid", "public.api.bsky.app", "news.google.com", "data.sec.gov", "www.sec.gov"):
+        if req.url.host not in ("fixture.invalid", "public.api.bsky.app", "news.google.com", "api.gdeltproject.org", "data.sec.gov", "www.sec.gov"):
             pytest.fail("Host inesperado no teste")
         chave = str(req.url)
         if req.url.path == "/robots.txt" and chave not in respostas:
@@ -792,6 +820,7 @@ def sem_rede(home, monkeypatch):
         return resp
 
     monkeypatch.setattr(coletor, "carregar_config", lambda: cfg)
+    monkeypatch.setattr(feeds, "GDELT_INTERVALO_S", 0)
     monkeypatch.setattr(httpx, "Client", lambda *a, **kw: cliente_real(
         *a, **kw, transport=httpx.MockTransport(responder)))
     monkeypatch.setattr(httpx, "post", lambda *a, **kw: pytest.fail("Login inesperado"))
@@ -915,7 +944,7 @@ def test_radar_discussoes_parcial_mesmo_sem_itens(sem_rede, monkeypatch):
 
     monkeypatch.setattr(discussoes, "bluesky", busca)
     for tk in ("TEST3", "TEST4"):
-        respostas[feeds.google_news_url(tk, "3d")] = httpx.Response(200, content=RSS_VAZIO)
+        respostas[feeds.gdelt_url(tk, "3d")] = httpx.Response(200, content=RSS_VAZIO)
     r = coletor.rodar(["discussoes"])["discussoes"]
     assert r["status"] == rb.PARCIAL and r["novos"] == 0
     b = r["subfontes"]["bluesky"]
@@ -938,7 +967,7 @@ def test_radar_erro_de_login_nao_impede_outras_fontes_nem_vaza_segredo(sem_rede,
         raise RuntimeError(segredo)
 
     monkeypatch.setattr(coletor, "_cliente_bluesky", login)
-    respostas[feeds.google_news_url("TEST3", "3d")] = httpx.Response(200, content=RSS_VAZIO)
+    respostas[feeds.gdelt_url("TEST3", "3d")] = httpx.Response(200, content=RSS_VAZIO)
     codigo, r = _cli(monkeypatch, capsys, "discussoes")
     assert codigo == 0 and r["status"] == rb.PARCIAL
     assert r["fontes"]["discussoes"]["subfontes"]["google_noticias"]["status"] == rb.SEM_NOVIDADES

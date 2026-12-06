@@ -56,6 +56,29 @@ def home(tmp_path, monkeypatch):
     return tmp_path
 
 
+def test_nome_precisa_aparecer_como_nome_proprio():
+    assert trechos.nome_no_texto("Empresa Teste", ARGUMENTO)
+    assert not trechos.nome_no_texto("Viver", "É preciso viver o ciclo inteiro antes de concluir.")
+    assert not trechos.nome_no_texto("B3", "As ações listadas na B3 caíram.")
+    assert not trechos.nome_no_texto("Teste", "Os Testes mostraram outra coisa.")
+
+
+def test_itens_que_a_regra_nao_produz_mais_saem_se_nao_triados(home):
+    with closing(rb.abrir()) as c:
+        rb.gravar(c, [rb.Item(chave=f"trecho:{k}:x", tipo="carta", fonte="X", titulo=k, data_evento=d)
+                      for k, d in (("velho", "2026-11-01"), ("guardado", "2026-11-01"), ("vinculado", "2026-11-01"),
+                                   ("com_acao", "2026-11-01"), ("antigo", "2025-01-01"))])
+        c.execute("UPDATE itens SET estado='guardado' WHERE chave='trecho:guardado:x'")
+        c.execute("UPDATE itens SET tese_id=7 WHERE chave='trecho:vinculado:x'")
+        c.execute("INSERT INTO acoes (ts, item_id, acao) SELECT 'x', id, 'vincular' FROM itens WHERE chave='trecho:com_acao:x'")
+        c.commit()
+        r = trechos.coletar(c, home, HOJE)
+        assert r["retirados"] == 1
+        chaves = {x[0] for x in c.execute("SELECT chave FROM itens")}
+        assert "trecho:velho:x" not in chaves
+        assert {"trecho:guardado:x", "trecho:vinculado:x", "trecho:com_acao:x", "trecho:antigo:x"} <= chaves
+
+
 def test_filtro_de_paragrafo_substantivo():
     assert trechos.substantivo(ARGUMENTO)
     assert not trechos.substantivo(TABELA)

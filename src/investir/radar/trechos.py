@@ -36,6 +36,19 @@ _RUIDO = re.compile(
 )
 
 
+# Índices e nomes que casam com palavras comuns: a triagem resolve, mas quase nunca é a empresa.
+_TICKERS_FORA = re.compile(r"^(IBOV|IBXX|IBXL|SMLL|IDIV|IFIX|BOVA|IVVB)")
+_NOMES_FORA = {"b3", "bolsa", "ibovespa"}
+
+
+def nome_no_texto(nome: str, trecho: str) -> bool:
+    """O nome aparece como nome próprio (com maiúscula e palavra inteira), não como palavra comum ("viver")."""
+    nome = (nome or "").strip()
+    if len(nome) < 3 or nome.lower() in _NOMES_FORA or not nome[0].isupper() and not nome[0].isdigit():
+        return False
+    return re.search(r"(?<!\w)" + re.escape(nome) + r"(?!\w)", trecho) is not None
+
+
 def _ro(p: Path) -> sqlite3.Connection | None:
     if not p.is_file():
         return None
@@ -138,7 +151,7 @@ def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
         dia = (d["data_referencia"] or d["data_publicacao"] or "")[:10]
         if not dia or dia < corte:
             continue
-        if not substantivo(m["trecho"]):
+        if not substantivo(m["trecho"]) or not nome_no_texto(m["nome_citado"], m["trecho"]):
             continue
         g = grupos.setdefault((m["documento"], m["empresa"]), [])
         texto = " ".join(m["trecho"].split())
@@ -154,6 +167,9 @@ def montar(home: Path | None = None, hoje: date | None = None) -> list[Item]:
         if eid not in empresas:
             continue
         nome, tks = empresas[eid]
+        tks = [t for t in tks if not _TICKERS_FORA.match(t)]
+        if not tks:
+            continue
         d = docs[doc_id]
         # Os mais longos primeiro: são os que explicam a tese; depois volta à ordem do documento.
         escolhidos = sorted(sorted(paragrafos, key=lambda p: -len(p["texto"]))[:MAX_POR_CARTA],
@@ -184,5 +200,17 @@ def coletar(c: sqlite3.Connection, home: Path | None = None, hoje: date | None =
         itens = montar(home, hoje)
     except BasesAusentes as e:
         return {"status": ERRO, "detalhe": str(e)}
-    novos = gravar(c, itens)
-    return {"status": COM_NOVIDADES if novos else SEM_NOVIDADES, "novos": novos, "trechos": len(itens)}
+    novos = gravar(c, itens, commit=False)
+    # Itens de trecho são derivados: os que a regra atual não produz mais saem, desde que ninguém
+    # tenha mexido neles (sem triagem, sem vínculo com tese, sem ação registrada). Os que só saíram
+    # da janela de datas ficam: envelhecer não é motivo para apagar.
+    atuais = {it.chave for it in itens}
+    corte = ((hoje or date.today()) - timedelta(days=JANELA_DIAS)).isoformat()
+    velhos = [r[0] for r in c.execute(
+        "SELECT chave FROM itens i WHERE chave LIKE 'trecho:%' AND estado='novo' AND tese_id IS NULL"
+        " AND triado_em IS NULL AND data_evento >= ? AND NOT EXISTS (SELECT 1 FROM acoes a WHERE a.item_id=i.id)",
+        (corte,)) if r[0] not in atuais]
+    c.executemany("DELETE FROM itens WHERE chave=? AND estado='novo' AND tese_id IS NULL", [(k,) for k in velhos])
+    c.commit()
+    return {"status": COM_NOVIDADES if novos else SEM_NOVIDADES, "novos": novos, "trechos": len(itens),
+            "retirados": len(velhos)}

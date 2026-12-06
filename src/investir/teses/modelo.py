@@ -154,7 +154,8 @@ class Invalidacao(Registro):
 class TeseGuiada(Registro):
     schema_version: Literal["guiada-1"] = "guiada-1"
     ticker: str = Field(pattern=r"^[A-Z0-9][A-Z0-9.-]{0,11}$")
-    emissor: str | None = Field(None, pattern=r"^cvm:\d+$", description="Para métricas fato:* (código CVM)")
+    emissor: str | None = Field(None, pattern=r"^(cvm:\d+|sec:\d{10})$",
+                                description="Para métricas fato:* (código CVM, ou CIK da SEC com 10 dígitos)")
     titulo: str = Field(min_length=1)
     gestora: str = Field(min_length=1, description="Gestora de onde a tese parte")
     resumo: str = Field(min_length=1, description="A tese numa frase, nas suas palavras")

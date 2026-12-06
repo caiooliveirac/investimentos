@@ -1,7 +1,7 @@
 """CLI investir-radar: roda as fontes do radar, cada uma isolada (uma falha não derruba as outras).
 
   investir-radar                 todas as fontes
-  investir-radar mercado feeds   só algumas (mercado, feeds, cda, 13f)
+  investir-radar mercado feeds   só algumas (mercado, feeds, cda, 13f, discussoes, historico, trechos)
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 from importlib.resources import files
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -127,6 +128,23 @@ def _bloqueio_robots(cli: httpx.Client, cache: dict, url: str) -> dict | None:
     return None
 
 
+_gdelt_ultimo = [0.0]
+
+
+def _get_gdelt(cli: httpx.Client, url: str, *, sleep=time.sleep, monotonic=time.monotonic) -> httpx.Response:
+    """Respeita o ritmo pedido pelo GDELT (uma consulta a cada 5 s) e tenta de novo uma vez após 429."""
+    for tentativa in range(2):
+        espera = _gdelt_ultimo[0] + feeds.GDELT_INTERVALO_S * (1 + 2 * tentativa) - monotonic()
+        if espera > 0:
+            sleep(espera)
+        r = cli.get(url, headers={"User-Agent": _ua_coleta()})
+        _gdelt_ultimo[0] = monotonic()
+        if r.status_code != 429:
+            break
+    r.raise_for_status()
+    return r
+
+
 def _corte_semana() -> str:
     return (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
 
@@ -214,9 +232,12 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
                 bloqueio = _bloqueio_robots(cli, robots_cache, fonte["url"])
                 if bloqueio:
                     return bloqueio
-            # Em host SEC o contato privado substitui este cabeçalho; ele não vai a terceiros.
-            r = sec_contato.get(cli, fonte["url"], headers={"User-Agent": _ua_coleta()})
-            r.raise_for_status()
+            if urlsplit(fonte["url"]).hostname == feeds.GDELT_HOST:
+                r = _get_gdelt(cli, fonte["url"])
+            else:
+                # Em host SEC o contato privado substitui este cabeçalho; ele não vai a terceiros.
+                r = sec_contato.get(cli, fonte["url"], headers={"User-Agent": _ua_coleta()})
+                r.raise_for_status()
             primeira = not c.execute("SELECT 1 FROM itens WHERE fonte=? LIMIT 1", (fonte["nome"],)).fetchone()
             if fonte.get("tipo") == "pagina":
                 itens = feeds.de_pagina(fonte, r.text, validos)
@@ -529,20 +550,19 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
 
     def google():
         if not cfg.get("google_news_papeis", True):
-            return {"status": DESABILITADA, "detalhe": "Google Notícias desabilitada em radar.json."}
+            return {"status": DESABILITADA, "detalhe": "Notícias por papel desabilitadas em radar.json."}
         if erro_contexto:
             return erro_contexto
         papeis = alvos[: int(cfg.get("google_news_max_papeis", 15))]
         if not papeis:
             return sem_alvos
         # Todas as buscas usam o mesmo caminho: uma consulta ao robots.txt decide o grupo.
-        bloqueio = _bloqueio_robots(cli, robots_cache, feeds.google_news_url(papeis[0], "3d"))
+        bloqueio = _bloqueio_robots(cli, robots_cache, feeds.gdelt_url(papeis[0], "3d"))
         if bloqueio:
             return bloqueio
 
         def buscar(tk):
-            r = cli.get(feeds.google_news_url(tk, "3d"), headers={"User-Agent": _ua_coleta()})
-            r.raise_for_status()
+            r = _get_gdelt(cli, feeds.gdelt_url(tk, "3d"))
             return feeds.noticias_do_papel(tk, r.content)
         return _por_papel(c, papeis, buscar)
 
@@ -815,6 +835,9 @@ def rodar(fontes: list[str] | None = None) -> dict:
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        print(__doc__)
+        return 0
     try:
         out = rodar(sys.argv[1:] or None)
         resumo = _consolidar(out, desabilitadas_contam=True)
