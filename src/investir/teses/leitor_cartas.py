@@ -208,6 +208,8 @@ BEGIN SELECT RAISE(ABORT, 'só acréscimo'); END;
 
 CREATE TRIGGER IF NOT EXISTS execucoes_update_imutavel BEFORE UPDATE ON execucoes
 WHEN OLD.fim IS NOT NULL
+  OR NEW.fim IS NULL
+  OR NEW.status = 'iniciada'
   OR OLD.id <> NEW.id
   OR OLD.inicio <> NEW.inicio
   OR OLD.dia_local <> NEW.dia_local
@@ -2072,9 +2074,15 @@ def ler_cartas(
             tempo_esgotado = False
             ultimo_modelo = modelo
 
-            with closing(teses_oficina.abrir(caminho_oficina)) as c_oficina:
-                existentes_oficina = _existentes_na_oficina(c_oficina)
+            c_oficina_w: sqlite3.Connection | None = None
+            c_oficina_ro = teses_oficina.abrir_leitura(caminho_oficina)
+            if c_oficina_ro is not None:
+                with closing(c_oficina_ro):
+                    existentes_oficina = _existentes_na_oficina(c_oficina_ro)
+            else:
+                existentes_oficina = set()
 
+            try:
                 for item in fila:
                     if (time.monotonic() - t_ini_mono) >= max_segundos:
                         tempo_esgotado = True
@@ -2496,8 +2504,10 @@ def ler_cartas(
                             slug=slug,
                             construir_tese=_montar_tese_final,
                         )
+                        if c_oficina_w is None:
+                            c_oficina_w = teses_oficina.abrir(caminho_oficina)
                         tid = teses_oficina.criar(
-                            c_oficina,
+                            c_oficina_w,
                             tese_final,
                             autor=f"leitor-cartas/{provedor_real}",
                             nota=f"leitor automático · {gestora_exibicao} ({doc_id})",
@@ -2552,6 +2562,10 @@ def ler_cartas(
                             "descartadas": desc_doc,
                         }
                     )
+
+            finally:
+                if c_oficina_w is not None:
+                    c_oficina_w.close()
 
             # Determina status final da execução (falha/modelo/erro nunca retorna 'ok')
             erro_final: str | None = None

@@ -83,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     a = sub.add_parser("ler-cartas", help="lê cartas novas de gestoras e importa candidatos validados na oficina")
     a.add_argument("--limite-docs", type=int, default=None, help="máximo de documentos avaliados na rodada")
     a.add_argument("--por-gestora", type=int, default=2, help="máximo de documentos por gestora na rodada")
+    a.add_argument("--teto-docs-dia", type=int, default=None, help="teto diário de documentos lidos (America/Bahia)")
     a.add_argument("--teto-chamadas-dia", type=int, default=None, help="teto diário de chamadas ao modelo (America/Bahia)")
     a.add_argument("--max-segundos", type=float, default=1200.0, help="tempo máximo da rodada em segundos")
     a.add_argument("--provedor", default=None, choices=list(leitor_cartas.PROVEDORES_VALIDOS),
@@ -109,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         res = leitor_cartas.ler_cartas(
             limite_docs=args.limite_docs,
             por_gestora=args.por_gestora,
+            teto_docs_dia_override=args.teto_docs_dia,
             teto_chamadas_dia_override=args.teto_chamadas_dia,
             max_segundos=args.max_segundos,
             provedor=args.provedor,
