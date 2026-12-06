@@ -80,7 +80,7 @@ def test_jobs_gestoras_tem_ativacao_explicita_e_escrita_limitada():
         "backfill": {"gestoras", "teses/artefatos", "radar"},
         "ranking": {"gestoras"},
         "teses": {"gestoras", "terminal", "teses/artefatos"},
-        "catalisadores": {"terminal", "pesquisa"},
+        "catalisadores": {"terminal", "pesquisa", "teses/artefatos"},
         "cobertura": {"gestoras"},
     }
     for job, gravaveis in dirs.items():
