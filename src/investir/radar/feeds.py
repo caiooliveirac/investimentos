@@ -46,7 +46,12 @@ def de_rss(fonte: dict, conteudo: bytes, validos: set[str] | None, hoje: date | 
     hoje = hoje or date.today()
     limite = hoje - timedelta(days=int(fonte["dias"])) if fonte.get("dias") else None
     out = []
-    for e in d.entries[: int(fonte.get("max", 30))]:
+    maximo = int(fonte.get("max", 30))
+    # Com termos, o feed é o geral da publicação: procura em todas as entradas e o teto vale para as que casam.
+    entradas = d.entries if fonte.get("termos") else d.entries[:maximo]
+    for e in entradas:
+        if len(out) >= maximo:
+            break
         link = e.get("link")
         if not link:
             continue

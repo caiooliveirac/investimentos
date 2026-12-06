@@ -128,27 +128,37 @@ def _bloqueio_robots(cli: httpx.Client, cache: dict, url: str) -> dict | None:
     return None
 
 
-_noticias_cache: dict[str, list[tuple[str, bytes]]] = {}
+_noticias_cache: dict[str, tuple[list[tuple[str, bytes]], list[str]]] = {}
 
 
-def _conteudos_noticias(cli: httpx.Client, cfg: dict, robots_cache: dict) -> list[tuple[str, bytes]]:
+def _conteudos_noticias(cli: httpx.Client, cfg: dict, robots_cache: dict) -> tuple[list[tuple[str, bytes]], list[str]]:
     """Baixa uma vez por rodada o RSS de cada publicação de `noticias_rss` que o robots.txt permite.
-    Publicação que falha fica de fora (as outras seguem); a lista vazia vira erro em quem a usa."""
+    Devolve (conteúdos, falhas): publicação que falha não derruba as outras, mas fica registrada para a
+    coleta sair `parcial` (lacuna explícita, não sucesso)."""
     if "conteudos" in _noticias_cache:
         return _noticias_cache["conteudos"]
-    out = []
+    out: list[tuple[str, bytes]] = []
+    falhas: list[str] = []
     for pub in cfg.get("noticias_rss", feeds.NOTICIAS_RSS_PADRAO):
         try:
             if _bloqueio_robots(cli, robots_cache, pub["url"]):
-                continue
+                continue  # veto é regra da publicação, não falha: tirar da lista em radar.json
             r = cli.get(pub["url"], headers={"User-Agent": _ua_coleta()})
             r.raise_for_status()
             feeds.ler_feed(r.content)
             out.append((pub["nome"], r.content))
         except (httpx.HTTPError, ValueError) as e:
             log.warning("notícias %s: %s", pub["nome"], _falha(e))
-    _noticias_cache["conteudos"] = out
-    return out
+            falhas.append(f"{pub['nome']}: {_falha(e)}")
+    _noticias_cache["conteudos"] = (out, falhas)
+    return out, falhas
+
+
+def _com_falhas_de_publicacao(res: dict, falhas: list[str]) -> dict:
+    if not falhas or res.get("status") in (ERRO, DESABILITADA):
+        return res
+    detalhe = " ".join(x for x in (res.get("detalhe"), "Publicações sem resposta: " + "; ".join(falhas) + ".") if x)
+    return {**res, "status": PARCIAL, "detalhe": detalhe, "publicacoes_com_falha": falhas}
 
 
 def _corte_semana() -> str:
@@ -231,9 +241,9 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
     for fonte in fontes:
         def coletar():
             if fonte["url"].startswith(feeds.BUSCA_LOCAL):
-                conteudos = _conteudos_noticias(cli, cfg, robots_cache)
+                conteudos, falhas = _conteudos_noticias(cli, cfg, robots_cache)
                 if not conteudos:
-                    return {"status": ERRO, "detalhe": "Nenhuma publicação de notícias respondeu."}
+                    return {"status": ERRO, "detalhe": "Nenhuma publicação de notícias respondeu: " + "; ".join(falhas)}
                 vistos: dict[str, base.Item] = {}
                 for _, conteudo in conteudos:
                     for it in feeds.de_rss(fonte, conteudo, validos):
@@ -243,7 +253,7 @@ def rodar_feeds(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dict:
                     itens = _cota_de_leads(c, fonte["nome"], itens, corte_semana)
                 n = gravar(c, itens, commit=False)
                 c.commit()
-                return _sucesso(n, itens=len(itens), publicacoes=len(conteudos))
+                return _com_falhas_de_publicacao(_sucesso(n, itens=len(itens), publicacoes=len(conteudos)), falhas)
             if sec_contato.eh_sec(urlsplit(fonte["url"]).hostname):
                 # EDGAR segue a política própria de acesso (contato privado e ritmo):
                 # sem contato válido não há requisição alguma, nem ao robots.txt.
@@ -573,10 +583,11 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
         papeis = alvos[: int(cfg.get("google_news_max_papeis", 15))]
         if not papeis:
             return sem_alvos
-        conteudos = _conteudos_noticias(cli, cfg, robots_cache)
+        conteudos, falhas = _conteudos_noticias(cli, cfg, robots_cache)
         if not conteudos:
-            return {"status": ERRO, "detalhe": "Nenhuma publicação de notícias respondeu."}
-        return _por_papel(c, papeis, lambda tk: feeds.noticias_por_papel(tk, conteudos, validos))
+            return {"status": ERRO, "detalhe": "Nenhuma publicação de notícias respondeu: " + "; ".join(falhas)}
+        return _com_falhas_de_publicacao(
+            _por_papel(c, papeis, lambda tk: feeds.noticias_por_papel(tk, conteudos, validos)), falhas)
 
     res = {f: _executar(c, f, coleta) for f, coleta in
            (("bluesky", bsky), ("x", x), ("google_noticias", google))}
@@ -807,7 +818,15 @@ def rodar_historico(c: sqlite3.Connection, cfg: dict, cli: httpx.Client, hoje: d
 
 
 def rodar(fontes: list[str] | None = None) -> dict:
+    # Os feeds das publicações são baixados uma vez por rodada e não passam para a próxima.
     _noticias_cache.clear()
+    try:
+        return _rodar(fontes)
+    finally:
+        _noticias_cache.clear()
+
+
+def _rodar(fontes: list[str] | None) -> dict:
     fontes = list(dict.fromkeys(fontes or base.CADENCIAS))
     cfg, erro_cfg = {}, None
     try:
