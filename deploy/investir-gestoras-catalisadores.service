@@ -12,7 +12,8 @@ UMask=0027
 Environment=INVESTIR_HOME=/var/lib/investir
 EnvironmentFile=-/etc/investir/gestoras.env
 WorkingDirectory=/opt/investir
-# As evidências IPE/SEC reaproveitam o cache de artefatos de pesquisa.
+# As evidências IPE/SEC reaproveitam o cache de artefatos de pesquisa e gravam
+# o texto extraído em teses/artefatos (sem isso a coleta parava com EROFS).
 ExecStart=/opt/investir/.venv/bin/investir-gestoras catalisadores coletar
 ExecStart=/opt/investir/.venv/bin/investir-gestoras catalisadores reconciliar
 TimeoutStartSec=27min
@@ -31,4 +32,4 @@ MemoryDenyWriteExecute=true
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 ReadOnlyPaths=/var/lib/investir
-ReadWritePaths=/var/lib/investir/terminal /var/lib/investir/pesquisa
+ReadWritePaths=/var/lib/investir/terminal /var/lib/investir/pesquisa /var/lib/investir/teses/artefatos
