@@ -1,0 +1,93 @@
+=== Validação em sandbox descartável (2026-12-06) ===
+Comando: INVESTIR_HOME=$(mktemp -d) uv run investir-radar feeds discussoes
+Status geral CLI: parcial (exit code 0)
+Grupo feeds: sucesso_com_novidades | novos itens gravados: 264
+Grupo discussoes (branch base antes do merge de t1): desabilitada | detalhe: Nenhuma fonte habilitada.
+
+--- Fontes RSS/Atom novas cadastradas em padrao.json (59) ---
+Total verificadas: 59 | Com novidades: 52 | Válidas sem novidades na janela: 7 | Falhas/vetos: 0
+
+Com novidades:
+  - Os Economistas (podcast): 1 item(ns)
+  - Touros e Ursos (podcast): 2 item(ns)
+  - Macro Review (podcast): 2 item(ns)
+  - Kinea Investimentos (podcast): 3 item(ns)
+  - Mind Asset · Itaú Asset (podcast): 1 item(ns)
+  - Itaú Views (podcast): 2 item(ns)
+  - Radar do Investidor · BTG (podcast): 1 item(ns)
+  - Terraço Econômico (podcast): 5 item(ns)
+  - Invest Like the Best (podcast): 2 item(ns)
+  - We Study Billionaires (podcast): 5 item(ns)
+  - Masters in Business (podcast): 4 item(ns)
+  - Odd Lots · Bloomberg (podcast): 5 item(ns)
+  - Excess Returns (podcast): 5 item(ns)
+  - Animal Spirits (podcast): 5 item(ns)
+  - Rational Reminder (podcast): 2 item(ns)
+  - The Meb Faber Show (podcast): 2 item(ns)
+  - The Acquirers Podcast (podcast): 4 item(ns)
+  - Paulo Gala (blog): 5 item(ns)
+  - Terraço Econômico (artigos): 2 item(ns)
+  - Dica de Hoje: 5 item(ns)
+  - Aswath Damodaran (Musings on Markets): 4 item(ns)
+  - A Wealth of Common Sense: 5 item(ns)
+  - Of Dollars And Data: 4 item(ns)
+  - Abnormal Returns: 5 item(ns)
+  - TSOH Investment Research: 5 item(ns)
+  - Behind the Balance Sheet: 1 item(ns)
+  - Net Interest: 5 item(ns)
+  - Clark Street Value: 4 item(ns)
+  - Rational Walk: 1 item(ns)
+  - Farnam Street: 3 item(ns)
+  - John H. Cochrane (Grumpy Economist): 5 item(ns)
+  - Santa Fé Investimentos (blog): 1 item(ns)
+  - Versa Asset (blog): 1 item(ns)
+  - Perfin (blog): 2 item(ns)
+  - XP Expert · Economia: 5 item(ns)
+  - Oakmark Funds (insights): 3 item(ns)
+  - Smead Capital Management (insights): 5 item(ns)
+  - Miller Value Partners (insights): 2 item(ns)
+  - Lyrical Asset Management (insights): 2 item(ns)
+  - Kailash Concepts (research): 3 item(ns)
+  - NeoFeed: 5 item(ns)
+  - Valor Investe: 5 item(ns)
+  - Valor · Opinião: 5 item(ns)
+  - Pipeline Valor: 5 item(ns)
+  - InfoMoney · Colunistas: 5 item(ns)
+  - Seu Dinheiro · Colunistas: 5 item(ns)
+  - Money Times · Colunas: 5 item(ns)
+  - InvestNews: 5 item(ns)
+  - Exame · Invest: 5 item(ns)
+  - Tim Harford (Mastodon): 2 item(ns)
+  - Stephen Kirchner (Mastodon): 5 item(ns)
+  - Economic Thought (Mastodon): 5 item(ns)
+
+Válidas sem novidades na janela:
+  - Business Breakdowns (podcast): sucesso_sem_novidades
+  - Value Investing with Legends (podcast): sucesso_sem_novidades
+  - Collaborative Fund: sucesso_sem_novidades
+  - Apricitas Economics: sucesso_sem_novidades
+  - Tag Investimentos (blog): sucesso_sem_novidades
+  - Vulcan Value Partners (insights): sucesso_sem_novidades
+  - Verdad Research (archive): sucesso_sem_novidades
+
+--- Autores Bluesky curados em padrao.json (16) ---
+Endpoint: GET https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=<handle>&limit=10&filter=posts_no_replies
+robots.txt de public.api.bsky.app: HTTP 200, permite caminho, sem veto IA.
+Total verificados: 16 | HTTP 200 OK: 16 | Com posts próprios em 7d: 14 | Com posts próprios em 30d: 16
+
+  - Paulo Gala (paulogala.bsky.social): HTTP 200 | último post próprio=2026-12-05 | 7d=9 | 30d=9
+  - Thais Carrança (tcarran.bsky.social): HTTP 200 | último post próprio=2026-12-05 | 7d=5 | 30d=5
+  - InfoMoney Oficial (infomoneyoficial.bsky.social): HTTP 200 | último post próprio=2026-12-06 | 7d=10 | 30d=10
+  - USP Economia (economiausp.bsky.social): HTTP 200 | último post próprio=2026-11-24 | 7d=0 | 30d=2
+  - Nick Timiraos (nicktimiraos.bsky.social): HTTP 200 | último post próprio=2026-12-04 | 7d=4 | 30d=10
+  - Joey Politano (josephpolitano.bsky.social): HTTP 200 | último post próprio=2026-12-04 | 7d=6 | 30d=10
+  - Bill McBride (calculatedrisk.bsky.social): HTTP 200 | último post próprio=2026-12-04 | 7d=10 | 30d=10
+  - Claudia Sahm (claudia-sahm.bsky.social): HTTP 200 | último post próprio=2026-11-25 | 7d=0 | 30d=4
+  - Jason Furman (jasonfurman.bsky.social): HTTP 200 | último post próprio=2026-12-06 | 7d=8 | 30d=8
+  - Justin Wolfers (justinwolfers.bsky.social): HTTP 200 | último post próprio=2026-12-05 | 7d=10 | 30d=10
+  - Mohamed El-Erian (elerianm.bsky.social): HTTP 200 | último post próprio=2026-12-06 | 7d=10 | 30d=10
+  - Matt Levine (matt-levine.bsky.social): HTTP 200 | último post próprio=2026-12-03 | 7d=4 | 30d=10
+  - Joe Weisenthal (weisenthal.bsky.social): HTTP 200 | último post próprio=2026-12-04 | 7d=6 | 30d=6
+  - Robin Wigglesworth (robinwigglesworth.ft.com): HTTP 200 | último post próprio=2026-12-06 | 7d=8 | 30d=8
+  - FT Alphaville (alphaville.ft.com): HTTP 200 | último post próprio=2026-12-04 | 7d=9 | 30d=10
+  - Ben Carlson (bencarlson007.bsky.social): HTTP 200 | último post próprio=2026-12-04 | 7d=8 | 30d=10

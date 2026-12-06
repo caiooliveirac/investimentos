@@ -1,0 +1,56 @@
+$ id
+uid=1000(agente) gid=1000(agente) groups=1000(agente)
+
+$ uv run pytest -v tests/test_radar_fontes_padrao.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0 -- /work/repo/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /work/repo
+configfile: pyproject.toml
+plugins: anyio-4.16.0
+collecting ... collected 6 items
+
+tests/test_radar_fontes_padrao.py::test_padrao_json_integridade_e_minimo_de_fontes_novas PASSED [ 16%]
+tests/test_radar_fontes_padrao.py::test_padrao_json_podcasts_cotas_janelas_e_categorias PASSED [ 33%]
+tests/test_radar_fontes_padrao.py::test_padrao_json_schema_bluesky_autores_e_reputacao PASSED [ 50%]
+tests/test_radar_fontes_padrao.py::test_de_rss_aceita_enclosure_de_podcast_e_post_mastodon_sem_titulo PASSED [ 66%]
+tests/test_radar_fontes_padrao.py::test_seis_categorias_com_ticker_ligam_a_empresa_em_pautas_e_radar PASSED [ 83%]
+tests/test_radar_fontes_padrao.py::test_seis_categorias_sem_ticker_aparecem_em_vozes_e_secao_rd_vozes XFAIL [100%]
+
+=============================== warnings summary ===============================
+tests/test_radar_fontes_padrao.py:13
+  /work/repo/tests/test_radar_fontes_padrao.py:13: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=================== 5 passed, 1 xfailed, 1 warning in 0.65s ====================
+
+$ uv run pytest -q
+........................................................................ [ 10%]
+........................................................................ [ 20%]
+.........................s.............................................. [ 30%]
+........................................................................ [ 40%]
+........................................................................ [ 50%]
+.....................x.................................................. [ 60%]
+........................................................................ [ 70%]
+........................................................................ [ 80%]
+........................................................................ [ 90%]
+..................................................................       [100%]
+=============================== warnings summary ===============================
+tests/test_catalisadores.py:20
+  /work/repo/tests/test_catalisadores.py:20: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+712 passed, 1 skipped, 1 xfailed, 1 warning in 532.28s (0:08:52)
+
+$ git diff --check
+exit=0
+
+$ python3 scripts/checar_pr.py --base origin/main
+git diff --check: ok
+Segredos/dados locais: 663 arquivos; 0 ocorrências.
+
+$ python3 scripts/checar_pr.py --base origin/mission/116
+git diff --check: ok
+Segredos/dados locais: 663 arquivos; 0 ocorrências.
