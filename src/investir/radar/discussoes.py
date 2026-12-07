@@ -1,7 +1,7 @@
 """Discussões abertas sobre os papéis que importam para você: Bluesky (busca pública) e YouTube (RSS de canais).
 
 Por que não Twitter/X, Reddit e fóruns:
-- X: a API é paga; espelhos (nitter) são instáveis. Tweets entram à mão via `radar_registrar`.
+- X: só pela API oficial paga por uso, com teto mensal, por perfis escolhidos (ver `radar/x.py`).
 - Reddit: RSS desligado em 13/11/2026 e API pública encerrando até mar/2027.
 - Status Invest, Investidor10, ADVFN, Clube do Valor: sem API; raspar comentários fere os termos de uso.
 
@@ -303,57 +303,3 @@ def barulho(radar: sqlite3.Connection, ticker: str, posts_hoje: int) -> float | 
         return None
     media = sum(hist) / len(hist)
     return posts_hoje / media if media else None
-
-
-# ---------- X (API oficial, pago por uso, com teto mensal) ----------
-
-X_BUSCA = "https://api.x.com/2/tweets/search/recent"
-X_CUSTO_POST = 0.005  # US$ por post lido (docs.x.com, pay-per-usage, dez/2026)
-
-
-def x_gasto_mes(radar: sqlite3.Connection) -> float:
-    radar.execute("CREATE TABLE IF NOT EXISTS x_consumo (ts TEXT NOT NULL, posts INTEGER NOT NULL)")
-    mes = datetime.now(UTC).strftime("%Y-%m")
-    n = radar.execute("SELECT COALESCE(SUM(posts),0) FROM x_consumo WHERE substr(ts,1,7)=?", (mes,)).fetchone()[0]
-    return n * X_CUSTO_POST
-
-
-def x_busca(cli: httpx.Client, radar: sqlite3.Connection, ticker: str, por_papel: int, teto_usd: float,
-            hoje: date | None = None) -> Item | None:
-    """Posts em português das últimas 24h com o ticker. Para antes de passar do teto do mês."""
-    if x_gasto_mes(radar) + por_papel * X_CUSTO_POST > teto_usd:
-        raise RuntimeError(f"teto mensal do X (US$ {teto_usd:.2f}) atingido")
-    r = cli.get(X_BUSCA, params={
-        "query": f"({ticker} OR ${ticker}) lang:pt -is:retweet", "max_results": max(10, min(100, por_papel)),
-        "tweet.fields": "public_metrics,created_at,author_id", "expansions": "author_id", "user.fields": "username",
-    })
-    r.raise_for_status()
-    d = r.json()
-    lidos = len(d.get("data", []))
-    radar.execute("INSERT INTO x_consumo (ts, posts) VALUES (?, ?)", (datetime.now(UTC).isoformat(), lidos))
-    radar.commit()
-    return de_posts_x(ticker, d, hoje or datetime.now(UTC).date())
-
-
-def de_posts_x(ticker: str, d: dict, hoje: date) -> Item | None:
-    users = {u["id"]: u.get("username", "?") for u in d.get("includes", {}).get("users", [])}
-    posts = []
-    for t in d.get("data", []):
-        m = t.get("public_metrics", {})
-        posts.append({
-            "autor": users.get(t.get("author_id"), "?"), "texto": t.get("text", "")[:280],
-            "engajamento": m.get("like_count", 0) + 2 * m.get("retweet_count", 0) + m.get("reply_count", 0),
-            "id": t.get("id"),
-        })
-    if not posts:
-        return None
-    posts.sort(key=lambda p: p["engajamento"], reverse=True)
-    top = [{**p, "url": f"https://x.com/{p['autor']}/status/{p['id']}"} for p in posts[:3]]
-    engaj = sum(p["engajamento"] for p in posts)
-    return Item(
-        chave=f"x:{ticker}:{hoje.isoformat()}", tipo="discussao", fonte="X", data_evento=hoje,
-        titulo=f"{len(posts)} posts sobre {ticker} no X nas últimas 24h",
-        resumo=" · ".join(f"@{t['autor']}: {t['texto'][:140]}" for t in top), url=top[0]["url"],
-        tickers=[ticker], forca=min(0.6, 0.25 + len(posts) / 60 + engaj / 2000),
-        payload={"posts": len(posts), "engajamento": engaj, "destaques": top},
-    )

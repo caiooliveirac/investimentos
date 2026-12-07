@@ -124,7 +124,15 @@ descritor do diretório aberto para leitura, inclusive entre hosts, retries e re
 novo arquivo ou permissão de escrita. O operador deve respeitar o teto agregado da SEC também
 se houver outros clientes/instalações no mesmo IP.
 
-X continua desligado sem `INVESTIR_X_BEARER`. A tela e o log mostram somente nomes de configuração e descrições
+X (API oficial, paga por uso) só roda com `INVESTIR_X_BEARER` em `/etc/investir/radar.env`, lendo os
+perfis de `x_perfis` (padrao.json), e para no teto `INVESTIR_X_TETO_USD` (padrão US$ 10/mês). Para gastar
+pouco (`radar/x.py`): cada @ é consultado uma única vez (US$ 0,01) e só entra se o nome conferir e tiver
+seguidores mínimos; vários perfis vão numa busca recente com `from:a OR from:b`, sem repost/resposta e sem
+`expansions` (que cobrariam o usuário a cada resposta); `since_id` por grupo faz cada post ser pago uma vez;
+perfis falantes ficam no modo `papeis` (só posts com papel acompanhado ou cashtag). O teto é repartido pelos
+dias restantes do mês e pelas rodadas do dia (`x_rodadas_dia`, 2), e cada página só é pedida se o pior caso
+couber. Gasto do mês aparece no detalhe da subfonte `x` (`gasto_mes_usd`). O teto no console do X é a segunda trava.
+A tela e o log mostram somente nomes de configuração e descrições
 seguras de falhas, não mensagens brutas de exceção, URLs de configuração ou valores de variáveis.
 Uma subfonte opcional desabilitada não invalida as consultas habilitadas de seu grupo.
 

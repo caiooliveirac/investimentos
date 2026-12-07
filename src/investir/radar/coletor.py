@@ -25,6 +25,7 @@ import httpx
 from .. import config, sec_contato
 from ..mercado import base as mbase
 from . import cda, cda_revalidacao as rev, discussoes, feeds, historico, sec13f, trechos
+from . import x as xapi
 from . import mercado as mk
 from . import base
 from .base import (
@@ -647,21 +648,67 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
                 return it
             return _por_papel(c, alvos, buscar)
 
-    def x():
+    def x_perfis():
         token = (os.environ.get("INVESTIR_X_BEARER") or "").strip()
         if not token:
             return {"status": DESABILITADA, "detalhe": "Falta configurar INVESTIR_X_BEARER."}
-        if erro_contexto:
-            return erro_contexto
-        papeis = alvos[: int(cfg.get("x_max_papeis", 10))]
-        if not papeis:
-            return sem_alvos
-        teto = float(os.environ.get("INVESTIR_X_TETO_USD", "5"))
-        por_papel = int(cfg.get("x_posts_por_papel", 10))
-        with httpx.Client(timeout=30, headers={"Authorization": f"Bearer {token}"}) as xc:
-            res = _por_papel(c, papeis, lambda tk: discussoes.x_busca(xc, c, tk, por_papel, teto), max_erros=1)
-        # Mantém o gasto efetivo consultável sem publicar o teto vindo do ambiente.
-        return {**res, "gasto_mes_usd": round(discussoes.x_gasto_mes(c), 2)}
+        perfis = xapi.validar_perfis(cfg.get("x_perfis", []))
+        if not perfis:
+            return {"status": DESABILITADA, "detalhe": "Nenhum perfil do X em radar.json (x_perfis)."}
+        try:
+            teto = float(os.environ.get("INVESTIR_X_TETO_USD") or 10)
+        except ValueError:
+            return {"status": ERRO, "detalhe": "INVESTIR_X_TETO_USD não é um número."}
+        xapi.preparar(c)
+        corte = _corte_semana()
+        gasto_rodada, gasto_busca, novos, cortados, sem_orc = 0.0, 0.0, 0, 0, 0
+        por_handle = {p["handle"].lower(): p for p in perfis}
+        with httpx.Client(timeout=30, headers={**UA_PADRAO, "Authorization": f"Bearer {token}"}) as xc:
+            usuarios = xapi.resolver_usuarios(xc, c, perfis, xapi.orcamento_mes(c, teto),
+                                              int(cfg.get("x_min_seguidores", 1000)))
+            gasto_rodada += usuarios["custo"]
+            orc = xapi.orcamento_rodada(c, teto, int(cfg.get("x_rodadas_dia", 2)))
+            c.execute("INSERT INTO x_rodadas (ts) VALUES (?)", (datetime.now(UTC).isoformat(),))
+            c.commit()
+            ids = {h: i for h, i in xapi.usuarios_ok(c).items() if h in por_handle}
+            confirmados = [p for p in perfis if p["handle"].lower() in ids]
+            consultas = xapi.ordenar_por_espera(c, xapi.montar_consultas(confirmados, alvos))
+            for q in consultas:
+                r = xapi.ler_consulta(
+                    xc, c, q, orc - gasto_busca, por_pagina=int(cfg.get("x_por_pagina", 10)),
+                    max_posts=int(cfg.get("x_max_posts_grupo", 40)), horas_iniciais=int(cfg.get("x_horas_iniciais", 24)))
+                gasto_busca += r["custo"]
+                gasto_rodada += r["custo"]
+                cortados += r["cortado"]
+                sem_orc += r["sem_orcamento"]
+                por_fonte: dict[str, list] = {}
+                for it in sorted(xapi.de_posts(r["posts"], por_handle, ids, validos),
+                                 key=lambda i: i.forca, reverse=True):
+                    por_fonte.setdefault(it.fonte, []).append(it)
+                for fonte, lista in por_fonte.items():
+                    perfil = por_handle[lista[0].payload["handle"].lower()]
+                    teto_sem = int(perfil.get("cota_semanal", cfg.get("x_cota_semanal", 7)))
+                    novos += gravar(c, _cota_semanal(c, fonte, lista, corte, teto=teto_sem), commit=False)
+                c.commit()
+        # Publica o gasto efetivo; nunca o token nem o teto vindo do ambiente.
+        sit = xapi.situacao_perfis(c, perfis)
+        res = {"novos": novos, "perfis_ativos": sit["ok"], "perfis_conferir": sit["conferir"],
+               "perfis_inexistentes": sit["inexistente"], "perfis_pendentes": sit["pendente"],
+               "consultas": len(consultas), "consultas_sem_orcamento": sem_orc, "grupos_cortados": cortados,
+               "gasto_rodada_usd": round(gasto_rodada, 3),
+               "gasto_mes_usd": round(xapi.gasto(c, datetime.now(UTC).strftime("%Y-%m")), 2)}
+        lacunas = []
+        if sit["conferir"] or sit["inexistente"]:
+            lacunas.append(f"{sit['conferir'] + sit['inexistente']} perfil(is) do X fora por @ inexistente ou que não confere.")
+        if sit["pendente"]:
+            lacunas.append(f"{sit['pendente']} perfil(is) ainda sem conferência por falta de verba.")
+        if sem_orc or cortados:
+            lacunas.append(f"{sem_orc + cortados} grupo(s) sem leitura completa por causa do teto.")
+        if not sit["ok"]:
+            return {**res, "status": ERRO, "detalhe": "Nenhum perfil do X conferido. " + " ".join(lacunas)}
+        if sem_orc or cortados or sit["pendente"]:
+            return {**res, "status": PARCIAL, "detalhe": " ".join(lacunas)}
+        return _sucesso(**res, detalhe=" ".join(lacunas)) if lacunas else _sucesso(**res)
 
     robots_cache: dict = {}
     corte_semana = _corte_semana()
@@ -681,7 +728,7 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
             _por_papel(c, papeis, lambda tk: feeds.noticias_por_papel(tk, conteudos, validos)), falhas)
 
     res = {f: _executar(c, f, coleta) for f, coleta in
-           (("bluesky", bsky), ("x", x), ("google_noticias", google))}
+           (("bluesky", bsky), ("x", x_perfis), ("google_noticias", google))}
     for autor in cfg.get("bluesky_autores", []):
         def bluesky_autor(autor=autor):
             bloqueio = _bloqueio_robots(cli, robots_cache, discussoes.url_bluesky_autor(autor))
