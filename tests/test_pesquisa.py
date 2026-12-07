@@ -980,3 +980,49 @@ def test_ler_pacote_ate_somente_leitura_e_sem_futuro(c, mundo, tmp_path, monkeyp
     assert dossie.ler_pacote_ate("FICT3", date(2025, 6, 15)) is None
     with pytest.raises(ValueError, match="hash"):
         dossie.salvar_pacote(ruim)
+
+
+def test_revisao_t5_cik_invalido_series_us_sem_ua_porte_e_borda(c, mundo, monkeypatch):
+    """Regressões da auditoria M5/t5: CIK inválido em resolver_empresa, series_us sem INVESTIR_SEC_UA no presente,
+    formatação de porte < 1 bi, receita negativa recusada, preço infinito recusado e raiz na borda."""
+    # 1) resolver_empresa rejeita sec: com CIK inválido (nunca sanitiza lixo para dígitos)
+    for ruim in ("sec:0", "sec:0000000000", "sec:-1", "sec:123abc", "sec:12345678901", "cvm:0", "cvm:abc"):
+        with pytest.raises(ValueError):
+            dossie.resolver_empresa(c, ruim, mercado_sqlite=mundo["mercado"], terminal_sqlite=mundo["terminal"])
+
+    # 2) dossie.montar EUA na data de hoje sem INVESTIR_SEC_UA não crasha com ErroConfiguracaoSEC (taxa-base vira lacuna)
+    monkeypatch.delenv("INVESTIR_SEC_UA", raising=False)
+    emp_us = dossie.resolver_empresa(c, "FICU", terminal_sqlite=mundo["terminal"])
+    hoje = date.today()
+    FX.preco_registrado(c, "FICU", hoje.isoformat(), 30.0)
+    p_hoje = dossie.montar(c, emp_us, hoje)
+    assert p_hoje["dcf_base"] is not None
+    assert any("taxa-base vazia" in x for x in p_hoje["lacunas"])
+
+    # 3) porte < 1 bi não imprime "R$ 0 bi"
+    emp_br = dossie.resolver_empresa(c, "FICT3", mercado_sqlite=mundo["mercado"], em=FX.EM)
+    assert emp_br.porte_minimo_taxa_base == 5e8
+    p_br = dossie.montar(c, emp_br, FX.EM, mundo["mercado"])
+    assert "R$ 0 bi" not in p_br["implicito"]["taxa_base_5a"]["descricao"]
+    assert "R$ 500 mi" in p_br["implicito"]["taxa_base_5a"]["descricao"]
+
+    # 4) preço infinito/NaN em series é recusado
+    sha_inf = artefatos.registrar(c, "fixture://preco/inf", "manual", b"inf")
+    c.execute("INSERT INTO series VALUES (?,?,?,?,?,?)",
+              ("preco:INFX", "2025-06-27", float("inf"), "USD", sha_inf, "fixture inf"))
+    c.commit()
+    with pytest.raises(LookupError, match="valor inválido"):
+        M.preco_registrado(c, "INFX", FX.EM, moeda="USD")
+
+    # 5) raiz exatamente na borda superior da faixa é capturada por valuation.reverso
+    ent = Entradas(**p_br["entradas_congeladas"]["entradas"])
+    hi = 0.60
+    preco_hi = dcf(replace(ent, crescimento_5a=hi)).por_acao
+    rev_hi = reverso(ent, "crescimento_5a", preco_hi)
+    assert any(abs(r - hi) < 1e-6 for r in rev_hi.raizes)
+
+    # 6) receita TTM negativa é recusada como insumo insuficiente
+    c.execute("UPDATE fatos SET valor = -100.0 WHERE emissor=? AND conceito='receita'", (FX.BR,))
+    c.commit()
+    with pytest.raises(dossie.InsumosInsuficientes, match="receita TTM"):
+        dossie.montar(c, emp_br, FX.EM, mundo["mercado"])

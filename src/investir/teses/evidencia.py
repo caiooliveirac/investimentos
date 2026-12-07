@@ -232,6 +232,8 @@ class Dados:
                 if not isinstance(t, dict):
                     continue
                 base = str(t.get("data_base") or "")
+                if not _DATA_ARQ.match(base[:10]):
+                    continue
                 if base[:10] > corte:
                     self.triagem_rejeitada = max(self.triagem_rejeitada or "", base[:10])
                     continue

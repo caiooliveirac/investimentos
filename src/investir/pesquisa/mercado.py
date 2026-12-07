@@ -14,6 +14,7 @@ import csv
 import html
 import io
 import json
+import math
 import os
 import re
 import sqlite3
@@ -103,7 +104,7 @@ def preco_registrado(c: sqlite3.Connection, simbolo: str, em: date, moeda: str |
         if provedor == "yahoo" and not yahoo_ok:
             recusados.append(f"{data} (Yahoo sem autorização)")
             continue
-        if valor is None or not valor > 0:
+        if valor is None or not (math.isfinite(valor) and valor > 0):
             recusados.append(f"{data} (valor inválido)")
             continue
         if moeda is not None and unidade != moeda:

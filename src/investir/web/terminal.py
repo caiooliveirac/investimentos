@@ -1372,8 +1372,9 @@ def empresa(request: Request) -> Response:
                 mercado = mdados.ativo(m, t)
             except sqlite3.OperationalError:
                 mercado = None
-    emissor = next((n["id"][len("empresa:"):] for n in nos if n["id"].startswith("empresa:")), None) \
-        or (uni or {}).get("id")
+    emissor = (next((n.get("emissor") for n in nos if n.get("emissor")), None)
+               or next((n["id"][len("empresa:"):] for n in nos if n["id"].startswith(("empresa:cvm:", "empresa:sec:"))), None)
+               or (uni or {}).get("id"))
     pesq = epesq.carregar_pesquisa_empresa(t, emissor, pais=(uni or {}).get("pais") or (nos[0].get("pais") if nos else None))
     if not (nos or uni or teses or radar or invs or mercado or pesq["tem_pesquisa"]):
         return _pagina(request, t, "empresa", f'<p class="tr-voltar"><a href="/empresas">← Empresas</a></p>'
