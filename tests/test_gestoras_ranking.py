@@ -21,6 +21,7 @@ import calendar
 import io
 import json
 import math
+import random
 import sqlite3
 import zipfile
 from datetime import date, timedelta
@@ -975,3 +976,388 @@ def test_regressao_classe_ativa_interrompida_por_subclasses_e_janela_12m(home):
     c.close()
 
 
+
+
+# ---------- 7. Issue #161: feeder encerrado duplicado e janela fixa truncada (achado A2 da revisão #38) ----------
+
+
+CORTE_161 = "2026-11"
+SPX_VIVO, SPX_FEEDER, SPX_DISTINTO = "30000000000101:", "19294718000166:", "11111111000111:"
+GENOA_VIVO, GENOA_FEEDER = "40000000000101:", "35865432000140:"
+GESTOR_SPX, GESTOR_SPX_2, GESTOR_GENOA = "12345678000100", "12345678000299", "22345678000100"
+FIM_FEEDER = date(2025, 4, 15)
+
+
+def _dias_uteis_161(ini: date, fim: date) -> list[date]:
+    out, d = [], ini
+    while d <= fim:
+        if d.weekday() < 5:
+            out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
+def _cotas_de_retornos(dias: list[date], rets: list[float], base: float = 100.0) -> list[tuple[date, float]]:
+    """`rets[i]` é o retorno de `dias[i-1]` para `dias[i]`; `rets[0]` é ignorado (ponto base)."""
+    pts, cota = [], base
+    for i, d in enumerate(dias):
+        if i:
+            cota *= 1.0 + rets[i]
+        pts.append((d, cota))
+    return pts
+
+
+def _cenario_161() -> dict:
+    """Séries artificiais com ruído diário (determinístico) para 2020-11-30 .. 2026-11-30."""
+    dias = _dias_uteis_161(date(2020, 11, 30), date(2026, 11, 30))
+    rnd = random.Random(161)
+    ibov = [0.0004 + 0.012 * rnd.gauss(0, 1) for _ in dias]
+    cdi = [0.0004] * len(dias)
+    series_v: dict[str, list[tuple[date, float]]] = {}
+    rets_v: dict[str, list[float]] = {}
+
+    # Long only vivos: spx + 4 casas; macro vivos: genoa + 4 casas
+    lo = {SPX_VIVO: 0.0003, "30000000000102:": 0.0002, "30000000000103:": 0.0001, "30000000000104:": 0.0, "30000000000105:": -0.0001}
+    for vid, alfa in lo.items():
+        r = [b + alfa + 0.004 * rnd.gauss(0, 1) for b in ibov]
+        rets_v[vid] = r
+        series_v[vid] = _cotas_de_retornos(dias, r)
+    mac = {GENOA_VIVO: 0.00025, "40000000000102:": 0.0002, "40000000000103:": 0.0001, "40000000000104:": 0.00005, "40000000000105:": -0.00005}
+    for vid, alfa in mac.items():
+        r = [x + alfa + 0.003 * rnd.gauss(0, 1) for x in cdi]
+        rets_v[vid] = r
+        series_v[vid] = _cotas_de_retornos(dias, r)
+
+    def _feeder_de(vivo: str) -> list[tuple[date, float]]:
+        """Mesma carteira com 0,5 p.p. a.a. de taxa extra e os últimos 5 pregões em caixa antes do encerramento."""
+        dias_f = [d for d in dias if d <= FIM_FEEDER]
+        r = [x - 0.005 / 252 for x in rets_v[vivo][: len(dias_f)]]
+        for i in range(len(r) - 5, len(r)):
+            r[i] = cdi[i]
+        return _cotas_de_retornos(dias_f, r, base=10.0)
+
+    series_v[SPX_FEEDER] = _feeder_de(SPX_VIVO)
+    series_v[GENOA_FEEDER] = _feeder_de(GENOA_VIVO)
+
+    # Fundo encerrado DISTINTO da spx: 2021-11-01 .. 2025-03-31 (40 meses dentro da janela de 60m até 2026-11)
+    dias_d = [d for d in dias if date(2021, 11, 1) <= d <= date(2025, 3, 31)]
+    i0 = dias.index(dias_d[0])
+    r_d = [0.8 * ibov[i0 + k] + 0.0002 + 0.008 * rnd.gauss(0, 1) for k in range(len(dias_d))]
+    series_v[SPX_DISTINTO] = _cotas_de_retornos(dias_d, r_d)
+
+    return {
+        "dias": dias,
+        "ibov": _cotas_de_retornos(dias, ibov),
+        "cdi": _cotas_de_retornos(dias, cdi, base=1.0),
+        "rets": rets_v,
+        "series": series_v,
+        "lo": list(lo),
+        "mac": list(mac),
+        "cdi_rets": cdi,
+    }
+
+
+def _gravar_benchmarks_161(c, cen: dict) -> None:
+    benchmarks.gravar_benchmark(c, "IBOV", cen["ibov"], "cotahist:BOVA11", "proxy_etf")
+    benchmarks.gravar_benchmark(c, "CDI", cen["cdi"], "bcb:sgs:12", "oficial")
+
+
+def _montar_banco_direto_161(c, cen: dict, extras: dict | None = None) -> None:
+    """Banco sintético direto (sem cadastro CVM): veículos de `veiculos.json` + encerrados do cadastro com referencia=1."""
+    sha = "a" * 64
+    c.execute("INSERT INTO arquivos VALUES (?,?,?,?,?,?)", (sha, "fixture://161", "inf:2026-11", "2026-12-07T00:00:00Z", 1, 1))
+    _gravar_benchmarks_161(c, cen)
+
+    def _add(vid, est, gestora, mandato, bench, ref, origem, cancelado=None, gestor=None):
+        cn = vid[:-1]
+        c.execute(
+            "INSERT INTO veiculos VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (vid, est, gestora, cn, cn, "", f"Fundo {est}", mandato, bench, "feeder" if origem == "cadastro" else "independente",
+             None, ref, "fixo" if ref else None, "CANCELADA" if cancelado else "Em Funcionamento Normal",
+             "2020-01-01", cancelado, None, None, None, origem),
+        )
+        if gestor:
+            c.execute("INSERT INTO veiculos_gestores VALUES (?, ?)", (vid, gestor))
+        c.executemany("INSERT INTO cotas VALUES (?,?,?,?,?,?)", [(vid, d.isoformat(), v, 1e8, 900, sha) for d, v in cen["series"][vid]])
+
+    for i, vid in enumerate(cen["lo"]):
+        g = "spx" if vid == SPX_VIVO else f"lo{i}"
+        _add(vid, f"{g}/long-only", g, "long_only", "IBOV", 1, "veiculos.json", gestor=GESTOR_SPX if g == "spx" else None)
+    for i, vid in enumerate(cen["mac"]):
+        g = "genoa" if vid == GENOA_VIVO else f"mac{i}"
+        _add(vid, f"{g}/macro", g, "macro", "CDI", 1, "veiculos.json", gestor=GESTOR_GENOA if g == "genoa" else None)
+    # Mandato inferido pelo cadastro do feeder da genoa diverge (long_bias) — a vinculação não depende dele
+    _add(SPX_FEEDER, "spx/encerrado-19294718000166", "spx", "long_only", "IBOV", 1, "cadastro", FIM_FEEDER.isoformat(), GESTOR_SPX)
+    _add(GENOA_FEEDER, "genoa/encerrado-35865432000140", "genoa", "long_bias", "IBOV", 1, "cadastro", FIM_FEEDER.isoformat(), GESTOR_GENOA)
+    _add(SPX_DISTINTO, "spx/encerrado-11111111000111", "spx", "long_only", "IBOV", 1, "cadastro", "2025-03-31", GESTOR_SPX)
+    for vid, (pts, gestor) in (extras or {}).items():
+        cen["series"][vid] = pts
+        _add(vid, f"spx/encerrado-{vid[:-1]}", "spx", "long_only", "IBOV", 1, "cadastro", pts[-1][0].isoformat(), gestor)
+    c.commit()
+
+
+def _conferir_dedup_e_janela_truncada(c, exec_id: int, *, feeders_no_banco: bool) -> None:
+    ult = score.ultima_execucao(c)
+    assert ult["id"] == exec_id
+    tab_lo = score.tabela(c, exec_id, "long_only")
+    tab_mac = score.tabela(c, exec_id, "macro")
+    todos = [x["estrategia"] for m in score.MANDATOS_ORDEM for x in score.tabela(c, exec_id, m)]
+
+    # (a) Uma entrada por estratégia: os feeders encerrados não aparecem como estratégia própria
+    assert len(todos) == len(set(todos))
+    assert "spx/encerrado-19294718000166" not in todos and "genoa/encerrado-35865432000140" not in todos
+    assert SPX_FEEDER not in {x["veiculo"] for x in tab_lo} and GENOA_FEEDER not in {x["veiculo"] for x in tab_mac}
+    assert [x["estrategia"] for x in tab_lo].count("spx/long-only") == 1
+    assert [x["estrategia"] for x in tab_mac].count("genoa/macro") == 1
+    assert not score.tabela(c, exec_id, "long_bias")  # feeder com mandato inferido divergente também some
+
+    # n_grupo exato: só as 5 estratégias vivas com janela completa (o encerrado distinto fica de fora)
+    assert {x["n_grupo"] for x in tab_lo} == {5} and {x["n_grupo"] for x in tab_mac} == {5}
+    assert sorted(x["posicao"] for x in tab_lo if x["posicao"] is not None) == [1, 2, 3, 4, 5]
+
+    vinc = {v["veiculo"]: v for v in ult["resumo"]["feeders_encerrados_vinculados"]}
+    assert vinc[SPX_FEEDER]["estrategia"] == "spx/long-only" and vinc[GENOA_FEEDER]["estrategia"] == "genoa/macro"
+    assert {v["origem"] for v in vinc.values()} == {"banco" if feeders_no_banco else "calcular"}
+    assert SPX_DISTINTO not in vinc
+
+    # Sobrevivência: os feeders vinculados não contam; o encerrado distinto conta em 60m e 36m
+    surv = ult["resumo"]["sobrevivencia"]
+    assert surv["long_only"]["60m"] == {"vivos_inicio": 6, "encerrados_na_janela": 1}
+    assert surv["long_only"]["36m"] == {"vivos_inicio": 6, "encerrados_na_janela": 1}
+    assert surv["macro"]["60m"] == {"vivos_inicio": 5, "encerrados_na_janela": 0}
+    assert "long_bias" not in surv
+
+    # (c) Encerrado distinto com 40 meses numa janela de 60m: métricas parciais visíveis, sem posição nem percentil
+    d = next(x for x in tab_lo if x["estrategia"] == "spx/encerrado-11111111000111")
+    assert d["score"] is None and d["posicao"] is None and d["n_grupo"] == 5
+    assert all(comp["percentil"] is None for comp in d["componentes"].values())
+    m60, m36 = d["metricas"]["60m"], d["metricas"]["36m"]
+    assert m60["cagr"]["valor"] is not None and m60["excesso"]["valor"] is not None
+    assert m60["cagr"]["n_meses"] == 40 and m60["cagr"]["motivo"] == "encerrou na janela (40 de 60 meses)"
+    assert m36["cagr"]["valor"] is not None and m36["cagr"]["motivo"] == "encerrou na janela (16 de 36 meses)"
+    dd_mot = json.loads(m60["max_drawdown"]["motivo"])
+    assert dd_mot["nota"] == "encerrou na janela (40 de 60 meses)" and dd_mot["pico_em"] and dd_mot["vale_em"]
+    assert d["ressalvas"][:2] == ["encerrou na janela (40 de 60 meses)", "encerrou na janela (16 de 36 meses)"]
+    assert any("fora do score e do percentil" in r for r in d["ressalvas"])
+    # A estratégia viva ganha posição normalmente
+    spx = next(x for x in tab_lo if x["estrategia"] == "spx/long-only")
+    assert spx["posicao"] is not None and spx["metricas"]["60m"]["cagr"]["motivo"] == ""
+
+    # Seção 4 do relatório mantém o encerrado distinto com a marcação
+    txt = relatorio.gerar_relatorio(c, exec_id)
+    sec4 = txt.split("## 4.")[1].split("## 5.")[0]
+    assert "spx/encerrado-11111111000111" in sec4 and "encerrou na janela (40 de 60 meses)" in sec4
+    assert "spx/encerrado-19294718000166" not in txt.split("## 4.")[0]
+    assert "Elegíveis (janela completa ≥ 36m): `5`" in txt
+    assert "vinculado" in sec4 and "inteiramente descontinuada" in sec4
+
+
+def test_issue161_calcular_direto_vincula_feeder_e_tira_janela_truncada(home):
+    c = banco.abrir()
+    cen = _cenario_161()
+    _montar_banco_direto_161(c, cen)
+    exec_id = score.calcular(c, corte=CORTE_161)
+    _conferir_dedup_e_janela_truncada(c, exec_id, feeders_no_banco=False)
+    # calcular não altera `veiculos` (só lê): o vínculo em memória fica registrado na execução
+    r = c.execute("SELECT estrategia, referencia FROM veiculos WHERE id = ?", (SPX_FEEDER,)).fetchone()
+    assert r["estrategia"] == "spx/encerrado-19294718000166" and r["referencia"] == 1
+    params = score.ultima_execucao(c)["parametros"]
+    assert params["deduplicacao_feeder_encerrado"]["versao"] == series.PARAMETROS_DEDUP_FEEDER["versao"]
+
+    # Vinculação gravada no banco produz o mesmo ranking (sem apagar linha nem cotas)
+    vinc = cvm.vincular_feeders_encerrados(c)
+    assert {v["veiculo"]: v["estrategia"] for v in vinc} == {SPX_FEEDER: "spx/long-only", GENOA_FEEDER: "genoa/macro"}
+    r = c.execute("SELECT estrategia, referencia, regra_referencia FROM veiculos WHERE id = ?", (SPX_FEEDER,)).fetchone()
+    assert r["estrategia"] == "spx/long-only" and r["referencia"] == 0
+    assert r["regra_referencia"].startswith("vinculado_feeder_encerrado: spx/long-only via 30000000000101:")
+    assert c.execute("SELECT COUNT(*) FROM cotas WHERE veiculo = ?", (SPX_FEEDER,)).fetchone()[0] > 500
+    exec2 = score.calcular(c, corte=CORTE_161)
+    _conferir_dedup_e_janela_truncada(c, exec2, feeders_no_banco=True)
+    c.close()
+
+
+def test_issue161_controles_negativos_e_override_de_limiar(home):
+    cen = _cenario_161()
+    dias, spx_r, cdi = cen["dias"], cen["rets"][SPX_VIVO], cen["cdi_rets"]
+    ate_feeder = [d for d in dias if d <= FIM_FEEDER]
+    n = len(ate_feeder)
+    meia = _cotas_de_retornos(ate_feeder, [0.5 * spx_r[i] + 0.5 * cdi[i] for i in range(n)])
+    curta_dias = [d for d in dias if date(2025, 1, 2) <= d <= date(2025, 3, 20)]
+    i0 = dias.index(curta_dias[0])
+    curta = _cotas_de_retornos(curta_dias, spx_r[i0 : i0 + len(curta_dias)])
+    rnd = random.Random(7)
+    distinta = _cotas_de_retornos(ate_feeder, [0.0004 + 0.012 * rnd.gauss(0, 1) for _ in range(n)])
+    outro_gestor = _cotas_de_retornos(ate_feeder, spx_r[:n])
+
+    # Função pura: identidade passa; meia exposição, retornos distintos e sobreposição curta reprovam
+    viva = cen["series"][SPX_VIVO]
+    ok = series.comparar_series_diarias(cen["series"][SPX_FEEDER], viva)
+    assert ok["mesma_estrategia"] and ok["correlacao"] > 0.99 and abs(ok["dif_retorno_anual"]) < 0.02
+    r_meia = series.comparar_series_diarias(meia, viva)
+    assert r_meia["correlacao"] > 0.985 and not r_meia["mesma_estrategia"]
+    assert "razao_vol" in r_meia["motivos"] and "tracking_error" in r_meia["motivos"]
+    r_dist = series.comparar_series_diarias(distinta, viva)
+    assert not r_dist["mesma_estrategia"] and "correlacao" in r_dist["motivos"]
+    r_curta = series.comparar_series_diarias(curta, viva)
+    assert r_curta["n_dias_comuns"] < 60 and r_curta["motivos"] == [f"dias_comuns:{r_curta['n_dias_comuns']}<60"]
+    # Variância nula: nunca divide por zero nem declara igualdade
+    plana = [(d, 1.0) for d in ate_feeder]
+    r_plana = series.comparar_series_diarias(plana, plana)
+    assert not r_plana["mesma_estrategia"] and r_plana["correlacao"] is None and "variancia_nula" in r_plana["motivos"]
+    # Buracos maiores que 7 dias corridos não viram "retorno diário"
+    assert len(series.retornos_diarios_comuns([(date(2025, 1, 2), 1.0), (date(2025, 1, 20), 1.1)], [(date(2025, 1, 2), 1.0), (date(2025, 1, 20), 1.1)])) == 0
+
+    # Ponta a ponta: nenhum controle é vinculado; o feeder legítimo continua sendo
+    c = banco.abrir()
+    _montar_banco_direto_161(c, cen, extras={
+        "50000000000101:": (outro_gestor, GESTOR_SPX_2),  # mesmo retorno, CNPJ de gestor diferente
+        "50000000000102:": (meia, GESTOR_SPX),  # mesma gestora, exposição pela metade
+        "50000000000103:": (distinta, GESTOR_SPX),  # mesma gestora, retornos distintos
+        "50000000000104:": (curta, GESTOR_SPX),  # sobreposição < min_dias_comuns
+    })
+    exec_id = score.calcular(c, corte=CORTE_161)
+    vinc = {v["veiculo"] for v in score.ultima_execucao(c)["resumo"]["feeders_encerrados_vinculados"]}
+    assert vinc == {SPX_FEEDER, GENOA_FEEDER}
+    estrategias_lo = {x["estrategia"] for x in score.tabela(c, exec_id, "long_only")}
+    for cn in ("50000000000101", "50000000000102", "50000000000103", "50000000000104"):
+        assert f"spx/encerrado-{cn}" in estrategias_lo
+    assert cvm.vincular_feeders_encerrados(c, {"min_dias_comuns": 10**6}) == []
+
+    # Override de limiar em `parametros`: exigir mais dias comuns do que existem desliga a vinculação
+    exec_ov = score.calcular(c, corte=CORTE_161, parametros={"deduplicacao_feeder_encerrado": {"min_dias_comuns": 10**6}})
+    ult = score.ultima_execucao(c)
+    assert ult["resumo"]["feeders_encerrados_vinculados"] == []
+    assert ult["parametros"]["deduplicacao_feeder_encerrado"]["correlacao_min"] == series.PARAMETROS_DEDUP_FEEDER["correlacao_min"]
+    feeder = next(x for x in score.tabela(c, exec_ov, "long_only") if x["estrategia"] == "spx/encerrado-19294718000166")
+    # Mesmo sem vínculo, a janela truncada não ganha posição
+    assert feeder["posicao"] is None and feeder["metricas"]["60m"]["cagr"]["motivo"].startswith("encerrou na janela (")
+    c.close()
+
+
+def test_issue161_fluxo_cvm_cadastro_cotas_calcular_e_painel(home, tmp_path, monkeypatch):
+    cen = _cenario_161()
+    veic = {
+        "schema_version": "veiculos-1",
+        "gestores": [
+            {"slug": "spx", "nome": "SPX", "cnpjs_gestor": [GESTOR_SPX, GESTOR_SPX_2], "mandato_principal": "long_only"},
+            {"slug": "genoa", "nome": "Genoa", "cnpjs_gestor": [GESTOR_GENOA], "mandato_principal": "macro"},
+        ],
+        "estrategias": [],
+        "eventos_equipe": [],
+    }
+    gestor_de: dict[str, str] = {}
+    for vid in cen["lo"] + cen["mac"]:
+        eh_lo = vid in cen["lo"]
+        g = ("spx" if vid == SPX_VIVO else f"lo{cen['lo'].index(vid)}") if eh_lo else ("genoa" if vid == GENOA_VIVO else f"mac{cen['mac'].index(vid)}")
+        gestor_de[vid] = {"spx": GESTOR_SPX, "genoa": GESTOR_GENOA}.get(g, f"9{len(gestor_de):02d}45678000100"[:14])
+        if g not in ("spx", "genoa"):
+            veic["gestores"].append({"slug": g, "nome": g, "cnpjs_gestor": [gestor_de[vid]], "mandato_principal": "long_only" if eh_lo else "macro"})
+        veic["estrategias"].append({
+            "id": f"{g}/{'long-only' if eh_lo else 'macro'}", "gestora": g, "nome": g,
+            "mandato": "long_only" if eh_lo else "macro", "benchmark": "IBOV" if eh_lo else "CDI",
+            "mandato_fonte": "teste", "mandato_inferido": False, "mandato_principal": True,
+            "veiculos": [{"cnpj_classe": vid[:-1], "papel": "independente", "referencia": True, "referencia_motivo": "teste"}],
+        })
+    arq_veic = tmp_path / "veiculos_161.json"
+    arq_veic.write_text(json.dumps(veic), encoding="utf-8")
+
+    # Controle no fluxo: mesma série da spx viva, gestora spx, mas outro CNPJ de gestor -> nunca vincula
+    ate_feeder = [d for d in cen["dias"] if d <= FIM_FEEDER]
+    cen["series"]["50000000000101:"] = _cotas_de_retornos(ate_feeder, cen["rets"][SPX_VIVO][: len(ate_feeder)])
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(
+            "registro_fundo.csv",
+            "ID_Registro_Fundo;CNPJ_Fundo;Data_Constituicao;Data_Cancelamento;Situacao;CPF_CNPJ_Gestor\n"
+            + "".join(f"F{i};{vid[:-1]};2015-01-01;;Em Funcionamento Normal;{gestor_de[vid]}\n" for i, vid in enumerate(gestor_de)),
+        )
+        z.writestr(
+            "registro_classe.csv",
+            "ID_Registro_Fundo;ID_Registro_Classe;CNPJ_Classe;Data_Inicio;Denominacao_Social;Situacao;Classificacao;Classificacao_Anbima;Classe_Cotas;Exclusivo;Publico_Alvo\n"
+            + "".join(
+                f"F{i};C{i};{vid[:-1]};2015-01-01;FUNDO {i};Em Funcionamento Normal;{'Ações' if vid in cen['lo'] else 'Multimercado'};;N;N;Público Geral\n"
+                for i, vid in enumerate(gestor_de)
+            ),
+        )
+        z.writestr("registro_subclasse.csv", "ID_Registro_Classe;ID_Subclasse;Denominacao_Social\n")
+    z_reg = buf.getvalue()
+    csv_leg = (
+        "TP_FUNDO;CNPJ_FUNDO;DENOM_SOCIAL;DT_CONST;DT_INI_ATIV;DT_CANCEL;SIT;CLASSE;CLASSE_ANBIMA;FUNDO_COTAS;FUNDO_EXCLUSIVO;PUBLICO_ALVO;CPF_CNPJ_GESTOR\n"
+        f"FI;{SPX_FEEDER[:-1]};SPX FALCON FIC FIA;2012-01-01;2012-01-01;2025-04-15;CANCELADA;Fundo de Ações;Ações Livre;S;N;Público Geral;{GESTOR_SPX}\n"
+        f"FI;{GENOA_FEEDER[:-1]};GENOA CAPITAL RADAR FIC FIM;2019-01-01;2019-01-01;2025-04-15;CANCELADA;Fundo Multimercado;Multimercados Macro;S;N;Público Geral;{GESTOR_GENOA}\n"
+        f"FI;{SPX_DISTINTO[:-1]};SPX ANTIGO FIA;2021-10-01;2021-10-01;2025-03-31;CANCELADA;Fundo de Ações;Ações Livre;N;N;Público Geral;{GESTOR_SPX}\n"
+        f"FI;50000000000101;SPX OUTRO GESTOR FIC FIA;2012-01-01;2012-01-01;2025-04-15;CANCELADA;Fundo de Ações;Ações Livre;S;N;Público Geral;{GESTOR_SPX_2}\n"
+    ).encode("latin-1")
+
+    por_mes: dict[str, list[str]] = {}
+    for vid, pts in cen["series"].items():
+        for d, v in pts:
+            por_mes.setdefault(d.strftime("%Y%m") if d.year > 2020 else str(d.year), []).append(
+                f"FI;{vid[:-1]};{d.isoformat()};{v:.8f};100000000;900\n"
+            )
+    cab = "TP_FUNDO;CNPJ_FUNDO;DT_COMPTC;VL_QUOTA;VL_PATRIM_LIQ;NR_COTST\n"
+    zips = {k: _zip_bytes(f"inf_diario_fi_{k}.csv", cab + "".join(linhas)) for k, linhas in por_mes.items()}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        u = str(req.url)
+        if u.endswith("registro_fundo_classe.zip"):
+            return httpx.Response(200, content=z_reg)
+        if u.endswith("cad_fi.csv"):
+            return httpx.Response(200, content=csv_leg)
+        nome = u.rsplit("/", 1)[-1]
+        if nome.startswith("inf_diario_fi_"):
+            k = nome.removeprefix("inf_diario_fi_").removesuffix(".zip")
+            if k in zips:
+                return httpx.Response(200, content=zips[k])
+        return httpx.Response(404)
+
+    c = banco.abrir()
+    _gravar_benchmarks_161(c, cen)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as cli:
+        res_cad = cvm.atualizar_cadastro(c, cli, pausa_s=0.0, cda_mes="202608", caminho_veiculos=arq_veic)
+        assert res_cad["feeders_encerrados_vinculados"] == []  # banco novo: ainda sem cotas
+        gest = {r[0]: r[1] for r in c.execute("SELECT veiculo, cnpj_gestor FROM veiculos_gestores")}
+        assert gest[SPX_VIVO] == GESTOR_SPX and gest[SPX_FEEDER] == GESTOR_SPX and gest["50000000000101:"] == GESTOR_SPX_2
+        assert c.execute("SELECT estrategia FROM veiculos WHERE id = ?", (SPX_FEEDER,)).fetchone()[0] == "spx/encerrado-19294718000166"
+        res_cot = cvm.atualizar_cotas(c, cli, desde="2020-11", ate="2026-11", lote_meses=0, pausa_s=0.0, caminho_veiculos=arq_veic)
+        assert res_cot["feeders_encerrados_vinculados"] == 2
+        # Reexecutar o cadastro com cotas já presentes reaplica o vínculo
+        res_cad2 = cvm.atualizar_cadastro(c, cli, pausa_s=0.0, cda_mes="202608", caminho_veiculos=arq_veic)
+        assert {v["veiculo"] for v in res_cad2["feeders_encerrados_vinculados"]} == {SPX_FEEDER, GENOA_FEEDER}
+
+    linhas = {r["id"]: dict(r) for r in c.execute("SELECT * FROM veiculos")}
+    assert linhas[SPX_FEEDER]["estrategia"] == "spx/long-only" and linhas[SPX_FEEDER]["referencia"] == 0
+    assert linhas[GENOA_FEEDER]["estrategia"] == "genoa/macro" and linhas[GENOA_FEEDER]["referencia"] == 0
+    assert linhas["50000000000101:"]["estrategia"] == "spx/encerrado-50000000000101" and linhas["50000000000101:"]["referencia"] == 1
+    assert linhas[SPX_DISTINTO]["estrategia"] == "spx/encerrado-11111111000111" and linhas[SPX_DISTINTO]["referencia"] == 1
+
+    exec_id = score.calcular(c, corte=CORTE_161, caminho_veiculos=arq_veic)
+    tab_lo = score.tabela(c, exec_id, "long_only")
+    ests = [x["estrategia"] for x in tab_lo]
+    assert len(ests) == len(set(ests)) and "spx/encerrado-19294718000166" not in ests
+    assert {x["n_grupo"] for x in tab_lo} == {5}
+    assert "spx/encerrado-50000000000101" in ests  # controle de CNPJ de gestor diferente segue como estratégia própria
+    ctrl = next(x for x in tab_lo if x["estrategia"] == "spx/encerrado-50000000000101")
+    assert ctrl["posicao"] is None and ctrl["score"] is None
+    surv = score.ultima_execucao(c)["resumo"]["sobrevivencia"]
+    assert surv["long_only"]["60m"] == {"vivos_inicio": 7, "encerrados_na_janela": 2}  # 5 vivos + distinto + controle
+    assert surv["macro"]["60m"] == {"vivos_inicio": 5, "encerrados_na_janela": 0}
+    c.close()
+
+    # (d) Painel /gestoras/ranking: sem duplicata, sem posição para janela truncada, marcação visível
+    from starlette.testclient import TestClient
+
+    from investir.web import app as webapp
+
+    monkeypatch.setenv("INVESTIR_WEB_DEV", "1")
+    cli_web = TestClient(webapp.create_app(require_auth=False))
+    rr = cli_web.get("/gestoras/ranking")
+    assert rr.status_code == 200
+    html = rr.text
+    assert "19.294.718/0001-66" not in html and "35.865.432/0001-40" not in html
+    assert html.count("spx/long-only") == 1 and html.count("genoa/macro") == 1
+    assert "encerrou na janela (40 de 60 meses)" in html
+    linha_dist = next(t for t in html.split("<tr") if "spx/encerrado-11111111000111" in t)
+    assert linha_dist.startswith("><td>—</td>")  # sem posição
+    assert ">encerrou na janela (40 de 60 meses);" in linha_dist  # texto visível, não só no title
