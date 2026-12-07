@@ -189,6 +189,7 @@ class Dados:
             raise
         self.triagem_dir = triagem_dir or h / "pesquisa" / "triagem"
         self._triagem: dict | None = None
+        self.triagem_rejeitada: str | None = None  # data-base da triagem futura mais recente, se houver
 
     def close(self) -> None:
         for c in (self.mercado, self.pesquisa, self.radar):
@@ -200,19 +201,42 @@ class Dados:
         if not self.mercado:
             return None
         r = _q1(self.mercado, "SELECT data, payload FROM fundamentos WHERE ticker=? AND fonte='fundamentus' "
-                              "ORDER BY data DESC LIMIT 1", (ticker,))
+                              "AND data <= ? ORDER BY data DESC LIMIT 1", (ticker, self._corte()))
         return (json.loads(r["payload"]), r["data"]) if r else None
 
     def _tecnico(self, ticker: str) -> dict | None:
         if not self.mercado:
             return None
-        r = _q1(self.mercado, "SELECT * FROM tecnico WHERE ticker=? ORDER BY data DESC LIMIT 1", (ticker,))
+        r = _q1(self.mercado, "SELECT * FROM tecnico WHERE ticker=? AND data <= ? ORDER BY data DESC LIMIT 1",
+                (ticker, self._corte()))
         return dict(r) if r else None
 
+    def _corte(self) -> str:
+        # Datas gravadas como "AAAA-MM-DD" (ou com hora): "<= corte" com a data seguida de "~" inclui o dia todo.
+        return self.hoje.isoformat() + "~"
+
     def triagem(self) -> dict:
+        """Triagem mais recente com `data_base` <= `hoje`; a futura é rejeitada e anotada em `triagem_rejeitada`."""
         if self._triagem is None:
-            arqs = sorted(self.triagem_dir.glob("*.json")) if self.triagem_dir.exists() else []
-            self._triagem = json.loads(arqs[-1].read_text()) if arqs else {}
+            arqs = sorted(self.triagem_dir.glob("*.json"), reverse=True) if self.triagem_dir.exists() else []
+            corte = self.hoje.isoformat()
+            self._triagem = {}
+            for arq in arqs:
+                if _DATA_ARQ.match(arq.stem) and arq.stem > corte:
+                    self.triagem_rejeitada = max(self.triagem_rejeitada or "", arq.stem)
+                    continue
+                try:
+                    t = json.loads(arq.read_text())
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(t, dict):
+                    continue
+                base = str(t.get("data_base") or "")
+                if base[:10] > corte:
+                    self.triagem_rejeitada = max(self.triagem_rejeitada or "", base[:10])
+                    continue
+                self._triagem = t
+                break
         return self._triagem
 
     def linha_triagem(self, ticker: str) -> dict | None:
@@ -266,6 +290,9 @@ class Dados:
                 # Papel ausente no mês mais recente NÃO vira peso zero: pode ser venda ou sigilo (arquivo CONFID,
                 # sem ticker). Sem prova de venda, fica sem dado; o juiz não aceita zero inferido.
         return None
+
+
+_DATA_ARQ = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def _ro(p: Path) -> sqlite3.Connection | None:
