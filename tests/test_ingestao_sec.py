@@ -480,3 +480,16 @@ def test_cli_ingerir_sec_limite_e_codigos(home, capsys):
     capsys.readouterr()
     assert pcli.main(["ingerir-sec"]) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "sem_pendencias"
+
+
+def test_revisao_t5_cik_invalido_rejeitado_em_documento_sec_e_cli(home, capsys):
+    from pydantic import ValidationError
+    from investir.terminal.modelo import DocumentoSEC
+
+    for ruim in ("0", "0000000000", "١٢٣", "-1", "123abc", "12345678901"):
+        with pytest.raises(ValidationError):
+            DocumentoSEC(cik=ruim, forma="10-K")
+    assert DocumentoSEC(cik="0000789019", forma="10-K").cik == "0000789019"
+    for cmd in (["dossie", "sec:123abc"], ["ingerir", "sec:0"]):
+        with pytest.raises(SystemExit, match="CIK SEC inválido"):
+            pcli.main(cmd)

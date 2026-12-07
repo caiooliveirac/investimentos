@@ -1796,6 +1796,8 @@ def pesquisa_demo(home):
                    ("sec:0001633978", "First Solar (fixture artificial)", "US", "USD", None, "0001633978", '["FSLR"]', "SIC 3674"))
         cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
                    ("sec:0001463101", "Enphase (fixture artificial)", "US", "USD", None, "0001463101", '["ENPH"]', "SIC 3674"))
+        cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                   ("sec:0001419612", "SolarEdge (fixture artificial)", "US", "USD", None, "0001419612", '["SEDG"]', "SIC 3674"))
         pfatos.gravar(cp, [
             _fato("cvm:9512", "receita", 5e11, "BRL", inicio="2025-01-01", artefato=sha_br),
             _fato("cvm:9512", "ebit", 1.5e11, "BRL", inicio="2025-01-01", artefato=sha_br),
@@ -1836,10 +1838,16 @@ def pesquisa_demo(home):
     d.mkdir(parents=True, exist_ok=True)
     (d / "2026-11-30.json").write_text(json.dumps(tri, ensure_ascii=False))
     with closing_(tfila.abrir()) as cf:
-        cf.execute("CREATE TABLE IF NOT EXISTS pedidos_sec (id INTEGER PRIMARY KEY AUTOINCREMENT, cik TEXT NOT NULL, "
-                   "estado TEXT NOT NULL, ts TEXT NOT NULL)")
-        cf.execute("INSERT INTO pedidos_sec(cik, estado, ts) VALUES ('0001633978', 'pendente', '2026-12-01T10:00:00+00:00')")
-        cf.commit()
+        tfila.pedir_sec(cf, "0001633978", "FSLR", "terminal", "fixture", motivo="sem fatos SEC")
+        r_enph = tfila.pedir_sec(cf, "0001463101", "ENPH", "terminal", "fixture", motivo="sem fatos SEC")
+    with closing_(pbanco.conectar()) as cp:
+        cp.execute(
+            "INSERT INTO ingestao_sec_execucoes(pedido_id, cik, ts, status, fatos_novos, artefato, motivo) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (r_enph["pedido_id"], "0001463101", "2099-01-01T00:00:00+00:00", "bloqueada_config", 0, None,
+             "Falta configurar INVESTIR_SEC_UA (ausente)."),
+        )
+        cp.commit()
     return home
 
 
@@ -1907,16 +1915,23 @@ def test_empresa_financeira_mostra_por_que_dcf_nao_se_aplica(painel, pesquisa_de
 
 
 def test_empresa_eua_sem_fatos_mostra_estado_sec_e_lacuna(painel, pesquisa_demo, monkeypatch):
+    from investir.pesquisa import ingestao_sec
+
     monkeypatch.delenv("INVESTIR_SEC_UA", raising=False)
     t = painel.get("/empresas/FSLR").text
     assert "Ingestão SEC na fila" in t and "Nenhum fato oficial de FSLR" in t
     assert "ingestão sec de fslr" in t.lower()  # lacuna unificada
-    # sem pedido e sem contato configurado: bloqueio de configuração, sem vazar o valor do UA
+    assert "quando o trabalhador concluir" in t
+    # bloqueio gravado pelo trabalhador em ingestao_sec_execucoes: aparece sem vazar UA
     e = painel.get("/empresas/ENPH").text
     assert "bloqueada" in e and "Falta configurar INVESTIR_SEC_UA" in e
-    # contrato de t2 (ingestao_sec.estado_cik) tem precedência quando existir
-    fake = types.SimpleNamespace(estado_cik=lambda cp, cf, cik: {"estado": "indisponivel", "detalhe": "EDGAR fora do ar (fixture)"})
-    monkeypatch.setitem(sys.modules, "investir.terminal.ingestao_sec", fake)
+    # emissor EUA sem pedido na fila nem execução: não solicitado (processo web não confunde seu env com o do trabalhador)
+    s = painel.get("/empresas/SEDG").text
+    assert "Ingestão SEC não solicitada" in s and "bloqueada" not in s
+    assert "quando o trabalhador concluir" not in s
+    # contrato real de t2 (investir.pesquisa.ingestao_sec.estado_cik)
+    monkeypatch.setattr(ingestao_sec, "estado_cik",
+                        lambda cp, cf, cik: {"estado": "indisponivel", "motivo": "EDGAR fora do ar (fixture)"})
     i = painel.get("/empresas/FSLR").text
     assert "SEC indisponível" in i and "EDGAR fora do ar (fixture)" in i
 
@@ -1980,3 +1995,80 @@ def test_ficha_pesquisa_sem_bases_nao_cria_nada_nem_quebra(painel, home, tmp_pat
     assert painel.get("/empresas").status_code == 200
     assert painel.get("/empresas/PETR4").status_code == 404
     assert not ausente.exists()
+
+
+def test_ficha_pesquisa_integracao_real_t1_t2_futuro_xss_e_anual(painel, home, monkeypatch):
+    """Regressão M5/t5: pacote real de dossie.montar, fracao_ao_ano, limitacoes PIT, ressalva_setor,
+    cobertura.ausentes, emissor via pacote sem tickers em emissores, fluxo anual > trimestre 3M,
+    rejeição de pacote/triagem futuros, escape XSS e ausência de recomendação de compra/venda."""
+    import re as _re
+    import fixtures_dossie as FX
+    from investir.pesquisa import banco as pbanco, dossie, fatos as pfatos, mercado as M, taxa_base
+
+    FX.bloquear_rede(monkeypatch)
+    M._MEMO.clear()
+    taxa_base._MEMO.clear()
+    with closing_(pbanco.conectar()) as cp:
+        w = FX.mundo(cp, home)
+        # Adiciona um trimestre 4T24 (3M) com mesmo fim 2024-12-31 do anual (12M): a ficha deve exibir o anual, não 3M.
+        sha = cp.execute("SELECT sha256 FROM artefatos WHERE provedor='cvm' LIMIT 1").fetchone()["sha256"]
+        pfatos.gravar(cp, [
+            _fato(FX.BR, "receita", 1.11e8, "BRL", inicio="2024-10-01", fim="2024-12-31",
+                  publicado="2025-03-15", documento="DFP 2024 4T", artefato=sha, origem="3.01:4T"),
+        ])
+        # Remove capex para testar cobertura.ausentes no pacote real e aplica ressalva setorial de concessão.
+        cp.execute("DELETE FROM fatos WHERE emissor=? AND conceito='capex'", (FX.BR,))
+        cp.commit()
+        emp = dossie.resolver_empresa(cp, "FICT3", mercado_sqlite=w["mercado"])
+        emp = dossie.replace(emp, ressalva_setor=dossie.RESSALVA_REGULADA)
+        p = dossie.montar(cp, emp, FX.EM, w["mercado"])
+        dossie.salvar_pacote(p)
+
+    # FICT3 não está em emissores.tickers (CVM não grava tickers lá), nem no grafo/universo:
+    # ainda assim o emissor vem do pacote congelado e libera os fatos!
+    r = painel.get("/empresas/FICT3")
+    assert r.status_code == 200
+    t = r.text
+    assert "Fatos oficiais e fontes" in t and "01 jan 2024 – 31 dez 2024" in t
+    assert "01 out 2024 – 31 dez 2024" not in t  # preferiu anual 12M ao trimestre 3M
+    # Contrato real de t1: fracao_ao_ano formatada como % a.a. (não 0,1x), PIT.limitacoes, ressalva_setor, cobertura.ausentes
+    assert "% a.a." in t and "0,1x" not in t
+    assert "Point-in-time:" in t and "Damodaran 2026-01" in t
+    assert "concessão regulada" in t
+    assert "Cobertura de fatos incompleta:" in t and "capex" in t
+    # Nenhuma palavra de recomendação de compra/venda
+    limpo = _re.sub(r"<[^>]+>", " ", t).lower().replace("não é recomendação de compra ou venda", "")
+    assert not _re.search(r"\b(compre|comprar|venda|vender|recomendamos)\b", limpo)
+
+    # Pacote congelado com data-base futura (2099) é rejeitado e não exibe números futuros
+    fut = _pacote_fixture("FUTU3", "cvm:99999", crescimento=0.42, nome="Futura S.A.")
+    fut["data_base"] = "2099-12-31"
+    fut["hash"] = dossie.hash_pacote(fut)
+    _gravar_pacote(home, fut)
+    rf = painel.get("/empresas/FUTU3")
+    assert rf.status_code == 200
+    assert "data-base posterior" in rf.text and "42,0% a.a." not in rf.text
+
+    # Triagem futura (2099) ignorada
+    d_tri = home / "pesquisa" / "triagem"
+    d_tri.mkdir(parents=True, exist_ok=True)
+    (d_tri / "2099-12-31.json").write_text(json.dumps({
+        "versao": "triagem-0.1.0", "data_base": "2099-12-31", "universo": 1,
+        "linhas": [{"ticker": "TRIF3", "nome": "Triagem Futura", "hash_pacote": "a" * 64, "preco": 10.0,
+                    "wacc": 0.1, "expectativa": {"crescimento_exigido_5a": 0.33}, "qualidade": {}, "lacunas": []}],
+        "fora": [], "falhas": [],
+    }))
+    assert painel.get("/empresas/TRIF3").status_code == 404
+
+    # Escape XSS em amostra/diagnostico/localizador
+    xss = _pacote_fixture("XSSS3", "cvm:88888", crescimento=0.05, nome="<script>alert(1)</script>")
+    xss["implicito"]["taxa_base_5a"]["n"] = "<img src=x onerror=alert(1)>"
+    xss["reverso"]["crescimento_5a"]["diagnostico"] = "<b>diag</b>"
+    xss["hash"] = dossie.hash_pacote(xss)
+    _gravar_pacote(home, xss)
+    rx = painel.get("/empresas/XSSS3")
+    assert rx.status_code == 200
+    assert "<script>alert(1)</script>" not in rx.text
+    assert "<img src=x onerror=alert(1)>" not in rx.text
+    assert "&lt;img src=x onerror=alert(1)&gt;" in rx.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rx.text

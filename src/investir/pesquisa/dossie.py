@@ -30,6 +30,7 @@ from statistics import mean
 from .. import config
 from . import fatos as F
 from . import mercado as M
+from . import sec as S
 from . import taxa_base as TB
 from .valuation import Entradas, beta_realavancado, cagr, dcf, reverso, sensibilidade, wacc
 
@@ -297,9 +298,12 @@ def _normalizar_emissor(ident: str) -> str:
     pref, _, cod = ident.strip().partition(":")
     pref = pref.lower()
     if pref == "sec":
-        return f"sec:{int(_so_digitos(cod) or 0):010d}"
+        return f"sec:{S.validar_cik(cod)}"
     if pref == "cvm":
-        return f"cvm:{(_so_digitos(cod).lstrip('0') or '0')}"
+        dig = cod.strip()
+        if not dig.isascii() or not dig.isdigit() or int(dig) <= 0:
+            raise ValueError("código CVM inválido")
+        return f"cvm:{dig.lstrip('0')}"
     return ident.strip()
 
 
@@ -317,8 +321,15 @@ def _porte(pais: str, receita: float | None) -> float:
     return min(50e9, max(1e9, 0.3 * (receita or 0)))
 
 
+def _fmt_porte_tb(valor: float, simbolo: str) -> str:
+    if valor >= 1e9:
+        bi = valor / 1e9
+        return f"{simbolo} {bi:.0f} bi" if abs(bi - round(bi)) < 1e-6 else f"{simbolo} {bi:.1f} bi"
+    return f"{simbolo} {valor / 1e6:.0f} mi"
+
+
 def resolver_empresa(c: sqlite3.Connection, identificador: str, *, mercado_sqlite: Path | None = None,
-                     terminal_sqlite: Path | None = None) -> Empresa:
+                     terminal_sqlite: Path | None = None, em: date | None = None) -> Empresa:
     """Empresa (identidade, país, moeda, indústria, fonte de preço e aplicabilidade) a partir do cadastro local.
 
     Fontes, todas locais e somente leitura: `emissores` da pesquisa, `ativos`/`emissores` do mercado.sqlite,
@@ -385,9 +396,10 @@ def resolver_empresa(c: sqlite3.Connection, identificador: str, *, mercado_sqlit
                 if _so_digitos(d.get("cnpj")) == cnpj:
                     junta(f"cvm:{cd}", "cvm.cadastro", nome=d.get("nome"), cnpj=d.get("cnpj"), ticker=ticker)
         if ativo:
-            for d in candidatos.values():
-                d.setdefault("classe", ativo.get("classe"))
-                d.setdefault("setor_mercado", ativo.get("setor"))
+            for eid, d in candidatos.items():
+                if eid.startswith(("cvm:", "b3:")):
+                    d.setdefault("classe", ativo.get("classe"))
+                    d.setdefault("setor_mercado", ativo.get("setor"))
     # 4) cadastro CVM (setor declarado) para os candidatos cvm
     for eid, d in candidatos.items():
         if eid.startswith("cvm:") and eid[4:] in cad:
@@ -444,7 +456,7 @@ def resolver_empresa(c: sqlite3.Connection, identificador: str, *, mercado_sqlit
     tk = d.get("ticker") or ticker or eid.split(":", 1)[1]
     receita = d.get("receita")
     if receita is None and eid.startswith(("cvm:", "sec:")):
-        an = F.anuais(c, eid, "receita", date.today())
+        an = F.anuais(c, eid, "receita", em or date.today())
         receita = an[-1].valor if an else None
     emp = Empresa(
         tk, eid, d.get("nome") or tk, "Brazil" if pais == "BR" else "United States", moeda_esperada, industria,
@@ -666,7 +678,8 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
     # ---------------------------------------------------------- insumos mínimos
     datas = _datas_balanco(c, e, em)
     acoes_f = F.saldo(c, e, "acoes_em_circulacao", em)
-    faltando = [n for n, ok in (("receita TTM", tv("receita")), ("EBIT TTM", tv("ebit") is not None),
+    faltando = [n for n, ok in (("receita TTM", tv("receita") is not None and tv("receita") > 0),
+                                ("EBIT TTM", tv("ebit") is not None),
                                 ("ações em circulação", acoes_f is not None and acoes_f.valor > 0),
                                 ("balanço (patrimônio líquido)", bool(datas))) if not ok]
     if faltando:
@@ -859,8 +872,8 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
         amostra5 = TB.cagrs(rec_x, 5, emp.porte_minimo_taxa_base, fin)
         amostra10 = TB.cagrs(rec_x, 10, emp.porte_minimo_taxa_base, fin)
         marg_x = TB.margens_sustentadas(rec_x, ebit_x, 5, emp.porte_minimo_taxa_base, fin)
-        fonte_tb = ("CVM DFP publicada até %s, consolidado, sem financeiras, receita inicial ≥ R$ %.0f bi"
-                    % (em.isoformat(), emp.porte_minimo_taxa_base / 1e9))
+        fonte_tb = (f"CVM DFP publicada até {em.isoformat()}, consolidado, sem financeiras, "
+                    f"receita inicial ≥ {_fmt_porte_tb(emp.porte_minimo_taxa_base, 'R$')}")
         pit.append("taxa-base CVM: só DFPs publicadas até a data-base, mas com viés de sobrevivência "
                    "(companhia que deixou de entregar DFP some da amostra)")
     else:
@@ -872,8 +885,8 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
             fonte_tb = "SEC frames recusados (consulta histórica sem data de arquivamento)"
             pit.append(TB.LIMITACAO_FRAMES)
         else:
-            fonte_tb = ("SEC frames CY2014-CY%d (Revenues/RevenueFromContract...), receita inicial ≥ US$ %.0f bi"
-                        % (min(em.year, 2026) - 1, emp.porte_minimo_taxa_base / 1e9))
+            fonte_tb = (f"SEC frames CY2014-CY{min(em.year, 2026) - 1} (Revenues/RevenueFromContract...), "
+                        f"receita inicial ≥ {_fmt_porte_tb(emp.porte_minimo_taxa_base, 'US$')}")
             pit.append("taxa-base EUA por frames da SEC: sem data de arquivamento; só aceitável em consulta do presente")
     if not amostra5:
         lac.append(f"taxa-base vazia ({fonte_tb}): crescimento usa só o histórico da empresa")

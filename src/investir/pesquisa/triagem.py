@@ -274,11 +274,17 @@ def itens_radar(resultado: dict) -> list:
         if cv.get("compraram_na_fraqueza"):
             partes.append("compraram na queda: " + ", ".join(cv["compraram_na_fraqueza"]))
         q = l["qualidade"]
-        resumo = (f"ROIC médio {q['roic_medio']:.0%} (spread {q['spread_roic_wacc']:+.0%} sobre o WACC); "
+        roic_txt = (f"ROIC médio {q['roic_medio']:.0%}"
+                    + (f" (spread {q['spread_roic_wacc']:+.0%} sobre o WACC)" if q.get("spread_roic_wacc") is not None else "")
+                    if q.get("roic_medio") is not None else "ROIC n/d")
+        cresc_txt = ""
+        if e.get("crescimento_exigido_5a") is not None:
+            pct_tb = f" (percentil {e['percentil_taxa_base']:.0%} da taxa-base)" if e.get("percentil_taxa_base") is not None else ""
+            cresc_txt = f"; preço exige {e['crescimento_exigido_5a']:.0%} a.a. de receita{pct_tb}"
+        resumo = (f"{roic_txt}; "
                   f"FCF positivo em {q['fcf_anos_positivos']} de {q['anos']} anos"
                   + (f", crescendo {q['fcf_cagr_5a']:.0%} a.a." if q.get("fcf_cagr_5a") is not None else "")
-                  + (f"; preço exige {e['crescimento_exigido_5a']:.0%} a.a. de receita (percentil {e['percentil_taxa_base']:.0%} da taxa-base)"
-                     if e.get("crescimento_exigido_5a") is not None else "")
+                  + cresc_txt
                   + (f". ⚠ {l['ressalva_setor']}" if l.get("ressalva_setor") else "") + f". Pacote {l['hash_pacote'][:12]}.")
         if cv.get("rotulo"):
             resumo += " " + cv["rotulo"]

@@ -2,18 +2,16 @@
 
 Módulo estritamente somente leitura: abre `pesquisa/pesquisa.sqlite` e `terminal-fila/fila.sqlite`
 com `?mode=ro`, nunca cria diretório nem arquivo, não chama IA nem rede e não recalcula nada —
-apresenta fatos já gravados, o pacote congelado (validando `hash_pacote`) ou a linha da última
-triagem. Pacote adulterado ou ilegível vira lacuna, nunca número exibido.
+apresenta fatos já gravados, o pacote congelado (validando `hash_pacote` e data-base <= hoje) ou
+a linha da última triagem (data-base <= hoje). Pacote adulterado, ilegível ou de base futura vira
+lacuna, nunca número exibido.
 
-Contratos das partes t1/t2 da missão #147 (`dossie.ler_pacote_ate`, `sec.url_documento_edgar`,
-`ingestao_sec.estado_cik`) são usados quando presentes; enquanto não pousam na branch de
-integração, há fallbacks de leitura equivalentes (arquivo do pacote, URL do EDGAR e estado
-derivado dos fatos/pedidos), todos declarados aqui e sem duplicar cálculo de mercado ou DCF.
+Consome diretamente os contratos de pesquisa e ingestão SEC: `dossie.ler_pacote_ate`,
+`sec.url_documento_edgar` e `ingestao_sec.estado_cik`.
 """
 
 from __future__ import annotations
 
-import importlib
 import json
 import re
 import sqlite3
@@ -23,7 +21,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .. import config
-from ..pesquisa import dossie
+from ..pesquisa import dossie, ingestao_sec, sec
 from ..pesquisa import fatos as F
 from ..terminal import fila as tfila
 from .paginas import data_curta, e
@@ -92,101 +90,31 @@ def _url_http(url: str | None) -> str | None:
 
 
 def _url_edgar(documento: str, cik: str) -> str | None:
-    """URL pública do arquivamento EDGAR. Usa o contrato de t2 quando existir;
-    enquanto isso, monta o índice do filing a partir do accession (só apresentação)."""
-    try:
-        from ..pesquisa import sec
-
-        fn = getattr(sec, "url_documento_edgar", None)
-        if fn is not None:
-            u = fn(documento, cik)
-            if u:
-                return _url_http(u)
-    except (TypeError, ValueError, OSError, AttributeError, sqlite3.Error):
-        pass
-    m = _ACCN.search(documento or "")
-    if not m or not any((documento or "").startswith(f) for f in _FORMS):
+    """URL pública do arquivamento EDGAR via contrato estrito `sec.url_documento_edgar(cik, accn)`."""
+    doc = documento or ""
+    if not any(doc.startswith(f) for f in _FORMS):
         return None
-    accn = m.group(1)
-    try:
-        cik_int = int(cik)
-    except (TypeError, ValueError):
+    m = _ACCN.search(doc)
+    if not m:
         return None
-    return (f"https://www.sec.gov/Archives/edgar/data/{cik_int}/{accn.replace('-', '')}/"
-            f"{accn}-index.htm")
+    return _url_http(sec.url_documento_edgar(cik, m.group(1)))
 
 
 # ------------------------------------------------------------------ estado da ingestão SEC
-def _modulo_ingestao_sec():
-    try:
-        return importlib.import_module("investir.terminal.ingestao_sec")
-    except ImportError:
-        return None
-
-
-def _pedido_sec_fila(cf: sqlite3.Connection | None, cik: str) -> dict | None:
-    """Fallback enquanto o contrato de t2 não pousa: procura pedido SEC na fila,
-    em tabela dedicada (nome com 'sec' e coluna cik) ou em pedidos com parâmetros de ingestão."""
-    if cf is None:
-        return None
-    try:
-        tabelas = [r["name"] for r in cf.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-    except sqlite3.Error:
-        return None
-    for nome in tabelas:
-        if "sec" not in nome.lower():
-            continue
-        try:
-            cols = {r["name"] for r in cf.execute(f'PRAGMA table_info("{nome}")')}
-            if "cik" not in cols:
-                continue
-            r = cf.execute(f'SELECT * FROM "{nome}" WHERE cik=? OR cik=? ORDER BY rowid DESC LIMIT 1',
-                           (cik, str(int(cik)))).fetchone()
-        except (sqlite3.Error, ValueError):
-            continue
-        if r is not None:
-            return dict(r)
-    if "pedidos" in tabelas:
-        try:
-            for r in cf.execute("SELECT ts, parametros FROM pedidos ORDER BY id DESC LIMIT 200"):
-                par = json.loads(r["parametros"] or "{}")
-                if par.get("tipo") == "ingestao_sec" and str(par.get("cik", "")).zfill(10) == cik:
-                    return {"estado": "pendente", "ts": r["ts"]}
-        except (sqlite3.Error, ValueError):
-            pass
-    return None
-
-
 def _estado_sec(cp: sqlite3.Connection | None, cf: sqlite3.Connection | None,
                 emissor: str, tem_fatos: bool) -> dict | None:
-    """Estado real da ingestão SEC sob demanda, sem pedir nada à rede."""
+    """Estado real da ingestão SEC sob demanda, sem pedir nada à rede nem ler env do trabalhador."""
     if not emissor.startswith("sec:"):
         return None
-    cik = emissor[4:].zfill(10)
-    bruto: dict | str | None = None
-    mod = _modulo_ingestao_sec()
-    fn = getattr(mod, "estado_cik", None) if mod is not None else None
-    if fn is not None:
-        try:
-            bruto = fn(cp, cf, cik)
-        except Exception:
-            bruto = None
-    if bruto is None:
-        if tem_fatos:
-            bruto = {"estado": "disponivel"}
-        else:
-            pedido = _pedido_sec_fila(cf, cik)
-            if pedido is not None:
-                bruto = pedido
-            else:
-                from .. import sec_contato
-
-                try:
-                    sec_contato.contato()
-                    bruto = {"estado": "nao_solicitado"}
-                except sec_contato.ErroConfiguracaoSEC as exc:
-                    # Só o motivo tipado: o valor de INVESTIR_SEC_UA nunca é exibido.
-                    bruto = {"estado": "bloqueada_config", "detalhe": str(exc)}
+    try:
+        cik = sec.validar_cik(emissor[4:])
+    except ValueError:
+        return {"estado": "erro", "rotulo": "CIK SEC inválido", "tom": "alerta",
+                "detalhe": "CIK SEC inválido."}
+    try:
+        bruto = ingestao_sec.estado_cik(cp, cf, cik)
+    except (sqlite3.Error, ValueError):
+        bruto = {"estado": "disponivel" if tem_fatos else "nao_solicitado", "motivo": ""}
     if isinstance(bruto, str):
         bruto = {"estado": bruto}
     estado = str(bruto.get("estado") or "nao_solicitado")
@@ -196,48 +124,83 @@ def _estado_sec(cp: sqlite3.Connection | None, cf: sqlite3.Connection | None,
 
 
 # ------------------------------------------------------------------ pacote congelado e triagem
-def _ler_pacote(ticker: str) -> tuple[dict | None, str | None]:
-    """Último pacote congelado, com hash conferido. Adulterado/ilegível → lacuna, sem dados."""
-    p = None
-    fn = getattr(dossie, "ler_pacote_ate", None)
-    if fn is not None:
+_DATA_ARQ = re.compile(r"^(\d{4}-\d{2}-\d{2})-")
+
+
+def _ler_pacote(ticker: str, em: date | None = None) -> tuple[dict | None, str | None]:
+    """Último pacote congelado com data-base <= `em` e hash conferido. Adulterado/ilegível/futuro → lacuna."""
+    em = em or date.today()
+    corte = em.isoformat()
+    achado = None
+    try:
+        achado = dossie.ler_pacote_ate(ticker, em)
+    except (TypeError, ValueError, OSError):
+        achado = None
+    if achado is not None:
+        p = achado[1] if isinstance(achado, tuple) and len(achado) == 2 else achado
+        if isinstance(p, dict) and str(p.get("data_base") or "9999") <= corte:
+            try:
+                if dossie.hash_pacote(p) == p.get("hash"):
+                    return p, None
+            except (TypeError, ValueError):
+                pass
+    # Sem pacote válido até `em`: diagnostica se há arquivo ilegível, adulterado ou apenas de base futura.
+    d = config.home(criar=False) / "pesquisa" / "dossies" / ticker
+    arqs = sorted(d.glob("*-pacote.json"), reverse=True) if d.is_dir() else []
+    if not arqs:
+        return None, None
+    futuros: list[str] = []
+    for arq in arqs:
+        m = _DATA_ARQ.match(arq.name)
+        if m and m.group(1) > corte:
+            futuros.append(m.group(1))
+            continue
         try:
-            p = fn(ticker)
-        except (TypeError, ValueError, OSError):
-            p = None
-    if p is None:
-        d = config.home(criar=False) / "pesquisa" / "dossies" / ticker
-        arqs = sorted(d.glob("*-pacote.json")) if d.is_dir() else []
-        if not arqs:
-            return None, None
-        try:
-            p = json.loads(arqs[-1].read_text())
+            p = json.loads(arq.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None, (f"Pacote congelado de {ticker} ilegível; nenhum número foi exibido. "
                           "Regenere com `investir-pesquisa dossie`.")
-    if not isinstance(p, dict):
-        return None, f"Pacote congelado de {ticker} em formato inesperado; nenhum número foi exibido."
-    try:
-        conferido = dossie.hash_pacote(p) == p.get("hash")
-    except (TypeError, ValueError):
-        conferido = False
-    if not conferido:
-        return None, (f"Pacote congelado de {ticker} com hash divergente (adulterado depois de congelado); "
+        if not isinstance(p, dict):
+            return None, f"Pacote congelado de {ticker} em formato inesperado; nenhum número foi exibido."
+        base = str(p.get("data_base") or "")
+        if base > corte:
+            futuros.append(base[:10])
+            continue
+        try:
+            conferido = dossie.hash_pacote(p) == p.get("hash")
+        except (TypeError, ValueError):
+            conferido = False
+        if not conferido:
+            return None, (f"Pacote congelado de {ticker} com hash divergente (adulterado depois de congelado); "
+                          "os números não são exibidos. Regenere com `investir-pesquisa dossie`.")
+        return None, (f"Pacote congelado de {ticker} com metadados inconsistentes no nome do arquivo; "
                       "os números não são exibidos. Regenere com `investir-pesquisa dossie`.")
-    return p, None
+    if futuros:
+        datas = ", ".join(sorted(set(futuros)))
+        return None, (f"Pacote congelado de {ticker} ({datas}) rejeitado: data-base posterior a {corte} "
+                      "(base futura não exibida).")
+    return None, None
 
 
-def _ultima_triagem() -> dict | None:
+def _ultima_triagem(em: date | None = None) -> dict | None:
+    em = em or date.today()
+    corte = em.isoformat()
     d = config.home(criar=False) / "pesquisa" / "triagem"
     if not d.is_dir():
         return None
     for arq in sorted(d.glob("*.json"), reverse=True):
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", arq.stem) and arq.stem > corte:
+            continue
         try:
-            r = json.loads(arq.read_text())
+            r = json.loads(arq.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(r, dict) and isinstance(r.get("linhas"), list):
-            return r
+        if not isinstance(r, dict) or not isinstance(r.get("linhas"), list):
+            continue
+        base = str(r.get("data_base") or "")
+        if not re.match(r"^\d{4}-\d{2}-\d{2}", base) or base[:10] > corte:
+            continue
+        return r
     return None
 
 
@@ -251,6 +214,15 @@ def _linha_triagem(ticker: str) -> tuple[dict | None, str | None, dict | None]:
     return linha, fora, r
 
 
+def _escolher_fato(fs: list[F.Fato], conceito: str) -> F.Fato:
+    """Mais recente por `fim`; para fluxos no mesmo `fim`, prefere maior janela (anual/acumulado > trimestre)."""
+    if conceito not in F.FLUXOS:
+        saldos = [f for f in fs if f.inicio is None]
+        if saldos:
+            return saldos[-1]
+    return max(fs, key=lambda f: (f.fim, f.meses or 0))
+
+
 # ------------------------------------------------------------------ carga
 def carregar_pesquisa_empresa(ticker: str, emissor: str | None = None, *, pais: str | None = None) -> dict:
     """Lê fatos, estado SEC, pacote congelado e triagem de `ticker`. Somente leitura, sem rede."""
@@ -258,6 +230,19 @@ def carregar_pesquisa_empresa(ticker: str, emissor: str | None = None, *, pais: 
     d: dict = {"ticker": ticker, "emissor": None, "nome": None, "pais": pais, "moeda": None,
                "fatos": [], "sec": None, "pacote": None, "pacote_erro": None,
                "triagem": None, "fora": None, "lacunas": [], "tem_pesquisa": False}
+    # Lê o pacote congelado antes de consultar fatos/SEC: se o emissor não está no grafo/universo nem em
+    # emissores.tickers (ex.: CVM sem tickers gravados), o emissor do pacote libera a leitura dos fatos.
+    d["pacote"], d["pacote_erro"] = _ler_pacote(ticker)
+    p = d["pacote"]
+    emissor_pacote = None
+    if p is not None:
+        emp = p.get("empresa") or {}
+        d["nome"] = emp.get("nome")
+        d["pais"] = d["pais"] or emp.get("pais") or ("BR" if emp.get("moeda") == "BRL" else "US" if emp.get("moeda") == "USD" else None)
+        d["moeda"] = emp.get("moeda")
+        emissor_pacote = emp.get("emissor")
+    emissor_alvo = emissor or emissor_pacote
+
     cp = None
     try:
         cp = _abrir_pesquisa()
@@ -269,25 +254,28 @@ def carregar_pesquisa_empresa(ticker: str, emissor: str | None = None, *, pais: 
                 rows = cp.execute("SELECT * FROM emissores").fetchall()
             except sqlite3.Error:
                 rows = []
-            for r in rows:
-                try:
-                    tickers = [str(t).upper() for t in json.loads(r["tickers"] or "[]")]
-                except ValueError:
-                    continue
-                if ticker in tickers or (emissor and r["id"] == emissor):
-                    d["emissor"] = r["id"]
-                    d["nome"] = r["nome"]
-                    d["pais"] = d["pais"] or r["pais"]
-                    d["moeda"] = r["moeda"]
-                    break
-        if emissor and not d["emissor"]:
-            d["emissor"] = emissor
+            achado = None
+            if emissor_alvo:
+                achado = next((r for r in rows if r["id"] == emissor_alvo), None)
+            if achado is None:
+                for r in rows:
+                    try:
+                        tickers = [str(t).upper() for t in json.loads(r["tickers"] or "[]")]
+                    except ValueError:
+                        continue
+                    if ticker in tickers:
+                        achado = r
+                        break
+            if achado is not None:
+                d["emissor"] = achado["id"]
+                d["nome"] = achado["nome"] or d["nome"]
+                d["pais"] = d["pais"] or achado["pais"]
+                d["moeda"] = achado["moeda"] or d["moeda"]
+        if emissor_alvo and not d["emissor"]:
+            d["emissor"] = emissor_alvo
         # fatos publicados mais recentes, por conceito (point-in-time de hoje)
         if cp is not None and d["emissor"]:
-            try:
-                urls = {r["sha256"]: r["url"] for r in cp.execute("SELECT sha256, url FROM artefatos")}
-            except sqlite3.Error:
-                urls = {}
+            escolhidos: list[tuple[str, str, F.Fato]] = []
             for conceito, rotulo in CONCEITOS:
                 try:
                     fs = F.conhecidos(cp, d["emissor"], conceito, date.today())
@@ -295,7 +283,17 @@ def carregar_pesquisa_empresa(ticker: str, emissor: str | None = None, *, pais: 
                     continue
                 if not fs:
                     continue
-                f = fs[-1]
+                escolhidos.append((conceito, rotulo, _escolher_fato(fs, conceito)))
+            shas = sorted({f.artefato for _, _, f in escolhidos if f.artefato})
+            urls: dict[str, str] = {}
+            if shas:
+                try:
+                    rows_u = cp.execute(
+                        f"SELECT sha256, url FROM artefatos WHERE sha256 IN ({','.join('?' * len(shas))})", shas)
+                    urls = {r["sha256"]: r["url"] for r in rows_u}
+                except sqlite3.Error:
+                    urls = {}
+            for conceito, rotulo, f in escolhidos:
                 url = None
                 if d["emissor"].startswith("sec:"):
                     url = _url_edgar(f.documento, d["emissor"][4:])
@@ -307,7 +305,7 @@ def carregar_pesquisa_empresa(ticker: str, emissor: str | None = None, *, pais: 
                     "documento": f.documento, "localizador": f.localizador,
                     "artefato": f.artefato[:12], "url": url,
                 })
-        # estado da ingestão SEC sob demanda (contrato de t2 quando presente)
+        # estado da ingestão SEC sob demanda (contrato real `ingestao_sec.estado_cik`)
         cf = None
         try:
             cf = tfila.abrir_leitura()
@@ -323,13 +321,6 @@ def carregar_pesquisa_empresa(ticker: str, emissor: str | None = None, *, pais: 
         if cp is not None:
             cp.close()
 
-    d["pacote"], d["pacote_erro"] = _ler_pacote(ticker)
-    p = d["pacote"]
-    if p is not None:
-        emp = p.get("empresa") or {}
-        d["nome"] = d["nome"] or emp.get("nome")
-        d["moeda"] = d["moeda"] or emp.get("moeda")
-        d["emissor"] = d["emissor"] or emp.get("emissor")
     linha, fora, reg = _linha_triagem(ticker)
     if fora:
         d["fora"] = fora
@@ -360,19 +351,22 @@ def _lacunas(d: dict) -> list[str]:
                              and d["emissor"].startswith("sec:"))]
         if faltando:
             lac.append(f"Fatos ainda não gravados na pesquisa: {', '.join(faltando)}.")
-    sec = d["sec"]
-    if sec and sec["estado"] != "disponivel":
-        lac.append(f"Ingestão SEC de {t}: {sec['rotulo'].lower()}"
-                   + (f" — {sec['detalhe']}" if sec["detalhe"] else "")
-                   + ". Os fatos oficiais aparecem aqui quando o trabalhador concluir.")
+    sec_st = d["sec"]
+    if sec_st and sec_st["estado"] != "disponivel":
+        sufixo = (" Os fatos oficiais aparecem aqui quando o trabalhador concluir."
+                  if sec_st["estado"] == "pendente" else "")
+        lac.append(f"Ingestão SEC de {t}: {sec_st['rotulo'].lower()}"
+                   + (f" — {sec_st['detalhe']}" if sec_st["detalhe"] else "")
+                   + "." + sufixo)
     p = d["pacote"]
     if p is not None:
         lac.extend(str(x) for x in p.get("lacunas") or [])
         cob = p.get("cobertura")
         if isinstance(cob, dict):
             lac.extend(str(x) for x in cob.get("lacunas") or [])
-            if cob.get("faltando"):
-                lac.append("Cobertura de fatos incompleta: " + ", ".join(str(x) for x in cob["faltando"]))
+            aus = cob.get("ausentes") or cob.get("faltando")
+            if aus:
+                lac.append("Cobertura de fatos incompleta: " + ", ".join(str(x) for x in aus))
         elif isinstance(cob, list):
             lac.extend(str(x) for x in cob)
     tri = d["triagem"]
@@ -445,13 +439,15 @@ def _fmt_premissa(chave: str, v, unidade: str | None) -> str:
         return "—"
     if not isinstance(v, (int, float)):
         return e(str(v))
+    if unidade == "fracao_ao_ano":
+        return f_pct(v) + " a.a."
     if unidade == "fracao" or (unidade is None and any(k in chave for k in _PCT)):
         return f_pct(v)
     if unidade in ("BRL", "USD") or (unidade is None and any(k in chave for k in _MOEDA)):
         return _moeda(v, unidade if unidade in ("BRL", "USD") else None)
     if unidade == "acoes" or chave == "acoes":
         return f_int(v)
-    if unidade in ("x", "anos") or chave in ("vendas_sobre_capital", "anos_convergencia"):
+    if unidade in ("x", "razao", "anos") or chave in ("vendas_sobre_capital", "anos_convergencia"):
         return f_mult(v) if unidade != "anos" and chave != "anos_convergencia" else f_int(v)
     return f_mult(v)
 
@@ -504,19 +500,23 @@ def _dcf_view(d: dict) -> dict | None:
         preco = p.get("preco") or {}
         serie_preco = ((p.get("referencias") or {}).get("series") or {}).get(preco.get("ref")) or {}
         tb = (p.get("implicito") or {}).get("taxa_base_5a") or {}
+        aplic = p.get("aplicabilidade") or {}
+        retorno = (rw.get("raizes") or [None])[0]
         return {
             "origem": f'pacote congelado <code class="tr-ref">{e(str(p.get("hash", ""))[:12])}</code> de {_dia(p.get("data_base"))}',
             "preco": preco.get("valor"), "preco_data": preco.get("data"), "moeda": preco.get("moeda") or d["moeda"],
-            "preco_fonte": serie_preco.get("fonte") or serie_preco.get("localizador") or "fonte registrada no pacote",
+            "preco_fonte": (serie_preco.get("fonte") or preco.get("fonte")
+                            or serie_preco.get("localizador") or "fonte registrada no pacote"),
             "crescimento": (rg.get("raizes") or [None])[0], "diagnostico": rg.get("diagnostico"),
             "margem": (rm.get("raizes") or [None])[0],
             "wacc": (p.get("custo_capital") or {}).get("wacc"),
-            "retorno": (rw.get("raizes") or [None])[0], "retorno_nota": None,
+            "retorno": retorno, "retorno_nota": rw.get("diagnostico") if retorno is None else None,
             "percentil": tb.get("percentil_do_alvo"), "fracao": tb.get("fracao_que_atingiu_alvo"),
             "amostra": tb.get("n"), "fonte_tb": tb.get("descricao"),
-            "ressalva": p.get("ressalva_setor") or ((tri or {}).get("linha") or {}).get("ressalva_setor"),
+            "ressalva": (aplic.get("ressalva_setor") or p.get("ressalva_setor")
+                         or ((tri or {}).get("linha") or {}).get("ressalva_setor")),
             "point_in_time": p.get("point_in_time"),
-            "aplicabilidade": p.get("aplicabilidade"),
+            "aplicabilidade": aplic,
         }
     if tri is not None:
         l, ex = tri["linha"], tri["linha"].get("expectativa") or {}
@@ -541,7 +541,7 @@ def _avisos_pit(pit) -> list[str]:
     if isinstance(pit, str):
         return [pit]
     if isinstance(pit, dict):
-        avisos = pit.get("avisos") or pit.get("lacunas") or []
+        avisos = pit.get("limitacoes") or pit.get("avisos") or pit.get("lacunas") or []
         return [str(x) for x in avisos] if isinstance(avisos, list) else [str(avisos)]
     if isinstance(pit, list):
         return [str(x) for x in pit]
@@ -579,7 +579,7 @@ def bloco_dcf(d: dict) -> str:
     ]
     if v["percentil"] is not None:
         itens.append(("Comparação com a taxa-base", f'percentil {f_pct(v["percentil"])}',
-                      (f'{f_pct(v["fracao"])} da amostra atingiu esse alvo · amostra {v["amostra"]}'
+                      (f'{f_pct(v["fracao"])} da amostra atingiu esse alvo · amostra {e(str(v["amostra"]))}'
                        if v["fracao"] is not None and v["amostra"] is not None else "")
                       + (f' · {e(v["fonte_tb"])}' if v["fonte_tb"] else "")))
     grade = '<dl class="ep-grade">' + "".join(

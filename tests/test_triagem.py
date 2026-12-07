@@ -302,3 +302,24 @@ def test_rodar_preserva_crescimento_zero_salva_pacote_e_separa_nao_aplicavel(tmp
     assert (destino / "FICT3" / f"{q['data_base']}-{q['hash'][:12]}-pacote.json").is_file()
     assert [f["ticker"] for f in r["falhas"]] == ["BANC3"] and "FCFF não aplicável" in r["falhas"][0]["motivo"]
     assert not (destino / "BANC3").exists()
+
+
+def test_itens_radar_aceita_crescimento_zero_sem_percentil_taxa_base():
+    res = {
+        "versao": "triagem-0.1.0", "data_base": "2026-11-30", "linhas": [{
+            "ticker": "FICT3", "nome": "FICTICIA", "setor": "Máquinas e Equipamentos", "industria": "Machinery",
+            "liquidez": 5e6, "hash_pacote": "a" * 64, "preco": 10.0, "caso_base": 12.0, "valor_vs_preco": 0.2,
+            "wacc": 0.12, "ev_ebit": 8.0, "fcf_yield": 0.10, "nota_qualidade": 0.8,
+            "quadrante": "qualidade a preço que exige pouco", "ressalva_setor": None, "conviccao": None,
+            "expectativa": {"crescimento_exigido_5a": 0.0, "diagnostico": "solução única",
+                            "percentil_taxa_base": None, "fracao_que_entregou": None, "amostra": 0,
+                            "retorno_implicito": 0.15, "folga_retorno": 0.03},
+            "qualidade": {"anos": 5, "roic_medio": 0.20, "spread_roic_wacc": 0.08,
+                          "fcf_anos_positivos": 5, "fcf_cagr_5a": 0.06},
+            "lacunas": [],
+        }], "falhas": [], "fora": [],
+    }
+    itens = triagem.itens_radar(res)
+    assert len(itens) == 1
+    assert "preço exige 0% a.a. de receita" in itens[0].resumo
+    assert "percentil" not in itens[0].resumo

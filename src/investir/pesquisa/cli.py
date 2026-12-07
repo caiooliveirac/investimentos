@@ -44,11 +44,11 @@ def _bases_locais() -> dict[str, Path | None]:
     return {"mercado_sqlite": m if m.is_file() else None, "terminal_sqlite": t if t.is_file() else None}
 
 
-def _empresa(c, t: str) -> dossie.Empresa:
+def _empresa(c, t: str, *, em: date | None = None) -> dossie.Empresa:
     """Emissor BR/EUA pelo cadastro local (pesquisa, mercado, terminal, CVM em cache); pilotos são só curadoria."""
     try:
-        return dossie.resolver_empresa(c, t, **_bases_locais())
-    except (dossie.EmpresaNaoEncontrada, dossie.EmpresaAmbigua) as e:
+        return dossie.resolver_empresa(c, t, **_bases_locais(), em=em)
+    except (dossie.EmpresaNaoEncontrada, dossie.EmpresaAmbigua, ValueError) as e:
         raise SystemExit(f"{t}: {e}") from None
 
 
@@ -185,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         em = date.fromisoformat(args.data) if args.data else hoje
         rc = 0
         for t in args.tickers:
-            emp = _empresa(c, t)
+            emp = _empresa(c, t, em=em)
             try:
                 p = dossie.montar(c, emp, em, _bases_locais()["mercado_sqlite"])
             except (dossie.InsumosInsuficientes, dossie.MoedaIncompativel) as e:

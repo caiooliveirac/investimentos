@@ -18,6 +18,7 @@ from collections import defaultdict
 from datetime import date
 from statistics import median
 
+from .. import sec_contato
 from . import cvm, sec
 from .valuation import cagr
 
@@ -141,10 +142,20 @@ def series_us(c: sqlite3.Connection, anos: range, *, em: date | None = None
         for ano in anos:
             try:
                 sha, dados = sec.frame(c, tag, f"CY{ano}")
+            except sec_contato.ErroConfiguracaoSEC as exc:
+                log.info("series_us: bloqueada por configuração SEC (%s)", exc.motivo)
+                return rec, artefatos
             except RuntimeError:
                 continue
             artefatos.append(sha)
             for x in dados:
-                em = f"sec:{int(x['cik']):010d}"
-                rec[em][ano] = max(rec[em].get(ano, 0.0), float(x["val"]))
+                if not isinstance(x, dict):
+                    continue
+                try:
+                    c10 = sec.validar_cik(x.get("cik"))
+                    val = float(x["val"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                em_id = f"sec:{c10}"
+                rec[em_id][ano] = max(rec[em_id].get(ano, 0.0), val)
     return rec, artefatos

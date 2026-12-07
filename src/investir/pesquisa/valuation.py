@@ -200,6 +200,8 @@ def reverso(e: Entradas, variavel: Variavel, preco: float, pontos: int = 181, to
                 else:
                     a, fa = m, fm
             out.raizes.append((a + b) / 2)
+    if validos and validos[-1][1] == 0:
+        out.raizes.append(validos[-1][0])
     if not out.raizes:
         lado = "acima" if validos and all(y < 0 for _, y in validos) else "abaixo"
         out.diagnostico = (f"sem solução em [{lo:.0%}, {hi:.0%}]: o preço fica {lado} do valor em toda a faixa; "

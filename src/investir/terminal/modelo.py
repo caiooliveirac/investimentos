@@ -3,7 +3,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from ..teses.modelo import Medida, Registro
 
@@ -15,10 +15,18 @@ Sha = r"^[a-f0-9]{64}$"
 
 
 class DocumentoSEC(Registro):
-    cik: str = Field(pattern=r"^\d{1,10}$")
+    cik: str = Field(pattern=r"^[0-9]{1,10}$")
     forma: Literal["10-K", "20-F", "10-Q", "8-K", "40-F"]
     ate: date | None = None
     anexo: str | None = None
+
+    @field_validator("cik")
+    @classmethod
+    def _cik_valido(cls, v: str) -> str:
+        from ..pesquisa import sec
+
+        sec.validar_cik(v)
+        return v
 
 
 class DocumentoFRE(Registro):

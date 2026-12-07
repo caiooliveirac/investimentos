@@ -179,7 +179,8 @@ def pedir_sec_sob_demanda(c, cf, cp, candidato: Candidato, em: date, sujeito: st
     except sqlite3.Error:
         u = None
     aplic, motivo_na, _ = dossie.verificar_aplicabilidade(
-        "US", setor=None, sic=(u["sic"] if u else None), setor_fonte=(u["setor_fonte"] if u else None))
+        "US", setor=(u["setor"] if u else None), sic=(u["sic"] if u else None),
+        setor_fonte=(u["setor_fonte"] if u else None))
     if not aplic:
         return out | {"acao": "nao_aplicavel", "motivo": motivo_na}, lac("nao_aplicavel", motivo_na)
     try:
@@ -373,7 +374,8 @@ def risco(c, candidatos: list[Candidato], em: date) -> list[str]:
     for cand in candidatos:
         linha = c.execute("SELECT liquidez_brl FROM universo WHERE id=?", (cand.id,)).fetchone()
         if cand.pais == "BR" and linha and linha["liquidez_brl"] is not None and linha["liquidez_brl"] < LIQUIDEZ_MIN:
-            alertas.append(f"{cand.ticker}: liquidez média abaixo de R$ {LIQUIDEZ_MIN:,.0f}/dia")
+            nota_hist = " (última carga; não histórica)" if em < date.today() else ""
+            alertas.append(f"{cand.ticker}: liquidez média abaixo de R$ {LIQUIDEZ_MIN:,.0f}/dia{nota_hist}")
         no = f"empresa:{cand.id}"
         em_iso = em.isoformat()
         for r in c.execute(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Any, Callable
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from .mercado import CLASSES, Linha
 from .paginas import MESES, TIPOS, _layout, _resumo_evento, data_curta, e, pilula_tese, quando
@@ -310,7 +310,7 @@ def ativo(l: Linha, noticias: list[dict], email: str, selo: str, acomp: dict | N
     setor_link = (f'<a href="/mercado{_qs({"classe": l.classe, "setor": l.setor})}">{e(l.setor)}</a>' if l.setor else "")
     sub = " · ".join(x for x in (CLASSES[l.classe][:-1] if l.classe != "acao" else "Ação", setor_link, e(l.subsetor or "")) if x)
     # Link passivo para a ficha de pesquisa (ações BR): sem importar a camada de pesquisa nem duplicar cálculo.
-    ficha = (f'<p class="sub ficha-pesquisa"><a href="/empresas/{e(l.ticker)}">Ficha de pesquisa: fatos, premissas e DCF reverso</a></p>'
+    ficha = (f'<p class="sub ficha-pesquisa"><a href="/empresas/{quote(l.ticker)}">Ficha de pesquisa: fatos, premissas e DCF reverso</a></p>'
              if l.classe == "acao" else "")
     cab = f"""<section class="cabeca-ativo">
   <div>

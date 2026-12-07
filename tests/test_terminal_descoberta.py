@@ -1743,3 +1743,27 @@ def test_cli_pesquisa_dossie_fora_dos_pilotos_br_eua_e_nao_aplicavel(tmp_path, m
     assert l == [] and a[0].tipo == "estimativa"
     with pytest.raises(SystemExit, match="NADA3"):
         pcli.main(["dossie", "NADA3"])
+
+
+def test_revisao_t5_triagem_sem_data_base_ignorada_e_risco_liquidez_historica(mundo, tmp_path):
+    from investir.teses.evidencia import Dados
+
+    # Triagem corrompida sem data_base válida é ignorada por Dados.triagem()
+    tri_dir = tmp_path / "triagem"
+    tri_dir.mkdir()
+    (tri_dir / "2025-06-01.json").write_text(json.dumps({"versao": "triagem-0.1.0", "linhas": []}))
+    (tri_dir / "2025-05-01.json").write_text(json.dumps({"versao": "triagem-0.1.0", "data_base": "2025-05-01", "linhas": []}))
+    d = Dados(triagem_dir=tri_dir, hoje=date(2025, 6, 30))
+    try:
+        assert d.triagem()["data_base"] == "2025-05-01"
+    finally:
+        d.close()
+
+    # Em consulta histórica, risco de liquidez sinaliza que vem da última carga (não histórica)
+    c, _, _, _ = mundo
+    c.execute("UPDATE universo SET liquidez_brl = 100000 WHERE id='cvm:100'")
+    c.commit()
+    alertas_hist = agentes.risco(c, [_cand("SAUD3", "cvm:100", "BR")], date(2024, 6, 30))
+    assert any("última carga; não histórica" in a for a in alertas_hist)
+    alertas_hoje = agentes.risco(c, [_cand("SAUD3", "cvm:100", "BR")], date.today())
+    assert any("liquidez média abaixo" in a and "última carga" not in a for a in alertas_hoje)

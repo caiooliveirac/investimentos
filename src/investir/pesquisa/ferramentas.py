@@ -30,7 +30,7 @@ def pesquisa_fatos(ticker: str, conceito: str, data: str | None = None) -> list[
     em = date.fromisoformat(data) if data else date.today()
     c = banco.conectar()
     try:
-        emp = dossie.resolver_empresa(c, ticker)
+        emp = dossie.resolver_empresa(c, ticker, **cli._bases_locais(), em=em)
         return [f.ref() for f in F.conhecidos(c, emp.emissor, conceito, em)]
     finally:
         c.close()
