@@ -1896,6 +1896,14 @@ def test_empresa_financeira_mostra_por_que_dcf_nao_se_aplica(painel, pesquisa_de
     # financeira excluída da triagem (sem pacote): o motivo registrado aparece
     b = painel.get("/empresas/BBDC4")
     assert b.status_code == 200 and "FCFF não se aplica" in b.text
+    # FII: pacote declara não aplicabilidade com o motivo do método
+    _gravar_pacote(pesquisa_demo, _pacote_fixture("HGLG11", "cvm:0", aplicavel=False,
+                                                  motivo="FII: valor por patrimônio/cotas e renda distribuível, "
+                                                         "não FCFF de empresa operacional",
+                                                  nome="FII artificial (fixture)"))
+    f = painel.get("/empresas/HGLG11")
+    assert f.status_code == 200 and "não se aplica a HGLG11" in f.text
+    assert "renda distribuível" in f.text and "Crescimento exigido" not in f.text
 
 
 def test_empresa_eua_sem_fatos_mostra_estado_sec_e_lacuna(painel, pesquisa_demo, monkeypatch):
