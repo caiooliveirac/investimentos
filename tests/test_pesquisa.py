@@ -1132,6 +1132,7 @@ def test_damodaran_edicao_da_pagina_apos_cache_expirado(c, monkeypatch):
     ("Date updated", "5-Jan-27", "2027-01-05", True),   # <td>Date updated:</td><td>5-Jan-27</td>
     ("Date updated", "February 30, 2027", None, False),  # data inválida: falha fechada p/ coleta
     ("Date updated", "2027-13", None, False),
+    ("Date updated", "2027-01-5", None, False),          # dia malformado não vira mês silenciosamente
     ("Date updated", "5-Xyz-2027", None, False),
     (None, None, None, False),                           # sem rótulo: não inventa edição
 ])

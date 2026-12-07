@@ -71,12 +71,12 @@ def preco_b3(c: sqlite3.Connection, ticker: str, em: date, mercado: Path) -> Dad
                            f"COTAHIST fechamento de {rows[0][0]} (sem ajuste por proventos)", "B3"))
 
 
-def preco_yahoo(c: sqlite3.Connection, simbolo: str, em: date) -> Dado:
+def preco_yahoo(c: sqlite3.Connection, simbolo: str, em: date, *, agora: datetime | None = None) -> Dado:
     # A permissão expressa é exigida também para uso pessoal. Não buscar
     # nem validar o cache como se fosse uma coleta autorizada.
     if os.environ.get("INVESTIR_YAHOO_AUTORIZADO") != "1":
         raise LookupError("Yahoo desativado: autorização de coleta automatizada não comprovada.")
-    sha = artefatos.obter(c, YAHOO.format(s=simbolo), "yahoo", max_idade=timedelta(hours=12))
+    sha = artefatos.obter(c, YAHOO.format(s=simbolo), "yahoo", max_idade=timedelta(hours=12), agora=agora)
     r = json.loads(artefatos.ler(c, sha))["chart"]["result"][0]
     pares = [(datetime.utcfromtimestamp(t).date(), p) for t, p in zip(r["timestamp"], r["indicators"]["quote"][0]["close"]) if p]
     pares = [(d, p) for d, p in pares if d <= em]
@@ -172,7 +172,8 @@ def _normalizar_data_edicao(s: str) -> str | None:
     externa (dado não confiável): só a data normalizada sai daqui, nunca o texto cru.
     """
     s = s.strip()
-    m = re.match(r"(\d{4})-(\d{2})(?:-(\d{2}))?(?!\d)", s)
+    # (?![\d-]): '2027-01-5' (dia malformado) não vira mês silenciosamente; falha fechada.
+    m = re.match(r"(\d{4})-(\d{2})(?:-(\d{2}))?(?![\d-])", s)
     if m:
         try:
             d = date(int(m[1]), int(m[2]), int(m[3]) if m[3] else 1)

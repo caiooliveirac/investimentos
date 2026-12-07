@@ -610,7 +610,8 @@ def diagnostico_nao_aplicavel(emp: Empresa, em: date, cobertura: dict | None = N
     return pacote
 
 
-def _preco(c, emp: Empresa, em: date, mercado_sqlite: Path | None, lac: list[str]) -> M.Dado:
+def _preco(c, emp: Empresa, em: date, mercado_sqlite: Path | None, lac: list[str], *,
+           agora: datetime | None = None) -> M.Dado:
     if emp.fonte_preco == "b3":
         d = M.preco_b3(c, emp.ticker, em, mercado_sqlite or config.home(criar=False) / "mercado.sqlite")
         lac.append("preço de fonte única (COTAHIST); sem conferência cruzada")
@@ -623,7 +624,7 @@ def _preco(c, emp: Empresa, em: date, mercado_sqlite: Path | None, lac: list[str
         if os.environ.get("INVESTIR_YAHOO_AUTORIZADO") != "1":
             raise
         lac.append(f"sem preço registrado ({erro}); usado Yahoo autorizado")
-    d = M.preco_yahoo(c, emp.ticker, em)
+    d = M.preco_yahoo(c, emp.ticker, em, agora=agora)
     lac.append("preço de fonte única e não oficial (Yahoo); conferir antes de qualquer decisão")
     return d
 
@@ -640,9 +641,13 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
     `hoje`/`agora` são o relógio da consulta (defaults: data de hoje / agora real em UTC), propagado ao
     cache de artefatos, às regras point-in-time e à janela da taxa-base; testes injetam relógio simulado.
     """
-    if agora is None:
-        agora = datetime.combine(hoje, time(12, 0), tzinfo=UTC) if hoje is not None else datetime.now(UTC)
-    if hoje is None:
+    # Defaults idênticos aos anteriores: hoje local e relógio real UTC. Com `hoje` simulado, o relógio
+    # dos artefatos acompanha a data (meio-dia UTC); com `agora` simulado, `hoje` é a data desse instante.
+    if hoje is None and agora is None:
+        hoje, agora = date.today(), datetime.now(UTC)
+    elif agora is None:
+        agora = datetime.combine(hoje, time(12, 0), tzinfo=UTC)
+    elif hoje is None:
         hoje = agora.date()
     e = emp.emissor
     pais = _pais(emp)
@@ -768,7 +773,7 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
 
     # ---------------------------------------------------------- mercado
     try:
-        preco = _preco(c, emp, em, mercado_sqlite, lac)
+        preco = _preco(c, emp, em, mercado_sqlite, lac, agora=agora)
     except LookupError as erro:
         raise InsumosInsuficientes([f"preço ({erro})"], lac) from erro
     if preco.unidade != emp.moeda:
