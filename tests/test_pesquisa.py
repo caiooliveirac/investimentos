@@ -676,3 +676,307 @@ def test_sec_bloqueia_reflexo_contato_sem_distinguir_caixa_ou_escape(monkeypatch
         with pytest.raises(esperado) as exc:
             sec_contato.get(cli, url)
     assert "ops@dominio.test" not in str(exc.value).lower()
+
+
+# ------------------------------------------------------------------ M5: pacote congelado, cadastro e point-in-time
+import fixtures_dossie as FX  # noqa: E402
+from investir.pesquisa import mercado as M  # noqa: E402
+from investir.pesquisa import triagem  # noqa: E402
+
+
+@pytest.fixture
+def mundo(c, tmp_path, monkeypatch):
+    monkeypatch.delenv("INVESTIR_YAHOO_AUTORIZADO", raising=False)
+    FX.bloquear_rede(monkeypatch)
+    M._MEMO.clear()
+    taxa_base._MEMO.clear()
+    return FX.mundo(c, tmp_path)
+
+
+def test_fatos_publicacao_reapresentacao_e_periodo_futuro(c):
+    F.gravar(c, [
+        _f("receita", 100, "2024-01-01", "2024-12-31", "2025-02-20", "DFP 2024 v1"),
+        _f("receita", 90, "2024-01-01", "2024-12-31", "2025-06-01", "DFP 2024 v2"),
+        # publicação mal preenchida: período termina depois da data-base e não pode ser conhecido nela
+        _f("receita", 999, "2025-01-01", "2025-12-31", "2025-03-01", "DFP 2025 com data errada"),
+    ])
+    antes = F.conhecidos(c, "cvm:1", "receita", date(2025, 3, 1))
+    assert [(f.valor, f.documento) for f in antes] == [(100, "DFP 2024 v1")]
+    depois = F.conhecidos(c, "cvm:1", "receita", date(2025, 7, 1))
+    assert [f.valor for f in depois] == [90]  # reapresentação vence, base futura continua fora
+    assert [f.valor for f in F.conhecidos(c, "cvm:1", "receita", date(2026, 1, 1))] == [90, 999]
+    assert F.conhecidos(c, "cvm:1", "receita", date(2025, 2, 19)) == []
+
+
+def test_cobertura_mede_sem_imputar_zero(c):
+    F.gravar(c, [_f("receita", 100, "2024-01-01", "2024-12-31", "2025-02-20"),
+                 _f("fco", 30, "2024-01-01", "2024-12-31", "2025-02-20"),
+                 _f("caixa", 5, None, "2024-12-31", "2025-02-20")])
+    cob = F.cobertura(c, "cvm:1", ["receita", "fco", "capex", "caixa", "emprestimos_cp"], date(2025, 3, 1))
+    assert cob["disponiveis"] == ["receita", "fco", "caixa"]
+    assert cob["ausentes"] == ["capex", "emprestimos_cp"]
+    assert cob["conceitos"]["capex"] == {"tipo": "fluxo", "fatos": 0, "anuais": 0, "ttm": False, "ttm_fim": None,
+                                         "ultimo_fim": None}
+    assert cob["conceitos"]["caixa"]["saldo"] and not cob["conceitos"]["emprestimos_cp"]["saldo"]
+
+
+def test_series_br_filtra_por_data_base(c, mundo):
+    rec_jun, _, fin = taxa_base.series_br(c, date(2025, 6, 30))
+    assert 2025 not in rec_jun["cvm:99002"] and max(rec_jun["cvm:99002"]) == 2024
+    assert "cvm:99005" in fin
+    rec_hoje, _, _ = taxa_base.series_br(c, date(2026, 6, 30))
+    assert rec_hoje["cvm:99002"][2025] == 9e12
+    # mesma conexão e banco, datas diferentes: a memória não devolve a amostra da outra data
+    assert 2025 not in taxa_base.series_br(c, date(2025, 6, 30))[0]["cvm:99002"]
+    # antes da publicação da DFP 2024, o exercício 2024 também não entra
+    assert max(taxa_base.series_br(c, date(2025, 3, 1))[0]["cvm:99002"]) == 2023
+
+
+def test_series_us_recusa_frames_em_consulta_historica(c, monkeypatch):
+    def proibido(*a, **kw):
+        raise AssertionError("frame consultado em data histórica")
+    monkeypatch.setattr(sec, "frame", proibido)
+    rec, arts = taxa_base.series_us(c, range(2014, 2025), em=date(2024, 6, 30))
+    assert dict(rec) == {} and arts == []
+    assert "filed" in taxa_base.LIMITACAO_FRAMES
+
+
+def test_damodaran_sem_prova_historica():
+    assert M.DATA_DAMODARAN == "2026-01"
+    ok, nota = M.damodaran_disponivel_em(date(2025, 6, 30), hoje=date(2026, 12, 7))
+    assert not ok and "posterior" in nota
+    ok, nota = M.damodaran_disponivel_em(date(2026, 6, 30), hoje=date(2026, 12, 7))
+    assert not ok and "sem prova" in nota
+    assert M.damodaran_disponivel_em(date(2026, 12, 7), hoje=date(2026, 12, 7)) == (True, None)
+
+
+def test_preco_registrado_guarda_yahoo_e_moeda(c, mundo, monkeypatch):
+    d = M.preco_registrado(c, "FICU", date(2025, 6, 30), moeda="USD")
+    assert (d.valor, d.data, d.unidade) == (30.0, "2025-06-27", "USD") and d.artefato and "manual" in d.fonte
+    with pytest.raises(LookupError, match="esperado BRL"):
+        M.preco_registrado(c, "FICU", date(2025, 6, 30), moeda="BRL")
+    with pytest.raises(LookupError, match="sem preço"):
+        M.preco_registrado(c, "FICU", date(2025, 6, 1))
+    # preço mais novo veio do Yahoo: sem autorização é ignorado (fica o anterior), com autorização vale
+    FX.preco_registrado(c, "FICU", "2025-06-29", 31.0, provedor="yahoo")
+    assert M.preco_registrado(c, "FICU", date(2025, 6, 30)).valor == 30.0
+    monkeypatch.setenv("INVESTIR_YAHOO_AUTORIZADO", "0")
+    assert M.preco_registrado(c, "FICU", date(2025, 6, 30)).valor == 30.0
+    monkeypatch.setenv("INVESTIR_YAHOO_AUTORIZADO", "1")
+    assert M.preco_registrado(c, "FICU", date(2025, 6, 30)).valor == 31.0
+
+
+def _checar_proveniencia(p: dict) -> None:
+    assert p["premissas"], "pacote sem premissas"
+    for k, v in p["premissas"].items():
+        for campo in ("valor", "origem", "refs", "unidade", "fonte", "data"):
+            assert campo in v, (k, campo)
+        assert v["valor"] is not None and v["origem"] and v["unidade"] and v["fonte"], k
+        date.fromisoformat(v["data"][:10] if len(v["data"]) >= 10 else v["data"] + "-01")
+    for f in p["referencias"]["fatos"].values():
+        assert f["publicado_em"] <= p["data_base"] and f["fim"] <= p["data_base"]
+        assert f["artefato"] and f["unidade"] and f["localizador"]
+    for s in p["referencias"]["series"].values():
+        assert s["fonte"] and s["artefato"] and s["unidade"] and s["data"]
+    assert p["preco"]["fonte"] and p["preco"]["artefato"] and p["preco"]["data"] <= p["data_base"]
+
+
+def test_dossie_br_fora_dos_pilotos_congelado_e_reproduzivel(c, mundo, tmp_path, monkeypatch):
+    emp = dossie.resolver_empresa(c, "fict3", mercado_sqlite=mundo["mercado"], terminal_sqlite=mundo["terminal"])
+    assert "FICT3" not in dossie.PILOTOS
+    assert (emp.emissor, emp.pais, emp.moeda, emp.fonte_preco) == (FX.BR, "BR", "BRL", "b3")
+    assert emp.industria_damodaran == "Machinery" and emp.aplicavel and emp.nome == "FICTICIA MAQUINAS S.A."
+    assert dossie.resolver_empresa(c, "cvm:099001", mercado_sqlite=mundo["mercado"]).emissor == FX.BR
+
+    p = dossie.montar(c, emp, FX.EM, mundo["mercado"])
+    assert p["aplicabilidade"]["aplicavel"] and p["preco"]["valor"] == 7.0 and p["preco"]["data"] == "2025-06-27"
+    assert p["preco"]["moeda"] == "BRL" and p["dcf_base"]["por_acao"] > 0
+    assert p["reverso"]["crescimento_5a"]["diagnostico"]
+    _checar_proveniencia(p)
+    pit = p["point_in_time"]
+    assert pit["eh_historico"] and pit["point_in_time_integral"] is False
+    assert any("Damodaran" in x for x in pit["limitacoes"]) and any("sobrevivência" in x for x in pit["limitacoes"])
+    # taxa-base sem o exercício 2025 (publicado em 2026) e sem o banco
+    assert all(a["inicio"] + 5 <= 2024 for a in p["entradas_congeladas"]["taxa_base"]["amostra5"])
+    assert p["implicito"]["taxa_base_5a"]["n"] > 0
+    assert p["cobertura"]["conceitos"]["receita"]["anuais"] == 6
+    assert dossie.hash_pacote(p) == p["hash"]
+
+    arq = dossie.salvar_pacote(p)
+    assert arq.parent == tmp_path / "pesquisa" / "dossies" / "FICT3"
+    assert arq.name == f"2025-06-30-{p['hash'][:12]}-pacote.json"
+
+    # o banco muda depois do congelamento (reapresentação + preço novo)
+    c.execute("UPDATE fatos SET valor = valor * 3 WHERE emissor=? AND conceito='receita'", (FX.BR,))
+    c.commit()
+    novo = dossie.montar(c, emp, FX.EM, mundo["mercado"])
+    assert novo["hash"] != p["hash"]
+
+    # reprodução pura: sem banco nem rede
+    import sqlite3 as _sqlite3
+
+    def sem_banco(*a, **kw):
+        raise AssertionError("reproduzir abriu banco")
+    monkeypatch.setattr(_sqlite3, "connect", sem_banco)
+    lido = json.loads(arq.read_text())
+    r = dossie.reproduzir(lido)
+    assert r == p and r["hash"] == p["hash"]
+    for k in ("dcf_base", "reverso", "implicito", "cenarios", "sensibilidade"):
+        assert r[k] == p[k]
+    # mexer nas entradas congeladas muda o resultado e o hash (nada é aceito em silêncio)
+    lido["entradas_congeladas"]["preco"] = 50.0
+    assert dossie.reproduzir(lido)["hash"] != p["hash"]
+    lido["entradas_congeladas"]["entradas"]["receita_base"] = 1.0
+    with pytest.raises(ValueError, match="diverge"):
+        dossie.reproduzir(lido)
+
+
+def test_dossie_eua_fora_dos_pilotos_com_preco_registrado(c, mundo):
+    emp = dossie.resolver_empresa(c, "FICU", mercado_sqlite=mundo["mercado"], terminal_sqlite=mundo["terminal"])
+    assert (emp.emissor, emp.pais, emp.moeda, emp.fonte_preco) == (FX.US, "US", "USD", "registrado")
+    assert emp.industria_damodaran == "Machinery" and emp.sic == "3561" and emp.aplicavel
+    p = dossie.montar(c, emp, FX.EM)  # Yahoo fechado: preço vem de series com artefato
+    assert p["preco"]["valor"] == 30.0 and p["preco"]["moeda"] == "USD" and "registrado" in p["preco"]["fonte"]
+    _checar_proveniencia(p)
+    assert p["custo_capital"]["rf"] == pytest.approx(0.044)
+    assert any("frames" in x for x in p["point_in_time"]["limitacoes"])
+    assert any("taxa-base vazia" in x for x in p["lacunas"])
+    assert p["premissas"]["crescimento_5a"]["valor"] == pytest.approx(0.10)  # só o CAGR da empresa
+    assert dossie.reproduzir(json.loads(json.dumps(p))) == p
+
+
+def test_dossie_eua_sem_preco_registrado_nao_liga_yahoo(c, mundo, monkeypatch):
+    c.execute("DELETE FROM series WHERE serie='preco:FICU'")
+    c.commit()
+    chamado = []
+    monkeypatch.setattr(M, "preco_yahoo", lambda *a, **kw: chamado.append(a))
+    emp = dossie.resolver_empresa(c, FX.US, terminal_sqlite=mundo["terminal"])
+    with pytest.raises(dossie.InsumosInsuficientes, match="preço"):
+        dossie.montar(c, emp, FX.EM)
+    assert chamado == []
+
+
+def test_moeda_dos_fatos_diferente_e_recusada(c, mundo):
+    c.execute("UPDATE fatos SET unidade='EUR' WHERE emissor=? AND conceito='receita'", (FX.US,))
+    c.commit()
+    emp = dossie.resolver_empresa(c, "FICU", terminal_sqlite=mundo["terminal"])
+    with pytest.raises(dossie.MoedaIncompativel, match="EUR"):
+        dossie.montar(c, emp, FX.EM)
+
+
+def test_fcf_yield_sem_capex_fica_lacuna_e_nao_zero(c, mundo):
+    c.execute("DELETE FROM fatos WHERE emissor=? AND conceito='capex'", (FX.BR,))
+    c.commit()
+    emp = dossie.resolver_empresa(c, "FICT3", mercado_sqlite=mundo["mercado"])
+    p = dossie.montar(c, emp, FX.EM, mundo["mercado"])
+    assert p["mercado"]["multiplos"]["fcf_yield_ttm"] is None
+    assert any("FCF yield TTM não calculado" in x and "capex" in x for x in p["lacunas"])
+    assert all(m["fcf"] is None and m["capex_total"] is None for m in p["historico"])
+    assert "capex" in p["cobertura"]["ausentes"]
+
+
+def test_historico_curto_e_insumos_minimos(c, mundo):
+    c.execute("DELETE FROM fatos WHERE emissor=? AND fim < '2023-01-01'", (FX.BR,))
+    c.commit()
+    emp = dossie.resolver_empresa(c, "FICT3", mercado_sqlite=mundo["mercado"])
+    p = dossie.montar(c, emp, FX.EM, mundo["mercado"])  # 2 exercícios: sem IndexError/StatisticsError
+    assert any("só 2 exercícios" in x for x in p["lacunas"]) and p["dcf_base"] is not None
+    with pytest.raises(dossie.InsumosInsuficientes):
+        dossie.montar(c, emp, FX.EM, mundo["mercado"], exigir_historico_valido=True)
+    c.execute("DELETE FROM fatos WHERE emissor=? AND conceito='ebit'", (FX.BR,))
+    c.commit()
+    with pytest.raises(dossie.InsumosInsuficientes, match="EBIT TTM"):
+        dossie.montar(c, emp, FX.EM, mundo["mercado"])
+
+
+@pytest.mark.parametrize("ident,pais,trecho", [
+    ("BANC3", "BR", "financeira"),
+    ("FIIX11", "BR", "FII"),
+    ("FBNK", "US", "financeira"),
+    ("REIX", "US", "REIT"),
+])
+def test_nao_aplicavel_recebe_diagnostico_sem_dcf(c, mundo, ident, pais, trecho):
+    emp = dossie.resolver_empresa(c, ident, mercado_sqlite=mundo["mercado"], terminal_sqlite=mundo["terminal"])
+    assert emp.pais == pais and emp.aplicavel is False and trecho in emp.motivo_nao_aplicavel
+    p = dossie.montar(c, emp, FX.EM, mundo["mercado"])
+    assert p["aplicabilidade"] == {"aplicavel": False, "motivo": emp.motivo_nao_aplicavel, "ressalva_setor": None}
+    assert p["dcf_base"] is None and p["reverso"] == {} and p["premissas"] == {}
+    assert any("FCFF não aplicável" in x for x in p["lacunas"])
+    assert p["hash"] == dossie.hash_pacote(p) and dossie.reproduzir(p) == p
+
+
+def test_verificar_aplicabilidade_regras():
+    v = dossie.verificar_aplicabilidade
+    assert v("BR", setor="Previdência e Seguros")[0] is False
+    assert v("BR", setor_fonte="Bancos")[0] is False
+    assert v("BR", classe="etf")[0] is False
+    assert v("US", sic="6311")[0] is False and v("US", sic="6798")[0] is False and v("US", sic="6726")[0] is False
+    assert v("US", setor_fonte="SIC 6211 Security Brokers")[0] is False
+    assert v("BR", setor="Energia Elétrica") == (True, None, dossie.RESSALVA_REGULADA)
+    assert v("BR", setor="Mineração") == (True, None, dossie.RESSALVA_COMMODITY)
+    assert v("US", sic="4911") == (True, None, dossie.RESSALVA_REGULADA)
+    assert v("US", sic="1311") == (True, None, dossie.RESSALVA_COMMODITY)
+    assert v("US", sic="3561") == (True, None, None)
+
+
+def test_resolver_nao_encontrado_ambiguo_e_padrao_declarado(c, mundo, tmp_path):
+    with pytest.raises(dossie.EmpresaNaoEncontrada):
+        dossie.resolver_empresa(c, "NADA3", mercado_sqlite=mundo["mercado"], terminal_sqlite=mundo["terminal"])
+    c.execute("INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+              ("sec:0000999009", "Outro Ficticio", "US", "USD", None, "0000999009", '["FICU"]', "SIC 3561 Pumps"))
+    c.commit()
+    with pytest.raises(dossie.EmpresaAmbigua) as erro:
+        dossie.resolver_empresa(c, "FICU", terminal_sqlite=mundo["terminal"])
+    assert erro.value.candidatos == ["sec:0000999001", "sec:0000999009"]
+    c.execute("INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+              ("sec:0000999010", "Sem Setor", "US", "USD", None, "0000999010", '["SSET"]', "SIC 9999 Nonclassifiable"))
+    c.commit()
+    e = dossie.resolver_empresa(c, "SSET", terminal_sqlite=mundo["terminal"])
+    assert e.industria_damodaran == dossie.PADRAO and any("sem mapeamento" in x for x in e.lacunas_cadastro)
+    # piloto sem cadastro local: fallback em PILOTOS, com país preenchido
+    w = dossie.resolver_empresa(c, "WEGE3", mercado_sqlite=tmp_path / "nao-existe.sqlite",
+                                terminal_sqlite=tmp_path / "nao-existe2.sqlite")
+    assert w.emissor == "cvm:5410" and w.pais == "BR" and "PILOTOS" in w.origem_cadastro
+    assert not (tmp_path / "nao-existe.sqlite").exists()
+
+
+def test_reverso_crescimento_zero_e_resposta_nao_lacuna(c, mundo):
+    emp = dossie.resolver_empresa(c, "FICT3", mercado_sqlite=mundo["mercado"])
+    p = dossie.montar(c, emp, FX.EM, mundo["mercado"])
+    ec = p["entradas_congeladas"]
+    preco_zero = dcf(replace(Entradas(**ec["entradas"]), crescimento_5a=0.0)).por_acao
+    q = json.loads(json.dumps(p))
+    q["entradas_congeladas"]["preco"] = preco_zero
+    r = dossie.reproduzir(q)
+    assert r["reverso"]["crescimento_5a"]["raizes"][0] == 0.0
+    assert r["implicito"]["cagr_5a"] == 0.0 and "taxa_base_5a" in r["implicito"]
+    e = triagem.expectativa(r)
+    assert e["crescimento_exigido_5a"] == 0.0
+    assert e["percentil_taxa_base"] == r["implicito"]["taxa_base_5a"]["percentil_do_alvo"]
+
+
+def test_ler_pacote_ate_somente_leitura_e_sem_futuro(c, mundo, tmp_path, monkeypatch):
+    ausente = tmp_path / "home-inexistente"
+    monkeypatch.setenv("INVESTIR_HOME", str(ausente))
+    assert dossie.ler_pacote_ate("FICT3", date(2026, 1, 1)) is None
+    assert not ausente.exists()
+
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    emp = dossie.resolver_empresa(c, "FICT3", mercado_sqlite=mundo["mercado"])
+    p = dossie.montar(c, emp, FX.EM, mundo["mercado"])
+    arq = dossie.salvar_pacote(p)
+    assert dossie.ler_pacote_ate("FICT3", date(2025, 6, 29)) is None  # data-base posterior à consulta
+    achado = dossie.ler_pacote_ate("fict3", date(2025, 6, 30))
+    assert achado == (arq, p)
+    # pacote adulterado é ignorado
+    ruim = json.loads(arq.read_text())
+    ruim["dcf_base"]["por_acao"] = 1e9
+    (arq.parent / f"2025-07-01-{p['hash'][:12]}-pacote.json").write_text(json.dumps(ruim))
+    assert dossie.ler_pacote_ate("FICT3", date(2025, 12, 31)) == (arq, p)
+    # pacote com data_base adulterada no conteúdo para o futuro, sob nome antigo, também é recusado
+    fut = dict(p, data_base="2030-01-01")
+    fut["hash"] = dossie.hash_pacote(fut)
+    (arq.parent / f"2025-06-01-{fut['hash'][:12]}-pacote.json").write_text(json.dumps(fut))
+    assert dossie.ler_pacote_ate("FICT3", date(2025, 6, 15)) is None
+    with pytest.raises(ValueError, match="hash"):
+        dossie.salvar_pacote(ruim)
