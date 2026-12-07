@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Any, Callable
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from .mercado import CLASSES, Linha
 from .paginas import MESES, TIPOS, _layout, _resumo_evento, data_curta, e, pilula_tese, quando
@@ -309,12 +309,16 @@ def ativo(l: Linha, noticias: list[dict], email: str, selo: str, acomp: dict | N
     tags = "".join(f'<a class="chip mudo" href="/mercado{_qs({"classe": l.classe, "interesse": i})}">{e(i)}</a>' for i in l.interesse)
     setor_link = (f'<a href="/mercado{_qs({"classe": l.classe, "setor": l.setor})}">{e(l.setor)}</a>' if l.setor else "")
     sub = " · ".join(x for x in (CLASSES[l.classe][:-1] if l.classe != "acao" else "Ação", setor_link, e(l.subsetor or "")) if x)
+    # Link passivo para a ficha de pesquisa (ações BR): sem importar a camada de pesquisa nem duplicar cálculo.
+    ficha = (f'<p class="sub ficha-pesquisa"><a href="/empresas/{quote(l.ticker)}">Ficha de pesquisa: fatos, premissas e DCF reverso</a></p>'
+             if l.classe == "acao" else "")
     cab = f"""<section class="cabeca-ativo">
   <div>
     <p class="data"><a href="/mercado{_qs({"classe": l.classe})}">Mercado</a> / {e(CLASSES[l.classe])}</p>
     <h1><span class="tk">{e(l.ticker)}</span> <span class="nm">{e(l.nome or "")}</span></h1>
     <p class="sub">{sub}</p>
     {f'<div class="chips">{tags}</div>' if tags else ''}
+    {ficha}
   </div>
   <dl class="preco-destaque">
     <div><dt>Fechamento {e(data_curta(date.fromisoformat(t["data"]))) if t.get("data") else ""}</dt><dd>{f_preco(p)}</dd></div>

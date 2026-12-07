@@ -110,3 +110,30 @@ a:hover .tr-a { opacity: 1; stroke-width: 4; }
 .tr-carga th { white-space: normal; }
 .tr-carga details { overflow-wrap: anywhere; }
 .tr-carga summary { cursor: pointer; color: var(--verde); }
+
+/* Pesquisa da empresa: fatos oficiais, DCF reverso, premissas e ingestão SEC. */
+.ep-sec { margin: 0 0 12px; font-size: 13px; }
+.ep-sec .pilula { font-size: 11.5px; }
+.ep-grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 12px 0 0; }
+.ep-item { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 12px 14px; }
+.ep-item dt { font: 600 11.5px/1.3 var(--sans); text-transform: uppercase; letter-spacing: .05em; color: var(--tinta-3); margin: 0 0 6px; }
+.ep-item dd { margin: 0; }
+.ep-valor { font: 600 19px/1.25 var(--sans); color: var(--tinta); overflow-wrap: anywhere; }
+.ep-nota { font-size: 12px; color: var(--tinta-3); margin-top: 4px; }
+.ep-origem { font-size: 12.5px; margin: 0; }
+.ep-ressalva { margin: 12px 0 0; padding: 10px 14px; border-radius: 10px; font-size: 13.5px;
+  background: var(--ocre-fundo); border: 1px solid color-mix(in srgb, var(--ocre) 30%, transparent); }
+.ep-pit { font-size: 12.5px; margin: 8px 0 0; }
+.ep-nao-aplica { margin: 4px 0 8px; padding: 12px 14px; border-radius: 10px; font-size: 14px;
+  background: var(--trilho); border: 1px solid var(--linha-forte); }
+.ep-tab-premissas { min-width: 760px; }
+.ep-fatos .tr-tabela { min-width: 720px; }
+.ep-premissas .bloco-topo code, .ep-dcf .bloco-topo code { word-break: break-all; }
+@media (max-width: 640px) {
+  .ep-grade { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .ep-valor { font-size: 16px; }
+  .ep-item { padding: 10px 12px; }
+}
+@media (max-width: 420px) {
+  .ep-grade { grid-template-columns: 1fr; }
+}

@@ -1,0 +1,32 @@
+[Unit]
+Description=Investir: ingestão SEC sob demanda (pedidos da fila do terminal, só fontes públicas EDGAR)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=investir
+Group=investir
+Environment=INVESTIR_HOME=/var/lib/investir
+WorkingDirectory=/opt/investir
+# Mesma configuração privada do contato SEC usada pelo Radar, pela pesquisa e pela carga.
+EnvironmentFile=-/etc/investir/radar.env
+ExecStart=/opt/investir/.venv/bin/investir-pesquisa ingerir-sec --limite 5
+TimeoutStartSec=15min
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+# Só pesquisa/. A fila (terminal-fila/fila.sqlite) é lida em mode=ro; não escreve nela.
+ReadOnlyPaths=/var/lib/investir
+ReadWritePaths=/var/lib/investir/pesquisa

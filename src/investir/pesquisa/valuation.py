@@ -169,7 +169,9 @@ def reverso(e: Entradas, variavel: Variavel, preco: float, pontos: int = 181, to
     Não é previsão nem consenso: é o que o preço exige dado o resto das premissas.
     """
     lo, hi = FAIXAS[variavel]
-    xs = [lo + (hi - lo) * i / (pontos - 1) for i in range(pontos)]
+    # grade arredondada: 0.0 (e outros pontos redondos) caem exatamente na grade, sem resíduo de ponto
+    # flutuante (-5,6e-17). Crescimento exigido 0.0 é resposta válida e precisa sair como 0.0.
+    xs = [round(lo + (hi - lo) * i / (pontos - 1), 12) or 0.0 for i in range(pontos)]
 
     def f(x: float) -> float | None:
         try:
@@ -198,6 +200,8 @@ def reverso(e: Entradas, variavel: Variavel, preco: float, pontos: int = 181, to
                 else:
                     a, fa = m, fm
             out.raizes.append((a + b) / 2)
+    if validos and validos[-1][1] == 0:
+        out.raizes.append(validos[-1][0])
     if not out.raizes:
         lado = "acima" if validos and all(y < 0 for _, y in validos) else "abaixo"
         out.diagnostico = (f"sem solução em [{lo:.0%}, {hi:.0%}]: o preço fica {lado} do valor em toda a faixa; "

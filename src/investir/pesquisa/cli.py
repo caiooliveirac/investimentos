@@ -1,7 +1,8 @@
-"""CLI da pesquisa: investir-pesquisa {ingerir,dossie,debate,falsificadores,exportar,taxa-base}.
+"""CLI da pesquisa: investir-pesquisa {ingerir,ingerir-sec,dossie,debate,falsificadores,exportar,taxa-base}.
 
 Exemplos:
   investir-pesquisa ingerir WEGE3 MSFT        # baixa CVM/SEC e grava fatos
+  investir-pesquisa ingerir-sec --limite 5    # atende pedidos SEC da fila (lida em modo somente leitura)
   investir-pesquisa taxa-base                 # corte transversal CVM (receita/EBIT de todas)
   investir-pesquisa dossie WEGE3              # monta e guarda o pacote congelado
   investir-pesquisa debate WEGE3              # Claude × Codex sobre o último pacote, com árbitro
@@ -36,10 +37,19 @@ def ultimo(ticker: str, tipo: str = "pacote") -> tuple[Path, dict]:
     return arqs[-1], json.loads(arqs[-1].read_text())
 
 
-def _empresa(t: str) -> dossie.Empresa:
-    if t not in dossie.PILOTOS:
-        raise SystemExit(f"{t} não está nos pilotos ({', '.join(dossie.PILOTOS)}); cadastre em dossie.PILOTOS")
-    return dossie.PILOTOS[t]
+def _bases_locais() -> dict[str, Path | None]:
+    """mercado.sqlite e terminal.sqlite do $INVESTIR_HOME, só quando já existem (nunca cria)."""
+    h = config.home(criar=False)
+    m, t = h / "mercado.sqlite", h / "terminal" / "terminal.sqlite"
+    return {"mercado_sqlite": m if m.is_file() else None, "terminal_sqlite": t if t.is_file() else None}
+
+
+def _empresa(c, t: str, *, em: date | None = None) -> dossie.Empresa:
+    """Emissor BR/EUA pelo cadastro local (pesquisa, mercado, terminal, CVM em cache); pilotos são só curadoria."""
+    try:
+        return dossie.resolver_empresa(c, t, **_bases_locais(), em=em)
+    except (dossie.EmpresaNaoEncontrada, dossie.EmpresaAmbigua, ValueError) as e:
+        raise SystemExit(f"{t}: {e}") from None
 
 
 def _conviccao(c, meses: int) -> dict:
@@ -57,7 +67,7 @@ def _triagem(c, hoje: date, *, ingerir: bool, limite: int | None = None, sem_rad
     if ingerir:
         print(json.dumps(cvm.ingerir_todas(c, range(2014, hoje.year), range(hoje.year - 1, hoje.year + 1))))
     merc = config.home() / "mercado.sqlite"
-    res = triagem.rodar(c, merc, hoje, limite)
+    res = triagem.rodar(c, merc, hoje, limite, guardar_pacotes=banco.raiz() / "dossies")
     triagem.juntar_conviccao(res, conviccao.medir(c, merc))
     d = banco.raiz() / "triagem"
     d.mkdir(exist_ok=True)
@@ -111,11 +121,34 @@ def _semanal() -> int:
     return 1 if interrompida or status == "falhou" else 0
 
 
+def _limite_positivo(v: str) -> int:
+    try:
+        n = int(v)
+    except ValueError:
+        raise argparse.ArgumentTypeError("informe um inteiro positivo") from None
+    if n < 1:
+        raise argparse.ArgumentTypeError("informe um inteiro positivo")
+    return n
+
+
+def _ingerir_sec(limite: int) -> int:
+    """Rodada do trabalhador SEC: JSON seguro na saída; 1 só quando nada pôde ser feito."""
+    from . import ingestao_sec
+    try:
+        r = ingestao_sec.processar_fila(limite=limite)
+    except Exception:
+        r = {"status": "falhou", "erro": "Rodada de ingestão SEC interrompida."}
+    print(ingestao_sec.resumo_json(r))
+    return 0 if r["status"] in ("ok", "parcial", "sem_pendencias") else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="investir-pesquisa")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("semanal", help="rotina agendada: convicção, CVM e triagem")
     a = sub.add_parser("ingerir"); a.add_argument("tickers", nargs="+")
+    a = sub.add_parser("ingerir-sec", help="atende a fila de pedidos de ingestão SEC (escreve só em pesquisa/)")
+    a.add_argument("--limite", type=_limite_positivo, default=5)
     sub.add_parser("taxa-base")
     a = sub.add_parser("dossie"); a.add_argument("tickers", nargs="+"); a.add_argument("--data")
     a = sub.add_parser("debate"); a.add_argument("ticker")
@@ -130,12 +163,17 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.cmd == "semanal":
         return _semanal()
+    if args.cmd == "ingerir-sec":
+        return _ingerir_sec(args.limite)
     c = banco.conectar()
     hoje = date.today()
 
     if args.cmd == "ingerir":
         for t in args.tickers:
-            e = _empresa(t)
+            e = _empresa(c, t)
+            if not e.emissor.startswith(("cvm:", "sec:")):
+                print(t, json.dumps({"erro": f"{e.emissor} não é companhia CVM/SEC: nada a ingerir"}, ensure_ascii=False))
+                continue
             if e.emissor.startswith("cvm:"):
                 r = cvm.ingerir(c, {e.emissor[4:]}, range(2014, hoje.year), range(hoje.year - 2, hoje.year + 1))
             else:
@@ -145,13 +183,23 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(cvm.ingerir_corte(c, range(2014, hoje.year)), ensure_ascii=False))
     elif args.cmd == "dossie":
         em = date.fromisoformat(args.data) if args.data else hoje
+        rc = 0
         for t in args.tickers:
-            p = dossie.montar(c, _empresa(t), em)
-            f = _dir(t) / f"{em.isoformat()}-{p['hash'][:12]}-pacote.json"
-            f.write_text(json.dumps(p, ensure_ascii=False, indent=1, default=str))
+            emp = _empresa(c, t, em=em)
+            try:
+                p = dossie.montar(c, emp, em, _bases_locais()["mercado_sqlite"])
+            except (dossie.InsumosInsuficientes, dossie.MoedaIncompativel) as e:
+                print(f"{t}: sem pacote — {e}")
+                rc = 1
+                continue
+            f = dossie.salvar_pacote(p)
+            if (p.get("aplicabilidade") or {}).get("aplicavel") is False:
+                print(f"{t}: FCFF não aplicável ({p['aplicabilidade']['motivo']}); pacote de diagnóstico sem DCF · {f}")
+                continue
             d = p["dcf_base"]
             print(f"{t}: preço {p['preco']['valor']:.2f} {p['preco']['moeda']} · caso-base {d['por_acao']:.2f} · "
                   f"crescimento implícito {[round(x, 4) for x in p['reverso']['crescimento_5a']['raizes']]} · {f}")
+        return rc
     elif args.cmd == "debate":
         _, p = ultimo(args.ticker)
         if dossie.hash_pacote(p) != p["hash"]:
@@ -175,8 +223,12 @@ def main(argv: list[str] | None = None) -> int:
             pl = ev["payload"]
             if pl.get("schema_version") != "2":
                 continue
-            emp = dossie.PILOTOS.get((pl.get("tickers") or [""])[0])
-            if not emp:
+            tk = (pl.get("tickers") or [""])[0]
+            try:
+                emp = dossie.resolver_empresa(c, tk, **_bases_locais()) if tk else None
+            except (dossie.EmpresaNaoEncontrada, dossie.EmpresaAmbigua):
+                emp = None
+            if not emp or not emp.emissor.startswith(("cvm:", "sec:")):
                 continue
             for fz in pl.get("falsificadores") or []:
                 r = dossie.avaliar_falsificador(c, emp.emissor, fz, hoje)

@@ -5,6 +5,7 @@ Nenhum agente lê carteira, estado pessoal, política ou a cascata.
 """
 
 import json
+import sqlite3
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -28,12 +29,13 @@ class Agente:
 AGENTES: dict[str, Agente] = {a.nome: a for a in (
     Agente("interprete", "pergunta → Consulta com filtros explícitos (vocabulário; LLM opcional lado a lado)", "2",
            "deterministico", True),
-    Agente("scout", "triagem barata no universo BR/EUA, grafo e FTS5", "2", "deterministico", True),
-    Agente("fundamentalista", "fatos CVM/SEC point-in-time dos candidatos (receita, EBIT, FCO, alavancagem)", "2",
-           "deterministico", True),
+    Agente("scout", "triagem barata no universo BR/EUA, grafo e FTS5; universo, listagem e setor da última carga "
+           "(não reconstruídos no tempo)", "2", "deterministico", True),
+    Agente("fundamentalista", "fatos CVM/SEC publicados até a data de corte (receita, EBIT, FCO, alavancagem); "
+           "pede ingestão SEC sob demanda na fila, sem rede", "2", "deterministico", True),
     Agente("setorial", "KPIs operacionais e método de valuation do setor", "3", "deterministico", False),
-    Agente("valuation", "cita triagem/DCF reverso existentes; valuation por setor na entrega 3", "2", "deterministico",
-           True),
+    Agente("valuation", "cita o DCF reverso do pacote congelado ou da triagem com data-base até a data de corte; "
+           "valuation por setor na entrega 3", "2", "deterministico", True),
     Agente("extrator_cadeias", "leitor isolado de 10-K/20-F/FRE que propõe arestas com trecho literal", "2",
            "llm-opcional", True),
     Agente("bull_bear", "casos opostos a testar; debate cego entre fornecedores na entrega 3", "2", "deterministico",
@@ -106,21 +108,212 @@ def _fatos_por_id(cp, ids):
     return [F.Fato(**dict(r)) for r in linhas]
 
 
-def valuation(candidato: Candidato, dados, sujeito: str) -> tuple[list[Afirmacao], list[Lacuna]]:
-    """Cita a triagem existente (DCF reverso, qualidade) quando houver; não calcula preço-alvo."""
-    linha = dados.linha_triagem(candidato.ticker) if dados is not None and candidato.pais == "BR" else None
-    if not linha or not (linha.get("expectativa") or {}).get("crescimento_exigido_5a"):
-        return [], [Lacuna(sujeito=sujeito,
-                           pergunta=f"Quanto crescimento o preço de {candidato.ticker} já exige (DCF reverso)?",
-                           por_que_importa="sem valuation não há como dizer se a exposição já está no preço",
-                           fonte_candidata="cvm" if candidato.pais == "BR" else "sec")]
-    ex = linha["expectativa"]
-    tri = dados.triagem()
-    return [Afirmacao(
-        sujeito=sujeito, tipo="estimativa", valor=float(ex["crescimento_exigido_5a"]), unidade="fração a.a.",
-        metodo=f"DCF reverso da triagem {tri.get('versao', '')} de {tri.get('data_base', '')}",
-        texto=f"{candidato.ticker}: o preço exige crescimento de {ex['crescimento_exigido_5a']:.1%} a.a. em 5 anos "
-              f"(triagem {tri.get('data_base', '')})")], []
+def _fonte(candidato: Candidato) -> str:
+    return "cvm" if candidato.pais == "BR" or candidato.id.startswith("cvm:") else "sec"
+
+
+def cobertura_fatos(cp, emissor: str, em: date) -> dict:
+    """Quantos fatos do emissor eram conhecidos em `em` (publicação e fim do período até a data) e quantos só depois."""
+    if cp is None:
+        return {"medida": False, "motivo": "pesquisa.sqlite ausente"}
+    try:
+        r = cp.execute(
+            """SELECT SUM(publicado_em <= ? AND fim <= ?) conhecidos, COUNT(*) total,
+                      COUNT(DISTINCT CASE WHEN publicado_em <= ? AND fim <= ? THEN conceito END) conceitos,
+                      MAX(CASE WHEN publicado_em <= ? AND fim <= ? THEN publicado_em END) ultimo
+               FROM fatos WHERE emissor=?""", (*(em.isoformat(),) * 6, emissor)).fetchone()
+    except sqlite3.Error:
+        return {"medida": False, "motivo": "erro de leitura em pesquisa.sqlite"}
+    conhecidos, total = int(r[0] or 0), int(r[1] or 0)
+    return {"medida": True, "conhecidos_em": conhecidos, "conceitos": int(r[2] or 0), "ultimo_publicado_em": r[3],
+            "so_depois_de_em": total - conhecidos}
+
+
+_LACUNA_SEC = {
+    "enfileirado": "pedido de ingestão SEC enfileirado; o trabalhador da pesquisa (investir-pesquisa ingerir-sec) "
+                   "baixa os fatos e a próxima investigação os usa",
+    "duplicado": "já existe pedido de ingestão SEC para este CIK aguardando o trabalhador da pesquisa",
+    "pendente": "já existe pedido de ingestão SEC para este CIK aguardando o trabalhador da pesquisa",
+    "limite_atingido": "limite de pedidos SEC atingido (por investigação ou diário); peça de novo depois",
+    "bloqueada_config": "ingestão SEC bloqueada por configuração: falta INVESTIR_SEC_UA (contato exigido pela SEC) "
+                        "no ambiente do trabalhador da pesquisa",
+    "indisponivel": "SEC indisponível ou sem fatos XBRL utilizáveis para este CIK",
+    "erro": "a última ingestão SEC deste CIK falhou (formato inesperado)",
+    "fila_indisponivel": "fila do terminal indisponível para escrita: pedido SEC não registrado",
+    "disponivel": "a SEC tem fatos deste CIK na base, mas nenhum publicado até a data de corte",
+    "nao_aplicavel": "FCFF genérico não se aplica ao setor; ingestão SEC sob demanda não pedida",
+    "cik_invalido": "CIK SEC inválido: ingestão não pedida",
+}
+
+
+def pedir_sec_sob_demanda(c, cf, cp, candidato: Candidato, em: date, sujeito: str, investigacao: int | None,
+                          autor: str) -> tuple[dict | None, list[Lacuna]]:
+    """Pede a ingestão SEC de um candidato `sec:` sem fatos conhecidos em `em`. Sem rede, sem escrita em pesquisa/.
+
+    Só escreve em `terminal-fila/fila.sqlite` (via `fila.pedir_sec`, deduplicado e com tetos). Qualquer falha de
+    fila, pesquisa ou SEC vira status e lacuna; nunca exceção que tire o candidato do resultado.
+    """
+    if not candidato.id.startswith("sec:"):
+        return None, []
+    from ..pesquisa import dossie, ingestao_sec, sec
+    from . import fila
+
+    cob = cobertura_fatos(cp, candidato.id, em)
+    out = {"emissor": candidato.id, "cobertura": cob}
+    if cob.get("conhecidos_em"):
+        return out | {"acao": "fatos_conhecidos"}, []
+
+    def lac(acao: str, motivo: str = "") -> list[Lacuna]:
+        txt = _LACUNA_SEC.get(acao, acao)
+        return [Lacuna(sujeito=sujeito, pergunta=f"Fatos SEC de {candidato.ticker} até {em}: {txt}",
+                       por_que_importa=(motivo or "sem fatos publicados não há número auditável") +
+                       "; o candidato continua no resultado", fonte_candidata="sec")]
+
+    try:
+        cik = sec.validar_cik(candidato.id[4:])
+    except ValueError:
+        return out | {"acao": "cik_invalido"}, lac("cik_invalido")
+    out["cik"] = cik
+    try:
+        u = c.execute("SELECT setor, setor_fonte, sic FROM universo WHERE id=?", (candidato.id,)).fetchone()
+    except sqlite3.Error:
+        u = None
+    aplic, motivo_na, _ = dossie.verificar_aplicabilidade(
+        "US", setor=(u["setor"] if u else None), sic=(u["sic"] if u else None),
+        setor_fonte=(u["setor_fonte"] if u else None))
+    if not aplic:
+        return out | {"acao": "nao_aplicavel", "motivo": motivo_na}, lac("nao_aplicavel", motivo_na)
+    try:
+        estado = ingestao_sec.estado_cik(cp, cf, cik)
+    except (sqlite3.Error, ValueError):
+        estado = {"estado": "nao_solicitado", "motivo": "estado da ingestão SEC ilegível"}
+    out["estado"] = estado["estado"]
+    if estado["estado"] in ("disponivel", "pendente", "bloqueada_config"):
+        return out | {"acao": estado["estado"], "motivo": estado.get("motivo", "")}, \
+            lac(estado["estado"], estado.get("motivo", ""))
+    if cf is None:
+        return out | {"acao": "fila_indisponivel"}, lac("fila_indisponivel")
+    try:
+        r = fila.pedir_sec(cf, cik, candidato.ticker, "terminal", autor, investigacao=investigacao,
+                           motivo=f"investigação {investigacao}: {candidato.ticker} sem fatos SEC até {em}", cp=cp)
+    except sqlite3.Error:
+        return out | {"acao": "fila_indisponivel"}, lac("fila_indisponivel")
+    out |= {"acao": r["acao"], "pedido_id": r.get("pedido_id"), "motivo": r.get("motivo", "")}
+    if r["acao"] == "ja_disponivel":
+        return out, lac("disponivel", r.get("motivo", ""))
+    previo = estado["estado"] if estado["estado"] in ("indisponivel", "erro") else ""
+    if previo and r["acao"] == "duplicado":
+        # A última tentativa falhou (SEC fora do ar, 404, formato) e o pedido ainda vale: a lacuna diz o porquê.
+        return out, lac(previo, f"{estado.get('motivo', '')} O pedido continua na fila para a próxima rodada.")
+    motivo = r.get("motivo", "") + (f" Última ingestão: {estado.get('motivo', '')}" if previo else "")
+    return out, lac(r["acao"], motivo.strip())
+
+
+def _pacote(candidato: Candidato, em: date, raiz_dossies=None) -> tuple[dict | None, list[str]]:
+    """Último pacote congelado válido do ticker com data-base <= `em` e as datas-base futuras rejeitadas."""
+    from ..pesquisa import dossie
+
+    futuras: list[str] = []
+    try:
+        pasta = (raiz_dossies if raiz_dossies is not None else dossie._raiz_dossies(criar=False)) / candidato.ticker.upper()
+        if pasta.is_dir():
+            futuras = sorted({m.group(1) for a in pasta.iterdir() if (m := dossie._ARQ.match(a.name))
+                              and m.group(1) > em.isoformat()})
+        achado = dossie.ler_pacote_ate(candidato.ticker, em, raiz_dossies=raiz_dossies)
+    except (OSError, ValueError):
+        return None, futuras
+    if achado is None:
+        return None, futuras
+    p = achado[1]
+    emissor = (p.get("empresa") or {}).get("emissor")
+    if emissor != candidato.id or str(p.get("data_base", "9999")) > em.isoformat():
+        return None, futuras
+    return p, futuras
+
+
+def _texto_taxa_base(tb: dict | None) -> str:
+    tb = tb or {}
+    partes = []
+    if tb.get("percentil_do_alvo") is not None:
+        partes.append(f"percentil {tb['percentil_do_alvo']:.0%} da taxa-base")
+    if tb.get("fracao_que_atingiu_alvo") is not None:
+        partes.append(f"{tb['fracao_que_atingiu_alvo']:.0%} de {tb.get('n', '?')} empresas comparáveis entregaram")
+    return "; ".join(partes)
+
+
+def valuation(candidato: Candidato, dados, sujeito: str, *, em: date | None = None, cp=None,
+              raiz_dossies=None) -> tuple[list[Afirmacao], list[Lacuna]]:
+    """Cita o DCF reverso do pacote congelado (BR/EUA) ou, no BR, da triagem, ambos com data-base <= `em`.
+
+    Não calcula preço-alvo. Crescimento exigido 0,0 é resposta ("o preço não exige crescimento"), não lacuna.
+    `cp` é aceito para compatibilidade de assinatura; o valuation não lê nem escreve em pesquisa.sqlite.
+    """
+    em = em or date.today()
+    fonte = _fonte(candidato)
+    corte = em.isoformat()
+    rejeicoes: list[str] = []
+    p, futuras = _pacote(candidato, em, raiz_dossies)
+    if futuras and p is None:
+        rejeicoes.append(f"pacote congelado de {', '.join(futuras)} rejeitado: base futura para a data de corte {corte}")
+    if p is not None:
+        aplic = p.get("aplicabilidade") or {}
+        if aplic.get("aplicavel") is False:
+            motivo = aplic.get("motivo") or "FCFF genérico não se aplica ao setor"
+            return [], [Lacuna(
+                sujeito=sujeito,
+                pergunta=f"DCF de {candidato.ticker} não se aplica ({motivo}): qual método de valuation do setor usar?",
+                por_que_importa="DCF reverso não calculado de propósito (pacote congelado de "
+                                f"{p.get('data_base')}); valor por patrimônio, lucro distribuível ou NAV ainda não "
+                                "implementado no motor", fonte_candidata="sem_fonte_gratuita")]
+        rev = ((p.get("reverso") or {}).get("crescimento_5a")) or {}
+        raizes = rev.get("raizes") or []
+        if raizes and raizes[0] is not None:
+            g = float(raizes[0])
+            tb = _texto_taxa_base((p.get("implicito") or {}).get("taxa_base_5a"))
+            return [Afirmacao(
+                sujeito=sujeito, tipo="estimativa", valor=g, unidade="fração a.a.",
+                metodo=f"DCF reverso do pacote congelado {p.get('metodo', '')} de {p.get('data_base')} "
+                       f"(hash {str(p.get('hash', ''))[:12]})",
+                entradas_sha=p.get("hash") if isinstance(p.get("hash"), str) and len(p["hash"]) == 64 else None,
+                texto=f"{candidato.ticker}: o preço exige crescimento de {g:.1%} a.a. em 5 anos "
+                      f"(pacote congelado de {p.get('data_base')}" + (f"; {tb}" if tb else "") + ")")], []
+        rejeicoes.append(f"pacote congelado de {p.get('data_base')} sem raiz de crescimento na faixa testada: "
+                         f"{rev.get('diagnostico') or 'diagnóstico ausente'}")
+    linha = None
+    if dados is not None and candidato.pais == "BR":
+        tri = dados.triagem() or {}
+        futura = getattr(dados, "triagem_rejeitada", None)
+        if futura:
+            rejeicoes.append(f"triagem de {futura} rejeitada: base futura para a data de corte {corte}")
+        base = str(tri.get("data_base") or "")
+        if base and base > corte:
+            rejeicoes.append(f"triagem de {base} rejeitada: base futura para a data de corte {corte}")
+        elif base:
+            linha = dados.linha_triagem(candidato.ticker)
+        elif tri:
+            rejeicoes.append("triagem sem data-base: não é possível provar que existia na data de corte")
+    g = (linha.get("expectativa") or {}).get("crescimento_exigido_5a") if linha else None
+    if g is not None:
+        tri = dados.triagem()
+        ex = linha["expectativa"]
+        tb = _texto_taxa_base({"percentil_do_alvo": ex.get("percentil_taxa_base"),
+                               "fracao_que_atingiu_alvo": ex.get("fracao_que_entregou"), "n": ex.get("amostra")})
+        return [Afirmacao(
+            sujeito=sujeito, tipo="estimativa", valor=float(g), unidade="fração a.a.",
+            metodo=f"DCF reverso da triagem {tri.get('versao', '')} de {tri.get('data_base', '')}",
+            texto=f"{candidato.ticker}: o preço exige crescimento de {float(g):.1%} a.a. em 5 anos "
+                  f"(triagem {tri.get('data_base', '')}" + (f"; {tb}" if tb else "") + ")")], []
+    if linha:
+        diag = (linha.get("expectativa") or {}).get("diagnostico")
+        rejeicoes.append(f"triagem sem raiz de crescimento: {diag or 'diagnóstico ausente'}")
+    if not rejeicoes:
+        rejeicoes.append(f"sem pacote congelado nem triagem com data-base até {corte}; "
+                         f"rode `investir-pesquisa dossie {candidato.ticker}`")
+    return [], [Lacuna(sujeito=sujeito,
+                       pergunta=f"Quanto crescimento o preço de {candidato.ticker} já exige (DCF reverso)?",
+                       por_que_importa="sem valuation não há como dizer se a exposição já está no preço; "
+                                       + "; ".join(dict.fromkeys(rejeicoes)),
+                       fonte_candidata=fonte)]
 
 
 def bull_bear(candidato: Candidato, riscos: list[str], sujeito: str) -> list[Afirmacao]:
@@ -181,7 +374,8 @@ def risco(c, candidatos: list[Candidato], em: date) -> list[str]:
     for cand in candidatos:
         linha = c.execute("SELECT liquidez_brl FROM universo WHERE id=?", (cand.id,)).fetchone()
         if cand.pais == "BR" and linha and linha["liquidez_brl"] is not None and linha["liquidez_brl"] < LIQUIDEZ_MIN:
-            alertas.append(f"{cand.ticker}: liquidez média abaixo de R$ {LIQUIDEZ_MIN:,.0f}/dia")
+            nota_hist = " (última carga; não histórica)" if em < date.today() else ""
+            alertas.append(f"{cand.ticker}: liquidez média abaixo de R$ {LIQUIDEZ_MIN:,.0f}/dia{nota_hist}")
         no = f"empresa:{cand.id}"
         em_iso = em.isoformat()
         for r in c.execute(

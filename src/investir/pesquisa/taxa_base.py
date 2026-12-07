@@ -11,11 +11,14 @@ crescimento nominal (Brasil inclui inflação; EUA em USD), aquisições contam 
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from datetime import date
 from statistics import median
 
+from .. import sec_contato
 from . import cvm, sec
 from .valuation import cagr
 
@@ -39,23 +42,36 @@ def percentil(amostra: list[float], x: float) -> float:
 
 
 _MEMO: dict = {}
+log = logging.getLogger(__name__)
+
+LIMITACAO_FRAMES = ("taxa-base EUA recusada: frames XBRL da SEC não trazem data de arquivamento (filed) por valor, "
+                    "então não há como provar o que se sabia na data-base histórica")
 
 
-def series_br(c: sqlite3.Connection) -> tuple[dict[str, dict[int, float]], dict[str, dict[int, float]], set[str]]:
-    """receita e ebit anuais por emissor cvm (como publicados, última versão). Memo pelo estado do banco."""
-    chave = (id(c), c.execute("SELECT count(*) FROM fatos WHERE conceito IN ('receita','ebit')").fetchone()[0])
+def series_br(c: sqlite3.Connection, em: date | None = None
+              ) -> tuple[dict[str, dict[int, float]], dict[str, dict[int, float]], set[str]]:
+    """receita e ebit anuais por emissor cvm (como publicados, última versão). Memo pelo estado do banco.
+
+    Com `em`, só entram fatos publicados até `em` e de exercícios encerrados até `em` (sem dado futuro).
+    """
+    estado = c.execute("SELECT count(*), max(rowid) FROM fatos WHERE conceito IN ('receita','ebit')").fetchone()
+    chave = (id(c), tuple(estado), em.isoformat() if em else None)
     if chave not in _MEMO:
         _MEMO.clear()
-        _MEMO[chave] = _series_br(c)
+        _MEMO[chave] = _series_br(c, em)
     return _MEMO[chave]
 
 
-def _series_br(c: sqlite3.Connection):
+def _series_br(c: sqlite3.Connection, em: date | None = None):
     rec: dict[str, dict[int, float]] = defaultdict(dict)
     ebit: dict[str, dict[int, float]] = defaultdict(dict)
+    filtro, args = "", ()
+    if em is not None:
+        filtro, args = " AND publicado_em<=? AND fim<=?", (em.isoformat(), em.isoformat())
     rows = c.execute(
         "SELECT emissor, conceito, fim, valor FROM fatos WHERE emissor LIKE 'cvm:%' AND conceito IN ('receita','ebit') "
-        "AND inicio IS NOT NULL AND substr(fim,6,5)='12-31' AND substr(inicio,6,5)='01-01' ORDER BY publicado_em"
+        "AND inicio IS NOT NULL AND substr(fim,6,5)='12-31' AND substr(inicio,6,5)='01-01'" + filtro
+        + " ORDER BY publicado_em, id", args
     )
     for em, conc, fim, v in rows:
         (rec if conc == "receita" else ebit)[em][int(fim[:4])] = v
@@ -110,17 +126,36 @@ def resumo(amostra: list[dict], chave: str, alvo: float, descricao: str) -> dict
 TAGS_RECEITA_US = ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"]
 
 
-def series_us(c: sqlite3.Connection, anos: range) -> tuple[dict[str, dict[int, float]], list[str]]:
+def series_us(c: sqlite3.Connection, anos: range, *, em: date | None = None
+              ) -> tuple[dict[str, dict[int, float]], list[str]]:
+    """Receita anual por emissor SEC a partir dos frames XBRL.
+
+    Consulta histórica (`em` anterior a hoje) devolve amostra vazia sem tocar em `sec.frame`: o frame não
+    traz `filed`, então usá-lo seria misturar dado que o mercado ainda não conhecia (ver LIMITACAO_FRAMES).
+    """
     rec: dict[str, dict[int, float]] = defaultdict(dict)
-    artefatos = []
+    artefatos: list[str] = []
+    if em is not None and em < date.today():
+        log.info("series_us: %s (data-base %s)", LIMITACAO_FRAMES, em.isoformat())
+        return rec, artefatos
     for tag in TAGS_RECEITA_US:
         for ano in anos:
             try:
                 sha, dados = sec.frame(c, tag, f"CY{ano}")
+            except sec_contato.ErroConfiguracaoSEC as exc:
+                log.info("series_us: bloqueada por configuração SEC (%s)", exc.motivo)
+                return rec, artefatos
             except RuntimeError:
                 continue
             artefatos.append(sha)
             for x in dados:
-                em = f"sec:{int(x['cik']):010d}"
-                rec[em][ano] = max(rec[em].get(ano, 0.0), float(x["val"]))
+                if not isinstance(x, dict):
+                    continue
+                try:
+                    c10 = sec.validar_cik(x.get("cik"))
+                    val = float(x["val"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                em_id = f"sec:{c10}"
+                rec[em_id][ano] = max(rec[em_id].get(ano, 0.0), val)
     return rec, artefatos

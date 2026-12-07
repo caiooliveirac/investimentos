@@ -1,0 +1,21 @@
+Controle negativo do teste de permissões no disco (issue #149)
+
+Mutação temporária (revertida, não commitada) em src/investir/pesquisa/ingestao_sec.py:
+    cf = fila.abrir()
+    fila.pedir_sec(cf, "999", "", "cli", "mutante")   # trabalhador tentando escrever na fila
+no lugar de `cf = fila.abrir_leitura()`.
+
+Comando:
+    uv run pytest -q tests/test_deploy.py -k pesquisa_sec_respeita
+
+Resultado com a mutação (falha esperada: a fila é 0o444 em diretório 0o555):
+E               AssertionError: HITS 0 True
+E               assert 1 == 0
+1 failed, 39 deselected
+
+Sem a mutação: 1 passed.
+
+Observação: trocar só `abrir_leitura()` por `abrir()` NÃO derruba o teste, porque o
+SQLite abre o arquivo somente leitura em modo leitura e os CREATE ... IF NOT EXISTS
+não escrevem nada. O que o teste prova é a escrita efetiva: nada fora de pesquisa/
+muda (comparação byte a byte de todo o home exceto pesquisa/).

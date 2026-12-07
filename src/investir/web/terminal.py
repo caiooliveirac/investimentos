@@ -36,7 +36,7 @@ from ..terminal import (
     investigacoes as tinv,
     lacunas as tlac,
 )
-from . import dados, paginas
+from . import dados, empresa_pesquisa as epesq, paginas
 from .paginas import e, quando
 
 log = logging.getLogger("investir.web.terminal")
@@ -1234,17 +1234,33 @@ def _nos_empresa(c) -> list[dict]:
 
 
 def _investigacoes_com(c, ticker: str) -> list[dict]:
+    """Investigações em que a empresa é candidata, com o resumo dos demais candidatos,
+    afirmações/motivos ligados a ela e as lacunas registradas naquela investigação."""
     if c is None:
         return []
     out = []
     try:
         for r in c.execute("SELECT r.investigacao, r.conteudo, i.pergunta FROM resultados r JOIN investigacoes i ON i.id=r.investigacao "
                            "ORDER BY r.investigacao DESC"):
-            cands = json.loads(r["conteudo"])["candidatos"]
+            try:
+                res = json.loads(r["conteudo"])
+            except ValueError:
+                continue
+            cands = res.get("candidatos") or []
             for pos, x in enumerate(cands, 1):
-                if x["ticker"] == ticker:
-                    out.append({"id": r["investigacao"], "pergunta": r["pergunta"], "posicao": pos, "total": len(cands),
-                                "motivo": x["motivos"][0]["detalhe"] if x["motivos"] else ""})
+                if x["ticker"] != ticker:
+                    continue
+                padrao = re.compile(r"\b" + re.escape(ticker) + r"\b")
+                out.append({
+                    "id": r["investigacao"], "pergunta": r["pergunta"], "posicao": pos, "total": len(cands),
+                    "motivo": x["motivos"][0]["detalhe"] if x.get("motivos") else "",
+                    "motivos": [m["detalhe"] for m in x.get("motivos") or []],
+                    "candidatos": [{"ticker": y["ticker"], "nome": y.get("nome") or "", "posicao": j}
+                                   for j, y in enumerate(cands, 1)],
+                    "afirmacoes": [a["texto"] for a in res.get("afirmacoes") or []
+                                   if a.get("texto") and padrao.search(a["texto"])][:6],
+                    "lacunas": [l["pergunta"] for l in res.get("lacunas") or [] if l.get("pergunta")],
+                })
     except sqlite3.OperationalError:
         return []
     return out
@@ -1272,12 +1288,14 @@ def empresas(request: Request) -> Response:
                 pass
     teses = _teses_por_ticker()
     radar = _radar_por_ticker()
+    pesquisa = epesq.tickers_com_pesquisa()
     linhas: dict[str, dict] = {}
     for n in nos:
         for t in n["tickers"][:1]:
             linhas[t] = {"ticker": t, "nome": n["nome"], "pais": n.get("pais") or "", "rel": rel[n["id"]]}
-    for t in set(teses) | {t for t, k in radar.items() if k >= 2 or t in teses}:
-        linhas.setdefault(t, {"ticker": t, "nome": "", "pais": "", "rel": 0})
+    for t in set(teses) | {t for t, k in radar.items() if k >= 2 or t in teses} | set(pesquisa):
+        linhas.setdefault(t, {"ticker": t, "nome": pesquisa.get(t, {}).get("nome", ""),
+                              "pais": pesquisa.get(t, {}).get("pais", ""), "rel": 0})
     alvo = _texto_busca(q) if q else ""
     sel = [x for x in linhas.values() if not alvo or alvo in _texto_busca(x["ticker"], x["nome"])]
     sel.sort(key=lambda x: (-(x["rel"] > 0) - (x["ticker"] in teses), x["ticker"]))
@@ -1294,8 +1312,8 @@ def empresas(request: Request) -> Response:
               f'<th class="num">Investigações</th></tr></thead><tbody>{trs}</tbody></table></div>'
               if sel else '<p class="vazio">Nenhuma empresa acompanhada ainda.</p>')
     corpo = f"""<section class="cabeca"><div><h1>Empresas</h1>
-<p class="sub">Uma página por empresa juntando o que o Investir sabe: radar, teses, cadeias do grafo e investigações.
-A tabela de mercado da B3 continua em <a href="/mercado">Tabela de mercado</a>.</p></div></section>
+<p class="sub">Uma página por empresa juntando o que o Investir sabe: radar, teses, cadeias do grafo, investigações
+e a pesquisa com fatos, premissas e DCF reverso. A tabela de mercado da B3 continua em <a href="/mercado">Tabela de mercado</a>.</p></div></section>
 <form class="tr-busca" method="get" action="/empresas" role="search"><label for="q">Buscar por ticker ou nome</label>
 <div><input id="q" name="q" value="{e(q)}" maxlength="60" placeholder="WEGE3, Micron, Fleury…"><button type="submit">Buscar</button></div></form>
 {direto}
@@ -1354,10 +1372,15 @@ def empresa(request: Request) -> Response:
                 mercado = mdados.ativo(m, t)
             except sqlite3.OperationalError:
                 mercado = None
-    if not (nos or uni or teses or radar or invs or mercado):
+    emissor = (next((n.get("emissor") for n in nos if n.get("emissor")), None)
+               or next((n["id"][len("empresa:"):] for n in nos if n["id"].startswith(("empresa:cvm:", "empresa:sec:"))), None)
+               or (uni or {}).get("id"))
+    pesq = epesq.carregar_pesquisa_empresa(t, emissor, pais=(uni or {}).get("pais") or (nos[0].get("pais") if nos else None))
+    if not (nos or uni or teses or radar or invs or mercado or pesq["tem_pesquisa"]):
         return _pagina(request, t, "empresa", f'<p class="tr-voltar"><a href="/empresas">← Empresas</a></p>'
-                       f'<p class="vazio">Nada sobre {e(t)} no radar, nas teses, no grafo ou nas investigações.</p>', 404)
-    nome = (nos[0]["nome"] if nos else None) or (uni or {}).get("nome") or (getattr(mercado, "nome", None) if mercado else None) or t
+                       f'<p class="vazio">Nada sobre {e(t)} no radar, nas teses, no grafo, nas investigações ou na pesquisa.</p>', 404)
+    nome = (nos[0]["nome"] if nos else None) or (uni or {}).get("nome") or pesq.get("nome") \
+        or (getattr(mercado, "nome", None) if mercado else None) or t
     meta = []
     if uni:
         meta.append(f'{e(uni["pais"])} · {e(uni.get("bolsa") or "")} · setor {e(uni.get("setor") or "não classificado")}'
@@ -1370,32 +1393,58 @@ def empresa(request: Request) -> Response:
         meta.append(e(nos[0]["pais"]))
     links = []
     if mercado is not None:
-        links.append(f'<a class="botao" href="/ativo/{quote(t)}">Cotação, fundamentos e notícias</a>')
+        links.append(f'<a class="botao" href="/ativo/{quote(t)}">Cotações, gráfico, nota e notícias</a>')
     radar_html = [f'<a href="/radar/ideia/{x["id"]}">{e(x["titulo"])}</a> <span class="mudo">· {e(x["fonte"])} · {_dia(x["data_evento"])} · {e(x["estado"])}</span>'
                   for x in radar]
     teses_html = [f'<a href="/teses/{x["id"]}">{e(x["tese"].titulo)}</a> <span class="mudo">· {e(x["tese"].gestora)} · versão {x["versao"]}</span>'
                   for x in teses]
-    inv_html = [f'<a href="/desk/{x["id"]}">#{x["id"]} {e(x["pergunta"])}</a> <span class="mudo">· {x["posicao"]}º de {x["total"]} · {e(x["motivo"])}</span>'
-                for x in invs]
-    lac_txt = [e(x["pergunta"]) for x in {x["id"]: x for x in lac}.values()]
+    inv_html, inv_resumo = [], []
+    for x in invs:
+        outros = " · ".join(f'<a href="/empresas/{quote(y["ticker"])}">{e(y["ticker"])}</a>'
+                            for y in x["candidatos"] if y["ticker"] != t)
+        linha = (f'<a href="/desk/{x["id"]}">#{x["id"]} {e(x["pergunta"])}</a> '
+                 f'<span class="mudo">· {x["posicao"]}º de {x["total"]} · {e(x["motivo"])}</span>')
+        inv_resumo.append(linha)
+        afirm = (f'<div class="tr-nota">Afirmações sobre {e(t)}:</div><ul class="tr-motivos">'
+                 + "".join(f"<li>{e(a)}</li>" for a in x["afirmacoes"]) + "</ul>") if x["afirmacoes"] else ""
+        motivos_extra = (f'<div class="tr-nota">Outros motivos: {e(" · ".join(x["motivos"][1:]))}</div>'
+                         if len(x["motivos"]) > 1 else "")
+        inv_html.append(linha
+                        + motivos_extra
+                        + (f'<div class="tr-nota">Candidatos nesta investigação: {outros}</div>' if outros else "")
+                        + afirm)
+    lac_grafo = [e(x["pergunta"]) for x in {x["id"]: x for x in lac}.values()]
+    lac_inv = [e(p) for x in invs for p in x["lacunas"]]
+    lac_txt = list(dict.fromkeys(lac_grafo + lac_inv + [e(x) for x in pesq["lacunas"]]))
+    resumo_pesq = []
+    if pesq["fatos"]:
+        resumo_pesq.append(f'{len(pesq["fatos"])} fato(s) oficiais com fonte e data de publicação')
+    if pesq["pacote"] is not None:
+        resumo_pesq.append(f'pacote congelado <code class="tr-ref">{e(str(pesq["pacote"].get("hash", ""))[:12])}</code>')
+    elif pesq["triagem"] is not None:
+        resumo_pesq.append("expectativa do preço pela última triagem")
     quatro = _blocos(
-        _lista(([f'Radar: {radar_html[0]}'] if radar_html else []) + ([f'Investigação: {inv_html[0]}'] if inv_html else []),
-               "Nada novo no radar nem nas investigações."),
+        _lista(([f'Radar: {radar_html[0]}'] if radar_html else []) + ([f'Investigação: {inv_resumo[0]}'] if inv_resumo else [])
+               + ([f'Pesquisa: {" · ".join(resumo_pesq)}'] if resumo_pesq else []),
+               "Nada novo no radar, nas investigações nem na pesquisa."),
         _lista(temas_html, "Não está ligada a nenhum tema econômico por relação sustentada."),
         _lista(hip_html + lac_txt[:2],
                "Nada pendente."),
-        f"<p>{len(lac_txt)} pergunta(s) aberta(s) sobre a empresa e suas relações.</p>")
+        f"<p>{len(lac_txt)} lacuna(s) aberta(s): perguntas do grafo, investigações, pacote congelado e ingestão de fatos.</p>")
     corpo = f"""<p class="tr-voltar"><a href="/empresas">← Empresas</a></p>
 <section class="cabeca"><div><p class="data">{e(t)}</p><h1>{e(nome)}</h1><p class="sub">{" ".join(meta)}</p>
 <div class="acoes-tese">{"".join(links)}</div></div></section>
 {quatro}
+{epesq.bloco_fatos(pesq)}
+{epesq.bloco_dcf(pesq)}
+{epesq.bloco_premissas(pesq)}
 <section class="bloco"><div class="bloco-topo"><h2>Cadeias</h2><p>Relações desta empresa no grafo, com a evidência de cada uma.</p></div>{cadeia_html}</section>
 <div class="grade tr-duas">
 <section class="bloco"><div class="bloco-topo"><h2>Teses</h2><p>Oficina de teses guiadas.</p></div>{_lista(teses_html, "Nenhuma tese sobre esta empresa.")}</section>
 <section class="bloco"><div class="bloco-topo"><h2>Radar</h2><p>Itens mais recentes que citam o ticker.</p></div>{_lista(radar_html, "Nenhum item no radar.")}</section>
 </div>
-<section class="bloco"><div class="bloco-topo"><h2>Investigações</h2><p>Onde a empresa apareceu como candidata para estudo.</p></div>{_lista(inv_html, "Ainda não apareceu em investigações.")}</section>
-<section class="bloco"><div class="bloco-topo"><h2>Lacunas</h2></div>{_lista(lac_txt, "Nenhuma lacuna aberta.")}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Investigações</h2><p>Onde a empresa apareceu como candidata para estudo, com os demais candidatos e as afirmações ligadas a ela.</p></div>{_lista(inv_html, "Ainda não apareceu em investigações.")}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Lacunas</h2><p>Perguntas do grafo e das investigações, mais dados faltantes da pesquisa, do pacote congelado e da ingestão SEC.</p></div>{_lista(lac_txt, "Nenhuma lacuna aberta.")}</section>
 {AVISO}"""
     return _pagina(request, f"{t} · empresa", "empresa", corpo)
 
