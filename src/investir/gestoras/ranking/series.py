@@ -341,8 +341,9 @@ def comparar_series_diarias(
         "mesma_estrategia": False,
         "motivos": [],
     }
-    if n < int(p["min_dias_comuns"]):
-        out["motivos"].append(f"dias_comuns:{n}<{int(p['min_dias_comuns'])}")
+    min_req = max(2, int(p["min_dias_comuns"]))
+    if n < min_req:
+        out["motivos"].append(f"dias_comuns:{n}<{min_req}")
         return out
 
     ra = [x[1] for x in rets]

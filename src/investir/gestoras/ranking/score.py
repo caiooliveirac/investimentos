@@ -571,10 +571,11 @@ def calcular(
     feeders_vinculados: list[dict] = [
         {"veiculo": r["id"], "estrategia": r["estrategia"], "origem": "banco", "regra": r["regra_referencia"]}
         for r in c.execute(
-            "SELECT id, estrategia, regra_referencia FROM veiculos WHERE origem = 'cadastro' "
+            "SELECT id, estrategia, regra_referencia, situacao, cancelado_em FROM veiculos WHERE origem = 'cadastro' "
             "AND (regra_referencia LIKE 'vinculado_feeder_encerrado%' OR regra_referencia LIKE 'vinculado_feeder_blc2%') "
             "ORDER BY id"
         )
+        if D.eh_cancelado(dict(r))
     ]
     em_memoria = D.detectar_feeders_encerrados(c, params["deduplicacao_feeder_encerrado"], fim=data_corte)
     vinculados_mem = {v["veiculo"]: v for v in em_memoria}
@@ -683,10 +684,16 @@ def calcular(
 
             ok_j, cov_j = S.verificar_cobertura(pts_j, ini_esp, fim_ef, min_fracao_meses=min_frac, max_buraco_uteis=max_buraco)
             n_m_j = len(S.retornos_mensais(pts_j))
+            n_m_completos = n_m_j
+            if encerrou_j and pts_j:
+                ult_d = pts_j[-1][0]
+                if ult_d < ultimo_dia_util_mes(f"{ult_d.year:04d}-{ult_d.month:02d}"):
+                    n_m_completos = max(0, n_m_j - 1)
+                n_m_completos = min(n_m_completos, max(0, int(jm) - 1))
             # Janela fixa só compõe posição/percentil se cobre a janela INTEIRA (issue #161). Quem encerrou no
-            # meio e cobriu >= 12 meses até o encerramento mantém métricas parciais visíveis, marcadas e fora
-            # do percentil (`cobertura_ok=False`).
-            if ok_j and (not encerrou_j or n_m_j >= 12):
+            # meio e cobriu >= 12 meses completos até o encerramento mantém métricas parciais visíveis, marcadas
+            # e fora do percentil (`cobertura_ok=False`).
+            if ok_j and (not encerrou_j or n_m_completos >= 12):
                 bloco_j = _calcular_bloco_janela(
                     pts_j, mandato, bench_cod, bcache, params, incluir_rolling=False, incluir_bootstrap=fazer_boot
                 )
@@ -695,7 +702,7 @@ def calcular(
                 bloco_j["encerrou_na_janela"] = encerrou_j
                 bloco_j["estava_vivo_inicio"] = estava_vivo_inicio
                 if encerrou_j:
-                    marca = marca_encerrou_janela(n_m_j, int(jm))
+                    marca = marca_encerrou_janela(n_m_completos, int(jm))
                     bloco_j["parcial"] = marca
                     bloco_j["metricas"] = {
                         m: (val, _marcar_motivo(mot, marca), bm, bq, ilo, ihi)
@@ -828,7 +835,7 @@ def calcular(
             else:
                 conf = M.classificar_confianca(n_princ, ic_lo, ic_hi)
 
-            # Elegível para o grupo de score: n >= 36 meses em 60m/36m (ou desde_inicio se encerrado/ativo com >=36m)
+            # Elegível para o grupo de score: janela fixa completa de 60m ou 36m até o corte (n >= 36 meses, issue #161)
             elegivel = (b60_ok or b36_ok) and (n_princ >= min_meses_score)
 
             # 5 componentes segundo ADR 004 §4.8

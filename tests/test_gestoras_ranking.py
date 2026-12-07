@@ -1361,3 +1361,415 @@ def test_issue161_fluxo_cvm_cadastro_cotas_calcular_e_painel(home, tmp_path, mon
     linha_dist = next(t for t in html.split("<tr") if "spx/encerrado-11111111000111" in t)
     assert linha_dist.startswith("><td>—</td>")  # sem posição
     assert ">encerrou na janela (40 de 60 meses);" in linha_dist  # texto visível, não só no title
+
+
+# ---------- 8. Issue #170 (revisão t2 da #161): casos-limite adversariais e regressões ----------
+
+
+def test_issue170_escala_taxa_caixa_variancia_zero_e_override_minimo():
+    """Valida escala (50% ações + 50% CDI), taxa ~1% a.a. + 3–5d caixa, variância zero e fronteira de 7 dias."""
+    dias = _dias_uteis_161(date(2021, 1, 4), date(2025, 4, 15))
+    rnd = random.Random(170)
+    acoes = [0.0004 + 0.014 * rnd.gauss(0, 1) for _ in dias]
+    cdi = [0.0004] * len(dias)
+
+    viva = _cotas_de_retornos(dias, acoes)
+    meia = _cotas_de_retornos(dias, [0.5 * a + 0.5 * c for a, c in zip(acoes, cdi)])
+    feeder_1pct_3d = _cotas_de_retornos(dias, [a - 0.01 / 252 for a in acoes[:-3]] + cdi[-3:], base=15.0)
+    feeder_1pct_5d = _cotas_de_retornos(dias, [a - 0.01 / 252 for a in acoes[:-5]] + cdi[-5:], base=15.0)
+    constante = [(d, 100.0) for d in dias]
+    cdi_const = _cotas_de_retornos(dias, cdi)
+
+    # 50% ações + 50% CDI tem correlação ~1, mas metade da vol -> nunca vincula
+    r_meia = series.comparar_series_diarias(meia, viva)
+    assert r_meia["correlacao"] > 0.999 and abs(r_meia["razao_vol"] - 0.5) < 0.02
+    assert not r_meia["mesma_estrategia"]
+    assert {"razao_vol", "tracking_error", "mediana_diff_diaria"}.issubset(set(r_meia["motivos"]))
+
+    # Feeder real com ~1% a.a. de taxa extra e 3 ou 5 dias em caixa antes do encerramento -> vincula
+    for feeder in (feeder_1pct_3d, feeder_1pct_5d):
+        r_ok = series.comparar_series_diarias(feeder, viva)
+        assert r_ok["mesma_estrategia"] and r_ok["motivos"] == []
+        assert r_ok["correlacao"] >= 0.99 and 0.95 <= r_ok["razao_vol"] <= 1.05
+        assert abs(r_ok["dif_retorno_anual"]) < 0.025
+
+    # Variância zero (constante ou CDI constante) sem exceção e nunca vincula
+    for s_a, s_b in ((constante, viva), (constante, constante), (cdi_const, cdi_const)):
+        r_z = series.comparar_series_diarias(s_a, s_b)
+        assert not r_z["mesma_estrategia"] and r_z["correlacao"] is None and "variancia_nula" in r_z["motivos"]
+
+    # Override extremo min_dias_comuns=0 com séries vazias não divide por zero
+    r_vazio = series.comparar_series_diarias([], [], {"min_dias_comuns": 0})
+    assert not r_vazio["mesma_estrategia"] and r_vazio["motivos"] == ["dias_comuns:0<2"]
+
+    # Fronteira exata do intervalo máximo: 7 dias corridos conta; 8 dias corridos não conta
+    p7 = [(date(2025, 1, 2), 1.0), (date(2025, 1, 9), 1.05)]
+    p8 = [(date(2025, 1, 2), 1.0), (date(2025, 1, 10), 1.05)]
+    assert len(series.retornos_diarios_comuns(p7, p7)) == 1
+    assert len(series.retornos_diarios_comuns(p8, p8)) == 0
+
+
+def test_issue170_multi_cnpj_gestor_e_banco_legado_sem_veiculos_gestores(home, tmp_path, monkeypatch):
+    """Múltiplos CNPJs de gestor (ex.: perfin) e compatibilidade com banco legado sem `veiculos_gestores` (ro e rw)."""
+    from starlette.testclient import TestClient
+
+    from investir.gestoras.ranking import deduplicacao
+    from investir.web import app as webapp
+
+    cen = _cenario_161()
+    c = banco.abrir()
+    _montar_banco_direto_161(c, cen)
+
+    # Gestora com dois CNPJs (como perfin/opportunity): mesmo CNPJ vincula; segundo CNPJ da mesma casa não vincula
+    perfin_cnpj_1, perfin_cnpj_2 = "43020918000105", "04232804000177"
+    sha = "a" * 64
+    dias_f = [d for d in cen["dias"] if d <= FIM_FEEDER]
+    r_vivo = cen["rets"][SPX_VIVO]
+    pts_vivo = cen["series"][SPX_VIVO]
+    pts_mesmo = _cotas_de_retornos(dias_f, [x - 0.008 / 252 for x in r_vivo[: len(dias_f)]], base=50.0)
+    pts_outro = _cotas_de_retornos(dias_f, r_vivo[: len(dias_f)], base=50.0)
+
+    def _ins(vid, est, origem, cancelado, cnpj_g):
+        c.execute(
+            "INSERT INTO veiculos VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (vid, est, "perfin", vid[:-1], vid[:-1], "", f"Perfin {est}", "long_only", "IBOV",
+             "feeder" if origem == "cadastro" else "independente", None, 1, "fixo",
+             "CANCELADA" if cancelado else "Em Funcionamento Normal", "2020-01-01", cancelado, None, None, None, origem),
+        )
+        c.execute("INSERT INTO veiculos_gestores VALUES (?, ?)", (vid, cnpj_g))
+
+    _ins("60000000000101:", "perfin/long-only", "veiculos.json", None, perfin_cnpj_1)
+    _ins("60000000000201:", "perfin/encerrado-60000000000201", "cadastro", FIM_FEEDER.isoformat(), perfin_cnpj_1)
+    _ins("60000000000301:", "perfin/encerrado-60000000000301", "cadastro", FIM_FEEDER.isoformat(), perfin_cnpj_2)
+    for vid, pts in (("60000000000101:", pts_vivo), ("60000000000201:", pts_mesmo), ("60000000000301:", pts_outro)):
+        c.executemany("INSERT INTO cotas VALUES (?,?,?,?,?,?)", [(vid, d.isoformat(), v, 1e8, 500, sha) for d, v in pts])
+    c.commit()
+
+    det = {v["veiculo"]: v for v in deduplicacao.detectar_feeders_encerrados(c)}
+    assert det["60000000000201:"]["estrategia"] == "perfin/long-only"
+    assert det["60000000000201:"]["criterio_gestor"] == "cnpj_gestor"
+    assert "60000000000301:" not in det  # segundo CNPJ da mesma gestora não vincula
+
+    # Simular banco legado de produção SEM a tabela aditiva `veiculos_gestores`
+    c.execute("DROP TABLE veiculos_gestores")
+    c.commit()
+    db_path = banco.caminho_banco()
+    c.close()
+
+    # 1) Conexão somente leitura (`ro`): `detectar_feeders_encerrados` faz fallback por gestora sem falhar
+    c_ro = banco.abrir_leitura(db_path)
+    assert c_ro is not None
+    det_leg = {v["veiculo"]: v for v in deduplicacao.detectar_feeders_encerrados(c_ro)}
+    assert det_leg[SPX_FEEDER]["estrategia"] == "spx/long-only"
+    assert det_leg[SPX_FEEDER]["criterio_gestor"] == "gestora"
+    c_ro.close()
+
+    # 2) Conexão `rw` aberta direto sem `banco.preparar(c)`: `score.calcular` funciona no banco legado
+    c_raw = sqlite3.connect(db_path)
+    c_raw.row_factory = sqlite3.Row
+    exec_leg = score.calcular(c_raw, corte=CORTE_161, parametros={"bootstrap": {"bloco": 6, "n_amostras": 50, "semente": 38, "confianca": 0.9}})
+    assert exec_leg > 0
+    assert "spx/encerrado-19294718000166" not in {x["estrategia"] for x in score.tabela(c_raw, exec_leg, "long_only")}
+
+    # 3) Painel `/gestoras/ranking` (abre em `ro`) funciona sobre o banco legado sem `veiculos_gestores`
+    monkeypatch.setenv("INVESTIR_WEB_DEV", "1")
+    cli_web = TestClient(webapp.create_app(require_auth=False))
+    rr = cli_web.get("/gestoras/ranking")
+    assert rr.status_code == 200 and "spx/long-only" in rr.text
+
+    # 4) `atualizar_cadastro` sobre conexão `rw` legada recria a tabela aditiva `veiculos_gestores` sem erro
+    arq_v = tmp_path / "veic_leg.json"
+    arq_v.write_text(json.dumps({
+        "schema_version": "veiculos-1",
+        "gestores": [{"slug": "spx", "nome": "SPX", "cnpjs_gestor": [GESTOR_SPX], "mandato_principal": "long_only"}],
+        "estrategias": [{
+            "id": "spx/long-only", "gestora": "spx", "nome": "SPX", "mandato": "long_only", "benchmark": "IBOV",
+            "mandato_fonte": "teste", "mandato_inferido": False, "mandato_principal": True,
+            "veiculos": [{"cnpj_classe": SPX_VIVO[:-1], "papel": "independente", "referencia": True, "referencia_motivo": "teste"}],
+        }],
+        "eventos_equipe": [],
+    }), encoding="utf-8")
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(404))) as cli_404:
+        res_cad = cvm.atualizar_cadastro(c_raw, cli_404, pausa_s=0.0, cda_mes="202608", caminho_veiculos=arq_v)
+    assert res_cad["total_veiculos"] == 1
+    assert c_raw.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name='veiculos_gestores'").fetchone()
+    c_raw.close()
+
+
+def test_issue170_blc2_ativo_vs_encerrado_antecessora_e_idempotencia(home, tmp_path):
+    """Feeder BLC_2 ativo não entra em `feeders_encerrados_vinculados`; antecessora é preservada; reexecução idempotente."""
+    from investir.gestoras.ranking import deduplicacao
+
+    cen = _cenario_161()
+    master_spx = "30000000000999"
+    ant_spx = "30000000000888:"
+    feeder_blc2_ativo = "30000000000777"
+    feeder_blc2_enc = "30000000000666"
+
+    # Veículo vivo de `spx/long-only` começa em 2023-06-01 e declara `antecessora` de 2020-11-30 .. 2023-06-01
+    corte_emenda = date(2023, 6, 1)
+    pts_cheia = cen["series"][SPX_VIVO]
+    pts_ant = [(d, v * 0.5) for d, v in pts_cheia if d <= corte_emenda]
+    pts_novo = [(d, v) for d, v in pts_cheia if d >= corte_emenda]
+
+    veic = {
+        "schema_version": "veiculos-1",
+        "gestores": [
+            {"slug": "spx", "nome": "SPX", "cnpjs_gestor": [GESTOR_SPX], "mandato_principal": "long_only"},
+        ],
+        "estrategias": [],
+        "eventos_equipe": [],
+    }
+    gestor_de: dict[str, str] = {}
+    for i, vid in enumerate(cen["lo"]):
+        g = "spx" if vid == SPX_VIVO else f"lo{i}"
+        gestor_de[vid] = GESTOR_SPX if g == "spx" else f"9{i:02d}45678000100"[:14]
+        if g != "spx":
+            veic["gestores"].append({"slug": g, "nome": g, "cnpjs_gestor": [gestor_de[vid]], "mandato_principal": "long_only"})
+        vdef = {"cnpj_classe": vid[:-1], "papel": "feeder" if g == "spx" else "independente", "referencia": True, "referencia_motivo": "teste"}
+        if g == "spx":
+            vdef["master"] = master_spx
+            vdef["antecessora"] = ant_spx
+            vdef["antecessora_fonte"] = "https://exemplo.invalid/fato-relevante-emenda"
+        veic["estrategias"].append({
+            "id": f"{g}/long-only", "gestora": g, "nome": g, "mandato": "long_only", "benchmark": "IBOV",
+            "mandato_fonte": "teste", "mandato_inferido": False, "mandato_principal": True,
+            "veiculos": [vdef],
+        })
+    arq_veic = tmp_path / "veic_170.json"
+    arq_veic.write_text(json.dumps(veic), encoding="utf-8")
+
+    # RCVM 175: veículos vivos + feeder ATIVO no BLC_2
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        linhas_f = [f"F{i};{vid[:-1]};2015-01-01;;Em Funcionamento Normal;{gestor_de[vid]}\n" for i, vid in enumerate(gestor_de)]
+        linhas_f.append(f"FA;{feeder_blc2_ativo};2018-01-01;;Em Funcionamento Normal;{GESTOR_SPX}\n")
+        z.writestr("registro_fundo.csv", "ID_Registro_Fundo;CNPJ_Fundo;Data_Constituicao;Data_Cancelamento;Situacao;CPF_CNPJ_Gestor\n" + "".join(linhas_f))
+        linhas_c = [
+            f"F{i};C{i};{vid[:-1]};2015-01-01;FUNDO {i};Em Funcionamento Normal;Ações;;N;N;Público Geral\n"
+            for i, vid in enumerate(gestor_de)
+        ]
+        linhas_c.append(f"FA;CA;{feeder_blc2_ativo};2018-01-01;SPX ATIVO DISTRIB FIC FIA;Em Funcionamento Normal;Ações;Ações Livre;S;N;Público Geral\n")
+        z.writestr(
+            "registro_classe.csv",
+            "ID_Registro_Fundo;ID_Registro_Classe;CNPJ_Classe;Data_Inicio;Denominacao_Social;Situacao;Classificacao;Classificacao_Anbima;Classe_Cotas;Exclusivo;Publico_Alvo\n"
+            + "".join(linhas_c),
+        )
+        z.writestr("registro_subclasse.csv", "ID_Registro_Classe;ID_Subclasse;Denominacao_Social\n")
+    z_reg = buf.getvalue()
+
+    # Legado: antecessora cancelada + feeder encerrado via BLC_2 + feeder encerrado sem BLC_2 (só série)
+    csv_leg = (
+        "TP_FUNDO;CNPJ_FUNDO;DENOM_SOCIAL;DT_CONST;DT_INI_ATIV;DT_CANCEL;SIT;CLASSE;CLASSE_ANBIMA;FUNDO_COTAS;FUNDO_EXCLUSIVO;PUBLICO_ALVO;CPF_CNPJ_GESTOR\n"
+        f"FI;{ant_spx[:-1]};SPX ANTECESSORA FIA;2015-01-01;2015-01-01;2023-06-01;CANCELADA;Fundo de Ações;Ações Livre;N;N;Público Geral;{GESTOR_SPX}\n"
+        f"FI;{feeder_blc2_enc};SPX BLC2 ENCERRADO FIC FIA;2018-01-01;2018-01-01;2025-04-15;CANCELADA;Fundo de Ações;Ações Livre;S;N;Público Geral;{GESTOR_SPX}\n"
+        f"FI;{SPX_FEEDER[:-1]};SPX SERIE ENCERRADO FIC FIA;2018-01-01;2018-01-01;2025-04-15;CANCELADA;Fundo de Ações;Ações Livre;S;N;Público Geral;{GESTOR_SPX}\n"
+    ).encode("latin-1")
+
+    # CDA BLC_2 contendo tanto o feeder ATIVO quanto o feeder ENCERRADO apontando para `master_spx`
+    z_cda = _zip_bytes(
+        "cda_fi_BLC_2_202608.csv",
+        "CNPJ_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE_COTA;VL_MERC_POS_FINAL;NM_FUNDO_CLASSE_SUBCLASSE_COTA\n"
+        f"{feeder_blc2_ativo};{master_spx};50000000;SPX MASTER\n"
+        f"{feeder_blc2_enc};{master_spx};30000000;SPX MASTER\n",
+    )
+
+    # INF_DIARIO com cotas da antecessora, do veículo novo e dos demais veículos
+    series_inf = {vid: cen["series"][vid] for vid in cen["lo"] if vid != SPX_VIVO}
+    series_inf[SPX_VIVO] = pts_novo
+    series_inf[ant_spx] = pts_ant
+    series_inf[SPX_FEEDER] = cen["series"][SPX_FEEDER]
+    por_mes: dict[str, list[str]] = {}
+    for vid, pts in series_inf.items():
+        for d, v in pts:
+            por_mes.setdefault(d.strftime("%Y%m") if d.year > 2020 else str(d.year), []).append(
+                f"FI;{vid[:-1]};{d.isoformat()};{v:.8f};100000000;900\n"
+            )
+    cab = "TP_FUNDO;CNPJ_FUNDO;DT_COMPTC;VL_QUOTA;VL_PATRIM_LIQ;NR_COTST\n"
+    zips = {k: _zip_bytes(f"inf_diario_fi_{k}.csv", cab + "".join(linhas)) for k, linhas in por_mes.items()}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        u = str(req.url)
+        if u.endswith("registro_fundo_classe.zip"):
+            return httpx.Response(200, content=z_reg)
+        if u.endswith("cad_fi.csv"):
+            return httpx.Response(200, content=csv_leg)
+        if u.endswith("cda_fi_202608.zip"):
+            return httpx.Response(200, content=z_cda)
+        nome = u.rsplit("/", 1)[-1]
+        if nome.startswith("inf_diario_fi_"):
+            k = nome.removeprefix("inf_diario_fi_").removesuffix(".zip")
+            if k in zips:
+                return httpx.Response(200, content=zips[k])
+        return httpx.Response(404)
+
+    c = banco.abrir()
+    _gravar_benchmarks_161(c, cen)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as cli:
+        res_cad1 = cvm.atualizar_cadastro(c, cli, pausa_s=0.0, cda_mes="202608", caminho_veiculos=arq_veic)
+        assert res_cad1["referencias"] == c.execute("SELECT COUNT(*) FROM veiculos WHERE referencia = 1").fetchone()[0]
+        res_cot = cvm.atualizar_cotas(c, cli, desde="2020-11", ate="2026-11", lote_meses=0, pausa_s=0.0, caminho_veiculos=arq_veic)
+        # Tanto o feeder por série quanto a antecessora cancelada são vinculados à estratégia viva
+        assert res_cot["feeders_encerrados_vinculados"] == 2
+        # Reexecução idempotente de `vincular_feeders_encerrados` não duplica nada (0 novos)
+        assert cvm.vincular_feeders_encerrados(c, caminho_veiculos=arq_veic) == []
+        # Reexecução do cadastro preserva antecessora, cotas e reaplica vínculos com contagem exata de referências
+        res_cad2 = cvm.atualizar_cadastro(c, cli, pausa_s=0.0, cda_mes="202608", caminho_veiculos=arq_veic)
+        assert {v["veiculo"] for v in res_cad2["feeders_encerrados_vinculados"]} == {SPX_FEEDER, ant_spx}
+        assert res_cad2["referencias"] == c.execute("SELECT COUNT(*) FROM veiculos WHERE referencia = 1").fetchone()[0] == 5
+
+    # Antecessora preservada no veículo vivo e cotas da antecessora/feeder nunca apagadas
+    v_vivo = dict(c.execute("SELECT * FROM veiculos WHERE id = ?", (SPX_VIVO,)).fetchone())
+    assert v_vivo["antecessora"] == ant_spx and v_vivo["antecessora_fonte"] == "https://exemplo.invalid/fato-relevante-emenda"
+    assert c.execute("SELECT COUNT(*) FROM cotas WHERE veiculo = ?", (ant_spx,)).fetchone()[0] == len(pts_ant)
+    assert c.execute("SELECT COUNT(*) FROM cotas WHERE veiculo = ?", (SPX_FEEDER,)).fetchone()[0] == len(cen["series"][SPX_FEEDER])
+    # Série emendada do veículo vivo continua cobrindo 2020..2026 inteiros
+    s_emendada = series.serie(c, SPX_VIVO)
+    assert s_emendada[0][0] == pts_cheia[0][0] and s_emendada[-1][0] == pts_cheia[-1][0]
+
+    # Veículo `origem='cadastro'` NÃO cancelado com referencia=1 (caso sintético) nunca é vinculado por `detectar_feeders_encerrados`
+    c.execute(
+        "INSERT INTO veiculos VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("99999999000199:", "spx/ativo-cad", "spx", "99999999000199", "99999999000199", "", "Ativo Cad",
+         "long_only", "IBOV", "feeder", None, 1, "manual", "Em Funcionamento Normal", "2020-01-01", None, None, None, None, "cadastro"),
+    )
+    sha = c.execute("SELECT sha256 FROM arquivos LIMIT 1").fetchone()[0]
+    c.executemany("INSERT INTO cotas VALUES (?,?,?,?,?,?)", [("99999999000199:", d.isoformat(), v, 1e8, 100, sha) for d, v in pts_cheia[:400]])
+    c.commit()
+    assert "99999999000199:" not in {v["veiculo"] for v in deduplicacao.detectar_feeders_encerrados(c)}
+    c.execute("DELETE FROM cotas WHERE veiculo = '99999999000199:'")
+    c.execute("DELETE FROM veiculos WHERE id = '99999999000199:'")
+    c.commit()
+
+    exec_id = score.calcular(
+        c, corte=CORTE_161, caminho_veiculos=arq_veic,
+        parametros={"bootstrap": {"bloco": 6, "n_amostras": 50, "semente": 38, "confianca": 0.9}},
+    )
+    ult = score.ultima_execucao(c)
+    vinc_ids = {v["veiculo"] for v in ult["resumo"]["feeders_encerrados_vinculados"]}
+    # Feeder BLC_2 ATIVO fica fora de `feeders_encerrados_vinculados`; os 3 encerrados entram
+    assert f"{feeder_blc2_ativo}:" not in vinc_ids
+    assert vinc_ids == {f"{feeder_blc2_enc}:", SPX_FEEDER, ant_spx}
+    rel = relatorio.gerar_relatorio(c, exec_id)
+    sec4 = rel.split("## 4.")[1].split("## 5.")[0]
+    assert f"{feeder_blc2_ativo}:" not in sec4
+    assert f"{feeder_blc2_enc}:" in sec4 and SPX_FEEDER in sec4
+    c.close()
+
+
+def test_issue170_janelas_truncadas_ponto_no_tempo_120m_e_formatacao_relatorio(home, monkeypatch):
+    """Testa último dia útil em fim de semana, corte anterior ao encerramento, mês de corte parcial, 36m/60m/120m e _fmt_dd/_fmt_rec."""
+    from starlette.testclient import TestClient
+
+    from investir.web import app as webapp
+
+    # Série de 10+ anos: 2016-11-30 .. 2026-11-30 para cobrir 120m
+    dias = _dias_uteis_161(date(2016, 11, 30), date(2026, 11, 30))
+    rnd = random.Random(171)
+    ibov_r = [0.0004 + 0.011 * rnd.gauss(0, 1) for _ in dias]
+    cdi_r = [0.0004] * len(dias)
+
+    c = banco.abrir()
+    sha = "b" * 64
+    c.execute("INSERT INTO arquivos VALUES (?,?,?,?,?,?)", (sha, "fixture://170", "inf:2026-11", "2026-12-07T00:00:00Z", 1, 1))
+    benchmarks.gravar_benchmark(c, "IBOV", _cotas_de_retornos(dias, ibov_r), "cotahist:BOVA11", "proxy_etf")
+    benchmarks.gravar_benchmark(c, "CDI", _cotas_de_retornos(dias, cdi_r, base=1.0), "bcb:sgs:12", "oficial")
+
+    def _add(vid, est, gestora, pts, origem="veiculos.json", cancelado=None):
+        c.execute(
+            "INSERT INTO veiculos VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (vid, est, gestora, vid[:-1], vid[:-1], "", f"Fundo {est}", "long_only", "IBOV",
+             "independente", None, 1, "fixo", "CANCELADA" if cancelado else "Em Funcionamento Normal",
+             "2016-01-01", cancelado, None, None, None, origem),
+        )
+        c.executemany("INSERT INTO cotas VALUES (?,?,?,?,?,?)", [(vid, d.isoformat(), v, 1e8, 500, sha) for d, v in pts])
+
+    # 5 estratégias vivas com 10 anos completos
+    for i in range(5):
+        g = "spx" if i == 0 else f"casa{i}"
+        r = [b + (0.0003 - i * 0.0001) + 0.004 * rnd.gauss(0, 1) for b in ibov_r]
+        _add(f"7000000000010{i}:", f"{g}/long-only", g, _cotas_de_retornos(dias, r))
+
+    # (1) Encerrado em 2025-04-04 (corte 2024-12 deve mantê-lo elegível; corte 2026-11 deve truncar 36m, 60m e 120m)
+    # Inserimos queda proposital no final para testar recuperacao_dias='nao_recuperado' em 60m/36m e recuperado em 120m
+    dias_enc1 = [d for d in dias if d <= date(2025, 4, 4)]
+    r_enc1 = [0.6 * ibov_r[k] + 0.0002 + 0.007 * rnd.gauss(0, 1) for k in range(len(dias_enc1))]
+    for k in range(len(r_enc1) - 10, len(r_enc1)):
+        r_enc1[k] = -0.025  # termina no vale -> nao_recuperado
+    _add("71000000000101:", "spx/encerrado-71000000000101", "spx", _cotas_de_retornos(dias_enc1, r_enc1), origem="cadastro", cancelado="2025-04-04")
+
+    # (2) Encerrado no último dia útil de 2026-05 (2026-05-31 é domingo; último dia útil = 2026-05-29)
+    dias_fds = [d for d in dias if d <= date(2026, 5, 29)]
+    r_fds = [0.7 * ibov_r[k] + 0.0001 + 0.007 * rnd.gauss(0, 1) for k in range(len(dias_fds))]
+    _add("71000000000102:", "casa1/encerrado-71000000000102", "casa1", _cotas_de_retornos(dias_fds, r_fds), origem="cadastro", cancelado="2026-05-29")
+
+    # (3) Encerrado no meio do mês de corte 2026-11 (2026-11-16, antes de 2026-11-30): não pode dizer "60 de 60" nem "12 de 12"
+    dias_meio = [d for d in dias if d <= date(2026, 11, 16)]
+    r_meio = [0.65 * ibov_r[k] + 0.00015 + 0.007 * rnd.gauss(0, 1) for k in range(len(dias_meio))]
+    _add("71000000000103:", "casa2/encerrado-71000000000103", "casa2", _cotas_de_retornos(dias_meio, r_meio), origem="cadastro", cancelado="2026-11-16")
+    c.commit()
+
+    bp_rapido = {"bootstrap": {"bloco": 6, "n_amostras": 40, "semente": 38, "confianca": 0.9}}
+
+    # A) Corte histórico 2024-12 (anterior ao encerramento de 2025-04-04): todos os 8 estavam vivos e são elegíveis!
+    exec_2024 = score.calcular(c, corte="2024-12", parametros=bp_rapido)
+    tab_2024 = {x["estrategia"]: x for x in score.tabela(c, exec_2024, "long_only")}
+    enc1_2024 = tab_2024["spx/encerrado-71000000000101"]
+    assert enc1_2024["posicao"] is not None and enc1_2024["score"] is not None and enc1_2024["n_grupo"] == 8
+    assert enc1_2024["metricas"]["60m"]["cagr"]["motivo"] == ""
+    assert score.ultima_execucao(c)["resumo"]["sobrevivencia"]["long_only"]["60m"] == {"vivos_inicio": 8, "encerrados_na_janela": 0}
+
+    # B) Corte 2026-05 (mês terminado em domingo 2026-05-31): encerrado em 2026-05-29 NÃO trunca
+    exec_202605 = score.calcular(c, corte="2026-05", parametros=bp_rapido)
+    tab_05 = {x["estrategia"]: x for x in score.tabela(c, exec_202605, "long_only")}
+    fds_05 = tab_05["casa1/encerrado-71000000000102"]
+    assert fds_05["posicao"] is not None and fds_05["score"] is not None
+    assert fds_05["metricas"]["60m"]["cagr"]["motivo"] == ""
+    assert score.ultima_execucao(c)["resumo"]["sobrevivencia"]["long_only"]["60m"] == {"vivos_inicio": 8, "encerrados_na_janela": 1}
+
+    # C) Corte 2026-11: 36m, 60m e 120m parciais, mês parcial do corte (59 de 60, sem 12 de 12), JSON válido e relatório/painel
+    exec_202611 = score.calcular(c, corte="2026-11", parametros=bp_rapido)
+    tab_11 = {x["estrategia"]: x for x in score.tabela(c, exec_202611, "long_only")}
+    assert {x["n_grupo"] for x in tab_11.values()} == {5}
+
+    e1 = tab_11["spx/encerrado-71000000000101"]
+    assert e1["posicao"] is None and e1["score"] is None and all(v["percentil"] is None for v in e1["componentes"].values())
+    assert e1["metricas"]["36m"]["cagr"]["motivo"] == "encerrou na janela (16 de 36 meses)"
+    assert e1["metricas"]["60m"]["cagr"]["motivo"] == "encerrou na janela (40 de 60 meses)"
+    assert e1["metricas"]["120m"]["cagr"]["motivo"] == "encerrou na janela (100 de 120 meses)"
+    # max_drawdown, drawdown_relativo mantêm JSON válido e recuperacao_dias preserva nao_recuperado / JSON válido
+    for jm in ("36m", "60m", "120m"):
+        dd_j = json.loads(e1["metricas"][jm]["max_drawdown"]["motivo"])
+        assert dd_j["pico_em"] and dd_j["vale_em"] and dd_j["nota"].startswith("encerrou na janela (")
+        ddr_j = json.loads(e1["metricas"][jm]["drawdown_relativo"]["motivo"])
+        assert ddr_j["pico_em"] and ddr_j["vale_em"] and ddr_j["nota"].startswith("encerrou na janela (")
+        assert relatorio._fmt_dd(e1, jm, "max_drawdown").endswith(")")
+        rec_m = e1["metricas"][jm]["recuperacao_dias"]
+        assert rec_m["valor"] is None and rec_m["motivo"].startswith("nao_recuperado; encerrou na janela (")
+        assert relatorio._fmt_rec(e1, jm) == "não recuperado"
+
+    e3 = tab_11["casa2/encerrado-71000000000103"]
+    assert e3["posicao"] is None and e3["score"] is None
+    assert e3["metricas"]["60m"]["cagr"]["motivo"] == "encerrou na janela (59 de 60 meses)"
+    assert e3["metricas"]["36m"]["cagr"]["motivo"] == "encerrou na janela (35 de 36 meses)"
+    assert e3["metricas"]["120m"]["cagr"]["motivo"] == "encerrou na janela (119 de 120 meses)"
+    assert e3["metricas"]["12m"]["cagr"]["valor"] is None and e3["metricas"]["12m"]["cagr"]["motivo"] == "cobertura"
+    rec_e3 = e3["metricas"]["60m"]["recuperacao_dias"]
+    rec_e3_j = json.loads(rec_e3["motivo"])
+    assert rec_e3["valor"] is not None and rec_e3_j["recuperado_em"] and rec_e3_j["nota"] == "encerrou na janela (59 de 60 meses)"
+    assert relatorio._fmt_rec(e3, "60m").endswith("d")
+
+    md = relatorio.gerar_relatorio(c, exec_202611)
+    assert "(60 de 60 meses)" not in md and "(12 de 12 meses)" not in md
+    assert "encerrou na janela (59 de 60 meses)" in md
+    assert "encerrou na janela (40 de 60 meses)" in md
+    c.close()
+
+    monkeypatch.setenv("INVESTIR_WEB_DEV", "1")
+    cli_web = TestClient(webapp.create_app(require_auth=False))
+    r_lo = cli_web.get("/gestoras/ranking?mandato=long_only")
+    assert r_lo.status_code == 200
+    assert "encerrou na janela (100 de 120 meses)" in r_lo.text
+    assert "encerrou na janela (119 de 120 meses)" in r_lo.text
+    r_g = cli_web.get("/gestoras/spx")
+    assert r_g.status_code == 200 and "spx/long-only" in r_g.text and "spx/encerrado-71000000000101" in r_g.text

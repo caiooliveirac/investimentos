@@ -25,9 +25,12 @@ from . import series as S
 PREFIXO_REGRA = "vinculado_feeder_encerrado"
 
 
-def _cancelado(row: dict) -> bool:
+def eh_cancelado(row: dict) -> bool:
     sit = sem_acento(row.get("situacao") or "")
     return bool(row.get("cancelado_em")) or any(k in sit for k in ("CANCEL", "LIQUID", "INCORPOR", "ENCERR"))
+
+
+_cancelado = eh_cancelado
 
 
 def gestores_registrados(c: sqlite3.Connection) -> dict[str, str]:
@@ -51,10 +54,10 @@ def detectar_feeders_encerrados(
     """
     p = {**S.PARAMETROS_DEDUP_FEEDER, **(parametros or {})}
     rows = [dict(r) for r in c.execute("SELECT * FROM veiculos ORDER BY gestora, id")]
-    encerrados = [r for r in rows if r["origem"] == "cadastro" and r["referencia"] == 1]
+    encerrados = [r for r in rows if r["origem"] == "cadastro" and r["referencia"] == 1 and eh_cancelado(r)]
     vivos_por_gestora: dict[str, list[dict]] = {}
     for r in rows:
-        if r["origem"] != "veiculos.json" or _cancelado(r):
+        if r["origem"] != "veiculos.json" or eh_cancelado(r):
             continue
         if estrategias_permitidas is not None and r["estrategia"] not in estrategias_permitidas:
             continue

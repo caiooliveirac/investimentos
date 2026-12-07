@@ -457,7 +457,7 @@ def atualizar_cadastro(
             gc_v = so_digitos(f_rec.get("CPF_CNPJ_Gestor")) if f_rec else ""
             if not gc_v and leg:
                 gc_v = so_digitos(leg.get("CPF_CNPJ_GESTOR"))
-            if gc_v:
+            if len(gc_v) == 14:
                 gestor_por_veiculo[vid] = gc_v
 
             cnpj_fundo = so_digitos(f_rec.get("CNPJ_Fundo")) if f_rec else (v.cnpj_classe if leg else None)
@@ -632,6 +632,11 @@ def atualizar_cadastro(
             situacao, inicio_cad, cancelado_em, None, None, emendas_anteriores.get(vid), "cadastro",
         ))
 
+    # Compatibilidade com banco legado aberto sem `banco.preparar(c)` (tabela aditiva da issue #161)
+    c.execute(
+        "CREATE TABLE IF NOT EXISTS veiculos_gestores (veiculo TEXT PRIMARY KEY, cnpj_gestor TEXT NOT NULL)"
+    )
+
     with c:
         c.execute("DELETE FROM veiculos")
         c.executemany(
@@ -660,14 +665,16 @@ def atualizar_cadastro(
     # Num banco novo as cotas ainda não existem; `atualizar_cotas` faz a vinculação ao final.
     vinculados_serie: list[dict] = []
     if c.execute("SELECT 1 FROM cotas LIMIT 1").fetchone():
-        vinculados_serie = vincular_feeders_encerrados(c)
+        vinculados_serie = vincular_feeders_encerrados(c, caminho_veiculos=caminho_veiculos)
+
+    n_referencias = c.execute("SELECT COUNT(*) FROM veiculos WHERE referencia = 1").fetchone()[0]
 
     return {
         "veiculos_json": sum(1 for x in linhas_veiculos if x[-1] == "veiculos.json"),
         "veiculos_cadastro": adicionados_cadastro,
         "cancelados_cadastro": cancelados_cadastro,
         "total_veiculos": len(linhas_veiculos),
-        "referencias": sum(1 for x in linhas_veiculos if x[11] == 1),
+        "referencias": n_referencias,
         "eventos_equipe": len(reg.eventos_equipe),
         "cda_blc2_competencia": comp_cda or None,
         "divergencias_blc2": divergencias_blc2,
@@ -900,7 +907,7 @@ def atualizar_cotas(
         c.commit()
 
     _recalcular_referencias_com_cotistas(c, caminho_veiculos)
-    vinculados = vincular_feeders_encerrados(c)
+    vinculados = vincular_feeders_encerrados(c, caminho_veiculos=caminho_veiculos)
 
     return {
         "status": "ok" if meses_ok else "vazio",
