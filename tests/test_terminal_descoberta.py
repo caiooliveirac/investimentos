@@ -1715,3 +1715,27 @@ def test_descricoes_de_agentes_nao_prometem_point_in_time_integral():
     for nome in ("scout", "fundamentalista", "valuation"):
         assert "point-in-time" not in agentes.AGENTES[nome].papel
     assert "última carga" in agentes.AGENTES["scout"].papel
+
+
+def test_cli_pesquisa_dossie_fora_dos_pilotos_br_eua_e_nao_aplicavel(tmp_path, monkeypatch, capsys):
+    from investir.pesquisa import cli as pcli
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    monkeypatch.delenv("INVESTIR_LLM", raising=False)
+    FX.bloquear_rede(monkeypatch)
+    with closing(pesquisa.conectar()) as cp:
+        FX.mundo(cp, tmp_path)                                # mercado.sqlite no INVESTIR_HOME
+    (tmp_path / "terminal").mkdir(exist_ok=True)
+    FX.terminal_sqlite(tmp_path / "terminal")                 # universo do terminal (FICU e REIT)
+    assert "FICT3" not in dossie.PILOTOS and "FICU" not in dossie.PILOTOS
+    assert pcli.main(["dossie", "FICT3", "FICU", "REIX", "--data", FX.EM.isoformat()]) == 0
+    out = capsys.readouterr().out
+    assert "FICT3: preço" in out and "FICU: preço" in out
+    assert "REIX: FCFF não aplicável (" in out and "REIT" in out
+    for t, emissor in (("FICT3", FX.BR), ("FICU", FX.US), ("REIX", FX.US_REIT)):
+        _, p = dossie.ler_pacote_ate(t, FX.EM)
+        assert p["empresa"]["emissor"] == emissor
+    # o terminal lê o pacote salvo pela CLI
+    a, l = agentes.valuation(_cand("FICU", FX.US, "US"), None, "inv:1", em=FX.EM)
+    assert l == [] and a[0].tipo == "estimativa"
+    with pytest.raises(SystemExit, match="NADA3"):
+        pcli.main(["dossie", "NADA3"])
