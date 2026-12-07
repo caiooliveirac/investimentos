@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>PETR4 · Investir</title>
+<link rel="icon" href="/static/icone.svg" type="image/svg+xml">
+<link rel="icon" href="/static/icone-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png" sizes="180x180">
+<link rel="manifest" href="/static/manifest.json" crossorigin="use-credentials">
+<meta name="apple-mobile-web-app-title" content="Investir">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#029b58">
+<link rel="stylesheet" href="/static/painel.css">
+<script src="/static/pwa.js" defer></script>
+<script src="/static/vendor/lightweight-charts.standalone.production.js" defer></script>
+<script src="/static/grafico.js" defer></script>
+</head>
+<body>
+<header class="topo">
+  <div class="topo-in">
+    <a class="marca" href="/"><span class="marca-sinal" aria-hidden="true"></span>Investir</a>
+    <nav class="nav"><a href="/radar">Radar</a><a href="/explorador">Explorador</a><a href="/empresas" aria-current=page>Empresas</a><a href="/teses">Teses</a><a href="/gestoras">Gestoras</a><a href="/catalisadores">Catalisadores</a><a href="/laboratorio">Laboratório</a><a href="/">Patrimônio</a><a href="/research">Research Desk</a></nav>
+    <div class="quem"><span class="selo neutro" title="O banco da memória ainda não existe.">Memória ausente</span><span class="email">dev@local</span></div>
+  </div>
+</header>
+<main class="pagina">
+<nav class="subnav" aria-label="Seções"><a href="/empresas">Empresas acompanhadas</a><a href="/mercado" aria-current=page>Tabela de mercado</a></nav><section class="cabeca-ativo">
+  <div>
+    <p class="data"><a href="/mercado?classe=acao">Mercado</a> / Ações</p>
+    <h1><span class="tk">PETR4</span> <span class="nm">EMPRESA</span></h1>
+    <p class="sub">Ação</p>
+
+    <p class="sub ficha-pesquisa"><a href="/empresas/PETR4">Ficha de pesquisa: fatos, premissas e DCF reverso</a></p>
+  </div>
+  <dl class="preco-destaque">
+    <div><dt>Fechamento 27 mar 2026</dt><dd>R$ 32,14</dd></div>
+    <div><dt>12 meses</dt><dd class="">—</dd></div>
+  </dl>
+</section><section class="bloco grafico-bloco">
+  <header class="bloco-topo"><h2>Preço</h2><p>Ajustado por desdobramentos, sem proventos. Médias de 50 e 200 pregões.</p></header>
+  <div class="grafico-barra">
+    <div class="legenda" aria-hidden="true"><span class="lg preco">Preço</span><span class="lg mm50">MM50</span><span class="lg mm200">MM200</span></div>
+    <div class="periodos" role="group" aria-label="Período">
+      <button type="button" data-dias="63">3M</button><button type="button" data-dias="126">6M</button>
+      <button type="button" data-dias="252" aria-pressed="true">1A</button><button type="button" data-dias="520">2A</button>
+    </div>
+  </div>
+  <div id="grafico" class="grafico" data-serie="/api/serie/PETR4" role="img" aria-label="Gráfico de preço de PETR4">
+    <noscript><p class="vazio">O gráfico precisa de JavaScript.</p></noscript>
+  </div>
+</section><div class="grade"><section class="bloco nota-bloco"><header class="bloco-topo"><h2>Nota</h2></header><p class="vazio">sem nota: cotações vencidas (último pregão: 2026-03-27)</p></section><section class="bloco"><header class="bloco-topo"><h2>Fundamentos</h2><p>Fundamentus 2026-03-27</p></header><dl class="metricas"><div title="Preço / lucro"><dt>P/L</dt><dd>5,12</dd></div><div title=""><dt>P/VP</dt><dd>1,10</dd></div><div title=""><dt>EV/EBIT</dt><dd>—</dd></div><div title=""><dt>EV/EBITDA</dt><dd>—</dd></div><div title="12 meses"><dt>Dividend yield</dt><dd>12,3%</dd></div><div title=""><dt>ROE</dt><dd>21,5%</dd></div><div title=""><dt>ROIC</dt><dd>—</dd></div><div title=""><dt>Margem líquida</dt><dd>−3,2%</dd></div><div title=""><dt>Margem EBIT</dt><dd>—</dd></div><div title=""><dt>Dív. bruta / PL</dt><dd>—</dd></div><div title=""><dt>Liquidez corrente</dt><dd>—</dd></div><div title="Crescimento anual composto"><dt>Receita 5 anos</dt><dd>—</dd></div></dl></section><section class="bloco"><header class="bloco-topo"><h2>Técnico</h2><p>Retorno de preço, sem proventos</p></header><dl class="metricas"><div title="Preço em relação à média de 200 pregões"><dt>Tendência</dt><dd>acima da MM200</dd></div><div title=""><dt>vs MM200</dt><dd><span class="pos">+3,2%</span></dd></div><div title="Retorno de 12 meses ignorando o último mês"><dt>Momentum 12-1</dt><dd><span class="">—</span></dd></div><div title="Índice de força relativa (Wilder)"><dt>IFR 14</dt><dd>100</dd></div><div title=""><dt>1 mês</dt><dd><span class="pos">+0,7%</span></dd></div><div title=""><dt>3 meses</dt><dd><span class="pos">+2,0%</span></dd></div><div title="Anualizada, 60 pregões"><dt>Volatilidade</dt><dd>0,0%</dd></div><div title="Máxima: R$ 32,14"><dt>Da máxima 52s</dt><dd>0,0%</dd></div><div title="Média de 60 pregões"><dt>Liquidez diária</dt><dd>R$ 50,0 mi</dd></div><div title=""><dt>Histórico</dt><dd>215 pregões</dd></div></dl></section></div><section class="bloco"><header class="bloco-topo"><h2>Notícias e documentos</h2>
+  <p>Google News (30 dias) e CVM: fatos relevantes, comunicados e resultados</p></header><ul class="noticias"><li class="oficial"><time datetime="2026-03-01">01 mar</time><span class="tipo-n">Fato relevante</span><a href="https://x.invalid/1" target="_blank" rel="noopener noreferrer">FR &lt;b&gt;x&lt;/b&gt;</a><span class="fonte-n">CVM</span></li></ul></section><section class="bloco"><header class="bloco-topo"><h2>Ver em outros lugares</h2>
+  <p>Abre em nova aba. Esses sites não recebem nada deste painel.</p></header><nav class="externos"><a href="https://statusinvest.com.br/acoes/petr4" target="_blank" rel="noopener noreferrer">Status Invest<span aria-hidden="true">↗</span></a><a href="https://investidor10.com.br/acoes/petr4/" target="_blank" rel="noopener noreferrer">Investidor10<span aria-hidden="true">↗</span></a><a href="https://www.fundamentus.com.br/detalhes.php?papel=PETR4" target="_blank" rel="noopener noreferrer">Fundamentus<span aria-hidden="true">↗</span></a><a href="https://www.tradingview.com/symbols/BMFBOVESPA-PETR4/" target="_blank" rel="noopener noreferrer">TradingView<span aria-hidden="true">↗</span></a><a href="https://www.rad.cvm.gov.br/ENET/frmConsultaExternaCVM.aspx" target="_blank" rel="noopener noreferrer">CVM (RAD)<span aria-hidden="true">↗</span></a></nav></section>
+</main>
+<footer class="rodape">
+  <p><span class="selo neutro" title="O banco da memória ainda não existe.">Memória ausente</span></p>
+  <p>No mundo financeiro: somente leitura. O Investir propõe; quem executa é você. Nenhuma ordem sai daqui.</p>
+  <p>Escrita local, auditável: seus dados, rascunhos de teses, triagem, pedidos e memória.
+    Os trabalhadores registram na memória; o painel só a lê.</p>
+  <p><a href="/saude/detalhe">Saúde operacional</a></p>
+</footer>
+</body>
+</html>
