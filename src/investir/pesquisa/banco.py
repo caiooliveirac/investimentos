@@ -66,6 +66,21 @@ CREATE TABLE IF NOT EXISTS series (
     localizador TEXT NOT NULL,
     PRIMARY KEY (serie, data, artefato)
 );
+
+-- Auditoria do trabalhador SEC sob demanda (investir-pesquisa ingerir-sec): uma linha por tentativa.
+-- pedido_id aponta para terminal-fila/fila.sqlite:pedidos_sec (outra base; sem FK). Motivos fixos,
+-- sem payload, cabeçalho ou contato SEC.
+CREATE TABLE IF NOT EXISTS ingestao_sec_execucoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pedido_id INTEGER,
+    cik TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('concluida', 'bloqueada_config', 'indisponivel', 'erro', 'duplicado')),
+    fatos_novos INTEGER NOT NULL DEFAULT 0,
+    artefato TEXT,
+    motivo TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ingestao_sec_execucoes_cik ON ingestao_sec_execucoes(cik, id);
 """
 
 

@@ -1,7 +1,8 @@
-"""CLI da pesquisa: investir-pesquisa {ingerir,dossie,debate,falsificadores,exportar,taxa-base}.
+"""CLI da pesquisa: investir-pesquisa {ingerir,ingerir-sec,dossie,debate,falsificadores,exportar,taxa-base}.
 
 Exemplos:
   investir-pesquisa ingerir WEGE3 MSFT        # baixa CVM/SEC e grava fatos
+  investir-pesquisa ingerir-sec --limite 5    # atende pedidos SEC da fila (lida em modo somente leitura)
   investir-pesquisa taxa-base                 # corte transversal CVM (receita/EBIT de todas)
   investir-pesquisa dossie WEGE3              # monta e guarda o pacote congelado
   investir-pesquisa debate WEGE3              # Claude × Codex sobre o último pacote, com árbitro
@@ -111,11 +112,34 @@ def _semanal() -> int:
     return 1 if interrompida or status == "falhou" else 0
 
 
+def _limite_positivo(v: str) -> int:
+    try:
+        n = int(v)
+    except ValueError:
+        raise argparse.ArgumentTypeError("informe um inteiro positivo") from None
+    if n < 1:
+        raise argparse.ArgumentTypeError("informe um inteiro positivo")
+    return n
+
+
+def _ingerir_sec(limite: int) -> int:
+    """Rodada do trabalhador SEC: JSON seguro na saída; 1 só quando nada pôde ser feito."""
+    from . import ingestao_sec
+    try:
+        r = ingestao_sec.processar_fila(limite=limite)
+    except Exception:
+        r = {"status": "falhou", "erro": "Rodada de ingestão SEC interrompida."}
+    print(ingestao_sec.resumo_json(r))
+    return 0 if r["status"] in ("ok", "parcial", "sem_pendencias") else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="investir-pesquisa")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("semanal", help="rotina agendada: convicção, CVM e triagem")
     a = sub.add_parser("ingerir"); a.add_argument("tickers", nargs="+")
+    a = sub.add_parser("ingerir-sec", help="atende a fila de pedidos de ingestão SEC (escreve só em pesquisa/)")
+    a.add_argument("--limite", type=_limite_positivo, default=5)
     sub.add_parser("taxa-base")
     a = sub.add_parser("dossie"); a.add_argument("tickers", nargs="+"); a.add_argument("--data")
     a = sub.add_parser("debate"); a.add_argument("ticker")
@@ -130,6 +154,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.cmd == "semanal":
         return _semanal()
+    if args.cmd == "ingerir-sec":
+        return _ingerir_sec(args.limite)
     c = banco.conectar()
     hoje = date.today()
 

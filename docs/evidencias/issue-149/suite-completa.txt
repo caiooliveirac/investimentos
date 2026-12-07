@@ -1,0 +1,4 @@
+$ uv run pytest -q   (usuário sem privilégio, 103257f)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+887 passed, 1 skipped, 1 warning in 578.63s (0:09:38)

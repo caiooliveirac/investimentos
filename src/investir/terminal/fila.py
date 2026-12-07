@@ -5,6 +5,7 @@ comparando os carimbos UTC gravados em ``pedidos.ts``.
 """
 
 import json
+import os
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -32,10 +33,23 @@ CREATE TABLE IF NOT EXISTS cancelamentos (
     ts TEXT NOT NULL,
     autor TEXT NOT NULL
 );
+-- Pedidos de ingestão SEC sob demanda. Quem executa é investir-pesquisa ingerir-sec, que só lê
+-- esta fila (mode=ro) e registra o resultado em pesquisa/pesquisa.sqlite:ingestao_sec_execucoes.
+CREATE TABLE IF NOT EXISTS pedidos_sec (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    cik TEXT NOT NULL CHECK (length(cik) = 10 AND cik NOT GLOB '*[^0-9]*' AND cik <> '0000000000'),
+    ticker TEXT NOT NULL DEFAULT '',
+    investigacao INTEGER,
+    origem TEXT NOT NULL CHECK (origem IN ('terminal', 'cli', 'mcp')),
+    autor TEXT NOT NULL,
+    motivo TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS pedidos_sec_cik ON pedidos_sec(cik, id);
 """
 GUARDAS = "".join(
     f"CREATE TRIGGER IF NOT EXISTS {t}_{op.lower()} BEFORE {op} ON {t} BEGIN SELECT RAISE(ABORT, 'só acréscimo'); END;\n"
-    for t in ("pedidos", "cancelamentos") for op in ("UPDATE", "DELETE")
+    for t in ("pedidos", "cancelamentos", "pedidos_sec") for op in ("UPDATE", "DELETE")
 )
 
 
@@ -180,3 +194,183 @@ def listar_recentes(cf, limite: int = 50) -> list[dict]:
         (limite,),
     ).fetchall()
     return [dict(r) | {"parametros": json.loads(r["parametros"]), "cancelado": bool(r["cancelado"])} for r in rows]
+
+
+
+# ---------------------------------------------------------------- pedidos de ingestão SEC
+# Um pedido SEC fica "resolvido" quando o trabalhador da pesquisa registrou para ele um desfecho
+# definitivo (concluída, já ingerida, formato inválido, CIK inexistente). Bloqueio de configuração
+# e indisponibilidade transitória (429/403/5xx/transporte) mantêm o pedido pendente para a próxima rodada.
+ESTADOS_RESOLVIDOS = ("concluida", "duplicado", "erro")
+MOTIVO_SEC_404 = "CIK não encontrado na SEC (HTTP 404)."
+LIMITE_SEC_DIA = 15
+
+
+def _quando(v) -> datetime | None:
+    try:
+        d = datetime.fromisoformat(v)
+    except (TypeError, ValueError):
+        return None
+    return (d if d.tzinfo else d.replace(tzinfo=UTC)).astimezone(UTC)
+
+
+def _execucoes_sec(cp, cik: str | None = None) -> list[dict]:
+    """Execuções do trabalhador SEC em pesquisa.sqlite (vazio sem base ou em base legada)."""
+    if cp is None:
+        return []
+    try:
+        if cik is None:
+            rows = cp.execute("SELECT * FROM ingestao_sec_execucoes ORDER BY id").fetchall()
+        else:
+            rows = cp.execute("SELECT * FROM ingestao_sec_execucoes WHERE cik=? ORDER BY id", (cik,)).fetchall()
+    except sqlite3.Error:
+        return []
+    cols = ("id", "pedido_id", "cik", "ts", "status", "fatos_novos", "artefato", "motivo")
+    return [dict(r) if isinstance(r, sqlite3.Row) else dict(zip(cols, r)) for r in rows]
+
+
+def _resolvidos(execs: list[dict]) -> tuple[set[int], dict[str, datetime]]:
+    """(ids de pedidos resolvidos, última conclusão por CIK)."""
+    ids: set[int] = set()
+    concl: dict[str, datetime] = {}
+    for e in execs:
+        if e["pedido_id"] is not None and (
+                e["status"] in ESTADOS_RESOLVIDOS
+                or (e["status"] == "indisponivel" and e["motivo"] == MOTIVO_SEC_404)):
+            ids.add(e["pedido_id"])
+        if e["status"] == "concluida":
+            q = _quando(e["ts"])
+            if q is not None and (e["cik"] not in concl or q > concl[e["cik"]]):
+                concl[e["cik"]] = q
+    return ids, concl
+
+
+def _pedido_pendente(p: dict, ids: set[int], concl: dict[str, datetime]) -> bool:
+    if p["id"] in ids:
+        return False
+    fim = concl.get(p["cik"])
+    ts = _quando(p["ts"])
+    return not (fim is not None and ts is not None and fim >= ts)
+
+
+def _pedidos_sec(cf, cik: str | None = None) -> list[dict]:
+    if cf is None:
+        return []
+    try:
+        if cik is None:
+            rows = cf.execute("SELECT * FROM pedidos_sec ORDER BY id").fetchall()
+        else:
+            rows = cf.execute("SELECT * FROM pedidos_sec WHERE cik=? ORDER BY id", (cik,)).fetchall()
+    except sqlite3.Error:
+        return []
+    cols = ("id", "ts", "cik", "ticker", "investigacao", "origem", "autor", "motivo")
+    return [dict(r) if isinstance(r, sqlite3.Row) else dict(zip(cols, r)) for r in rows]
+
+
+def pendentes_sec(cf, cp=None) -> list[dict]:
+    """Um pedido pendente por CIK (o mais antigo), em ordem FIFO. Somente leitura; tolera base legada."""
+    ids, concl = _resolvidos(_execucoes_sec(cp))
+    vistos: set[str] = set()
+    out: list[dict] = []
+    for p in _pedidos_sec(cf):
+        if p["cik"] in vistos or not _pedido_pendente(p, ids, concl):
+            continue
+        vistos.add(p["cik"])
+        out.append(p)
+    return out
+
+
+def ultimo_pedido_sec(cf, cik) -> dict | None:
+    """Pedido SEC mais recente do CIK, ou None (CIK inválido, sem fila ou base legada)."""
+    from ..pesquisa import sec
+    try:
+        c10 = sec.validar_cik(cik)
+    except ValueError:
+        return None
+    ps = _pedidos_sec(cf, c10)
+    return ps[-1] if ps else None
+
+
+def _limite_dia_padrao() -> int:
+    try:
+        n = int(os.environ.get("INVESTIR_SEC_FILA_DIA", ""))
+    except ValueError:
+        return LIMITE_SEC_DIA
+    return n if n > 0 else LIMITE_SEC_DIA
+
+
+def _fatos_sec(cp, cik: str) -> int:
+    if cp is None:
+        return 0
+    try:
+        return cp.execute("SELECT COUNT(*) FROM fatos WHERE emissor=?", (f"sec:{cik}",)).fetchone()[0]
+    except sqlite3.Error:
+        return 0
+
+
+def pedir_sec(cf, cik, ticker: str, origem: str, autor: str, *, investigacao: int | None = None,
+              motivo: str = "", cp=None, horas_dedupe: int = 24, limite_dia: int | None = None,
+              limite_investigacao: int = 5, agora_dt: datetime | None = None) -> dict:
+    """Enfileira a ingestão SEC de um CIK validado, sem duplicar e dentro dos tetos.
+
+    `limite_dia` omitido usa INVESTIR_SEC_FILA_DIA (inteiro positivo) ou 15; o dia civil é o de
+    America/Bahia. `cp` (pesquisa.sqlite, só leitura) evita pedir o que já está disponível.
+    """
+    from ..pesquisa import sec
+    c10 = sec.validar_cik(cik)
+    if origem not in ("terminal", "cli", "mcp"):
+        raise ValueError("origem de pedido SEC inválida")
+    ref = (agora_dt or datetime.now(UTC)).astimezone(UTC)
+    corte = ref - timedelta(hours=horas_dedupe)
+    limite_dia = _limite_dia_padrao() if limite_dia is None else limite_dia
+    execs = _execucoes_sec(cp, c10)
+    ids, concl = _resolvidos(execs)
+    if cp is not None:
+        if _fatos_sec(cp, c10):
+            return {"acao": "ja_disponivel", "pedido_id": None, "cik": c10,
+                    "motivo": "Fatos SEC deste CIK já estão na base de pesquisa."}
+        if c10 in concl and concl[c10] >= corte:
+            return {"acao": "ja_disponivel", "pedido_id": None, "cik": c10,
+                    "motivo": "Ingestão SEC deste CIK concluída recentemente."}
+    propria = not cf.in_transaction
+    if propria:
+        cf.execute("BEGIN IMMEDIATE")
+    try:
+        for p in reversed(_pedidos_sec(cf, c10)):
+            ts = _quando(p["ts"])
+            if _pedido_pendente(p, ids, concl) or (ts is not None and ts >= corte):
+                if propria:
+                    cf.rollback()
+                return {"acao": "duplicado", "pedido_id": p["id"], "cik": c10,
+                        "motivo": "Já existe pedido de ingestão SEC para este CIK."}
+        if investigacao is not None:
+            n_inv = cf.execute("SELECT COUNT(*) FROM pedidos_sec WHERE investigacao=?", (investigacao,)).fetchone()[0]
+            if n_inv >= limite_investigacao:
+                if propria:
+                    cf.rollback()
+                return {"acao": "limite_atingido", "pedido_id": None, "cik": c10,
+                        "motivo": "Limite de pedidos SEC desta investigação atingido."}
+        tz = ZoneInfo(FUSO_LIMITE)
+        local = ref.astimezone(tz)
+        inicio = datetime(local.year, local.month, local.day, tzinfo=tz).astimezone(UTC)
+        fim = inicio + timedelta(days=1)
+        margem = (inicio - timedelta(days=1)).strftime("%Y-%m-%d")
+        n_dia = sum(1 for (t,) in cf.execute("SELECT ts FROM pedidos_sec WHERE ts >= ?", (margem,))
+                    if (q := _quando(t)) is not None and inicio <= q < fim)
+        if n_dia >= limite_dia:
+            if propria:
+                cf.rollback()
+            return {"acao": "limite_atingido", "pedido_id": None, "cik": c10,
+                    "motivo": "Limite diário de pedidos SEC atingido."}
+        cur = cf.execute(
+            "INSERT INTO pedidos_sec(ts, cik, ticker, investigacao, origem, autor, motivo) VALUES (?,?,?,?,?,?,?)",
+            (ref.isoformat(), c10, (ticker or "").strip().upper()[:20], investigacao, origem, autor,
+             " ".join((motivo or "").split())[:300]))
+        if propria:
+            cf.commit()
+    except BaseException:
+        if propria and cf.in_transaction:
+            cf.rollback()
+        raise
+    return {"acao": "enfileirado", "pedido_id": cur.lastrowid, "cik": c10,
+            "motivo": "Pedido de ingestão SEC enfileirado."}
