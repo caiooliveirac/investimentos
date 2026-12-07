@@ -28,6 +28,7 @@ import httpx
 
 from ...radar import cda as radar_cda
 from ...radar.base import sem_acento
+from . import deduplicacao as D
 from .banco import cache_dir
 from .veiculos import (
     BENCHMARK_PADRAO,
@@ -423,7 +424,18 @@ def atualizar_cadastro(
 
     # Conjuntos de controle para deduplicação master/feeder
     masters_conhecidos: set[str] = set()
+    # CNPJ (master, feeder ou classe) de veiculos.json -> estratégia viva; None quando ambíguo (issue #161)
+    master_para_estrategia: dict[str, str | None] = {}
+    gestora_da_estrategia: dict[str, str] = {e.id: e.gestora for e in reg.estrategias}
+    gestor_por_veiculo: dict[str, str] = {}
+    vinculados_blc2: list[dict] = []
     veiculos_registrados: set[str] = set()
+
+    def _mapear_estrategia(cnpj: str | None, est_id: str) -> None:
+        if not cnpj:
+            return
+        atual = master_para_estrategia.get(cnpj, est_id)
+        master_para_estrategia[cnpj] = est_id if atual == est_id else None
     divergencias_blc2: list[dict] = []
     linhas_veiculos: list[tuple] = []
 
@@ -441,6 +453,12 @@ def atualizar_cadastro(
             c_rec = classes_175.get(v.cnpj_classe)
             f_rec = fundos_175.get(c_rec["ID_Registro_Fundo"]) if c_rec else None
             leg = legado_por_cnpj.get(v.cnpj_classe)
+
+            gc_v = so_digitos(f_rec.get("CPF_CNPJ_Gestor")) if f_rec else ""
+            if not gc_v and leg:
+                gc_v = so_digitos(leg.get("CPF_CNPJ_GESTOR"))
+            if gc_v:
+                gestor_por_veiculo[vid] = gc_v
 
             cnpj_fundo = so_digitos(f_rec.get("CNPJ_Fundo")) if f_rec else (v.cnpj_classe if leg else None)
             nome = v.nome or (c_rec.get("Denominacao_Social") if c_rec else None) or (leg.get("DENOM_SOCIAL") if leg else vid)
@@ -474,6 +492,9 @@ def atualizar_cadastro(
                 elif not master_final:
                     master_final = m_cda
                     masters_conhecidos.add(m_cda)
+            _mapear_estrategia(v.cnpj_classe, est.id)
+            _mapear_estrategia(v.master, est.id)
+            _mapear_estrategia(master_final, est.id)
 
             pub = v.publico_alvo or (c_rec.get("Publico_Alvo") if c_rec else None) or (leg.get("PUBLICO_ALVO") if leg else None)
             candidatos_ref.append({
@@ -508,6 +529,16 @@ def atualizar_cadastro(
     adicionados_cadastro = 0
     cancelados_cadastro = 0
 
+    def _estrategia_por_blc2(cn: str, papel: str, slug: str) -> tuple[str | None, str | None]:
+        """Feeder cujo master (BLC_2) pertence a uma estratégia viva da mesma gestora -> (estratégia, master)."""
+        if papel != "feeder" or cn not in blc2:
+            return None, None
+        m_cda = blc2[cn][0]
+        est_v = master_para_estrategia.get(m_cda)
+        if est_v and gestora_da_estrategia.get(est_v) == slug:
+            return est_v, m_cda
+        return None, m_cda
+
     # 1) Classes ativas/canceladas no registro RCVM 175
     for cn, c_rec in classes_175.items():
         vid = veiculo_id(cn, "")
@@ -527,7 +558,7 @@ def atualizar_cadastro(
         eh_cotas = (c_rec.get("Classe_Cotas") or "").strip().upper() == "S"
         eh_master = "MASTER" in sem_acento(nome)
         papel = "feeder" if eh_cotas else ("master" if eh_master else "independente")
-        master_cda = blc2[cn][0] if (papel == "feeder" and cn in blc2) else None
+        est_blc2, master_cda = _estrategia_por_blc2(cn, papel, slug)
         situacao = (c_rec.get("Situacao") or "").strip()
         cancelado_em = (f_rec.get("Data_Cancelamento") or "").strip() or None
         inicio_cad = f_rec.get("Data_Constituicao") or c_rec.get("Data_Constituicao") or c_rec.get("Data_Inicio") or None
@@ -541,7 +572,13 @@ def atualizar_cadastro(
         est_id = f"{slug}/encerrado-{cn}" if aberto_surv else f"{slug}/cadastro-{cn}"
         eh_ref = 1 if aberto_surv else 0
         regra_ref = "cadastro: estrategia encerrada (sobrevivencia)" if aberto_surv else None
+        if est_blc2:
+            # Feeder de master já mapeado na mesma gestora: é a estratégia viva, nunca uma estratégia nova
+            est_id, eh_ref = est_blc2, 0
+            regra_ref = f"vinculado_feeder_blc2: master {master_cda} (CDA {comp_cda or '?'})"
+            vinculados_blc2.append({"veiculo": vid, "estrategia": est_blc2, "master": master_cda})
         veiculos_registrados.add(vid)
+        gestor_por_veiculo[vid] = gc
         adicionados_cadastro += 1
         if eh_cancelado:
             cancelados_cadastro += 1
@@ -567,23 +604,31 @@ def atualizar_cadastro(
         eh_cotas = (leg.get("FUNDO_COTAS") or "").strip().upper() == "S"
         eh_master = "MASTER" in sem_acento(nome)
         papel = "feeder" if eh_cotas else ("master" if eh_master else "independente")
+        est_blc2_leg, master_leg = _estrategia_por_blc2(cn, papel, slug)
         situacao = (leg.get("SIT") or "").strip()
         cancelado_em = (leg.get("DT_CANCEL") or "").strip() or None
         inicio_cad = legado_inicio_por_cnpj.get(cn) or (leg.get("DT_INI_ATIV") or leg.get("DT_CONST") or "").strip() or None
         eh_cancelado = bool(cancelado_em) or "CANCEL" in sem_acento(situacao)
-        aberto_surv = eh_cancelado and _eh_aberto_sobrevivencia(
-            nome, leg.get("FUNDO_EXCLUSIVO", ""), leg.get("PUBLICO_ALVO", ""), papel
+        aberto_surv = (
+            eh_cancelado
+            and master_leg not in masters_conhecidos
+            and _eh_aberto_sobrevivencia(nome, leg.get("FUNDO_EXCLUSIVO", ""), leg.get("PUBLICO_ALVO", ""), papel)
         )
         est_id = f"{slug}/encerrado-{cn}" if aberto_surv else f"{slug}/cadastro-{cn}"
         eh_ref = 1 if aberto_surv else 0
         regra_ref = "cadastro: estrategia encerrada (sobrevivencia)" if aberto_surv else None
+        if est_blc2_leg:
+            est_id, eh_ref = est_blc2_leg, 0
+            regra_ref = f"vinculado_feeder_blc2: master {master_leg} (CDA {comp_cda or '?'})"
+            vinculados_blc2.append({"veiculo": vid, "estrategia": est_blc2_leg, "master": master_leg})
         veiculos_registrados.add(vid)
+        gestor_por_veiculo[vid] = gc
         adicionados_cadastro += 1
         if eh_cancelado:
             cancelados_cadastro += 1
         linhas_veiculos.append((
             vid, est_id, slug, cn, cn, "", nome,
-            mandato, BENCHMARK_PADRAO[mandato], papel, None, eh_ref, regra_ref,
+            mandato, BENCHMARK_PADRAO[mandato], papel, master_leg, eh_ref, regra_ref,
             situacao, inicio_cad, cancelado_em, None, None, emendas_anteriores.get(vid), "cadastro",
         ))
 
@@ -596,6 +641,11 @@ def atualizar_cadastro(
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             linhas_veiculos,
         )
+        c.execute("DELETE FROM veiculos_gestores")
+        c.executemany(
+            "INSERT INTO veiculos_gestores (veiculo, cnpj_gestor) VALUES (?, ?)",
+            sorted(gestor_por_veiculo.items()),
+        )
         c.execute("DELETE FROM eventos_equipe")
         c.executemany(
             "INSERT INTO eventos_equipe (gestora, data, precisao, evento, url, fonte_tipo, confirmado) "
@@ -606,6 +656,12 @@ def atualizar_cadastro(
             ],
         )
 
+    # Banco já com cotas (reexecução do cadastro): reaplica a vinculação por série diária (issue #161).
+    # Num banco novo as cotas ainda não existem; `atualizar_cotas` faz a vinculação ao final.
+    vinculados_serie: list[dict] = []
+    if c.execute("SELECT 1 FROM cotas LIMIT 1").fetchone():
+        vinculados_serie = vincular_feeders_encerrados(c)
+
     return {
         "veiculos_json": sum(1 for x in linhas_veiculos if x[-1] == "veiculos.json"),
         "veiculos_cadastro": adicionados_cadastro,
@@ -615,6 +671,8 @@ def atualizar_cadastro(
         "eventos_equipe": len(reg.eventos_equipe),
         "cda_blc2_competencia": comp_cda or None,
         "divergencias_blc2": divergencias_blc2,
+        "feeders_vinculados_blc2": vinculados_blc2,
+        "feeders_encerrados_vinculados": vinculados_serie,
     }
 
 
@@ -842,6 +900,7 @@ def atualizar_cotas(
         c.commit()
 
     _recalcular_referencias_com_cotistas(c, caminho_veiculos)
+    vinculados = vincular_feeders_encerrados(c)
 
     return {
         "status": "ok" if meses_ok else "vazio",
@@ -851,4 +910,34 @@ def atualizar_cotas(
         "cotas_gravadas": cotas_gravadas,
         "arquivos_novos": arquivos_novos,
         "pendentes_restantes": max(0, len(pendentes) - len(selecionadas)),
+        "feeders_encerrados_vinculados": len(vinculados),
     }
+
+
+def vincular_feeders_encerrados(
+    c: sqlite3.Connection,
+    parametros: dict | None = None,
+    caminho_veiculos: Path | None = None,
+) -> list[dict]:
+    """Liga feeders encerrados do cadastro à estratégia viva que replicavam (ADR 004 §4.2, issue #161).
+
+    Para cada `<slug>/encerrado-<cnpj>` (`origem='cadastro'`, `referencia=1`), procura veículos vivos de
+    `veiculos.json` da mesma gestora e mesmo CNPJ de gestor com série diária praticamente idêntica
+    (`series.PARAMETROS_DEDUP_FEEDER`). O par aprovado vira `estrategia=<viva>`, `referencia=0` e
+    `regra_referencia='vinculado_feeder_encerrado: ...'`; a linha e as cotas ficam (só o agrupamento muda).
+    Com `caminho_veiculos`, só estratégias declaradas naquele arquivo podem receber o vínculo.
+    """
+    permitidas: set[str] | None = None
+    if caminho_veiculos is not None:
+        permitidas = {e.id for e in carregar_modelo(caminho_veiculos).estrategias}
+    vinculos = D.detectar_feeders_encerrados(c, parametros, estrategias_permitidas=permitidas)
+    if vinculos:
+        with c:
+            c.executemany(
+                "UPDATE veiculos SET estrategia = ?, referencia = 0, regra_referencia = ? "
+                "WHERE id = ? AND origem = 'cadastro'",
+                [(v["estrategia"], D.regra_referencia(v), v["veiculo"]) for v in vinculos],
+            )
+        for v in vinculos:
+            log.info("feeder encerrado %s vinculado a %s (%s)", v["veiculo"], v["estrategia"], v["veiculo_vivo"])
+    return vinculos
