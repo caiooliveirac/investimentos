@@ -2033,7 +2033,8 @@ def test_ficha_pesquisa_integracao_real_t1_t2_futuro_xss_e_anual(painel, home, m
     assert "01 out 2024 – 31 dez 2024" not in t  # preferiu anual 12M ao trimestre 3M
     # Contrato real de t1: fracao_ao_ano formatada como % a.a. (não 0,1x), PIT.limitacoes, ressalva_setor, cobertura.ausentes
     assert "% a.a." in t and "0,1x" not in t
-    assert "Point-in-time:" in t and "Damodaran 2026-01" in t
+    # A edição exibida vem do artefato (página sintética declara 'Date updated: January 2026'), não de constante.
+    assert "Point-in-time:" in t and "Damodaran 2026-01" in t and "anacronismo declarado" in t
     assert "concessão regulada" in t
     assert "Cobertura de fatos incompleta:" in t and "capex" in t
     # Nenhuma palavra de recomendação de compra/venda

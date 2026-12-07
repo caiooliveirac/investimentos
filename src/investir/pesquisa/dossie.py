@@ -23,7 +23,7 @@ import tempfile
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from statistics import mean
 
@@ -562,8 +562,8 @@ def _json_puro(x):
     return json.loads(json.dumps(x, ensure_ascii=False, default=str))
 
 
-def _point_in_time(em: date, limitacoes: list[str]) -> dict:
-    return {"data_base": em.isoformat(), "eh_historico": em < date.today(), "point_in_time_integral": False,
+def _point_in_time(em: date, limitacoes: list[str], hoje: date | None = None) -> dict:
+    return {"data_base": em.isoformat(), "eh_historico": em < (hoje or date.today()), "point_in_time_integral": False,
             "limitacoes": list(dict.fromkeys(limitacoes))}
 
 
@@ -578,7 +578,7 @@ def _checar_moeda(refs: dict[str, dict], moeda: str) -> None:
                                 + ", ".join(f"{k} em {u}" for k, u in ruins[:5]) + " (sem conversão silenciosa)")
 
 
-def diagnostico_nao_aplicavel(emp: Empresa, em: date, cobertura: dict | None = None) -> dict:
+def diagnostico_nao_aplicavel(emp: Empresa, em: date, cobertura: dict | None = None, *, hoje: date | None = None) -> dict:
     """Pacote congelado sem DCF: explica por que o FCFF genérico não vale para este emissor."""
     motivo = emp.motivo_nao_aplicavel or "FCFF genérico não se aplica"
     lac = [f"FCFF não aplicável: {motivo}",
@@ -600,7 +600,7 @@ def diagnostico_nao_aplicavel(emp: Empresa, em: date, cobertura: dict | None = N
         "sensibilidade": {},
         "falsificadores_candidatos": [],
         "cobertura": cobertura,
-        "point_in_time": _point_in_time(em, ["diagnóstico sem números de mercado: nada a provar no tempo além do cadastro"]),
+        "point_in_time": _point_in_time(em, ["diagnóstico sem números de mercado: nada a provar no tempo além do cadastro"], hoje),
         "entradas_congeladas": {"aplicavel": False},
         "lacunas": lac,
         "referencias": {"fatos": {}, "series": {}, "calculos": {}},
@@ -629,18 +629,26 @@ def _preco(c, emp: Empresa, em: date, mercado_sqlite: Path | None, lac: list[str
 
 
 def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path | None = None,
-           julgamentos: dict | None = None, *, exigir_historico_valido: bool = False) -> dict:
+           julgamentos: dict | None = None, *, exigir_historico_valido: bool = False,
+           hoje: date | None = None, agora: datetime | None = None) -> dict:
     """Dossiê completo de `emp` com o que se sabia em `em`.
 
     Emissor fora do escopo do FCFF (banco, seguradora, holding financeira, FII, REIT, ETF) recebe pacote
     de diagnóstico. Falta de insumo mínimo levanta `InsumosInsuficientes`; com `exigir_historico_valido`,
     menos de 5 exercícios anuais também levanta (em vez de seguir com lacuna).
+
+    `hoje`/`agora` são o relógio da consulta (defaults: data de hoje / agora real em UTC), propagado ao
+    cache de artefatos, às regras point-in-time e à janela da taxa-base; testes injetam relógio simulado.
     """
+    if agora is None:
+        agora = datetime.combine(hoje, time(12, 0), tzinfo=UTC) if hoje is not None else datetime.now(UTC)
+    if hoje is None:
+        hoje = agora.date()
     e = emp.emissor
     pais = _pais(emp)
     if not emp.aplicavel:
         cob = F.cobertura(c, e, CONCEITOS_FLUXO + CONCEITOS_SALDO, em) if e.startswith(("cvm:", "sec:")) else None
-        return diagnostico_nao_aplicavel(emp, em, cob)
+        return diagnostico_nao_aplicavel(emp, em, cob, hoje=hoje)
     reg = Registro()
     lac: list[str] = list(emp.lacunas_cadastro)
     pit: list[str] = ["fatos escolhidos por data de publicação <= data-base e fim do período <= data-base"]
@@ -810,17 +818,24 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
                                      "c:ttm_fco", "c:ttm_capex"])
 
     # ---------------------------------------------------------- custo de capital
-    ok_damo, nota_damo = M.damodaran_disponivel_em(em)
-    if not ok_damo:
-        pit.append(nota_damo)
-    pais_d = M.pais(c, emp.pais_damodaran)
+    pais_d = M.pais(c, emp.pais_damodaran, agora=agora)
     try:
-        setor = M.setor(c, emp.industria_damodaran)
+        setor = M.setor(c, emp.industria_damodaran, agora=agora)
         industria = emp.industria_damodaran
     except LookupError:
-        setor = M.setor(c, PADRAO)
+        setor = M.setor(c, PADRAO, agora=agora)
         industria = PADRAO
         lac.append(f"indústria '{emp.industria_damodaran}' não está nas tabelas Damodaran: usado '{PADRAO}'")
+    # Edição real de cada artefato Damodaran usado (página ou primeira coleta); a recusa point-in-time
+    # é por artefato e as limitações entram deduplicadas no pacote.
+    edicoes = {arq: M.edicao_damodaran(c, arq, agora=agora) for arq in M.ARQUIVOS_DAMODARAN}
+    for ed in edicoes.values():
+        ok_damo, nota_damo = M.damodaran_disponivel_em(em, ed, hoje=hoje)
+        if not ok_damo:
+            pit.append(nota_damo)
+    damo_pais = edicoes["ctryprem.html"].rotulo
+    damo_wacc = " + ".join(dict.fromkeys((damo_pais, edicoes["Betas.html"].rotulo)))
+    damo_eva = edicoes["EVA.html"].rotulo
     erp_total = pais_d["Equity Risk Premium"]
     crp = pais_d["Country Risk Premium"]
     spread = pais_d["Adj. Default Spread"]
@@ -829,15 +844,15 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
     for d in (erp_total, crp, spread, t_marg, bu):
         reg.serie(d)
     if emp.moeda == "USD":
-        rf_d = M.rf_ust10(c, em)
+        rf_d = M.rf_ust10(c, em, agora=agora)
         rf = rf_d.valor
         rf_formula = "UST 10 anos (FRED DGS10)"
         reg.serie(rf_d)
         g_t = min(0.035, rf)
         g_t_origem = "regra: 3,5% nominal em USD (crescimento nominal de longo prazo), limitado ao rf"
     else:
-        rf_d = M.rf_prefixado(c, em)
-        real_d = M.juro_real_ipca(c, em)
+        rf_d = M.rf_prefixado(c, em, agora=agora)
+        real_d = M.juro_real_ipca(c, em, agora=agora)
         reg.serie(rf_d), reg.serie(real_d)
         rf = rf_d.valor - spread.valor
         rf_formula = "Tesouro Prefixado ~10a − spread de default soberano (Damodaran): taxa sem risco em BRL"
@@ -857,7 +872,11 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
     w = wacc(rf, beta, erp, kd, t_marg.valor, divida_total, mcap)
     reg.calc("wacc", w["wacc"], "Ke·E/(D+E) + Kd·(1−t)·D/(D+E); Ke = rf + β·ERP; Kd = rf + spread de default do país "
              "(peso da dívida < 5% torna Kd pouco relevante)", ["c:rf", "c:erp", "c:beta"])
-    lac.append(f"ERP de Damodaran é de {M.DATA_DAMODARAN}; rf é de {rf_d.data}. Mistura de datas declarada")
+    lac.append(f"ERP de Damodaran é da edição {edicoes['ctryprem.html'].data}; rf é de {rf_d.data}. Mistura de datas declarada")
+    if len({ed.data for ed in edicoes.values()}) > 1:
+        lac.append("edições Damodaran distintas por arquivo ("
+                   + ", ".join(f"{a}={ed.data}" for a, ed in edicoes.items())
+                   + "); cada premissa cita a edição da fonte que usa")
     # Mesmo cálculo com outras exposições ao risco-país (λ), para o debate ver o intervalo e não só o ponto.
     alternativas = {}
     for lam in (0.0, 0.5, 1.0):
@@ -877,16 +896,27 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
         pit.append("taxa-base CVM: só DFPs publicadas até a data-base, mas com viés de sobrevivência "
                    "(companhia que deixou de entregar DFP some da amostra)")
     else:
-        rec_x, _ = TB.series_us(c, range(2014, min(em.year, 2026)), em=em)
+        # Janela dinâmica: de 2014 até o ano-calendário anterior ao da consulta (sem teto fixo).
+        det = TB.series_us_detalhe(c, range(2014, em.year), em=em, hoje=hoje, agora=agora)
+        rec_x = det["rec"]
         amostra5 = TB.cagrs(rec_x, 5, emp.porte_minimo_taxa_base)
         amostra10 = TB.cagrs(rec_x, 10, emp.porte_minimo_taxa_base)
         marg_x = []
-        if em < date.today():
+        if det["motivo"] == "historico":
             fonte_tb = "SEC frames recusados (consulta histórica sem data de arquivamento)"
             pit.append(TB.LIMITACAO_FRAMES)
+        elif det["motivo"] == "config_sec":
+            fonte_tb = "SEC frames bloqueados por configuração (contato SEC não declarado); amostra vazia"
+        elif em.year <= 2014:
+            fonte_tb = "SEC frames: janela anual vazia (data-base em ou antes de 2014)"
         else:
-            fonte_tb = (f"SEC frames CY2014-CY{min(em.year, 2026) - 1} (Revenues/RevenueFromContract...), "
+            fonte_tb = (f"SEC frames CY2014-CY{em.year - 1} (Revenues/RevenueFromContract...), "
                         f"receita inicial ≥ {_fmt_porte_tb(emp.porte_minimo_taxa_base, 'US$')}")
+            if det["anos_ausentes"]:
+                fonte_tb += (f"; frames ausentes para {', '.join(det['anos_ausentes'])} "
+                             "(anos excluídos da amostra, sem imputar zero)")
+                lac.append(f"taxa-base EUA: frame da SEC ausente para {', '.join(det['anos_ausentes'])}; "
+                           "ano(s) excluído(s) da amostra (lacuna declarada, sem erro nem zero)")
             pit.append("taxa-base EUA por frames da SEC: sem data de arquivamento; só aceitável em consulta do presente")
     if not amostra5:
         lac.append(f"taxa-base vazia ({fonte_tb}): crescimento usa só o histórico da empresa")
@@ -895,7 +925,6 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
 
     # ---------------------------------------------------------- premissas do caso-base (regras mecânicas)
     j = julgamentos or {}
-    damo = f"Damodaran (NYU Stern), {M.DATA_DAMODARAN}"
     calc_fatos = f"cálculo sobre fatos {fonte_fatos}"
     g_base = [x for x in (cagr5, mediana_tb5) if x is not None]
     if g_base:
@@ -943,15 +972,15 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
         "imposto_inicial": P(mean(aliq3) if aliq3 else t_marg.valor,
                              "média da alíquota efetiva (IR/LAIR) dos últimos 3 exercícios" if aliq3
                              else "alíquota marginal do país (Damodaran): sem alíquota efetiva válida", [],
-                             "fracao", calc_fatos if aliq3 else damo, ult_ex if aliq3 else t_marg.data),
+                             "fracao", calc_fatos if aliq3 else damo_pais, ult_ex if aliq3 else t_marg.data),
         "imposto_terminal": P(t_marg.valor, "alíquota marginal do país (Damodaran)", [reg.serie(t_marg)], "fracao",
-                              damo, t_marg.data),
+                              damo_pais, t_marg.data),
         "vendas_sobre_capital": P(s2c, s2c_origem, [], "razao", calc_fatos, ult_ex),
         "wacc_inicial": P(w["wacc"], "WACC calculado", ["c:wacc"], "fracao_ao_ano",
-                          f"cálculo: {rf_d.fonte} + {damo}", rf_d.data),
+                          f"cálculo: {rf_d.fonte} + {damo_wacc}", rf_d.data),
         "wacc_terminal": P(w["wacc"], "regra: mesmo WACC (sem convergência de risco)", ["c:wacc"], "fracao_ao_ano",
-                           f"cálculo: {rf_d.fonte} + {damo}", rf_d.data),
-        "roic_terminal": P(roic_t, roic_t_origem, [reg.serie(roc_setor)], "fracao_ao_ano", f"{calc_fatos} + {damo}",
+                           f"cálculo: {rf_d.fonte} + {damo_wacc}", rf_d.data),
+        "roic_terminal": P(roic_t, roic_t_origem, [reg.serie(roc_setor)], "fracao_ao_ano", f"{calc_fatos} + {damo_eva}",
                            roc_setor.data),
         "divida": P(divida_total, "empréstimos + arrendamentos no último balanço", bal["ids"], moeda,
                     f"fatos {fonte_fatos}", ult),
@@ -1017,12 +1046,15 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
         "cobertura": cob,
         "custo_capital": {"rf": rf, "erp": erp, "beta": beta, "beta_desalavancado": bu.valor, "kd": kd,
                           "imposto_marginal": t_marg.valor, **w, "wacc_por_lambda": alternativas,
-                          "industria_damodaran": industria, "data_damodaran": M.DATA_DAMODARAN},
+                          "industria_damodaran": industria,
+                          "data_damodaran": max(edicoes.values(), key=lambda ed: date.fromisoformat(
+                              ed.data if len(ed.data) == 10 else ed.data + "-01")).data,
+                          "edicoes_damodaran": {a: ed.ref() for a, ed in edicoes.items()}},
         "setor_damodaran": {k: v.valor for k, v in setor.items()},
         "premissas": premissas,
         **calc,
         "falsificadores_candidatos": falsif,
-        "point_in_time": _point_in_time(em, pit),
+        "point_in_time": _point_in_time(em, pit, hoje),
         "entradas_congeladas": congeladas,
         "lacunas": list(dict.fromkeys(lac)),
         "referencias": {"fatos": reg.fatos, "series": reg.series, "calculos": reg.calculos},

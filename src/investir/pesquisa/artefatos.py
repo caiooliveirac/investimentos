@@ -98,8 +98,13 @@ def ler(c: sqlite3.Connection, sha: str) -> bytes:
 
 
 def obter(c: sqlite3.Connection, url: str, provedor: str, max_idade: timedelta | None = timedelta(days=1),
-          client: httpx.Client | None = None, tentativas: int = 3) -> str:
-    """sha256 do artefato da URL. Reusa a coleta mais recente se tiver menos de `max_idade`."""
+          client: httpx.Client | None = None, tentativas: int = 3, agora: datetime | None = None) -> str:
+    """sha256 do artefato da URL. Reusa a coleta mais recente se tiver menos de `max_idade`.
+
+    `agora` é o relógio da consulta (default: agora real, UTC); testes com relógio simulado injetam
+    a mesma data aqui e em `registrar`, sem monkeypatch de tipos C.
+    """
+    agora = agora or datetime.now(UTC)
     if max_idade is not None:
         # Recortes das sementes offline não são respostas integrais da fonte
         # e jamais devem satisfazer uma consulta normal (ex.: submissions/SIC).
@@ -107,7 +112,7 @@ def obter(c: sqlite3.Connection, url: str, provedor: str, max_idade: timedelta |
             "SELECT sha256, coletado_em FROM artefatos WHERE url=? AND coalesce(tipo,'') NOT LIKE 'recorte/%' "
             "ORDER BY coletado_em DESC LIMIT 1", (url,)
         ).fetchone()
-        if row and datetime.now(UTC) - datetime.fromisoformat(row["coletado_em"]) < max_idade:
+        if row and agora - datetime.fromisoformat(row["coletado_em"]) < max_idade:
             return row["sha256"]
     if sec_contato.eh_sec(httpx.URL(url).host):
         sec_contato.contato()  # bloqueio tipado antes mesmo de abrir o cliente
@@ -117,7 +122,7 @@ def obter(c: sqlite3.Connection, url: str, provedor: str, max_idade: timedelta |
             try:
                 r = sec_contato.get(cli, url, headers={"User-Agent": UA_PADRAO, "Accept-Encoding": "gzip, deflate"})
                 r.raise_for_status()
-                return registrar(c, url, provedor, r.content, r.headers.get("content-type", ""))
+                return registrar(c, url, provedor, r.content, r.headers.get("content-type", ""), coletado_em=agora)
             except (httpx.RequestError, httpx.HTTPStatusError) as e:
                 if isinstance(e, httpx.HTTPStatusError):
                     motivo = f"Resposta HTTP {e.response.status_code}."
