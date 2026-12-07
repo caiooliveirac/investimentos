@@ -806,6 +806,291 @@
     }
   ],
   "_bluesky_autores": "Perfis públicos de economistas, jornalistas financeiros e analistas lidos via AppView pública (public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed), sem login, com cota semanal (teto 5/semana) e janela de 7 dias.",
+  "x_perfis": [
+    {
+      "nome": "Henrique Bredda",
+      "handle": "hbredda",
+      "modo": "tudo",
+      "item": "lead",
+      "forca": 0.4
+    },
+    {
+      "nome": "João Luiz Braga",
+      "handle": "jlbraga",
+      "modo": "tudo",
+      "item": "lead",
+      "forca": 0.4
+    },
+    {
+      "nome": "Luis Stuhlberger",
+      "handle": "lfstuhlberger",
+      "modo": "tudo",
+      "item": "lead",
+      "forca": 0.4
+    },
+    {
+      "nome": "Aswath Damodaran",
+      "handle": "AswathDamodaran",
+      "modo": "tudo",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Zeina Latif",
+      "handle": "zeinalatif",
+      "modo": "tudo",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Alexandre Schwartsman",
+      "handle": "alexschwartsman",
+      "modo": "tudo",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Mansueto Almeida",
+      "handle": "MansuetoAlmeida",
+      "modo": "tudo",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Samuel Pessôa",
+      "handle": "samuelpessoa",
+      "modo": "tudo",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Felipe Salto",
+      "handle": "FelipeSalto",
+      "modo": "tudo",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Paulo Gala",
+      "handle": "Paulo_Gala",
+      "modo": "tudo",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Nick Timiraos",
+      "handle": "NickTimiraos",
+      "modo": "tudo",
+      "item": "discussao",
+      "forca": 0.3
+    },
+    {
+      "nome": "Rafael Ferri",
+      "handle": "cafecomferri",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Pablo Spyer",
+      "handle": "PabloSpyer",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Faria Lima Elevator",
+      "handle": "FariaLimaElevat",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35,
+      "confere": false
+    },
+    {
+      "nome": "Fernando Ulrich",
+      "handle": "fernandoulrich",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Tiago Reis",
+      "handle": "tiagoreis",
+      "modo": "papeis",
+      "item": "lead",
+      "forca": 0.35
+    },
+    {
+      "nome": "Felipe Miranda",
+      "handle": "felipemiranda",
+      "modo": "papeis",
+      "item": "lead",
+      "forca": 0.35
+    },
+    {
+      "nome": "Monica de Bolle",
+      "handle": "monicadebolle",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Thiago Nigro",
+      "handle": "thiagonigro",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Eduardo Moreira",
+      "handle": "eduardomoreira",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Luiz Barsi",
+      "handle": "LuizBarsi",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "André Rocha",
+      "handle": "andreroch",
+      "modo": "papeis",
+      "item": "lead",
+      "forca": 0.35
+    },
+    {
+      "nome": "BTG Pactual",
+      "handle": "btgpactual",
+      "modo": "papeis",
+      "item": "analise",
+      "forca": 0.35
+    },
+    {
+      "nome": "XP Investimentos",
+      "handle": "XPInvest",
+      "modo": "papeis",
+      "item": "analise",
+      "forca": 0.35
+    },
+    {
+      "nome": "Itaú BBA",
+      "handle": "itaubba",
+      "modo": "papeis",
+      "item": "analise",
+      "forca": 0.35
+    },
+    {
+      "nome": "Santander Brasil",
+      "handle": "SantanderBrasil",
+      "modo": "papeis",
+      "item": "analise",
+      "forca": 0.35
+    },
+    {
+      "nome": "Genial Investimentos",
+      "handle": "genialinvest",
+      "modo": "papeis",
+      "item": "analise",
+      "forca": 0.35
+    },
+    {
+      "nome": "Suno Research",
+      "handle": "SuNoResearch",
+      "modo": "papeis",
+      "item": "analise",
+      "forca": 0.35
+    },
+    {
+      "nome": "Empiricus",
+      "handle": "Empiricus",
+      "modo": "papeis",
+      "item": "analise",
+      "forca": 0.35
+    },
+    {
+      "nome": "Brazil Journal",
+      "handle": "BrazilJournal",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Valor Econômico",
+      "handle": "valoreconomico",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "InfoMoney",
+      "handle": "InfoMoney",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Seu Dinheiro",
+      "handle": "seu_dinheiro_br",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "NeoFeed",
+      "handle": "neofeed",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Money Times",
+      "handle": "MoneyTimesBR",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Estadão Economia",
+      "handle": "Estadao",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35,
+      "confere": false
+    },
+    {
+      "nome": "Exame",
+      "handle": "exame",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Bloomberg Línea",
+      "handle": "bloomberglinea",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Pipeline Valor",
+      "handle": "Pipeline_Valor",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    },
+    {
+      "nome": "Reuters Brasil",
+      "handle": "Reuters_Brasil",
+      "modo": "papeis",
+      "item": "discussao",
+      "forca": 0.35
+    }
+  ],
+  "_x_perfis": "PAGO: só roda com INVESTIR_X_BEARER (API oficial do X, US$ 0,005 por post lido) e para no teto INVESTIR_X_TETO_USD (padrão US$ 10/mês), repartido por dia e por rodada. Cada @ é consultado uma vez (US$ 0,01) e só entra se o nome conferir e tiver ao menos x_min_seguidores; 'confere': false pula o nome. modo 'tudo' lê todos os posts originais (sem repost/resposta); modo 'papeis' só os que citam um papel acompanhado ou têm cashtag. Lista escolhida pelo Claude em 07/12/2026; ajustar pelo placar das fontes e pelo gasto em /radar.",
   "discussoes_max_papeis": 40,
   "youtube": [
     {

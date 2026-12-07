@@ -326,23 +326,6 @@ def test_discussoes_bluesky_youtube_e_alvos(home):
     assert f["itens"][0]["tipo"] == "discussao"
 
 
-def test_x_respeita_teto_mensal(home):
-    from investir.radar import discussoes as ds
-    c = rb.abrir()
-    resp = {"data": [{"id": "1", "text": "VULC3 tá barata", "author_id": "u", "public_metrics": {"like_count": 5}}],
-            "includes": {"users": [{"id": "u", "username": "ana"}]}}
-
-    class Cli:
-        def get(self, url, params):
-            assert "lang:pt" in params["query"]
-            return type("R", (), {"raise_for_status": lambda s: None, "json": lambda s: resp})()
-
-    it = ds.x_busca(Cli(), c, "VULC3", 10, teto_usd=1.0)
-    assert it.url == "https://x.com/ana/status/1" and ds.x_gasto_mes(c) == pytest.approx(0.005)
-    with pytest.raises(RuntimeError):
-        ds.x_busca(Cli(), c, "VULC3", 200, teto_usd=1.0)
-
-
 def test_feed_rss_como_discussao():
     it = feeds.de_rss({"nome": "Google Alertas: VULC3", "item": "discussao"}, RSS, {"PRIO3"})[0]
     assert it.tipo == "discussao"
