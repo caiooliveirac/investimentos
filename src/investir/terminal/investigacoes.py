@@ -182,9 +182,21 @@ def rodar(c, cf, cp, pedido: dict, *, dados=None, exe=None, em: date | None = No
                 out = []
                 for cand in profundos:
                     a, l = agentes.fundamentalista(c, cp, cand, em, sujeito)
+                    item = {"ticker": cand.ticker, "afirmacoes": len(a), "lacunas": len(l)}
+                    # Pedido SEC sob demanda: só escreve na fila do terminal; sem rede e sem tocar em pesquisa/.
+                    pedido_sec, l_sec = agentes.pedir_sec_sob_demanda(c, cf, cp, cand, em, sujeito, inv,
+                                                                      f"agente:{VERSAO}")
+                    if pedido_sec is not None:
+                        # A lacuna genérica de fatos SEC dá lugar à que explica o estado real da ingestão.
+                        if l_sec:
+                            l = [x for x in l if x.fonte_candidata != "sec" or "Alavancagem" in x.pergunta] + l_sec
+                        item["sec"] = pedido_sec
+                        item["lacunas"] = len(l)
+                    else:
+                        item["cobertura_fatos"] = agentes.cobertura_fatos(cp, cand.id, em)
                     afirmacoes.extend(a)
                     lacunas.extend(l)
-                    out.append({"ticker": cand.ticker, "afirmacoes": len(a), "lacunas": len(l)})
+                    out.append(item)
                 return out
 
             ex.etapa("fundamentalista", [x.id for x in profundos], _fund)
@@ -198,7 +210,7 @@ def rodar(c, cf, cp, pedido: dict, *, dados=None, exe=None, em: date | None = No
             def _valuation():
                 out = []
                 for cand in profundos:
-                    a, l = agentes.valuation(cand, dados, sujeito)
+                    a, l = agentes.valuation(cand, dados, sujeito, em=em, cp=cp)
                     afirmacoes.extend(a)
                     lacunas.extend(l)
                     out.append({"ticker": cand.ticker, "estimativas": len(a)})
@@ -347,7 +359,7 @@ def trabalhar(limite: int = 3, *, cf=None, c=None, cp=None, dados=None, exe=None
             if cp is not None:
                 pilha.callback(cp.close)
         if dados is None:
-            dados = _dados()
+            dados = _dados(em)
             pilha.callback(_fechar_dados, dados)
         feitos = []
         for pedido in fila.pendentes(cf, c)[:limite]:
@@ -366,10 +378,11 @@ def _abrir_pesquisa():
         return None
 
 
-def _dados():
+def _dados(em: date | None = None):
+    """Leitura de mercado/triagem cortada em `em` (hoje se omitido): nada publicado depois entra."""
     from ..teses.evidencia import Dados
 
-    return Dados()
+    return Dados(hoje=em or date.today())
 
 
 def _fechar_dados(dados) -> None:

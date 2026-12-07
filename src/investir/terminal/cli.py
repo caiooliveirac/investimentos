@@ -149,7 +149,7 @@ def _executar_entrega2_leitura(args):
             cp = investigacoes._abrir_pesquisa()
             if cp is not None:
                 recursos.callback(cp.close)
-            dados = investigacoes._dados()
+            dados = investigacoes._dados(args.data)
             recursos.callback(investigacoes._fechar_dados, dados)
             try:
                 q = consulta.restringir(consulta.interpretar(args.pergunta, c), args.universo)
@@ -253,7 +253,7 @@ def _executar_entrega2(args):
         cp = investigacoes._abrir_pesquisa()
         if cp is not None:
             recursos.callback(cp.close)
-        dados = investigacoes._dados()
+        dados = investigacoes._dados(getattr(args, "data", None))
         recursos.callback(investigacoes._fechar_dados, dados)
         if args.grupo == "investigar":
             r = investigacoes.iniciar(cf, c, cp, args.pergunta, args.universo, args.profundidade, "cli", "cli",

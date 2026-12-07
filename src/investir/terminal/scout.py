@@ -90,16 +90,29 @@ def margem_ebit(cp, emissor: str, em: date) -> dict | None:
 def medir(metrica: str, linha: dict, em: date, cp=None, dados=None) -> dict:
     """Devolve {valor, as_of, ref, ...} ou {indisponivel: motivo}."""
     try:
+        historico = em < date.today()
         if metrica == "universo:receita":
+            if linha.get("pais") == "US" and historico:
+                return {"indisponivel": "receita dos frames SEC é descritiva, sem data de arquivamento; não point-in-time"}
+            if linha.get("pais") == "BR" and historico:
+                # A receita do universo é da última carga: na consulta histórica vale só o fato publicado até `em`.
+                an = F.anuais(cp, linha["id"], "receita", em) if cp is not None else []
+                if not an:
+                    return {"indisponivel": f"receita anual publicada até {em} ausente nos fatos; a do universo é "
+                                            "da última carga (sem prova histórica)"}
+                f = an[-1]
+                return {"valor": f.valor, "as_of": f.publicado_em, "ref": [f.id], "moeda": f.unidade,
+                        "metodo": f"fato anual publicado até {em} (exercício {f.fim})"}
             if linha.get("receita") is None:
                 return {"indisponivel": "receita anual ausente no universo"}
             m = {"valor": linha["receita"], "as_of": None, "ref": [linha.get("receita_ref")], "moeda": linha.get("moeda")}
             if linha.get("pais") == "US":
-                if em < date.today():
-                    return {"indisponivel": "receita dos frames SEC é descritiva, sem data de arquivamento; não point-in-time"}
                 m.update(metodo=universo_cache.PORTE_DESCRITIVO, point_in_time=False)
             return m
         if metrica == "universo:liquidez_brl":
+            if historico:
+                return {"indisponivel": f"liquidez do universo é da última carga, sem histórico até {em}; "
+                                        "recusada na consulta histórica"}
             if linha.get("liquidez_brl") is None:
                 return {"indisponivel": "liquidez só existe com mercado.sqlite (B3)"}
             return {"valor": linha["liquidez_brl"], "as_of": None, "ref": ["mercado.sqlite:tecnico"]}
@@ -114,7 +127,15 @@ def medir(metrica: str, linha: dict, em: date, cp=None, dados=None) -> dict:
             return {"indisponivel": f"{metrica} só existe para ações da B3"}
         leitura = dados.ler(Medida(metrica=metrica, operador=">", limiar=0), linha["ticker"], linha["id"])
         if leitura is None:
+            futura = getattr(dados, "triagem_rejeitada", None) if metrica.startswith("triagem:") else None
+            if futura:
+                return {"indisponivel": f"{metrica} só existe em base posterior a {em} (base futura rejeitada)"}
             return {"indisponivel": f"{metrica} sem dado local"}
+        data = str(leitura.data or "")[:10]
+        if data and data > em.isoformat():
+            return {"indisponivel": f"{metrica} só existe em base posterior a {em} (base futura rejeitada)"}
+        if not data and historico:
+            return {"indisponivel": f"{metrica} sem data: não é possível provar que existia em {em}"}
         return {"valor": leitura.valor, "as_of": leitura.data, "ref": [leitura.fonte]}
     except sqlite3.Error as exc:
         return {"indisponivel": f"erro de leitura: {exc}"}
@@ -300,6 +321,10 @@ def triar(c, consulta: Consulta, em: date | None = None, limite: int = 20, cp=No
                                    -(achados[x.id]["linha"].get("liquidez_brl") or 0), x.ticker))
     if not universo:
         lacunas_gerais.append("universo vazio: acompanhe a rotina de carga no Research Desk")
+    if em < date.today():
+        lacunas_gerais.append(
+            f"consulta histórica em {em}: universo, listagem e setor vêm da última carga do terminal, sem "
+            "reconstrução point-in-time integral (empresas deslistadas ou reclassificadas podem faltar ou sobrar)")
     excluidos.sort(key=lambda e: e["ticker"])
     corpo = {"consulta": consulta.model_dump(mode="json"), "em": em.isoformat(),
              "candidatos": [x.model_dump(mode="json") for x in candidatos[:limite]], "excluidos": excluidos}
@@ -308,4 +333,36 @@ def triar(c, consulta: Consulta, em: date | None = None, limite: int = 20, cp=No
         "candidatos": candidatos[:limite], "total_antes_do_limite": len(candidatos), "excluidos": excluidos,
         "fora_do_universo": sorted(fora.values(), key=lambda f: f["no"]), "lacunas": lacunas_gerais,
         "hash": hash_conteudo(corpo), "metricas_conhecidas": {f.metrica: METRICAS[f.metrica] for f in consulta.filtros},
+        "cobertura": cobertura(candidatos, em, cp),
     }
+
+
+def cobertura(candidatos: list[Candidato], em: date, cp=None) -> dict:
+    """Quantos candidatos têm porte conhecido, descritivo (EUA) ou desconhecido e fatos conhecidos em `em`.
+
+    Sem imputar zero: porte ausente é contado como desconhecido, e sem pesquisa.sqlite os fatos ficam "não medidos".
+    """
+    historico = em < date.today()
+    out = {"candidatos": len(candidatos), "porte_conhecido": 0, "porte_descritivo": 0, "porte_desconhecido": 0,
+           "fatos_conhecidos": None, "sem_fatos": None, "point_in_time_integral": False,
+           "universo": "última carga do terminal" + (f" (não reconstruído para {em})" if historico else "")}
+    for x in candidatos:
+        if x.porte is None:
+            out["porte_desconhecido"] += 1
+        elif x.pais == "US" or x.porte_tipo == "descritivo":
+            out["porte_descritivo"] += 1
+        else:
+            out["porte_conhecido"] += 1
+    if cp is not None:
+        com = 0
+        for x in candidatos:
+            try:
+                r = cp.execute("SELECT 1 FROM fatos WHERE emissor=? AND publicado_em <= ? AND fim <= ? LIMIT 1",
+                               (x.id, em.isoformat(), em.isoformat())).fetchone()
+            except sqlite3.Error:
+                return out | {"fatos_motivo": "erro de leitura em pesquisa.sqlite"}
+            com += r is not None
+        out["fatos_conhecidos"], out["sem_fatos"] = com, len(candidatos) - com
+    else:
+        out["fatos_motivo"] = "pesquisa.sqlite ausente: fatos não medidos"
+    return out

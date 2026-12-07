@@ -1,0 +1,5 @@
+# uv run pytest -q (suite completa, usuário sem privilégio; commit 94e411a, após a correção de 'trabalhar' sem --data)
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+922 passed, 1 skipped, 1 warning in 484.96s (0:08:04)
