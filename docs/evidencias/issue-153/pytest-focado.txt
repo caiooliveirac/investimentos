@@ -1,0 +1,2 @@
+# uv run pytest -q tests/test_terminal_descoberta.py tests/test_teses.py tests/test_pesquisa.py tests/test_triagem.py tests/test_ingestao_sec.py tests/test_deploy.py
+301 passed, 1 warning in 346.57s (0:05:46)
