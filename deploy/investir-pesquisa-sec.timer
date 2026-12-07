@@ -1,0 +1,10 @@
+[Unit]
+Description=Investir: atende pedidos de ingestão SEC a cada 15 minutos
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
