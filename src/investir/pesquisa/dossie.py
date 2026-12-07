@@ -238,7 +238,7 @@ def verificar_aplicabilidade(pais: str, *, setor: str | None = None, classe: str
     if n == 6798:
         return False, "REIT (SIC 6798): distribui resultado imobiliário; FCFF genérico não se aplica", None
     if _na_faixa(n, [(6000, 6499), (6700, 6799)]) or _FIN_US.search(texto):
-        return False, (f"financeira (SIC {n if n is not None else 'n/d'} {texto.strip()}): dívida é matéria-prima; "
+        return False, (f"financeira ({texto.strip() or f'SIC {n}'}): dívida é matéria-prima; "
                        "FCFF genérico não se aplica"), None
     ressalva = (RESSALVA_REGULADA if _na_faixa(n, _SIC_REGULADA)
                 else RESSALVA_COMMODITY if _na_faixa(n, _SIC_COMMODITY) else None)
@@ -438,8 +438,9 @@ def resolver_empresa(c: sqlite3.Connection, identificador: str, *, mercado_sqlit
         industria = industria_us(sic)
     if industria is None:
         industria = PADRAO
-        lac.append(f"indústria Damodaran sem mapeamento para setor '{setor_mercado or setor_fonte or sic or 'n/d'}': "
-                   f"usado '{PADRAO}' (β e ROC de mercado amplo, não do setor)")
+        if aplic:
+            lac.append(f"indústria Damodaran sem mapeamento para setor '{setor_mercado or setor_fonte or sic or 'n/d'}': "
+                       f"usado '{PADRAO}' (β e ROC de mercado amplo, não do setor)")
     tk = d.get("ticker") or ticker or eid.split(":", 1)[1]
     receita = d.get("receita")
     if receita is None and eid.startswith(("cvm:", "sec:")):

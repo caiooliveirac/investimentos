@@ -13,6 +13,9 @@ from .valuation import Entradas, dcf, reverso
 
 
 def _entradas(p: dict, julgamentos: dict[str, float] | None) -> Entradas:
+    if not p.get("premissas") or p.get("dcf_base") is None:
+        motivo = (p.get("aplicabilidade") or {}).get("motivo") or "pacote sem premissas"
+        raise ValueError(f"pacote sem DCF (FCFF não aplicável): {motivo}")
     base = {k: v["valor"] for k, v in p["premissas"].items()} | (julgamentos or {})
     desconhecidas = set(julgamentos or {}) - set(p["premissas"])
     if desconhecidas:
