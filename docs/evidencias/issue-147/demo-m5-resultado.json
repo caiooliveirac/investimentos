@@ -1,0 +1,117 @@
+{
+  "data_base": "2025-06-30",
+  "chamadas_llm": 0,
+  "emissores_fora_dos_pilotos": {
+    "BR": {
+      "ticker": "FICT3",
+      "emissor": "cvm:99001",
+      "moeda": "BRL",
+      "hash_congelado": "4bfc2d8b7aedf2186549e94c363c4485c4d9e3b1fd57ec84656da311e5798898",
+      "reproduzido_identico_apos_mutacao_banco": true,
+      "crescimento_zero_valido_sem_lacuna": {
+        "raiz_reverso": 0.0,
+        "triagem_expectativa": 0.0,
+        "agentes_valuation_valor": 0.0,
+        "web_exibe_0_0_pct": true
+      },
+      "point_in_time_integral": false,
+      "taxa_base_5a": {
+        "descricao": "CAGR 5a de receita, CVM DFP publicada até 2025-06-30, consolidado, sem financeiras, receita inicial ≥ R$ 500 mi",
+        "alvo": 0.07781070709228516,
+        "emissores": 4,
+        "n": 19,
+        "p10": 0.050000000000000044,
+        "p25": 0.050000000000000044,
+        "p50": 0.08000000000000007,
+        "p75": 0.1200000000000001,
+        "p90": 0.1200000000000001,
+        "fracao_que_atingiu_alvo": 0.6842105263157895,
+        "percentil_do_alvo": 0.3157894736842105,
+        "mediana": 0.08000000000000007
+      }
+    },
+    "EUA": {
+      "ticker": "FICU",
+      "emissor": "sec:0000999001",
+      "moeda": "USD",
+      "hash_congelado": "df392aef4365a84b4488d5c8f3387738c087aa0a53e8ee5ae094278af92cf9e1",
+      "reproduzido_identico_apos_mutacao_banco": true,
+      "enfileiramento_deduplicado_pedidos": 1,
+      "ingestao_sec_simulada": {
+        "concluidos": 1,
+        "fatos_novos": 55,
+        "requisicoes_http_simuladas": 2,
+        "fila_intocada_pelo_trabalhador": true
+      },
+      "evidencias_fatos_pos_ingestao": 6,
+      "auditoria_reprovadas": 0,
+      "point_in_time_integral": false,
+      "limitacoes_pit": [
+        "fatos escolhidos por data de publicação <= data-base e fim do período <= data-base",
+        "Damodaran 2026-01 é posterior à data-base 2025-06-30: dado indisponível na época (anacronismo declarado)",
+        "taxa-base EUA recusada: frames XBRL da SEC não trazem data de arquivamento (filed) por valor, então não há como provar o que se sabia na data-base histórica"
+      ]
+    }
+  },
+  "ficha_web_html": {
+    "empresas_FICT3": {
+      "status": 200,
+      "bytes": 14943,
+      "link_ativo_BR": true,
+      "sem_grafico_duplicado": true,
+      "exibe_crescimento_zero": true,
+      "exibe_damodaran_pit": true
+    },
+    "ativo_FICT3": {
+      "status": 200,
+      "bytes": 6349,
+      "link_ficha_pesquisa": true,
+      "tem_grafico_mercado": true
+    },
+    "empresas_FICU": {
+      "status": 200,
+      "bytes": 18922,
+      "badge_sec_disponivel": true,
+      "link_edgar_publico": true,
+      "candidatos_investigacao": true
+    },
+    "somente_leitura_pesquisa_sqlite": true,
+    "palavras_proibidas_recomendacao": 0
+  },
+  "controles_negativos": {
+    "nao_aplicaveis_fcff": {
+      "BANC3": {
+        "aplicavel": false,
+        "motivo": "financeira/holding (Intermediários Financeiros Bancos): dívida é matéria-prima, valor por patrimônio ou lucro distribuível; FCFF genérico não se aplica",
+        "dcf_base": null
+      },
+      "FIIX11": {
+        "aplicavel": false,
+        "motivo": "FII: fundo distribui resultado de carteira; FCFF genérico não se aplica",
+        "dcf_base": null
+      },
+      "FBNK": {
+        "aplicavel": false,
+        "motivo": "financeira (SIC 6022 State commercial banks): dívida é matéria-prima; FCFF genérico não se aplica",
+        "dcf_base": null
+      },
+      "REIX": {
+        "aplicavel": false,
+        "motivo": "fundo/REIT/ETF (SIC 6798 Real Estate Investment Trusts): FCFF genérico não se aplica",
+        "dcf_base": null
+      }
+    },
+    "sec_bloqueada_sem_ua": {
+      "status": "bloqueada",
+      "http_sem_ua": 0
+    },
+    "terminal_nao_escreve_pesquisa": true,
+    "pacote_adulterado_sem_numeros": true,
+    "ciks_invalidos_rejeitados": {
+      "sec.validar_cik": true,
+      "fila.pedir_sec": true,
+      "dossie.resolver_empresa": true,
+      "DocumentoSEC": true
+    }
+  }
+}

@@ -1,0 +1,8 @@
+$ git diff --check
+$ git diff --check origin/main...HEAD
+$ python3 scripts/checar_pr.py --base origin/main
+git diff --check: ok
+Segredos/dados locais: 722 arquivos; 0 ocorrências.
+$ python3 scripts/checar_pr.py --base mission/147
+git diff --check: ok
+Segredos/dados locais: 722 arquivos; 0 ocorrências.
