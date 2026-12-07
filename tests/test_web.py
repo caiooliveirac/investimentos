@@ -1322,6 +1322,7 @@ def test_caminhos_web_fecham_conexoes_inclusive_erros(painel, home, monkeypatch)
                          ("/politica", 200), ("/mercado", 200), ("/radar", 200),
                          ("/radar/ideia/999", 404), ("/teses", 200), (f"/teses/{tid}", 200),
                          ("/teses/999", 404), ("/desk", 200), ("/explorador", 200),
+                         ("/empresas", 200), ("/empresas/WEGE3", 404),
                          ("/api/saude", 200), ("/saude/pronto", 200)):
         assert painel.get(rota).status_code == codigo, rota
         conferir_fechadas()
@@ -1699,3 +1700,270 @@ def test_saude_leitor_cartas_visivel_e_sem_vazamento_de_sentinelas(cliente, chav
             "/caminho/privado",
         ):
             assert sentinela not in corpo
+
+
+# ------------------------------------------------------------------ ficha de pesquisa da empresa (issue #150)
+import hashlib
+import sys
+import types
+
+
+def _pacote_fixture(ticker, emissor, *, moeda="BRL", crescimento=0.0, aplicavel=True, motivo="",
+                    nome="Empresa Artificial Ltda."):
+    """Pacote congelado artificial no formato do contrato de t1 (unidade/fonte/data por premissa)."""
+    from investir.pesquisa import dossie
+
+    p = {
+        "metodo": "pesquisa-fixture-150",
+        "empresa": {"ticker": ticker, "emissor": emissor, "nome": nome, "moeda": moeda,
+                    "pais_damodaran": "Brazil" if moeda == "BRL" else "United States"},
+        "data_base": "2026-11-30",
+        "aviso": "Pesquisa, não recomendação.",
+        "preco": {"valor": 30.0 if moeda == "BRL" else 45.0, "data": "2026-11-28", "moeda": moeda, "ref": "sfixture"},
+        "premissas": {
+            "receita_base": {"valor": 5e11, "unidade": moeda, "origem": "TTM", "fonte": "DFP 2025 (fixture)",
+                             "data": "2026-03-01"},
+            "crescimento_5a": {"valor": 0.05, "unidade": "fracao", "origem": "regressão à média (regra mecânica)",
+                               "fonte": "taxa-base (fixture)", "data": "2026-11-30"},
+            "margem_alvo": {"valor": 0.22, "unidade": "fracao", "origem": "média da margem EBIT em 5 exercícios",
+                            "fonte": "DFP 2021-2025 (fixture)", "data": "2026-03-01"},
+            "wacc_inicial": {"valor": 0.12, "unidade": "fracao", "origem": "WACC calculado", "fonte": "Damodaran jan/2026",
+                             "data": "2026-11-30"},
+            "acoes": {"valor": 1.3e10, "unidade": "acoes", "origem": "ações em circulação", "fonte": "DFP 2025 (fixture)",
+                      "data": "2026-03-01"},
+            "anos_convergencia": {"valor": 5, "unidade": "anos", "origem": "regra: convergência em 5 anos",
+                                  "fonte": "regra declarada", "data": "2026-11-30"},
+        },
+        "custo_capital": {"wacc": 0.12, "rf": 0.06, "erp": 0.05, "beta": 1.1},
+        "reverso": {
+            "crescimento_5a": {"variavel": "crescimento_5a", "preco": 30.0, "raizes": [crescimento],
+                               "faixa": [-0.2, 0.6], "diagnostico": "solução única" if crescimento is not None else "sem solução"},
+            "margem_alvo": {"raizes": [0.18], "diagnostico": "solução única"},
+            "wacc": {"raizes": [0.15], "diagnostico": "solução única"},
+        },
+        "implicito": {"taxa_base_5a": {"descricao": "CVM DFP 2014-2025, consolidado, sem financeiras (fixture)",
+                                       "n": 120, "alvo": crescimento, "percentil_do_alvo": 0.25,
+                                       "fracao_que_atingiu_alvo": 0.75, "mediana": 0.07}},
+        "aplicabilidade": {"aplicavel": aplicavel, "motivo": motivo},
+        "cobertura": {"faltando": []},
+        "point_in_time": ["fatos escolhidos por data de publicação; o universo da carga atual não é point-in-time"],
+        "lacunas": ["preço de fonte única (COTAHIST); sem conferência cruzada"],
+        "referencias": {"fatos": {}, "series": {}, "calculos": {}},
+    }
+    p["hash"] = dossie.hash_pacote(p)
+    return p
+
+
+def _gravar_pacote(home, p):
+    d = home / "pesquisa" / "dossies" / p["empresa"]["ticker"]
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{p['data_base']}-{p['hash'][:12]}-pacote.json"
+    f.write_text(json.dumps(p, ensure_ascii=False))
+    return f
+
+
+def _fato(emissor, conceito, valor, unidade, *, inicio=None, fim="2025-12-31", publicado="2026-03-01",
+          documento="DFP 2025 v1 (fixture)", artefato, localizador="DFP, conta 3.01 (fixture)", origem="3.01"):
+    return {"emissor": emissor, "conceito": conceito, "valor": valor, "unidade": unidade, "inicio": inicio,
+            "fim": fim, "publicado_em": publicado, "documento": documento, "artefato": artefato,
+            "localizador": localizador, "origem": origem}
+
+
+@pytest.fixture
+def pesquisa_demo(home):
+    """BR (PETR4) e EUA (FN) fora dos pilotos, com fatos, pacotes, triagem e estados SEC artificiais."""
+    from investir.pesquisa import banco as pbanco, fatos as pfatos
+    from investir.terminal import fila as tfila
+
+    sha_br = hashlib.sha256(b"artefato artificial BR issue-150").hexdigest()
+    sha_us = hashlib.sha256(b"artefato artificial EUA issue-150").hexdigest()
+    with closing_(pbanco.conectar()) as cp:
+        cp.execute("INSERT OR IGNORE INTO artefatos VALUES (?,?,?,?,?,?,?,?)",
+                   (sha_br, "https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?artificial=150", "cvm",
+                    "2026-03-02T00:00:00+00:00", 1000, "application/zip", "brutos/artificial-150.zip", "fixture artificial"))
+        cp.execute("INSERT OR IGNORE INTO artefatos VALUES (?,?,?,?,?,?,?,?)",
+                   (sha_us, "https://data.sec.gov/api/xbrl/companyfacts/CIK0001408710.json", "sec",
+                    "2026-08-16T00:00:00+00:00", 2000, "application/json", "brutos/artificial-150-us.json", "fixture artificial"))
+        cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                   ("cvm:9512", "Petrobras (fixture artificial)", "BR", "BRL", None, None, '["PETR4", "PETR3"]', "Petróleo e Gás"))
+        cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                   ("sec:0001408710", "Fabrinet (fixture artificial)", "US", "USD", None, "0001408710", '["FN"]', "SIC 3672"))
+        cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                   ("sec:0001633978", "First Solar (fixture artificial)", "US", "USD", None, "0001633978", '["FSLR"]', "SIC 3674"))
+        cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                   ("sec:0001463101", "Enphase (fixture artificial)", "US", "USD", None, "0001463101", '["ENPH"]', "SIC 3674"))
+        pfatos.gravar(cp, [
+            _fato("cvm:9512", "receita", 5e11, "BRL", inicio="2025-01-01", artefato=sha_br),
+            _fato("cvm:9512", "ebit", 1.5e11, "BRL", inicio="2025-01-01", artefato=sha_br),
+            _fato("cvm:9512", "lucro_liquido", 1e11, "BRL", inicio="2025-01-01", artefato=sha_br),
+            _fato("cvm:9512", "fco", 2e11, "BRL", inicio="2025-01-01", artefato=sha_br),
+            _fato("cvm:9512", "capex", 8e10, "BRL", inicio="2025-01-01", artefato=sha_br),
+            _fato("cvm:9512", "patrimonio_liquido", 4e11, "BRL", artefato=sha_br),
+            _fato("cvm:9512", "caixa", 6e10, "BRL", artefato=sha_br),
+            _fato("cvm:9512", "emprestimos_cp", 2e10, "BRL", artefato=sha_br),
+            _fato("cvm:9512", "emprestimos_lp", 3e11, "BRL", artefato=sha_br),
+            _fato("cvm:9512", "acoes_em_circulacao", 1.3e10, "acoes", artefato=sha_br),
+            _fato("sec:0001408710", "receita", 3e9, "USD", inicio="2025-01-01", publicado="2026-08-15",
+                  documento="10-K 0001408710-26-000012", artefato=sha_us,
+                  localizador="companyfacts us-gaap:Revenues accn=0001408710-26-000012 (fixture)", origem="us-gaap:Revenues"),
+            _fato("sec:0001408710", "ebit", 4e8, "USD", inicio="2025-01-01", publicado="2026-08-15",
+                  documento="10-K 0001408710-26-000012", artefato=sha_us, origem="us-gaap:OperatingIncomeLoss"),
+            _fato("sec:0001408710", "acoes_em_circulacao", 3.6e7, "acoes", publicado="2026-08-15",
+                  documento="10-K 0001408710-26-000012", artefato=sha_us, origem="dei:EntityCommonStockSharesOutstanding"),
+        ])
+    _gravar_pacote(home, _pacote_fixture("PETR4", "cvm:9512", crescimento=0.0, nome="Petrobras (fixture artificial)"))
+    _gravar_pacote(home, _pacote_fixture("FN", "sec:0001408710", moeda="USD", crescimento=0.08,
+                                         nome="Fabrinet (fixture artificial)"))
+    _gravar_pacote(home, _pacote_fixture("BBAS3", "cvm:0", aplicavel=False,
+                                         motivo="banco: o caixa operacional mistura captação e empréstimos; "
+                                                "o FCFF genérico não separa o negócio financeiro",
+                                         nome="Banco do Brasil (fixture artificial)"))
+    tri = {"versao": "triagem-0.1.0", "data_base": "2026-11-30", "universo": 1,
+           "linhas": [{"ticker": "FLRY3", "nome": "Fleury (fixture artificial)", "setor": "Serviços médicos",
+                       "hash_pacote": hashlib.sha256(b"pacote triagem fixture").hexdigest(), "preco": 15.0, "wacc": 0.11,
+                       "expectativa": {"crescimento_exigido_5a": 0.0, "diagnostico": "solução única",
+                                       "percentil_taxa_base": 0.1, "fracao_que_entregou": 0.9, "amostra": 150,
+                                       "retorno_implicito": 0.14},
+                       "qualidade": {}, "lacunas": ["amostra da taxa-base sem prova de disponibilidade na época"],
+                       "ressalva_setor": None}],
+           "fora": [{"ticker": "BBDC4", "motivo": "financeira/holding (Intermediários Financeiros): FCFF não se aplica"}],
+           "falhas": []}
+    d = home / "pesquisa" / "triagem"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "2026-11-30.json").write_text(json.dumps(tri, ensure_ascii=False))
+    with closing_(tfila.abrir()) as cf:
+        cf.execute("CREATE TABLE IF NOT EXISTS pedidos_sec (id INTEGER PRIMARY KEY AUTOINCREMENT, cik TEXT NOT NULL, "
+                   "estado TEXT NOT NULL, ts TEXT NOT NULL)")
+        cf.execute("INSERT INTO pedidos_sec(cik, estado, ts) VALUES ('0001633978', 'pendente', '2026-12-01T10:00:00+00:00')")
+        cf.commit()
+    return home
+
+
+def test_empresa_br_mostra_fatos_premissas_dcf_reverso_zero_e_lacunas(painel, pesquisa_demo):
+    db = pesquisa_demo / "pesquisa" / "pesquisa.sqlite"
+    antes = db.read_bytes()
+    r = painel.get("/empresas/PETR4")
+    assert r.status_code == 200
+    t = r.text
+    for bloco in ("Fatos oficiais e fontes", "DCF reverso e taxa-base", "Premissas do pacote congelado", "Lacunas"):
+        assert bloco in t, bloco
+    # fatos com valor, período, data de publicação e link público do documento
+    assert "Receita" in t and "R$ 500,0 bi" in t and "01 jan 2025 – 31 dez 2025" in t and "01 mar 2026" in t
+    assert "DFP 2025 v1 (fixture)" in t
+    assert 'href="https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?artificial=150"' in t
+    assert 'rel="noopener noreferrer"' in t and 'target="_blank"' in t
+    assert "13.000.000.000 ações" in t
+    # crescimento exigido exatamente zero aparece como 0,0%, nunca como lacuna
+    assert "0,0% a.a." in t and "solução única" in t
+    assert "Sem raiz de crescimento" not in t and "sem solução" not in t
+    # premissas com unidade, regra, fonte e data + hash curto e data-base
+    assert "receita base" in t and "fracao" in t and "regressão à média (regra mecânica)" in t
+    assert "DFP 2025 (fixture)" in t and "taxa-base (fixture)" in t
+    p = json.loads(next((pesquisa_demo / "pesquisa" / "dossies" / "PETR4").glob("*-pacote.json")).read_text())
+    assert p["hash"][:12] in t and "30 nov 2026" in t
+    # comparação com a taxa-base e lacunas do pacote
+    assert "percentil 25,0%" in t and "75,0% da amostra atingiu" in t and "amostra 120" in t
+    assert "preço de fonte única (COTAHIST)" in t
+    assert "Point-in-time:" in t and "não é point-in-time" in t
+    assert db.read_bytes() == antes  # somente leitura
+
+
+def test_empresa_eua_mostra_fatos_sec_com_link_edgar(painel, pesquisa_demo):
+    r = painel.get("/empresas/FN")
+    assert r.status_code == 200
+    t = r.text
+    assert "Fabrinet (fixture artificial)" in t and "Fatos SEC disponíveis" in t
+    assert "10-K 0001408710-26-000012" in t and "15 ago 2026" in t
+    assert ('href="https://www.sec.gov/Archives/edgar/data/1408710/000140871026000012/'
+            '0001408710-26-000012-index.htm"') in t
+    assert "US$ 3,0 bi" in t and "8,0% a.a." in t
+    assert "Premissas do pacote congelado" in t
+
+
+def test_empresa_financeira_mostra_por_que_dcf_nao_se_aplica(painel, pesquisa_demo):
+    # banco com pacote congelado que declara não aplicabilidade
+    r = painel.get("/empresas/BBAS3")
+    assert r.status_code == 200  # abre mesmo fora do grafo/mercado, por haver pacote
+    t = r.text
+    assert "DCF FCFF genérico não se aplica a BBAS3" in t
+    assert "o caixa operacional mistura captação e empréstimos" in t
+    assert "Crescimento exigido" not in t and "0,0% a.a." not in t
+    # financeira excluída da triagem (sem pacote): o motivo registrado aparece
+    b = painel.get("/empresas/BBDC4")
+    assert b.status_code == 200 and "FCFF não se aplica" in b.text
+
+
+def test_empresa_eua_sem_fatos_mostra_estado_sec_e_lacuna(painel, pesquisa_demo, monkeypatch):
+    monkeypatch.delenv("INVESTIR_SEC_UA", raising=False)
+    t = painel.get("/empresas/FSLR").text
+    assert "Ingestão SEC na fila" in t and "Nenhum fato oficial de FSLR" in t
+    assert "ingestão sec de fslr" in t.lower()  # lacuna unificada
+    # sem pedido e sem contato configurado: bloqueio de configuração, sem vazar o valor do UA
+    e = painel.get("/empresas/ENPH").text
+    assert "bloqueada" in e and "Falta configurar INVESTIR_SEC_UA" in e
+    # contrato de t2 (ingestao_sec.estado_cik) tem precedência quando existir
+    fake = types.SimpleNamespace(estado_cik=lambda cp, cf, cik: {"estado": "indisponivel", "detalhe": "EDGAR fora do ar (fixture)"})
+    monkeypatch.setitem(sys.modules, "investir.terminal.ingestao_sec", fake)
+    i = painel.get("/empresas/FSLR").text
+    assert "SEC indisponível" in i and "EDGAR fora do ar (fixture)" in i
+
+
+def test_pacote_adulterado_ou_ilegivel_vira_lacuna_sem_numeros(painel, home):
+    p = _pacote_fixture("TOTS3", "cvm:19330", crescimento=0.07)
+    f = _gravar_pacote(home, p)
+    adulterado = json.loads(f.read_text())
+    adulterado["preco"]["valor"] = 999999.0
+    adulterado["reverso"]["crescimento_5a"]["raizes"] = [0.99]
+    f.write_text(json.dumps(adulterado, ensure_ascii=False))  # hash antigo, conteúdo novo
+    r = painel.get("/empresas/TOTS3")
+    assert r.status_code == 200
+    assert "hash divergente" in r.text and "999.999" not in r.text and "999999" not in r.text
+    assert "99,0% a.a." not in r.text and "Premissas" not in r.text.replace("Premissas do pacote congelado", "")
+    f.write_text("conteúdo artificial ilegível")
+    r2 = painel.get("/empresas/TOTS3")
+    assert r2.status_code == 200 and "ilegível" in r2.text
+
+
+def test_triagem_br_com_crescimento_zero_sem_pacote_individual(painel, pesquisa_demo):
+    r = painel.get("/empresas/FLRY3")
+    assert r.status_code == 200
+    t = r.text
+    assert "0,0% a.a." in t and "triagem triagem-0.1.0 de 30 nov 2026" in t
+    assert "percentil 10,0%" in t and "90,0% da amostra atingiu" in t and "amostra 150" in t
+    assert "Sem raiz de crescimento" not in t
+    assert "amostra da taxa-base sem prova de disponibilidade na época" in t
+    assert "Premissas do pacote congelado" not in t  # sem pacote individual, nada de premissas inventadas
+
+
+def test_link_bidirecional_empresas_ativo_sem_duplicar_calculos(painel, pesquisa_demo, mercado_demo, terminal_demo):
+    w = painel.get("/empresas/PETR4")
+    assert w.status_code == 200
+    assert 'href="/ativo/PETR4"' in w.text and "Cotações, gráfico, nota e notícias" in w.text
+    # a ficha de pesquisa não duplica o gráfico nem os cálculos de mercado
+    assert "grafico.js" not in w.text and 'data-serie="/api/serie' not in w.text
+    a = painel.get("/ativo/PETR4")
+    assert a.status_code == 200
+    assert 'href="/empresas/PETR4"' in a.text and "Ficha de pesquisa: fatos, premissas e DCF reverso" in a.text
+    assert "grafico.js" in a.text  # o gráfico continua só na ficha de mercado
+    lista = painel.get("/empresas").text
+    assert 'href="/empresas/PETR4"' in lista and 'href="/empresas/FN"' in lista and 'href="/empresas/FLRY3"' in lista
+
+
+def test_investigacoes_mostram_candidatos_e_afirmacoes(painel, pesquisa_demo, terminal_demo):
+    t = painel.get("/empresas/MU").text
+    assert 'href="/desk/1"' in t and "1º de 4" in t
+    assert "Candidatos nesta investigação" in t and 'href="/empresas/NVDA"' in t
+    assert painel.get("/empresas/ZZZZ9").status_code == 404
+
+
+def test_ficha_pesquisa_exige_autenticacao(cliente, chave, pesquisa_demo):
+    assert cliente.get("/empresas/PETR4").status_code == 403
+    assert cliente.get("/empresas/PETR4", headers=h(token(chave))).status_code == 200
+
+
+def test_ficha_pesquisa_sem_bases_nao_cria_nada_nem_quebra(painel, home, tmp_path, monkeypatch):
+    ausente = tmp_path / "home-pesquisa-inexistente"
+    monkeypatch.setenv("INVESTIR_HOME", str(ausente))
+    assert painel.get("/empresas").status_code == 200
+    assert painel.get("/empresas/PETR4").status_code == 404
+    assert not ausente.exists()
