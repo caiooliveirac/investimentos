@@ -1029,3 +1029,128 @@ def test_carga_e_falsificadores_respeitam_permissoes_das_units_no_disco(tmp_path
         (home / "radar").chmod(0o755)
         (home / "terminal-fila").chmod(0o755)
         merc.chmod(0o644)
+
+
+def test_pesquisa_sec_endurecida_escreve_so_em_pesquisa_e_agenda_15_minutos():
+    svc = _parse_unit(DEPLOY / "investir-pesquisa-sec.service")["Service"]
+    carga = _parse_unit(DEPLOY / "investir-terminal-carga.service")["Service"]
+    for chave in ("Type", "User", "Group", "WorkingDirectory", "Environment", "Nice", "NoNewPrivileges",
+                  "ProtectSystem", "ProtectHome", "PrivateTmp", "PrivateDevices", "ProtectKernelTunables",
+                  "ProtectKernelModules", "ProtectControlGroups", "RestrictAddressFamilies", "RestrictNamespaces",
+                  "LockPersonality", "MemoryDenyWriteExecute", "CapabilityBoundingSet", "ReadOnlyPaths",
+                  "EnvironmentFile"):
+        assert svc[chave] == carga[chave], chave
+    assert svc["EnvironmentFile"] == ["-/etc/investir/radar.env"]
+    assert svc["ExecStart"] == ["/opt/investir/.venv/bin/investir-pesquisa ingerir-sec --limite 5"]
+    assert svc["ReadOnlyPaths"] == ["/var/lib/investir"]
+    assert svc["ReadWritePaths"] == ["/var/lib/investir/pesquisa"]
+    assert svc["CapabilityBoundingSet"] == [""]
+    texto = (DEPLOY / "investir-pesquisa-sec.service").read_text()
+    assert "INVESTIR_SEC_UA" not in texto and "terminal-fila" not in svc["ReadWritePaths"][0]
+    timer = _parse_unit(DEPLOY / "investir-pesquisa-sec.timer")
+    assert timer["Timer"]["OnCalendar"] == ["*:0/15"]
+    assert timer["Timer"]["Persistent"] == ["true"]
+    assert timer["Timer"]["RandomizedDelaySec"] == ["60"]
+    assert timer["Install"]["WantedBy"] == ["timers.target"]
+    units = _units_no_atualizar(ATUALIZAR.read_text(encoding="utf-8"))
+    assert "investir-pesquisa-sec.service" in units and "investir-pesquisa-sec.timer" in units
+    # As units existentes mantêm exatamente a escrita de antes.
+    assert _parse_unit(DEPLOY / "investir-terminal.service")["Service"]["ReadWritePaths"] == [
+        "/var/lib/investir/terminal /var/lib/investir/terminal-fila"]
+    assert _parse_unit(DEPLOY / "investir-pesquisa.service")["Service"]["ReadWritePaths"] == [
+        "/var/lib/investir/pesquisa /var/lib/investir/radar"]
+    assert set(_parse_unit(DEPLOY / "investir-web.service")["Service"]["ReadWritePaths"]) == {
+        "-/var/lib/investir/radar", "-/var/lib/investir/teses", "-/var/lib/investir/terminal-fila"}
+
+
+_CODIGO_PESQUISA_SEC = r'''
+import json, os, sys
+from pathlib import Path
+import httpx
+from investir import sec_contato
+from investir.pesquisa import cli
+
+h = Path(os.environ["INVESTIR_HOME"])
+assert os.geteuid() != 0
+for p in (h, h / "terminal-fila", h / "terminal-fila/fila.sqlite", h / "terminal", h / "radar"):
+    assert not os.access(p, os.W_OK), p
+assert os.access(h / "pesquisa", os.W_OK)
+hits = []
+
+def responder(req):
+    hits.append(req.headers["User-Agent"])
+    if "/companyfacts/" in req.url.path:
+        corpo = {"entityName": "Fixture", "facts": {"us-gaap": {"Revenues": {"units": {"USD": [
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 10, "accn": "0000000101-25-000001",
+             "form": "10-K", "filed": "2025-02-01"}]}}}}}
+    else:
+        corpo = {"name": "Fixture", "tickers": ["FXT"], "sic": "1", "sicDescription": "X"}
+    return httpx.Response(200, json=corpo)
+
+cliente = httpx.Client
+httpx.Client = lambda *a, **kw: cliente(*a, **kw, transport=httpx.MockTransport(responder))
+sec_contato.time.sleep = lambda s: None
+codigo = cli.main(["ingerir-sec", "--limite", "5"])
+print("HITS", len(hits), hits == [os.environ["INVESTIR_SEC_UA"]] * len(hits), file=sys.stderr)
+sys.exit(codigo)
+'''
+
+
+def test_pesquisa_sec_respeita_permissoes_da_unit_no_disco():
+    """`investir-pesquisa ingerir-sec` grava só em pesquisa/ com o resto do home somente leitura."""
+    from investir.pesquisa import ingestao_sec
+
+    with tempfile.TemporaryDirectory(prefix="investir-pesquisa-sec-") as tmp:
+        home = Path(tmp) / "investir"
+        home.mkdir()
+        ambiente = {**os.environ, "INVESTIR_HOME": str(home), "INVESTIR_SEC_UA": "Pesquisa Fixture operador@invalid.test"}
+        ambiente.pop("INVESTIR_LLM", None)
+        antigo = os.environ.get("INVESTIR_HOME")
+        os.environ["INVESTIR_HOME"] = str(home)
+        try:
+            pesquisa_banco.conectar().close()
+            with closing(fila.abrir()) as cf:
+                assert fila.pedir_sec(cf, "101", "FXT", "terminal", "teste")["acao"] == "enfileirado"
+        finally:
+            if antigo is None:
+                os.environ.pop("INVESTIR_HOME", None)
+            else:
+                os.environ["INVESTIR_HOME"] = antigo
+        for d in ("terminal", "radar"):
+            (home / d).mkdir()
+            (home / d / "marcador.txt").write_text("x")
+
+        def foto() -> dict[str, bytes]:
+            return {str(p.relative_to(home)): (p.read_bytes() if p.is_file() else b"<dir>")
+                    for p in home.rglob("*") if not p.relative_to(home).parts[0] == "pesquisa"}
+
+        antes = foto()
+        identidade = {}
+        if os.geteuid() == 0:
+            usuario = pwd.getpwnam("nobody")
+            for p in [Path(tmp), *Path(tmp).rglob("*")]:
+                os.chown(p, usuario.pw_uid, usuario.pw_gid)
+            identidade = {"user": usuario.pw_uid, "group": usuario.pw_gid, "extra_groups": []}
+        somente_leitura = [(home / "terminal-fila" / "fila.sqlite", 0o444), (home / "terminal" / "marcador.txt", 0o444),
+                           (home / "radar" / "marcador.txt", 0o444), (home / "terminal-fila", 0o555),
+                           (home / "terminal", 0o555), (home / "radar", 0o555), (home, 0o555)]
+        try:
+            for p, modo in somente_leitura:
+                p.chmod(modo)
+            r = subprocess.run([sys.executable, "-c", _CODIGO_PESQUISA_SEC], capture_output=True, text=True,
+                               env=ambiente, cwd=tmp, **identidade)
+            assert r.returncode == 0, r.stderr
+            saida = json.loads(r.stdout)
+            assert saida["status"] == "ok" and saida["concluidos"] == 1
+            assert "HITS 2 True" in r.stderr
+            assert "operador@invalid.test" not in r.stdout
+        finally:
+            for p, _ in reversed(somente_leitura):
+                p.chmod(0o755 if p.is_dir() else 0o644)
+        assert foto() == antes  # nada fora de pesquisa/ mudou nem foi criado
+        with closing(pesquisa_banco.conectar(home / "pesquisa" / "pesquisa.sqlite")) as cp, \
+                closing(sqlite3.connect((home / "terminal-fila" / "fila.sqlite").as_uri() + "?mode=ro", uri=True)) as cf:
+            cf.row_factory = sqlite3.Row
+            assert cp.execute("SELECT COUNT(*) FROM fatos WHERE emissor='sec:0000000101'").fetchone()[0] == 1
+            assert ingestao_sec.estado_cik(cp, cf, "101")["estado"] == "disponivel"
+            assert fila.pendentes_sec(cf, cp) == []
