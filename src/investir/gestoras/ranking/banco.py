@@ -2,7 +2,9 @@
 
 Journal DELETE para permitir leitura segura pelo painel (ReadOnlyPaths).
 Tabelas de proveniência e resultado (`arquivos`, `execucoes`, `metricas`, `scores`) são só acréscimo;
-`veiculos`, `cotas`, `benchmarks` e `eventos_equipe` são cache reconstruível.
+`veiculos`, `veiculos_gestores`, `cotas`, `benchmarks` e `eventos_equipe` são cache reconstruível.
+`veiculos_gestores` (issue #161) guarda o CNPJ do gestor de cada veículo lido do cadastro CVM, em tabela
+aditiva para não alterar as 20 colunas de `veiculos` nem exigir `ALTER TABLE`.
 """
 
 from __future__ import annotations
@@ -59,6 +61,11 @@ CREATE TABLE IF NOT EXISTS veiculos (
 );
 CREATE INDEX IF NOT EXISTS veiculos_gestora ON veiculos(gestora, mandato);
 CREATE INDEX IF NOT EXISTS veiculos_estrategia ON veiculos(estrategia);
+
+CREATE TABLE IF NOT EXISTS veiculos_gestores (
+    veiculo TEXT PRIMARY KEY,
+    cnpj_gestor TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS cotas (
     veiculo TEXT NOT NULL,
