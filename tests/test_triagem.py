@@ -262,3 +262,43 @@ def test_gravar_radar_preserva_item_qualidade_vinculado_a_tese(c):
         r2 = {"data_base": "2026-08-15", "versao": "fixture", "linhas": [l_fora], "falhas": []}
         assert triagem.gravar_radar(radar, r2) == 0
         assert tuple(radar.execute("SELECT * FROM itens WHERE id=?", (iid,)).fetchone()) == antes
+
+
+def test_rodar_preserva_crescimento_zero_salva_pacote_e_separa_nao_aplicavel(tmp_path, monkeypatch):
+    import json
+    from dataclasses import replace
+    from datetime import date
+
+    import fixtures_dossie as FX
+    from investir.pesquisa import dossie, mercado as M, taxa_base
+    from investir.pesquisa.valuation import Entradas, dcf
+
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    monkeypatch.delenv("INVESTIR_YAHOO_AUTORIZADO", raising=False)
+    FX.bloquear_rede(monkeypatch)
+    M._MEMO.clear()
+    taxa_base._MEMO.clear()
+    c = banco.conectar()
+    w = FX.mundo(c, tmp_path)
+    emp = dossie.resolver_empresa(c, "FICT3", mercado_sqlite=w["mercado"])
+    p = dossie.montar(c, emp, FX.EM, w["mercado"])
+    q = json.loads(json.dumps(p))
+    q["entradas_congeladas"]["preco"] = dcf(replace(Entradas(**q["entradas_congeladas"]["entradas"]),
+                                                    crescimento_5a=0.0)).por_acao
+    q = dossie.reproduzir(q)
+    diag = dossie.diagnostico_nao_aplicavel(dossie.resolver_empresa(c, "BANC3", mercado_sqlite=w["mercado"]), FX.EM)
+
+    universo = [{"ticker": "FICT3", "cd_cvm": "99001", "nome": "FICTICIA", "setor": "Máquinas e Equipamentos",
+                 "subsetor": "", "liquidez": 5e6},
+                {"ticker": "BANC3", "cd_cvm": "99001", "nome": "BANCO", "setor": "Máquinas e Equipamentos",
+                 "subsetor": "", "liquidez": 4e6}]
+    monkeypatch.setattr(triagem, "universo", lambda c_, m_: (universo, []))
+    monkeypatch.setattr(dossie, "montar", lambda c_, e_, em_, m_: q if e_.ticker == "FICT3" else diag)
+    destino = tmp_path / "pacotes"
+    r = triagem.rodar(c, w["mercado"], FX.EM, guardar_pacotes=destino)
+    (l,) = r["linhas"]
+    assert l["expectativa"]["crescimento_exigido_5a"] == 0.0
+    assert l["expectativa"]["percentil_taxa_base"] == q["implicito"]["taxa_base_5a"]["percentil_do_alvo"]
+    assert (destino / "FICT3" / f"{q['data_base']}-{q['hash'][:12]}-pacote.json").is_file()
+    assert [f["ticker"] for f in r["falhas"]] == ["BANC3"] and "FCFF não aplicável" in r["falhas"][0]["motivo"]
+    assert not (destino / "BANC3").exists()

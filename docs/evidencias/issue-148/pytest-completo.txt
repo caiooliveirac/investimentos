@@ -1,0 +1,1 @@
+853 passed, 1 skipped, 1 warning in 538.46s (uv run pytest -q, suíte completa)
