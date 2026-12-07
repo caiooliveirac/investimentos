@@ -548,6 +548,10 @@ def test_cli_investigar_completa_enfileira_sem_quebrar(mundo, monkeypatch, capsy
     cli.main()
     saida = capsys.readouterr().out
     assert "na fila em profundidade completa" in saida
+    # `trabalhar` não tem --data: o corte é hoje e a rodada não pode quebrar.
+    monkeypatch.setattr(sys, "argv", ["investir-terminal", "trabalhar"])
+    assert cli.main() == 0
+    assert json.loads(capsys.readouterr().out)["status"] != "falhou"
 
 
 def test_risco_respeita_data_de_corte_e_ignora_aresta_encerrada(mundo):
