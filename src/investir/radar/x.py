@@ -193,6 +193,16 @@ def ordenar_por_espera(c: sqlite3.Connection, consultas: list[Consulta]) -> list
     return sorted(consultas, key=lambda q: ts.get(q.grupo, ""))
 
 
+def situacao_perfis(c: sqlite3.Connection, perfis: list[dict]) -> dict[str, int]:
+    """Estado de todos os perfis configurados, inclusive os já resolvidos em rodadas anteriores."""
+    preparar(c)
+    cache = {r[0]: r[1] for r in c.execute("SELECT handle, estado FROM x_usuarios")}
+    out = {"ok": 0, "conferir": 0, "inexistente": 0, "pendente": 0}
+    for p in perfis:
+        out[cache.get(p["handle"].lower(), "pendente")] += 1
+    return out
+
+
 def usuarios_ok(c: sqlite3.Connection) -> dict[str, str]:
     """handle (minúsculo) → id, só dos perfis conferidos."""
     preparar(c)

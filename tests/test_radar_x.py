@@ -251,7 +251,7 @@ def test_coletor_respeita_teto_do_ambiente(coleta, monkeypatch):
     monkeypatch.setenv("INVESTIR_X_TETO_USD", "0.03")  # só paga os @
     cfg, api = coleta
     r = coletor.rodar(["discussoes"])["discussoes"]["subfontes"]["x"]
-    assert r["status"] == rb.SEM_NOVIDADES and r["consultas_sem_orcamento"] == 2
+    assert r["status"] == rb.PARCIAL and r["consultas_sem_orcamento"] == 2 and "teto" in r["detalhe"]
     assert all(c.url.path == "/2/users/by" for c in api.chamadas)
 
 
@@ -269,3 +269,20 @@ def test_padrao_tem_perfis_validos():
     perfis = xapi.validar_perfis(cfg["x_perfis"])
     assert len(perfis) >= 30
     assert all(len(q.query) <= xapi.LIMITE_QUERY for q in xapi.montar_consultas(perfis, ["PETR4"] * 1))
+
+
+def test_perfil_ja_reprovado_continua_aparecendo_como_lacuna(coleta):
+    cfg, api = coleta
+    cfg["x_perfis"] = [_perfil("sumiu", "Ninguém")]
+    for _ in range(2):  # 2ª rodada lê do cache, sem nova consulta paga
+        r = coletor.rodar(["discussoes"])["discussoes"]["subfontes"]["x"]
+        assert r["status"] == rb.ERRO and r["perfis_inexistentes"] == 1 and r["perfis_ativos"] == 0
+    assert len(api.chamadas) == 1
+
+
+def test_perfil_reprovado_ao_lado_de_bons_fica_no_detalhe(coleta):
+    cfg, api = coleta
+    cfg["x_perfis"] = PERFIS + [_perfil("sumiu", "Ninguém")]
+    coletor.rodar(["discussoes"])
+    r = coletor.rodar(["discussoes"])["discussoes"]["subfontes"]["x"]
+    assert r["perfis_ativos"] == 3 and r["perfis_inexistentes"] == 1 and "fora" in r["detalhe"]

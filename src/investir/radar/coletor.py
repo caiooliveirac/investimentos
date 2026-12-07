@@ -691,12 +691,24 @@ def rodar_discussoes(c: sqlite3.Connection, cfg: dict, cli: httpx.Client) -> dic
                     novos += gravar(c, _cota_semanal(c, fonte, lista, corte, teto=teto_sem), commit=False)
                 c.commit()
         # Publica o gasto efetivo; nunca o token nem o teto vindo do ambiente.
-        return _sucesso(
-            novos, perfis_ativos=len(confirmados), perfis_conferir=usuarios["conferir"],
-            perfis_inexistentes=usuarios["inexistentes"], perfis_pendentes=usuarios["pendentes"],
-            consultas=len(consultas), consultas_sem_orcamento=sem_orc, grupos_cortados=cortados,
-            gasto_rodada_usd=round(gasto_rodada, 3),
-            gasto_mes_usd=round(xapi.gasto(c, datetime.now(UTC).strftime("%Y-%m")), 2))
+        sit = xapi.situacao_perfis(c, perfis)
+        res = {"novos": novos, "perfis_ativos": sit["ok"], "perfis_conferir": sit["conferir"],
+               "perfis_inexistentes": sit["inexistente"], "perfis_pendentes": sit["pendente"],
+               "consultas": len(consultas), "consultas_sem_orcamento": sem_orc, "grupos_cortados": cortados,
+               "gasto_rodada_usd": round(gasto_rodada, 3),
+               "gasto_mes_usd": round(xapi.gasto(c, datetime.now(UTC).strftime("%Y-%m")), 2)}
+        lacunas = []
+        if sit["conferir"] or sit["inexistente"]:
+            lacunas.append(f"{sit['conferir'] + sit['inexistente']} perfil(is) do X fora por @ inexistente ou que não confere.")
+        if sit["pendente"]:
+            lacunas.append(f"{sit['pendente']} perfil(is) ainda sem conferência por falta de verba.")
+        if sem_orc or cortados:
+            lacunas.append(f"{sem_orc + cortados} grupo(s) sem leitura completa por causa do teto.")
+        if not sit["ok"]:
+            return {**res, "status": ERRO, "detalhe": "Nenhum perfil do X conferido. " + " ".join(lacunas)}
+        if sem_orc or cortados or sit["pendente"]:
+            return {**res, "status": PARCIAL, "detalhe": " ".join(lacunas)}
+        return _sucesso(**res, detalhe=" ".join(lacunas)) if lacunas else _sucesso(**res)
 
     robots_cache: dict = {}
     corte_semana = _corte_semana()
