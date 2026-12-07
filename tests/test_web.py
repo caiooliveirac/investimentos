@@ -1748,7 +1748,11 @@ def _pacote_fixture(ticker, emissor, *, moeda="BRL", crescimento=0.0, aplicavel=
         "cobertura": {"faltando": []},
         "point_in_time": ["fatos escolhidos por data de publicação; o universo da carga atual não é point-in-time"],
         "lacunas": ["preço de fonte única (COTAHIST); sem conferência cruzada"],
-        "referencias": {"fatos": {}, "series": {}, "calculos": {}},
+        "referencias": {"fatos": {}, "series": {"sfixture": {"serie": f"preco:{ticker}", "data": "2026-11-28",
+                                                             "unidade": moeda, "artefato": "fixture",
+                                                             "localizador": "pregão de 28/11 (fixture)",
+                                                             "fonte": "COTAHIST B3 (fixture)" if moeda == "BRL" else "Yahoo (fixture)"}},
+                        "calculos": {}},
     }
     p["hash"] = dossie.hash_pacote(p)
     return p
@@ -1853,7 +1857,8 @@ def test_empresa_br_mostra_fatos_premissas_dcf_reverso_zero_e_lacunas(painel, pe
     assert 'href="https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?artificial=150"' in t
     assert 'rel="noopener noreferrer"' in t and 'target="_blank"' in t
     assert "13.000.000.000 ações" in t
-    # crescimento exigido exatamente zero aparece como 0,0%, nunca como lacuna
+    # preço usado com data, moeda e fonte; crescimento exigido exatamente zero aparece como 0,0%, nunca como lacuna
+    assert "R$ 30" in t and "28 nov 2026" in t and "COTAHIST B3 (fixture)" in t
     assert "0,0% a.a." in t and "solução única" in t
     assert "Sem raiz de crescimento" not in t and "sem solução" not in t
     # premissas com unidade, regra, fonte e data + hash curto e data-base

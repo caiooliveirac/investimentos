@@ -502,11 +502,12 @@ def _dcf_view(d: dict) -> dict | None:
         rev = p.get("reverso") or {}
         rg, rm, rw = rev.get("crescimento_5a") or {}, rev.get("margem_alvo") or {}, rev.get("wacc") or {}
         preco = p.get("preco") or {}
+        serie_preco = ((p.get("referencias") or {}).get("series") or {}).get(preco.get("ref")) or {}
         tb = (p.get("implicito") or {}).get("taxa_base_5a") or {}
         return {
             "origem": f'pacote congelado <code class="tr-ref">{e(str(p.get("hash", ""))[:12])}</code> de {_dia(p.get("data_base"))}',
             "preco": preco.get("valor"), "preco_data": preco.get("data"), "moeda": preco.get("moeda") or d["moeda"],
-            "preco_fonte": "fonte registrada no pacote",
+            "preco_fonte": serie_preco.get("fonte") or serie_preco.get("localizador") or "fonte registrada no pacote",
             "crescimento": (rg.get("raizes") or [None])[0], "diagnostico": rg.get("diagnostico"),
             "margem": (rm.get("raizes") or [None])[0],
             "wacc": (p.get("custo_capital") or {}).get("wacc"),
