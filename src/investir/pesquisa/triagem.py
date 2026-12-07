@@ -14,7 +14,6 @@ Pesos iguais, fixados antes de olhar resultado (mesma regra da metodologia rv-0.
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from contextlib import closing
 import traceback
@@ -30,49 +29,11 @@ from .valuation import cagr
 
 VERSAO = "triagem-0.1.0"
 
-# Setor (classificação do mercado.sqlite) -> indústria Damodaran para o β desalavancado e o ROC setorial.
-INDUSTRIA = {
-    "Energia Elétrica": "Power",
-    "Construção Civil": "Homebuilding",
-    "Petróleo, Gás e Biocombustíveis": "Oil/Gas (Integrated)",
-    "Comércio e Distribuição": "Retail (Distributors)",
-    "Comércio": "Retail (General)",
-    "Transporte": "Transportation",
-    "Serv.Méd.Hospit. Análises e Diagnósticos": "Hospitals/Healthcare Facilities",
-    "Material de Transporte": "Auto Parts",
-    "Madeira e Papel": "Paper/Forest Products",
-    "Água e Saneamento": "Utility (Water)",
-    "Siderurgia e Metalurgia": "Steel",
-    "Exploração de Imóveis": "Real Estate (Operations & Services)",
-    "Alimentos Processados": "Food Processing",
-    "Telecomunicações": "Telecom. Services",
-    "Tecidos, Vestuário e Calçados": "Apparel",
-    "Máquinas e Equipamentos": "Machinery",
-    "Mineração": "Metals & Mining",
-    "Programas e Serviços": "Software (System & Application)",
-    "Agropecuária": "Farming/Agriculture",
-    "Serviços Diversos": "Business & Consumer Services",
-    "Químicos": "Chemical (Diversified)",
-    "Construção e Engenharia": "Engineering/Construction",
-    "Computadores e Equipamentos": "Computers/Peripherals",
-    "Automóveis e Motocicletas": "Auto & Truck",
-    "Viagens e Lazer": "Hotel/Gaming",
-    "Produtos de Uso Pessoal e de Limpeza": "Household Products",
-    "Gás": "Oil/Gas Distribution",
-    "Bebidas": "Beverage (Alcoholic)",
-    "Diversos": "Diversified",
-}
-# Financeiras e holdings pedem outro método (valor por patrimônio/lucro distribuível, não FCFF).
-FORA = {"Intermediários Financeiros", "Previdência e Seguros", "Serviços Financeiros Diversos", "Holdings Diversificadas"}
-PADRAO = "Total Market (without financials)"
-# Onde o FCFF genérico engana: o leitor precisa ver o aviso ao lado do número.
-RESSALVA = {
-    **{k: "commodity: receita e margem seguem o preço da commodity; CAGR histórico não é tendência"
-       for k in ("Petróleo, Gás e Biocombustíveis", "Mineração", "Siderurgia e Metalurgia", "Madeira e Papel",
-                 "Agropecuária", "Químicos")},
-    **{k: "concessão regulada: valor depende de tarifa/RAB e prazo da concessão, não de crescimento livre"
-       for k in ("Energia Elétrica", "Água e Saneamento", "Gás")},
-}
+# Mapas e regras de aplicabilidade moram em `dossie` (mesma regra para triagem e ficha da empresa).
+INDUSTRIA = dossie.INDUSTRIA_BR
+FORA = dossie.FORA_BR
+PADRAO = dossie.PADRAO
+RESSALVA = dossie.RESSALVA_BR
 LIQUIDEZ_MIN = 1e6  # R$/dia, média de 60 pregões (mesmo filtro da metodologia rv-0.1.0)
 
 
@@ -114,8 +75,36 @@ def universo(c: sqlite3.Connection, mercado: Path, liquidez_min: float = LIQUIDE
 def empresa(u: dict, receita_anual: float | None) -> dossie.Empresa:
     # taxa-base: empresas de porte parecido (≥ 30% da receita desta), entre R$ 500 mi e R$ 10 bi de corte
     porte = min(10e9, max(5e8, 0.3 * (receita_anual or 0)))
+    aplic, motivo, ressalva = dossie.verificar_aplicabilidade("BR", setor=u.get("setor"))
     return dossie.Empresa(u["ticker"], f"cvm:{u['cd_cvm']}", u["nome"], "Brazil", "BRL",
-                          INDUSTRIA.get(u["setor"], PADRAO), "b3", porte)
+                          INDUSTRIA.get(u["setor"], PADRAO), "b3", porte, pais="BR", setor_fonte=u.get("setor") or None,
+                          aplicavel=aplic, motivo_nao_aplicavel=motivo, ressalva_setor=ressalva,
+                          origem_cadastro="triagem (mercado.sqlite + cadastro CVM)")
+
+
+def expectativa(p: dict) -> dict:
+    """O que o preço exige, a partir do pacote. Raiz 0.0 é resposta (preço não exige crescimento), não lacuna."""
+    rev = p["reverso"]["crescimento_5a"]
+    tb = (p["implicito"] or {}).get("taxa_base_5a") or {}
+    e = {"crescimento_exigido_5a": rev["raizes"][0] if rev["raizes"] else None,
+         "diagnostico": rev["diagnostico"], "percentil_taxa_base": tb.get("percentil_do_alvo"),
+         "fracao_que_entregou": tb.get("fracao_que_atingiu_alvo"), "amostra": tb.get("n"),
+         "wacc_que_o_preco_aceita": (p["reverso"]["wacc"]["raizes"] or [None])[0]}
+    # sem raiz de crescimento: preço ABAIXO do valor em toda a faixa = exige menos que o pior caso testado;
+    # ACIMA = nem 60% a.a. fecha a conta (crescimento com ROIC marginal < WACC não cria valor)
+    if e["crescimento_exigido_5a"] is None:
+        e["percentil_taxa_base"] = 0.0 if "abaixo" in (e["diagnostico"] or "") else 1.0
+    rw = p["reverso"]["wacc"]
+    if rw["raizes"]:
+        e["retorno_implicito"] = rw["raizes"][0]
+    elif "abaixo" in (rw["diagnostico"] or ""):
+        e["retorno_implicito"] = 0.40  # piso: TIR acima de 40% (limite da faixa testada)
+        e["retorno_implicito_nota"] = "acima de 40%"
+    else:
+        e["retorno_implicito"] = None
+        e["retorno_implicito_nota"] = "abaixo do menor WACC testado (preço exige mais que o caso-base mesmo com desconto mínimo)"
+    e["folga_retorno"] = (e["retorno_implicito"] - p["custo_capital"]["wacc"]) if e["retorno_implicito"] is not None else -1.0
+    return e
 
 
 def _acoes_ha_anos(c, emissor: str, em: date, anos: int) -> tuple[float | None, float | None]:
@@ -217,12 +206,12 @@ def rodar(c: sqlite3.Connection, mercado: Path, em: date, limite: int | None = N
             falhas.append({"ticker": u["ticker"], "motivo": f"{type(e).__name__}: {e}"[:300],
                            "onde": traceback.extract_tb(e.__traceback__)[-1].name})
             continue
+        if not (p.get("aplicabilidade") or {}).get("aplicavel", True) or p.get("dcf_base") is None:
+            falhas.append({"ticker": u["ticker"], "motivo": "FCFF não aplicável: "
+                           + str((p.get("aplicabilidade") or {}).get("motivo"))})
+            continue
         if guardar_pacotes:
-            d = guardar_pacotes / u["ticker"]
-            d.mkdir(parents=True, exist_ok=True)
-            (d / f"{p['data_base']}-{p['hash'][:12]}-pacote.json").write_text(json.dumps(p, ensure_ascii=False, default=str))
-        rev = p["reverso"]["crescimento_5a"]
-        tb = (p["implicito"] or {}).get("taxa_base_5a") or {}
+            dossie.salvar_pacote(p, guardar_pacotes)
         linhas.append({
             "ticker": u["ticker"], "nome": u["nome"], "setor": u["setor"], "industria": INDUSTRIA.get(u["setor"], PADRAO),
             "liquidez": u["liquidez"], "hash_pacote": p["hash"],
@@ -230,29 +219,11 @@ def rodar(c: sqlite3.Connection, mercado: Path, em: date, limite: int | None = N
             "valor_vs_preco": p["dcf_base"]["por_acao"] / p["preco"]["valor"] - 1,
             "wacc": p["custo_capital"]["wacc"], "ev_ebit": p["mercado"]["multiplos"]["ev_ebit_ttm"],
             "fcf_yield": p["mercado"]["multiplos"]["fcf_yield_ttm"],
-            "expectativa": {"crescimento_exigido_5a": rev["raizes"][0] if rev["raizes"] else None,
-                            "diagnostico": rev["diagnostico"], "percentil_taxa_base": tb.get("percentil_do_alvo"),
-                            "fracao_que_entregou": tb.get("fracao_que_atingiu_alvo"), "amostra": tb.get("n"),
-                            "wacc_que_o_preco_aceita": (p["reverso"]["wacc"]["raizes"] or [None])[0]},
+            "expectativa": expectativa(p),
             "qualidade": qualidade(c, p, em),
             "lacunas": p["lacunas"],
         })
-        e = linhas[-1]["expectativa"]
-        # sem raiz de crescimento: preço ABAIXO do valor em toda a faixa = exige menos que o pior caso testado;
-        # ACIMA = nem 60% a.a. fecha a conta (crescimento com ROIC marginal < WACC não cria valor)
-        if e["crescimento_exigido_5a"] is None:
-            e["percentil_taxa_base"] = 0.0 if "abaixo" in (e["diagnostico"] or "") else 1.0
-        rw = p["reverso"]["wacc"]
-        if rw["raizes"]:
-            e["retorno_implicito"] = rw["raizes"][0]
-        elif "abaixo" in (rw["diagnostico"] or ""):
-            e["retorno_implicito"] = 0.40  # piso: TIR acima de 40% (limite da faixa testada)
-            e["retorno_implicito_nota"] = "acima de 40%"
-        else:
-            e["retorno_implicito"] = None
-            e["retorno_implicito_nota"] = "abaixo do menor WACC testado (preço exige mais que o caso-base mesmo com desconto mínimo)"
-        e["folga_retorno"] = (e["retorno_implicito"] - p["custo_capital"]["wacc"]) if e["retorno_implicito"] is not None else -1.0
-        linhas[-1]["ressalva_setor"] = RESSALVA.get(u["setor"])
+        linhas[-1]["ressalva_setor"] = (p.get("aplicabilidade") or {}).get("ressalva_setor") or RESSALVA.get(u["setor"])
     notas(linhas)
     return {"versao": VERSAO, "data_base": em.isoformat(), "linhas": linhas, "falhas": falhas, "fora": fora,
             "universo": len(dentro)}

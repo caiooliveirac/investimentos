@@ -24,9 +24,13 @@ def _entradas(p: dict, julgamentos: dict[str, float] | None) -> Entradas:
 def pesquisa_fatos(ticker: str, conceito: str, data: str | None = None) -> list[dict]:
     """Fatos de um conceito (receita, ebit, fco, capex, divida_total, acoes_em_circulacao...) como se sabia na data,
     cada um com documento (DFP/ITR/10-K/10-Q), data de publicação, artefato (sha256) e localizador na fonte."""
-    emp = dossie.PILOTOS[ticker.upper()]
     em = date.fromisoformat(data) if data else date.today()
-    return [f.ref() for f in F.conhecidos(banco.conectar(), emp.emissor, conceito, em)]
+    c = banco.conectar()
+    try:
+        emp = dossie.resolver_empresa(c, ticker)
+        return [f.ref() for f in F.conhecidos(c, emp.emissor, conceito, em)]
+    finally:
+        c.close()
 
 
 @mcp.tool()
@@ -34,9 +38,10 @@ def pesquisa_dossie(ticker: str) -> dict:
     """Último dossiê congelado: preço, múltiplos, custo de capital, premissas com origem, DCF, DCF reverso,
     taxa-base (o que o preço exige vs. o que empresas parecidas entregaram), cenários, falsificadores e lacunas."""
     _, p = cli.ultimo(ticker.upper())
-    return {k: p[k] for k in ("hash", "data_base", "preco", "mercado", "custo_capital", "premissas", "implicito",
-                              "cenarios", "falsificadores_candidatos", "lacunas")} | {
-        "dcf_base": {k: v for k, v in p["dcf_base"].items() if k != "anos"},
+    return {k: p.get(k) for k in ("hash", "data_base", "preco", "mercado", "custo_capital", "premissas", "implicito",
+                                  "cenarios", "falsificadores_candidatos", "lacunas", "aplicabilidade",
+                                  "point_in_time", "cobertura")} | {
+        "dcf_base": {k: v for k, v in p["dcf_base"].items() if k != "anos"} if p.get("dcf_base") else None,
         "reverso": {k: {kk: vv for kk, vv in v.items() if kk != "curva"} for k, v in p["reverso"].items()},
     }
 
@@ -74,7 +79,6 @@ def pesquisa_debate(ticker: str) -> dict:
 def pesquisa_falsificadores(ticker: str) -> list[dict]:
     """Avalia, contra os fatos já publicados, os falsificadores do último dossiê e do debate."""
     t = ticker.upper()
-    emp = dossie.PILOTOS[t]
     _, p = cli.ultimo(t)
     fs = list(p["falsificadores_candidatos"])
     try:
@@ -84,7 +88,11 @@ def pesquisa_falsificadores(ticker: str) -> list[dict]:
     except SystemExit:
         pass
     c = banco.conectar()
-    return [f | {"avaliacao": dossie.avaliar_falsificador(c, emp.emissor, f, date.today())} for f in fs]
+    try:
+        emissor = (p.get("empresa") or {}).get("emissor") or dossie.resolver_empresa(c, t).emissor
+        return [f | {"avaliacao": dossie.avaliar_falsificador(c, emissor, f, date.today())} for f in fs]
+    finally:
+        c.close()
 
 
 @mcp.tool()

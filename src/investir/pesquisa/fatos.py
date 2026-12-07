@@ -65,10 +65,15 @@ def gravar(c: sqlite3.Connection, linhas: list[dict]) -> int:
 
 
 def conhecidos(c: sqlite3.Connection, emissor: str, conceito: str, em: date) -> list[Fato]:
-    """Para cada período, a última versão publicada até `em` (inclusive)."""
+    """Para cada período, a última versão publicada até `em` (inclusive).
+
+    Além de `publicado_em <= em`, exige `fim <= em`: um período que termina depois da data-base não
+    podia ser conhecido nela, mesmo que a data de publicação esteja mal preenchida na fonte.
+    """
     rows = c.execute(
-        "SELECT * FROM fatos WHERE emissor=? AND conceito=? AND publicado_em<=? ORDER BY publicado_em, id",
-        (emissor, conceito, em.isoformat()),
+        "SELECT * FROM fatos WHERE emissor=? AND conceito=? AND publicado_em<=? AND fim<=? "
+        "ORDER BY publicado_em, id",
+        (emissor, conceito, em.isoformat(), em.isoformat()),
     ).fetchall()
     por_periodo: dict[tuple, Fato] = {}
     for r in rows:
@@ -136,3 +141,25 @@ def _contiguo(fim_anual: str, inicio: str) -> bool:
 
 def anuais(c: sqlite3.Connection, emissor: str, conceito: str, em: date) -> list[Fato]:
     return [f for f in conhecidos(c, emissor, conceito, em) if f.meses == 12]
+
+
+def cobertura(c: sqlite3.Connection, emissor: str, conceitos: list[str] | tuple[str, ...], em: date) -> dict:
+    """O que existe de cada conceito em `em`, sem imputar nada: contagem de fatos, anuais, TTM e saldo.
+
+    `ausentes` lista conceitos sem nenhum fato conhecido; quem consome decide se é lacuna ou bloqueio.
+    """
+    por: dict[str, dict] = {}
+    for k in conceitos:
+        fs = conhecidos(c, emissor, k, em)
+        if k in FLUXOS:
+            t = ttm(c, emissor, k, em)
+            por[k] = {"tipo": "fluxo", "fatos": len(fs), "anuais": sum(1 for f in fs if f.meses == 12),
+                      "ttm": t is not None, "ttm_fim": t.fim if t else None,
+                      "ultimo_fim": fs[-1].fim if fs else None}
+        else:
+            sd = [f for f in fs if f.inicio is None]
+            por[k] = {"tipo": "saldo", "fatos": len(fs), "saldo": bool(sd),
+                      "ultimo_fim": sd[-1].fim if sd else None}
+    return {"data_base": em.isoformat(), "emissor": emissor, "conceitos": por,
+            "disponiveis": [k for k, v in por.items() if v["fatos"]],
+            "ausentes": [k for k, v in por.items() if not v["fatos"]]}
