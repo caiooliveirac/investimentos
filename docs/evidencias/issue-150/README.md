@@ -30,11 +30,12 @@ python3 scripts/checar_pr.py --base mission/147   # git diff --check: ok; 0 ocor
 git diff --check                          # limpo
 ```
 
-Resultado da suíte completa (`uv run pytest -q`): **842 passed, 1 skipped, 553,77 s** — sem
-navegador, sem rede real, fixtures artificiais. O skip é pré-existente da suíte. A primeira
-rodada completa partiu do commit inicial da entrega; os ajustes posteriores (motivos extras da
+Resultado da suíte completa (`uv run pytest -q`): **842 passed, 1 skipped** — sem navegador,
+sem rede real, fixtures artificiais. O skip é pré-existente da suíte. Duas rodadas: a primeira
+partiu do commit inicial da entrega (553,77 s); os ajustes posteriores (motivos extras da
 investigação, fonte real do preço, caso FII) foram revalidados com `tests/test_web.py` (92 verdes)
-e a suíte completa foi repetida no commit final com o mesmo resultado.
+e a suíte completa foi repetida no commit final com o mesmo resultado (540,18 s, saída em
+`pytest-completo.txt`).
 
 Casos cobertos pelos testes novos:
 
