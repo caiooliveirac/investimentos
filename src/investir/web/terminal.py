@@ -1406,7 +1406,10 @@ def empresa(request: Request) -> Response:
         inv_resumo.append(linha)
         afirm = (f'<div class="tr-nota">Afirmações sobre {e(t)}:</div><ul class="tr-motivos">'
                  + "".join(f"<li>{e(a)}</li>" for a in x["afirmacoes"]) + "</ul>") if x["afirmacoes"] else ""
+        motivos_extra = (f'<div class="tr-nota">Outros motivos: {e(" · ".join(x["motivos"][1:]))}</div>'
+                         if len(x["motivos"]) > 1 else "")
         inv_html.append(linha
+                        + motivos_extra
                         + (f'<div class="tr-nota">Candidatos nesta investigação: {outros}</div>' if outros else "")
                         + afirm)
     lac_grafo = [e(x["pergunta"]) for x in {x["id"]: x for x in lac}.values()]
