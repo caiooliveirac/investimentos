@@ -1334,3 +1334,384 @@ def test_carga_br_tolera_linhas_canceladas_ou_estrangeiras_sem_cnpj(carga_fixtur
     assert r["etapas"]["BR"]["status"] == "ok" and r["etapas"]["BR"]["n"] == 3
     with closing(banco.abrir_leitura()) as c:
         assert {x["ticker"] for x in _linhas(c, "BR")} == {"FARM3", "HIGE3", "INCE3"}
+
+
+# ------------------------------------------------------------------ issue #153 (M5): Desk × SEC sob demanda × pacotes
+import fixtures_dossie as FX  # noqa: E402
+
+from investir.pesquisa import dossie, ingestao_sec  # noqa: E402
+from investir.terminal.modelo import Candidato, Motivo  # noqa: E402
+from investir.teses.evidencia import Dados  # noqa: E402
+
+UA_M5 = "Pesquisa Fixture operador@invalid.test"
+CIK_FICU = "0000999001"
+UNIVERSO_M5 = [
+    {"pais": "US", "id": FX.US, "ticker": "FICU", "nome": "Ficticio Pumps Inc", "sic": "3561", "receita": 1.5e9,
+     "moeda": "USD"},
+    {"pais": "US", "id": FX.US_BANCO, "ticker": "FBNK", "nome": "Ficticio Bancorp", "sic": "6022", "receita": 2e9,
+     "moeda": "USD"},
+]
+
+
+def _companyfacts_ficu() -> dict:
+    """Seis exercícios sintéticos de FICU (2019–2024) no formato companyfacts, publicados em fevereiro seguinte."""
+    tags = {"Revenues": 1.0, "OperatingIncomeLoss": 0.15,
+            "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": 0.14,
+            "IncomeTaxExpenseBenefit": 0.03, "NetIncomeLoss": 0.11, "NetCashProvidedByUsedInOperatingActivities": 0.12,
+            "PaymentsToAcquirePropertyPlantAndEquipment": 0.05, "DepreciationDepletionAndAmortization": 0.03}
+    saldos = {"CashAndCashEquivalentsAtCarryingValue": 0.2e9, "LongTermDebt": 0.4e9, "StockholdersEquity": 1.5e9}
+    gaap = {t: {"units": {"USD": []}} for t in (*tags, *saldos)}
+    acoes = []
+    for i, ano in enumerate(range(2019, 2025)):
+        rec = 1.5e9 * 1.10 ** i
+        accn = f"{CIK_FICU}-{(ano + 1) % 100:02d}-000001"
+        base = {"accn": accn, "fy": ano, "fp": "FY", "form": "10-K", "filed": f"{ano + 1}-02-15"}
+        for t, k in tags.items():
+            gaap[t]["units"]["USD"].append(base | {"start": f"{ano}-01-01", "end": f"{ano}-12-31", "val": rec * k})
+        for t, v in saldos.items():
+            gaap[t]["units"]["USD"].append(base | {"end": f"{ano}-12-31", "val": v})
+        acoes.append(base | {"end": f"{ano + 1}-01-31", "val": 100e6})
+    return {"entityName": "Ficticio Pumps Inc", "facts": {
+        "us-gaap": gaap, "dei": {"EntityCommonStockSharesOutstanding": {"units": {"shares": acoes}}}}}
+
+
+class EdgarFalso:
+    def __init__(self, status: int = 200):
+        self.status, self.hits = status, []
+
+    def responder(self, req: httpx.Request) -> httpx.Response:
+        self.hits.append(str(req.url))
+        assert req.url.host == "data.sec.gov"
+        if self.status != 200:
+            return httpx.Response(self.status, text="indisponível")
+        corpo = (_companyfacts_ficu() if "/companyfacts/" in req.url.path else
+                 {"name": "Ficticio Pumps Inc", "tickers": ["FICU"], "sic": "3561",
+                  "sicDescription": "Pumps & Pumping Equipment", "fiscalYearEnd": "1231"})
+        return httpx.Response(200, content=json.dumps(corpo).encode(), headers={"content-type": "application/json"})
+
+    def cliente(self) -> httpx.Client:
+        return httpx.Client(transport=httpx.MockTransport(self.responder))
+
+
+@pytest.fixture
+def m5(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    for v in ("INVESTIR_LLM", "INVESTIR_SEC_UA", "INVESTIR_SEC_FILA_DIA"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setattr(sec_contato.time, "sleep", lambda s: None)
+    c, cp, cf = banco.conectar(), pesquisa.conectar(), fila.abrir()
+    FX.damodaran(cp)
+    FX.taxas(cp)
+    FX.preco_registrado(cp, "FICU", "2025-06-27", 30.0)
+    universo.carregar(c, "US", UNIVERSO_M5, "fixture US")
+    yield c, cp, cf, tmp_path
+    for x in (c, cp, cf):
+        x.close()
+
+
+def _instantaneo(cp) -> dict:
+    """Contagem de linhas de todas as tabelas de pesquisa.sqlite (o terminal não pode alterar nenhuma)."""
+    tabelas = [r[0] for r in cp.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+    return {t: cp.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tabelas}
+
+
+def _investigar(c, cf, cp, em, limite=10):
+    r = investigacoes.iniciar(cf, c, cp, "empresas nos EUA", universo="eua", profundidade="completa", limite=limite,
+                              em=em)
+    antes, mudancas = _instantaneo(cp), cp.total_changes
+    investigacoes.trabalhar(cf=cf, c=c, cp=cp, em=em)
+    assert _instantaneo(cp) == antes and cp.total_changes == mudancas, "o terminal escreveu em pesquisa.sqlite"
+    res = investigacoes.resultado(c, r["id"])
+    saida = json.loads(c.execute("SELECT saida FROM etapas WHERE investigacao=? AND agente='fundamentalista'",
+                                 (r["id"],)).fetchone()[0])
+    return r["id"], res, {x["ticker"]: x for x in saida}
+
+
+def test_m5_sec_sob_demanda_ponta_a_ponta(m5, monkeypatch):
+    c, cp, cf, home = m5
+    em = FX.EM
+    # 1) sem fatos: enfileira um pedido por CIK validado; banco/financeira não é enfileirado
+    inv1, res, fund = _investigar(c, cf, cp, em)
+    assert {x["ticker"] for x in res["candidatos"]} == {"FICU", "FBNK"}
+    assert fund["FICU"]["sec"]["acao"] == "enfileirado" and fund["FICU"]["sec"]["cik"] == CIK_FICU
+    assert fund["FICU"]["sec"]["cobertura"]["conhecidos_em"] == 0
+    assert fund["FBNK"]["sec"]["acao"] == "nao_aplicavel"
+    assert any("FICU" in l["pergunta"] and "enfileirado" in l["pergunta"] for l in res["lacunas"])
+    pend = fila.pendentes_sec(cf, cp)
+    assert [(p["cik"], p["origem"], p["investigacao"]) for p in pend] == [(CIK_FICU, "terminal", inv1)]
+    # 2) repetir não duplica
+    _, res, fund = _investigar(c, cf, cp, em, limite=9)
+    assert fund["FICU"]["sec"]["acao"] == "pendente"
+    assert cf.execute("SELECT COUNT(*) FROM pedidos_sec").fetchone()[0] == 1
+    # 3) trabalhador sem INVESTIR_SEC_UA: bloqueia sem rede; o terminal mostra o estado e mantém os candidatos
+    edgar = EdgarFalso()
+    r = ingestao_sec.processar_fila(cp=cp, cf=fila.abrir_leitura(), client=edgar.cliente())
+    assert r["status"] == "bloqueada" and edgar.hits == []
+    _, res, fund = _investigar(c, cf, cp, em, limite=8)
+    assert fund["FICU"]["sec"]["acao"] == "bloqueada_config"
+    assert {x["ticker"] for x in res["candidatos"]} == {"FICU", "FBNK"}
+    assert any("INVESTIR_SEC_UA" in l["pergunta"] for l in res["lacunas"])
+    # 4) com contato: o trabalhador da pesquisa ingere (HTTP simulado)
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_M5)
+    r = ingestao_sec.processar_fila(cp=cp, cf=fila.abrir_leitura(), client=edgar.cliente())
+    assert r["concluidos"] == 1, r
+    n_fatos = cp.execute("SELECT COUNT(*) FROM fatos WHERE emissor=?", (FX.US,)).fetchone()[0]
+    assert n_fatos > 0
+    # pesquisa congela o pacote EUA (fora do terminal)
+    emp = dossie.resolver_empresa(cp, "FICU", terminal_sqlite=home / "terminal" / "terminal.sqlite")
+    pacote = dossie.montar(cp, emp, em)
+    dossie.salvar_pacote(pacote)
+    # 5) investigação posterior: fatos com fato_id e publicado_em <= em, auditoria limpa, valuation do pacote
+    inv, res, fund = _investigar(c, cf, cp, em, limite=7)
+    assert fund["FICU"]["sec"]["acao"] == "fatos_conhecidos"
+    assert cf.execute("SELECT COUNT(*) FROM pedidos_sec").fetchone()[0] == 1
+    assert cp.execute("SELECT COUNT(*) FROM fatos WHERE emissor=?", (FX.US,)).fetchone()[0] == n_fatos
+    ficu = [a for a in res["afirmacoes"] if a["texto"].startswith("FICU")]
+    fatos_ = [a for a in ficu if a["tipo"] in ("fato_publicado", "calculo") and a["evidencias"]]
+    assert fatos_
+    for a in fatos_:
+        for e in a["evidencias"]:
+            ev = c.execute("SELECT armazem, fato_id, publicado_em FROM evidencias WHERE id=?", (e,)).fetchone()
+            assert ev["armazem"] == "fato" and ev["fato_id"] and ev["publicado_em"] <= em.isoformat()
+    assert res["auditoria"]["reprovadas"] == []
+    est = [a for a in ficu if a["tipo"] == "estimativa"]
+    assert len(est) == 1 and "pacote congelado de 2025-06-30" in est[0]["texto"]
+    assert est[0]["valor"] == pacote["reverso"]["crescimento_5a"]["raizes"][0]
+    assert not any("FICU" in l["pergunta"] and "DCF reverso" in l["pergunta"] for l in res["lacunas"])
+    # banco: valuation sem DCF genérico; FBNK não tem pacote, lacuna clara
+    assert c.execute("SELECT COUNT(*) FROM chamadas_modelo").fetchone()[0] == 0
+    assert investigacoes.status(c, inv)["totais"]["chamadas_llm"] == 0
+
+
+def test_m5_sec_indisponivel_e_fila_somente_leitura_preservam_candidatos(m5, monkeypatch):
+    c, cp, cf, _ = m5
+    _investigar(c, cf, cp, FX.EM)
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_M5)
+    edgar = EdgarFalso(status=503)
+    r = ingestao_sec.processar_fila(cp=cp, cf=fila.abrir_leitura(), client=edgar.cliente())
+    assert r["falhas"] == 1 and edgar.hits  # com novas tentativas do ritmo M2
+    _, res, fund = _investigar(c, cf, cp, FX.EM, limite=9)
+    assert fund["FICU"]["sec"]["estado"] == "indisponivel" and fund["FICU"]["sec"]["acao"] == "duplicado"
+    assert any("SEC indisponível" in l["pergunta"] for l in res["lacunas"] if "FICU" in l["pergunta"])
+    assert {x["ticker"] for x in res["candidatos"]} == {"FICU", "FBNK"}
+    # fila só de leitura: status claro, sem exceção e sem pedido novo
+    novo = Candidato(id="sec:0000000555", ticker="NOVA", nome="Nova", pais="US", pontos=0,
+                     motivos=[Motivo(criterio="setor", detalhe="x", pontos=0)])
+    n = cf.execute("SELECT COUNT(*) FROM pedidos_sec").fetchone()[0]
+    ro = fila.abrir_leitura()
+    try:
+        st, lac = agentes.pedir_sec_sob_demanda(c, ro, cp, novo, FX.EM, "inv:1", 99, "agente:teste")
+    finally:
+        ro.close()
+    assert st["acao"] == "fila_indisponivel" and "fila do terminal indisponível" in lac[0].pergunta
+    st, lac = agentes.pedir_sec_sob_demanda(c, None, None, novo, FX.EM, "inv:1", 99, "agente:teste")
+    assert st["acao"] == "fila_indisponivel" and st["cobertura"]["medida"] is False and lac
+    assert cf.execute("SELECT COUNT(*) FROM pedidos_sec").fetchone()[0] == n
+    # teto diário: o segundo CIK novo recebe limite_atingido, com lacuna clara
+    monkeypatch.setenv("INVESTIR_SEC_FILA_DIA", str(n + 1))
+    st, _ = agentes.pedir_sec_sob_demanda(c, cf, cp, novo, FX.EM, "inv:1", 99, "agente:teste")
+    assert st["acao"] == "enfileirado"
+    outro = novo.model_copy(update={"id": "sec:0000000556", "ticker": "OUTRA"})
+    st, lac = agentes.pedir_sec_sob_demanda(c, cf, cp, outro, FX.EM, "inv:1", 99, "agente:teste")
+    assert st["acao"] == "limite_atingido" and "limite de pedidos SEC" in lac[0].pergunta
+    # CIK inválido nunca chega à fila
+    ruim = novo.model_copy(update={"id": "sec:-1"})
+    assert agentes.pedir_sec_sob_demanda(c, cf, cp, ruim, FX.EM, "inv:1", 99, "a")[0]["acao"] == "cik_invalido"
+    assert c.execute("SELECT COUNT(*) FROM chamadas_modelo").fetchone()[0] == 0
+
+
+# --- valuation: crescimento exigido 0.0 é resposta, nunca lacuna
+def _cand(ticker, emissor, pais):
+    return Candidato(id=emissor, ticker=ticker, nome=ticker, pais=pais, pontos=1,
+                     motivos=[Motivo(criterio="setor", detalhe="x", pontos=1)])
+
+
+def _triagem_arq(pasta: Path, data: str, ticker: str, g):
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / f"{data}.json").write_text(json.dumps({"data_base": data, "versao": "t", "linhas": [
+        {"ticker": ticker, "expectativa": {"crescimento_exigido_5a": g, "diagnostico": "ok"}}]}))
+
+
+def _pacote_falso(ticker, emissor, data, g, aplicavel=True, motivo=None):
+    p = {"metodo": "pesquisa-0.3.0", "empresa": {"ticker": ticker, "emissor": emissor}, "data_base": data,
+         "aplicabilidade": {"aplicavel": aplicavel, "motivo": motivo},
+         "reverso": {"crescimento_5a": {"raizes": [g] if g is not None else [], "diagnostico": "raiz"}}
+         if aplicavel else {},
+         "implicito": {"taxa_base_5a": {"percentil_do_alvo": 0.1, "fracao_que_atingiu_alvo": 0.9, "n": 30}}}
+    p["hash"] = dossie.hash_pacote(p)
+    return p
+
+
+def test_valuation_crescimento_zero_pela_triagem_br(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    _triagem_arq(tmp_path / "tri", "2026-06-01", "ZERO3", 0.0)
+    d = Dados(triagem_dir=tmp_path / "tri", hoje=EM)
+    a, l = agentes.valuation(_cand("ZERO3", "cvm:777", "BR"), d, "inv:1", em=EM)
+    assert l == [] and len(a) == 1
+    assert a[0].tipo == "estimativa" and a[0].valor == 0.0 and "0.0% a.a." in a[0].texto
+    # retrocompatível: chamada antiga sem `em`
+    a, l = agentes.valuation(_cand("ZERO3", "cvm:777", "BR"), d, "inv:1")
+    assert l == [] and a[0].valor == 0.0
+
+
+@pytest.mark.parametrize("ticker,emissor,pais", [("ZERO3", "cvm:777", "BR"), ("ZERU", "sec:0000000777", "US")])
+def test_valuation_crescimento_zero_pelo_pacote(tmp_path, monkeypatch, ticker, emissor, pais):
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    dossie.salvar_pacote(_pacote_falso(ticker, emissor, "2026-06-01", 0.0))
+    a, l = agentes.valuation(_cand(ticker, emissor, pais), None, "inv:1", em=EM)
+    assert l == [] and len(a) == 1
+    assert a[0].valor == 0.0 and a[0].unidade == "fração a.a." and "0.0% a.a." in a[0].texto
+    assert "pacote congelado de 2026-06-01" in a[0].texto and "taxa-base" in a[0].texto
+
+
+def test_valuation_rejeita_base_futura_e_outro_emissor(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    dossie.salvar_pacote(_pacote_falso("FUTU3", "cvm:778", "2026-09-01", 0.05))
+    _triagem_arq(tmp_path / "tri", "2026-09-01", "FUTU3", 0.05)
+    d = Dados(triagem_dir=tmp_path / "tri", hoje=EM)
+    assert d.triagem() == {} and d.triagem_rejeitada == "2026-09-01"
+    a, l = agentes.valuation(_cand("FUTU3", "cvm:778", "BR"), d, "inv:1", em=EM)
+    assert a == [] and len(l) == 1
+    assert "pacote congelado de 2026-09-01 rejeitado: base futura" in l[0].por_que_importa
+    assert "triagem de 2026-09-01 rejeitada: base futura" in l[0].por_que_importa
+    # a mesma data, sem corte, aceita a base
+    a, l = agentes.valuation(_cand("FUTU3", "cvm:778", "BR"), Dados(triagem_dir=tmp_path / "tri"), "inv:1",
+                             em=date(2026, 9, 1))
+    assert l == [] and a[0].valor == 0.05
+    # pacote de outro emissor com o mesmo ticker não vale
+    dossie.salvar_pacote(_pacote_falso("OUTR3", "cvm:999", "2026-01-01", 0.03))
+    a, l = agentes.valuation(_cand("OUTR3", "cvm:779", "BR"), None, "inv:1", em=EM)
+    assert a == [] and l
+
+
+def test_valuation_nao_aplicavel_explica_sem_dcf(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    dossie.salvar_pacote(_pacote_falso("REIX", "sec:0000999003", "2026-01-01", None, aplicavel=False,
+                                       motivo="REIT (SIC 6798): distribui resultado imobiliário; FCFF genérico não se aplica"))
+    a, l = agentes.valuation(_cand("REIX", "sec:0000999003", "US"), None, "inv:1", em=EM)
+    assert a == [] and len(l) == 1 and "REIT" in l[0].pergunta and "não se aplica" in l[0].pergunta
+    assert l[0].fonte_candidata == "sem_fonte_gratuita"
+
+
+def test_investigacao_completa_com_crescimento_zero_nao_vira_lacuna(mundo):
+    c, cp, cf, _ = mundo
+    home = config.home()
+    _triagem_arq(home / "pesquisa" / "triagem", "2026-06-01", "SAUD3", 0.0)
+    _triagem_arq(home / "pesquisa" / "triagem", "2026-11-01", "SAUD3", 0.25)  # posterior a EM: rejeitada
+    r = investigacoes.iniciar(cf, c, cp, "saúde no Brasil com dívida líquida/EBITDA < 2", profundidade="completa", em=EM)
+    investigacoes.trabalhar(cf=cf, c=c, cp=cp, em=EM)
+    res = investigacoes.resultado(c, r["id"])
+    est = [a for a in res["afirmacoes"] if a["tipo"] == "estimativa" and a["texto"].startswith("SAUD3")]
+    assert len(est) == 1 and est[0]["valor"] == 0.0 and "triagem 2026-06-01" in est[0]["texto"]
+    assert not any("SAUD3" in l["pergunta"] and "DCF reverso" in l["pergunta"] for l in res["lacunas"])
+    assert c.execute("SELECT COUNT(*) FROM chamadas_modelo").fetchone()[0] == 0
+
+
+# --- point-in-time honesto em Dados e no Scout
+def _mercado_com_futuro(pasta: Path) -> Path:
+    p = pasta / "mercado.sqlite"
+    m = sqlite3.connect(p)
+    m.executescript("""CREATE TABLE fundamentos (ticker TEXT, data TEXT, fonte TEXT, payload TEXT);
+        CREATE TABLE tecnico (ticker TEXT, data TEXT, fechamento REAL, mm200 REAL, ret_12m REAL);""")
+    m.executemany("INSERT INTO fundamentos VALUES (?,?,?,?)", [
+        ("SAUD3", "2026-05-01", "fundamentus", json.dumps({"pl": 8.0})),
+        ("SAUD3", "2026-10-01", "fundamentus", json.dumps({"pl": 30.0}))])
+    m.executemany("INSERT INTO tecnico VALUES (?,?,?,?,?)", [
+        ("SAUD3", "2026-06-29", 10.0, 9.0, 0.1), ("SAUD3", "2026-11-30", 20.0, 9.0, 0.9),
+        ("FUTR3", "2026-11-30", 20.0, 9.0, 0.9)])
+    m.commit()
+    m.close()
+    return p
+
+
+def test_dados_filtra_fundamentos_tecnico_e_triagem_por_data(tmp_path):
+    from investir.teses.modelo import Medida
+    merc = _mercado_com_futuro(tmp_path)
+    _triagem_arq(tmp_path / "tri", "2026-06-01", "SAUD3", 0.02)
+    _triagem_arq(tmp_path / "tri", "2026-11-01", "SAUD3", 0.30)
+    hist = Dados(mercado=merc, triagem_dir=tmp_path / "tri", hoje=EM)
+    hoje = Dados(mercado=merc, triagem_dir=tmp_path / "tri", hoje=date(2026, 12, 7))
+    try:
+        assert hist.ler(Medida(metrica="fundamentos:pl", operador=">", limiar=0), "SAUD3", None).valor == 8.0
+        assert hoje.ler(Medida(metrica="fundamentos:pl", operador=">", limiar=0), "SAUD3", None).valor == 30.0
+        assert hist.ler(Medida(metrica="tecnico:ret_12m", operador=">", limiar=0), "SAUD3", None).data == "2026-06-29"
+        assert hist.ler(Medida(metrica="tecnico:ret_12m", operador=">", limiar=0), "FUTR3", None) is None
+        assert hist.triagem()["data_base"] == "2026-06-01" and hist.triagem_rejeitada == "2026-11-01"
+        assert hoje.triagem()["data_base"] == "2026-11-01" and hoje.triagem_rejeitada is None
+    finally:
+        hist.close()
+        hoje.close()
+
+
+def test_scout_historico_recusa_base_futura_e_sinaliza_universo(mundo, tmp_path):
+    c, cp, cf, _ = mundo
+    pasta = tmp_path / "m"   # fora do INVESTIR_HOME do `mundo`
+    pasta.mkdir()
+    merc = _mercado_com_futuro(pasta)
+    _triagem_arq(tmp_path / "tri", "2026-11-01", "SAUD3", 0.30)
+
+    class DadosSemCorte(Dados):
+        """Dados aberto em outra data (hoje): o Scout precisa recusar mesmo assim o que é posterior a `em`."""
+
+    d = DadosSemCorte(mercado=merc, triagem_dir=tmp_path / "tri")
+    try:
+        linha = {"id": "cvm:100", "ticker": "SAUD3", "pais": "BR", "liquidez_brl": 5e7, "receita": 6e9}
+        m = scout.medir("tecnico:ret_12m", linha | {"ticker": "FUTR3"}, EM, cp, d)
+        assert m == {"indisponivel": f"tecnico:ret_12m só existe em base posterior a {EM} (base futura rejeitada)"}
+        m = scout.medir("triagem:crescimento_exigido_5a", linha, EM, cp, d)
+        assert "base futura rejeitada" in m["indisponivel"]
+        assert "última carga" in scout.medir("universo:liquidez_brl", linha, EM, cp, d)["indisponivel"]
+        # receita BR histórica vem do fato publicado até EM, não do universo da última carga
+        m = scout.medir("universo:receita", linha, EM, cp, d)
+        assert m["valor"] == 800e6 * 5 and m["as_of"] == "2026-03-20"
+        assert "indisponivel" in scout.medir("universo:receita", linha, date(2026, 1, 31), cp, d)
+        # EUA: frames recusados na consulta histórica; no presente, só descritivo
+        us = {"id": "sec:0000000001", "ticker": "ALFM", "pais": "US", "receita": 3e10}
+        assert "não point-in-time" in scout.medir("universo:receita", us, EM, cp, d)["indisponivel"]
+        assert scout.medir("universo:receita", us, date.today(), cp, d)["point_in_time"] is False
+        assert scout.medir("universo:liquidez_brl", linha, date.today(), cp, d)["valor"] == 5e7
+    finally:
+        d.close()
+
+
+def test_scout_cobertura_sem_imputar_zero_e_universo_da_ultima_carga(mundo):
+    c, cp, _, _ = mundo
+    q = consulta.interpretar("empresas no Brasil e nos EUA", c)
+    t = scout.triar(c, q, EM, 50, cp)
+    assert any("última carga" in x and "point-in-time integral" in x for x in t["lacunas"])
+    cob = t["cobertura"]
+    n = len(t["candidatos"])
+    assert cob["candidatos"] == t["total_antes_do_limite"] == n
+    assert cob["porte_conhecido"] + cob["porte_descritivo"] + cob["porte_desconhecido"] == n
+    assert cob["porte_descritivo"] == sum(1 for x in t["candidatos"] if x.pais == "US" and x.porte)
+    assert cob["fatos_conhecidos"] == 2 and cob["sem_fatos"] == n - 2   # só cvm:100 e cvm:200 têm fatos
+    assert cob["point_in_time_integral"] is False
+    # fatos publicados depois de EM não contam; sem pesquisa.sqlite nada é imputado
+    assert scout.triar(c, q, date(2026, 1, 31), 50, cp)["cobertura"]["fatos_conhecidos"] == 0
+    sem = scout.triar(c, q, EM, 50, None)["cobertura"]
+    assert sem["fatos_conhecidos"] is None and "não medidos" in sem["fatos_motivo"]
+    # no presente não há aviso de reconstrução histórica
+    assert not any("última carga" in x for x in scout.triar(c, q, date.today(), 50, cp)["lacunas"])
+
+
+def test_fatos_antes_e_depois_da_publicacao_e_reapresentacao(mundo):
+    c, cp, _, _ = mundo
+    sha = artefatos.registrar(cp, "https://dados.cvm.gov.br/teste/reap.zip", "cvm", b"reap" * 10)
+    fatos.gravar(cp, [{"emissor": "cvm:100", "conceito": "receita", "valor": 9e9, "unidade": "BRL",
+                       "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-08-01",
+                       "documento": "DFP 2025 v2", "artefato": sha, "localizador": "DRE 3.01", "origem": "3.01"}])
+    cand = _cand("SAUD3", "cvm:100", "BR")
+    a, _ = agentes.fundamentalista(c, cp, cand, EM, "inv:1")
+    rec = next(x for x in a if "receita" in x.texto)
+    assert rec.valor == 4e9                         # versão original (a reapresentação é posterior a EM)
+    a, _ = agentes.fundamentalista(c, cp, cand, date(2026, 9, 1), "inv:1")
+    assert next(x for x in a if "receita" in x.texto).valor == 9e9
+    a, l = agentes.fundamentalista(c, cp, cand, date(2026, 3, 1), "inv:1")
+    assert not any("receita" in x.texto for x in a) and any("Receita" in x.pergunta for x in l)
+    assert agentes.cobertura_fatos(cp, "cvm:100", date(2026, 3, 1))["conhecidos_em"] == 0
+
+
+def test_descricoes_de_agentes_nao_prometem_point_in_time_integral():
+    for nome in ("scout", "fundamentalista", "valuation"):
+        assert "point-in-time" not in agentes.AGENTES[nome].papel
+    assert "última carga" in agentes.AGENTES["scout"].papel

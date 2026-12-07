@@ -201,6 +201,9 @@ def pedir_sec_sob_demanda(c, cf, cp, candidato: Candidato, em: date, sujeito: st
     if r["acao"] == "ja_disponivel":
         return out, lac("disponivel", r.get("motivo", ""))
     previo = estado["estado"] if estado["estado"] in ("indisponivel", "erro") else ""
+    if previo and r["acao"] == "duplicado":
+        # A última tentativa falhou (SEC fora do ar, 404, formato) e o pedido ainda vale: a lacuna diz o porquê.
+        return out, lac(previo, f"{estado.get('motivo', '')} O pedido continua na fila para a próxima rodada.")
     motivo = r.get("motivo", "") + (f" Última ingestão: {estado.get('motivo', '')}" if previo else "")
     return out, lac(r["acao"], motivo.strip())
 
