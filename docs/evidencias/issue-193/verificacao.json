@@ -1,0 +1,43 @@
+{
+  "issue": 193,
+  "missao": 192,
+  "parte": "t1",
+  "commit_codigo": "d2cd12d",
+  "natureza": "verificacao_sintetica_offline_sem_modelo",
+  "reprodutivel": true,
+  "diff_hash": "b7f00d1562b59761b4d64af56dae811b4d18b4f10cca78a9e6ff15693cb8c993",
+  "modo": "deterministico",
+  "chamadas_modelo": 0,
+  "tipo_comparacao": "evolucao_periodo",
+  "resumo": {
+    "total_secoes_base": 2,
+    "total_secoes_atual": 2,
+    "total_secoes_alinhadas": 2,
+    "secoes_analisadas": 2,
+    "secoes_nao_lidas": 0,
+    "inalteradas": 1,
+    "alteradas": 1,
+    "adicionadas": 0,
+    "removidas": 0,
+    "total_hunks": 1
+  },
+  "secoes_nao_lidas_max_1": [
+    {
+      "secao_id": "nota:arrendamentos",
+      "titulo": "Nota Explicativa 15 - Arrendamentos",
+      "categoria": "arrendamentos",
+      "pagina_inicio": 3,
+      "pagina_fim": 3,
+      "origem": "ambas"
+    }
+  ],
+  "recusa_ordem_invertida": {
+    "compativel": false,
+    "status": "periodo_incompativel"
+  },
+  "recusa_artefato_adulterado": {
+    "compativel": false,
+    "status": "artefato_invalido"
+  },
+  "bloqueio_update_sqlite": "só acréscimo"
+}
