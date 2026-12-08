@@ -12,6 +12,7 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 from starlette.requests import Request
@@ -19,6 +20,7 @@ from starlette.responses import HTMLResponse, PlainTextResponse, RedirectRespons
 
 from .. import saude
 from ..radar import base as rbase
+from ..teses import evidencia
 from ..teses import oficina as O
 from ..teses import servico
 from ..teses.evidencia import Dados
@@ -615,8 +617,60 @@ def _v(d: dict | None, k: str) -> str:
     return "" if x is None else e(x)
 
 
-def _form_citacao(i: int, c: dict | None) -> str:
+def _url_http_segura(url: Any) -> str | None:
+    """Aceita apenas URLs http:// ou https:// com host válido."""
+    if not isinstance(url, str):
+        return None
+    u = url.strip()
+    if not u or len(u) > 500 or any(ord(ch) < 32 for ch in u):
+        return None
+    p = urlsplit(u)
+    if p.scheme.lower() in ("http", "https") and p.netloc:
+        return u
+    return None
+
+
+def _tamanho_legivel(n: int | None) -> str:
+    if n is None or n < 0:
+        return ""
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.1f} KB".replace(".", ",")
+    return f"{n / (1024 * 1024):.1f} MB".replace(".", ",")
+
+
+def _rotulo_artefato(artefato: dict) -> str:
+    url = str(artefato.get("url") or "").strip()
+    if url:
+        ender = url if len(url) <= 120 else f"{url[:117]}…"
+    else:
+        ender = "Documento guardado (sem endereço)"
+    tipo = str(artefato.get("tipo") or "txt").strip().upper()
+    tam = _tamanho_legivel(artefato.get("bytes"))
+    partes = [ender, tipo]
+    if tam:
+        partes.append(tam)
+    return " · ".join(partes)
+
+
+def _form_citacao(
+    i: int,
+    c: dict | None,
+    artefatos: list[dict] | None = None,
+    *,
+    manual: str = "",
+    selecionado: str | None = None,
+) -> str:
     novo = c is None
+    lista_art = artefatos or []
+    atual = selecionado if selecionado is not None else str((c or {}).get("artefato_sha256") or "").strip().lower()
+    opcoes = [(a["sha256"], _rotulo_artefato(a)) for a in lista_art]
+    disponiveis = {a["sha256"] for a in lista_art}
+    if atual and atual not in disponiveis:
+        opcoes.append((atual, f"Documento ausente no servidor ({atual[:12]}…)"))
+    vazio_rot = "— selecione um documento guardado —" if lista_art else "— nenhum documento guardado ainda —"
+    abrir = " open" if manual else ""
     return f"""<fieldset class="item"><legend>{"Novo trecho" if novo else e(c["id"])}</legend>
 <input type="hidden" name="c{i}_id" value="{_v(c, 'id')}">
 <label>Gestora <input name="c{i}_gestora" value="{_v(c, 'gestora')}" maxlength="80"></label>
@@ -625,8 +679,11 @@ def _form_citacao(i: int, c: dict | None) -> str:
 <label class="largo">Título <input name="c{i}_titulo" value="{_v(c, 'titulo')}" maxlength="200"></label>
 <label class="largo">URL <input name="c{i}_url" value="{_v(c, 'url')}" maxlength="500"></label>
 <label class="largo">Trecho literal <textarea name="c{i}_trecho" rows="3" maxlength="3000">{_v(c, 'trecho')}</textarea></label>
+<label class="largo">Documento guardado {_sel(f"c{i}_artefato_sha256", opcoes, atual, vazio_rot)}</label>
+<details class="campo-avancado largo"{abrir}><summary>Avançado: colar hash sha256 manualmente</summary>
+<label>sha256 do documento <input name="c{i}_artefato_sha256_manual" value="{e(manual)}" maxlength="64" placeholder="64 caracteres hexadecimais"></label>
+</details>
 <label>Localizador <input name="c{i}_localizador" value="{_v(c, 'localizador')}" placeholder="p. 4 / 12:30" maxlength="80"></label>
-<label>sha256 do documento <input name="c{i}_artefato_sha256" value="{_v(c, 'artefato_sha256')}" maxlength="64"></label>
 <label class="check"><input type="checkbox" name="c{i}_parafrase"{" checked" if (c or {}).get("parafrase") else ""}> é paráfrase</label>
 {"" if novo else f'<label class="check"><input type="checkbox" name="c{i}_remover"> remover</label>'}
 </fieldset>"""
@@ -661,8 +718,31 @@ def _form_invalidacao(i: int, x: dict | None) -> str:
 </fieldset>"""
 
 
-def form_edicao(tid: int, n: int, d: dict, erro: str = "") -> str:
-    cits = "".join(_form_citacao(i, c) for i, c in enumerate(d.get("citacoes") or [])) + _form_citacao(len(d.get("citacoes") or []), None)
+def form_edicao(
+    tid: int,
+    n: int,
+    d: dict,
+    erro: str = "",
+    *,
+    artefatos: list[dict] | None = None,
+    manuais: dict[int, str] | None = None,
+    selecoes: dict[int, str] | None = None,
+) -> str:
+    lista_art = evidencia.listar_artefatos() if artefatos is None else artefatos
+    man = manuais or {}
+    sel_map = selecoes or {}
+    com_estado_form = manuais is not None or selecoes is not None
+    citacoes = d.get("citacoes") or []
+    cits = "".join(
+        _form_citacao(
+            i,
+            c,
+            lista_art,
+            manual=man.get(i, ""),
+            selecionado=sel_map.get(i, "") if com_estado_form else None,
+        )
+        for i, c in enumerate(citacoes)
+    ) + _form_citacao(len(citacoes), None, lista_art)
     prems = "".join(_form_premissa(i, p) for i, p in enumerate(d.get("premissas") or [])) + _form_premissa(len(d.get("premissas") or []), None)
     invs = "".join(_form_invalidacao(i, x) for i, x in enumerate(d.get("invalidacoes") or [])) + _form_invalidacao(len(d.get("invalidacoes") or []), None)
     prob = "" if d.get("probabilidade") is None else str(round(float(d["probabilidade"]) * 100))
@@ -696,7 +776,11 @@ def editar(request: Request) -> Response:
         v = O.ultima(c, tid)
     if v is None:
         return PlainTextResponse("Tese não encontrada.", status_code=404)
-    return HTMLResponse(_layout("Editar tese", "teses", email, form_edicao(tid, v["n"], v["tese"].model_dump(mode="json")), sel))
+    artefatos = evidencia.listar_artefatos()
+    return HTMLResponse(
+        _layout("Editar tese", "teses", email,
+                form_edicao(tid, v["n"], v["tese"].model_dump(mode="json"), artefatos=artefatos), sel)
+    )
 
 
 def _f(form, k: str) -> str:
@@ -725,7 +809,33 @@ def _proximo(prefixo: str, existentes: list[str]) -> str:
     return f"{prefixo}{max(nums, default=0) + 1}"
 
 
-def dados_do_form(form, ticker: str, base: dict) -> dict:
+_CAMPOS_CITACAO_NAO_VAZIOS = ("trecho", "titulo", "artefato_sha256", "artefato_sha256_manual")
+
+
+def _campos_artefato_do_form(form) -> tuple[dict[int, str], dict[int, str]]:
+    """Retorna (manuais, selecoes) indexados pela posição das citações mantidas do formulário."""
+    manuais: dict[int, str] = {}
+    selecoes: dict[int, str] = {}
+    i = 0
+    idx = 0
+    while f"c{i}_id" in form:
+        pref = f"c{i}"
+        i += 1
+        if _f(form, f"{pref}_remover"):
+            continue
+        if not any(_f(form, f"{pref}_{c}") for c in _CAMPOS_CITACAO_NAO_VAZIOS):
+            continue
+        m = _f(form, f"{pref}_artefato_sha256_manual")
+        s = _f(form, f"{pref}_artefato_sha256").lower()
+        if m:
+            manuais[idx] = m
+        if s:
+            selecoes[idx] = s
+        idx += 1
+    return manuais, selecoes
+
+
+def dados_do_form(form, ticker: str, base: dict, *, artefatos: list[dict] | None = None) -> dict:
     """Converte o formulário num dicionário de TeseGuiada (validado depois)."""
     d: dict[str, Any] = {"ticker": ticker, "schema_version": "guiada-1", "origem": base.get("origem"),
                          "o_que_o_preco_exige": base.get("o_que_o_preco_exige", "")}
@@ -751,12 +861,24 @@ def dados_do_form(form, ticker: str, base: dict) -> dict:
             yield pref
 
     d["citacoes"], ids = [], []
-    for pref in itens("c", ("trecho", "titulo")):
+    mapa_artefatos: dict[str, dict] | None = None
+    for pref in itens("c", _CAMPOS_CITACAO_NAO_VAZIOS):
         cid = _f(form, f"{pref}_id") or _proximo("c", ids + [c.get("id", "") for c in base.get("citacoes") or []])
         ids.append(cid)
+        sha_manual = _f(form, f"{pref}_artefato_sha256_manual").lower()
+        sha_sel = _f(form, f"{pref}_artefato_sha256").lower()
+        sha = sha_manual or sha_sel or None
+        url = _f(form, f"{pref}_url") or None
+        if not url and sha:
+            if mapa_artefatos is None:
+                lista_art = evidencia.listar_artefatos() if artefatos is None else artefatos
+                mapa_artefatos = {a["sha256"]: a for a in lista_art}
+            art = mapa_artefatos.get(sha)
+            if art is not None:
+                url = _url_http_segura(art.get("url"))
         d["citacoes"].append({"id": cid, **{k: _f(form, f"{pref}_{k}") for k in ("gestora", "documento", "titulo", "trecho", "localizador")},
-                              "url": _f(form, f"{pref}_url") or None, "publicado_em": _f(form, f"{pref}_publicado_em") or None,
-                              "artefato_sha256": _f(form, f"{pref}_artefato_sha256") or None,
+                              "url": url, "publicado_em": _f(form, f"{pref}_publicado_em") or None,
+                              "artefato_sha256": sha,
                               "parafrase": bool(_f(form, f"{pref}_parafrase"))})
     d["premissas"], ids = [], []
     for pref in itens("p", ("texto",)):
@@ -785,18 +907,35 @@ async def salvar(request: Request) -> Response:
     email, sel = _ctx(request)
     tid = int(request.path_params["id"])
     form = await request.form()
+    artefatos = evidencia.listar_artefatos()
     with closing(O.abrir()) as c:
         v = O.ultima(c, tid)
         if v is None:
             return PlainTextResponse("Tese não encontrada.", status_code=404)
         base = v["tese"].model_dump(mode="json")
         try:
-            d = dados_do_form(form, v["tese"].ticker, base)
+            d = dados_do_form(form, v["tese"].ticker, base, artefatos=artefatos)
         except ValueError as ex:
-            return HTMLResponse(_layout("Editar tese", "teses", email, form_edicao(tid, v["n"], base, f"Valor inválido: {ex}"), sel), status_code=400)
+            return HTMLResponse(
+                _layout("Editar tese", "teses", email,
+                        form_edicao(tid, v["n"], base, f"Valor inválido: {ex}", artefatos=artefatos), sel),
+                status_code=400,
+            )
+        manuais, selecoes = _campos_artefato_do_form(form)
         base_n = int(_f(form, "base_n") or v["n"]) if _f(form, "base_n").isdigit() else v["n"]
         try:
             t = TeseGuiada.model_validate(d)
+            for cit in t.citacoes:
+                if cit.artefato_sha256:
+                    try:
+                        meta = evidencia.verificar_artefato_guardado(cit.artefato_sha256)
+                    except ValueError as ex:
+                        raise ValueError(f"citação {cit.id}: documento guardado adulterado ({ex})") from ex
+                    if meta is None:
+                        raise ValueError(
+                            f"citação {cit.id}: documento guardado não encontrado no servidor "
+                            f"({cit.artefato_sha256[:12]}…)"
+                        )
             O.salvar(c, tid, t, email, _f(form, "nota"), base_n)
         except (ValidationError, ValueError) as ex:
             erro = _erro_validacao(ex)
@@ -804,7 +943,16 @@ async def salvar(request: Request) -> Response:
                 # conflito: o formulário devolvido continua preso à versão-base; salvar de novo exige recarregar
                 erro = (f"A tese mudou desde a versão {base_n} (atual: {v['n']}). Abra a versão atual em outra aba, "
                         f"compare e refaça a edição. Seu texto está abaixo para copiar. {erro}")
-            return HTMLResponse(_layout("Editar tese", "teses", email, form_edicao(tid, base_n, d, erro), sel), status_code=409 if base_n != v["n"] else 400)
+            return HTMLResponse(
+                _layout(
+                    "Editar tese",
+                    "teses",
+                    email,
+                    form_edicao(tid, base_n, d, erro, artefatos=artefatos, manuais=manuais, selecoes=selecoes),
+                    sel,
+                ),
+                status_code=409 if base_n != v["n"] else 400,
+            )
     return RedirectResponse(f"/teses/{tid}", status_code=303)
 
 

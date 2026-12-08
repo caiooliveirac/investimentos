@@ -2231,6 +2231,65 @@ def test_novos_fluxos_oficina_fecham_conexoes_e_get_nao_cria_home(painel, termin
     # Em diretório inexistente, GET em /radar/ideia/1, /empresas/WEGE3 e /teses/1 não cria $INVESTIR_HOME
     ausente = tmp_path / "home-m6-vazio"
     monkeypatch.setenv("INVESTIR_HOME", str(ausente))
-    for rota in ("/radar/ideia/1", "/empresas/WEGE3", "/teses/1"):
+    for rota in ("/radar/ideia/1", "/empresas/WEGE3", "/teses/1", "/teses/1/editar"):
         assert painel.get(rota).status_code == 404
         assert not ausente.exists(), f"GET {rota} criou {ausente}"
+
+
+def test_teses_salvar_com_artefato_exige_access_mesma_origem_e_nao_cria_pasta_artefatos(cliente, chave, home):
+    from investir.teses import evidencia as tevid
+    from investir.teses import oficina as O
+    from investir.teses.modelo import TeseGuiada
+
+    with closing_(O.abrir()) as c:
+        tid = O.criar(c, TeseGuiada(ticker="WEGE3", gestora="Guepardo", titulo="Tese", resumo="Resumo"), "caio@exemplo.com")
+    artefatos_dir = home / "teses" / "artefatos"
+    if artefatos_dir.exists():
+        artefatos_dir.rmdir()
+    assert not artefatos_dir.exists()
+
+    tok = h(token(chave))
+    mo = {"sec-fetch-site": "same-origin"}
+    cross = {"sec-fetch-site": "cross-site"}
+
+    # GET /teses/{id}/editar exige Access e não cria teses/artefatos quando ausente
+    assert cliente.get(f"/teses/{tid}/editar").status_code == 403
+    r_edit = cliente.get(f"/teses/{tid}/editar", headers=tok)
+    assert r_edit.status_code == 200
+    assert "— nenhum documento guardado ainda —" in r_edit.text
+    assert '<details class="campo-avancado largo">' in r_edit.text
+    assert not artefatos_dir.exists()
+
+    meta = tevid.guardar(
+        b"A WEG expandiu capacidade em transformadores de alta tensao.",
+        "txt",
+        "https://exemplo.test/weg-carta.txt",
+        home / "teses" / "artefatos",
+    )
+    payload = {
+        "base_n": "1", "titulo": "Tese", "gestora": "Guepardo", "resumo": "Resumo",
+        "c0_id": "", "c0_gestora": "Guepardo", "c0_documento": "carta", "c0_titulo": "Carta WEG",
+        "c0_publicado_em": "2026-05-10", "c0_url": "",
+        "c0_trecho": "expandiu capacidade em transformadores de alta tensao",
+        "c0_artefato_sha256": meta["sha256"],
+    }
+
+    # Sem token Access -> 403; sem mesma origem / cross-site -> 405
+    assert cliente.post(f"/teses/{tid}/salvar", data=payload, headers=mo).status_code == 403
+    assert cliente.post(f"/teses/{tid}/salvar", data=payload, headers=tok).status_code == 405
+    assert cliente.post(f"/teses/{tid}/salvar", data=payload, headers=tok | cross).status_code == 405
+
+    # Documento inexistente -> 400 (não grava nova versão)
+    assert cliente.post(
+        f"/teses/{tid}/salvar",
+        data=payload | {"c0_artefato_sha256": "0" * 64},
+        headers=tok | mo,
+    ).status_code == 400
+    with closing_(O.abrir_leitura()) as c:
+        assert O.ultima(c, tid)["n"] == 1
+
+    # Documento guardado válido -> 303 e conferido na página da tese
+    ok = cliente.post(f"/teses/{tid}/salvar", data=payload, headers=tok | mo, follow_redirects=False)
+    assert ok.status_code == 303 and ok.headers["location"] == f"/teses/{tid}"
+    pag = cliente.get(f"/teses/{tid}", headers=tok)
+    assert pag.status_code == 200 and "Trecho conferido" in pag.text and "https://exemplo.test/weg-carta.txt" in pag.text
