@@ -10,6 +10,10 @@ from typing import Any
 from ..mercado import base, frescor
 
 CLASSES = {"acao": "Ações", "fii": "FIIs", "etf": "ETFs"}
+REFERENCIAS_PASSIVAS: dict[str, tuple[str, str]] = {
+    "acao": ("BOVA11", "Ibovespa"),
+    "fii": ("XFIX11", "IFIX"),
+}
 
 
 def _tem_tabela(c: sqlite3.Connection, nome: str) -> bool:
@@ -96,6 +100,39 @@ def ativo(c: sqlite3.Connection, ticker: str) -> Linha | None:
                       (ticker,)).fetchone()
         l.cvm = json.loads(r["payload"]) if r else {}
     return l
+
+
+def referencias(c: sqlite3.Connection) -> dict[str, Linha | None]:
+    """Busca somente leitura das referências passivas (BOVA11/XFIX11), independente da classe em ativos."""
+    out: dict[str, Linha | None] = {classe: None for classe in REFERENCIAS_PASSIVAS}
+    if not _tem_tabela(c, "ativos"):
+        return out
+    tem_tec = _tem_tabela(c, "tecnico")
+    for classe, (ticker, _) in REFERENCIAS_PASSIVAS.items():
+        row = c.execute("SELECT * FROM ativos WHERE ticker=?", (ticker,)).fetchone()
+        if row is None:
+            continue
+        a = dict(row)
+        tec: dict[str, Any] = {}
+        if tem_tec:
+            tr = c.execute(
+                "SELECT * FROM tecnico WHERE ticker=? ORDER BY data DESC LIMIT 1", (ticker,)
+            ).fetchone()
+            if tr is not None:
+                tec = dict(tr)
+        out[classe] = Linha(
+            ticker=a["ticker"],
+            classe=a["classe"],
+            nome=a.get("nome"),
+            setor=a.get("setor"),
+            subsetor=a.get("subsetor"),
+            interesse=[i for i in (a.get("interesse") or "").split(",") if i],
+            no_universo=bool(a.get("no_universo")),
+            f={},
+            t=tec,
+            nota=None,
+        )
+    return out
 
 
 def serie(c: sqlite3.Connection, ticker: str, dias: int = 520) -> dict:
