@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>Editar tese · Investir</title>
+<link rel="icon" href="/static/icone.svg" type="image/svg+xml">
+<link rel="icon" href="/static/icone-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png" sizes="180x180">
+<link rel="manifest" href="/static/manifest.json" crossorigin="use-credentials">
+<meta name="apple-mobile-web-app-title" content="Investir">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#029b58">
+<link rel="stylesheet" href="/static/painel.css">
+<script src="/static/pwa.js" defer></script>
+
+</head>
+<body>
+<header class="topo">
+  <div class="topo-in">
+    <a class="marca" href="/"><span class="marca-sinal" aria-hidden="true"></span>Investir</a>
+    <nav class="nav"><a href="/radar">Radar</a><a href="/explorador">Explorador</a><a href="/empresas">Empresas</a><a href="/teses" aria-current=page>Teses</a><a href="/gestoras">Gestoras</a><a href="/catalisadores">Catalisadores</a><a href="/laboratorio">Laboratório</a><a href="/">Patrimônio</a><a href="/research">Research Desk</a></nav>
+    <div class="quem"><span class="selo neutro" title="O banco da memória ainda não existe.">Memória ausente</span><span class="email">dev@local</span></div>
+  </div>
+</header>
+<main class="pagina">
+<section class="bloco"><div class="bloco-topo"><h2>Editar WEGE3</h2>
+<p>Salvar cria a versão 3; a versão 2 continua guardada. Taxas em fração: 0,15 = 15%.</p></div>
+
+<form method="post" action="/teses/1/salvar" class="form-tese">
+<input type="hidden" name="base_n" value="2">
+<label class="largo">Título <input name="titulo" value="WEG em transformadores" required maxlength="160"></label>
+<label>Gestora <input name="gestora" value="Casa Exemplo" required maxlength="80"></label>
+<label>Emissor (CVM ou SEC) <input name="emissor" value="" placeholder="cvm:12345 ou sec:0001326801" maxlength="20"></label>
+<label class="largo">A tese numa frase <textarea name="resumo" rows="2" required maxlength="1000">Rascunho artificial a partir do radar. As cinco etapas da Oficina continuam valendo.</textarea></label>
+<label class="largo">O que o mercado não estaria vendo <textarea name="visao_divergente" rows="3" maxlength="3000"></textarea></label>
+<label class="largo">Riscos (um por linha) <textarea name="riscos" rows="3" maxlength="3000"></textarea></label>
+<label>Horizonte (meses) <input name="horizonte_meses" value="" inputmode="numeric"></label>
+<label>Probabilidade (%) <input name="probabilidade" value="" inputmode="numeric"></label>
+<label>Revisar em <input type="date" name="revisar_em" value=""></label>
+<h3 class="largo">O que a gestora disse</h3><fieldset class="item"><legend>c1</legend>
+<input type="hidden" name="c0_id" value="c1">
+<label>Gestora <input name="c0_gestora" value="Casa Exemplo" maxlength="80"></label>
+<label>Documento <select name="c0_documento"><option value="carta" selected>carta</option><option value="relatorio">relatorio</option><option value="entrevista">entrevista</option><option value="podcast">podcast</option><option value="video">video</option><option value="apresentacao">apresentacao</option><option value="cvm">cvm</option><option value="outro">outro</option></select></label>
+<label>Publicado em <input type="date" name="c0_publicado_em" value="2026-05-10"></label>
+<label class="largo">Título <input name="c0_titulo" value="Carta artificial" maxlength="200"></label>
+<label class="largo">URL <input name="c0_url" value="https://exemplo.test/carta-weg.txt" maxlength="500"></label>
+<label class="largo">Trecho literal <textarea name="c0_trecho" rows="3" maxlength="3000">expandiu capacidade em transformadores de alta tensao</textarea></label>
+<label class="largo">Documento guardado <select name="c0_artefato_sha256"><option value="">— selecione um documento guardado —</option><option value="ff681b424c8abc015c7a995b22a992d067e77261f99a8a4bc300434d86b290a0" selected>https://exemplo.test/carta-weg.txt · TXT · 79 B</option></select></label>
+<details class="campo-avancado largo"><summary>Avançado: colar hash sha256 manualmente</summary>
+<label>sha256 do documento <input name="c0_artefato_sha256_manual" value="" maxlength="64" placeholder="64 caracteres hexadecimais"></label>
+</details>
+<label>Localizador <input name="c0_localizador" value="" placeholder="p. 4 / 12:30" maxlength="80"></label>
+<label class="check"><input type="checkbox" name="c0_parafrase"> é paráfrase</label>
+<label class="check"><input type="checkbox" name="c0_remover"> remover</label>
+</fieldset><fieldset class="item"><legend>Novo trecho</legend>
+<input type="hidden" name="c1_id" value="">
+<label>Gestora <input name="c1_gestora" value="" maxlength="80"></label>
+<label>Documento <select name="c1_documento"><option value="carta" selected>carta</option><option value="relatorio">relatorio</option><option value="entrevista">entrevista</option><option value="podcast">podcast</option><option value="video">video</option><option value="apresentacao">apresentacao</option><option value="cvm">cvm</option><option value="outro">outro</option></select></label>
+<label>Publicado em <input type="date" name="c1_publicado_em" value=""></label>
+<label class="largo">Título <input name="c1_titulo" value="" maxlength="200"></label>
+<label class="largo">URL <input name="c1_url" value="" maxlength="500"></label>
+<label class="largo">Trecho literal <textarea name="c1_trecho" rows="3" maxlength="3000"></textarea></label>
+<label class="largo">Documento guardado <select name="c1_artefato_sha256"><option value="">— selecione um documento guardado —</option><option value="ff681b424c8abc015c7a995b22a992d067e77261f99a8a4bc300434d86b290a0">https://exemplo.test/carta-weg.txt · TXT · 79 B</option></select></label>
+<details class="campo-avancado largo"><summary>Avançado: colar hash sha256 manualmente</summary>
+<label>sha256 do documento <input name="c1_artefato_sha256_manual" value="" maxlength="64" placeholder="64 caracteres hexadecimais"></label>
+</details>
+<label>Localizador <input name="c1_localizador" value="" placeholder="p. 4 / 12:30" maxlength="80"></label>
+<label class="check"><input type="checkbox" name="c1_parafrase"> é paráfrase</label>
+
+</fieldset>
+<h3 class="largo">Premissas</h3><fieldset class="item"><legend>Nova premissa</legend>
+<input type="hidden" name="p0_id" value="">
+<label class="largo">Premissa <textarea name="p0_texto" rows="2" maxlength="1000"></textarea></label>
+<label>Trechos que a sustentam <input name="p0_citacoes" value="" placeholder="c1, c2"></label>
+<label class="largo">Métrica <select name="p0_metrica"><option value="">— qualitativa —</option><option value="fundamentos:pl">fundamentos · P/L</option><option value="fundamentos:pvp">fundamentos · P/VP</option><option value="fundamentos:psr">fundamentos · P/receita</option><option value="fundamentos:dy">fundamentos · dividend yield</option><option value="fundamentos:ev_ebit">fundamentos · EV/EBIT</option><option value="fundamentos:ev_ebitda">fundamentos · EV/EBITDA</option><option value="fundamentos:margem_ebit">fundamentos · margem EBIT</option><option value="fundamentos:margem_liquida">fundamentos · margem líquida</option><option value="fundamentos:roic">fundamentos · ROIC</option><option value="fundamentos:roe">fundamentos · ROE</option><option value="fundamentos:div_bruta_patrimonio">fundamentos · dívida bruta / patrimônio</option><option value="fundamentos:cresc_receita_5a">fundamentos · crescimento da receita em 5 anos (a.a.)</option><option value="fundamentos:liquidez_2m">fundamentos · liquidez diária média de 2 meses (R$)</option><option value="tecnico:fechamento">tecnico · preço de fechamento (R$)</option><option value="tecnico:ret_12m">tecnico · retorno em 12 meses</option><option value="tecnico:momentum_12_1">tecnico · momentum 12-1</option><option value="tecnico:drawdown_52s">tecnico · distância da máxima de 52 semanas</option><option value="tecnico:vol_60d">tecnico · volatilidade anualizada (60 pregões)</option><option value="tecnico:preco_sobre_mm200">tecnico · preço / média de 200 pregões − 1</option><option value="fato:receita_ttm">fato · receita 12 meses</option><option value="fato:ebit_ttm">fato · EBIT 12 meses</option><option value="fato:margem_ebit_ttm">fato · margem EBIT 12 meses</option><option value="fato:capex_sobre_receita_ttm">fato · capex / receita 12 meses</option><option value="fato:fco_ttm">fato · fluxo de caixa operacional 12 meses</option><option value="triagem:crescimento_exigido_5a">triagem · crescimento de 5 anos que o preço exige (a.a.)</option><option value="triagem:retorno_implicito">triagem · retorno implícito no preço (TIR)</option><option value="triagem:folga_retorno">triagem · retorno implícito − WACC</option><option value="triagem:nota_qualidade">triagem · nota de qualidade (0 a 1)</option><option value="triagem:wacc">triagem · WACC mecânico</option><option value="gestora:peso">gestora · peso do papel na carteira da gestora (CDA mais recente)</option></select></label>
+<label>Gestora (para peso) <input name="p0_parametro" value="" maxlength="80"></label>
+<label>Operador <select name="p0_operador"><option value="&lt;">&lt;</option><option value="&lt;=">&lt;=</option><option value="&gt;">&gt;</option><option value="&gt;=" selected>&gt;=</option></select></label>
+<label>Limiar <input name="p0_limiar" value="" inputmode="decimal" placeholder="0,15 = 15%"></label>
+<label class="largo">Se qualitativa: como verificar <input name="p0_como_verificar" value="" maxlength="500"></label>
+<label>Checar até <input type="date" name="p0_checar_ate" value=""></label>
+
+</fieldset>
+<h3 class="largo">Invalidação</h3><fieldset class="item"><legend>Nova invalidação</legend>
+<input type="hidden" name="i0_id" value="">
+<label class="largo">A tese cai se <input name="i0_texto" value="" maxlength="500"></label>
+<label class="largo">Métrica <select name="i0_metrica"><option value="fundamentos:pl">fundamentos · P/L</option><option value="fundamentos:pvp">fundamentos · P/VP</option><option value="fundamentos:psr">fundamentos · P/receita</option><option value="fundamentos:dy">fundamentos · dividend yield</option><option value="fundamentos:ev_ebit">fundamentos · EV/EBIT</option><option value="fundamentos:ev_ebitda">fundamentos · EV/EBITDA</option><option value="fundamentos:margem_ebit">fundamentos · margem EBIT</option><option value="fundamentos:margem_liquida">fundamentos · margem líquida</option><option value="fundamentos:roic">fundamentos · ROIC</option><option value="fundamentos:roe">fundamentos · ROE</option><option value="fundamentos:div_bruta_patrimonio">fundamentos · dívida bruta / patrimônio</option><option value="fundamentos:cresc_receita_5a">fundamentos · crescimento da receita em 5 anos (a.a.)</option><option value="fundamentos:liquidez_2m">fundamentos · liquidez diária média de 2 meses (R$)</option><option value="tecnico:fechamento">tecnico · preço de fechamento (R$)</option><option value="tecnico:ret_12m">tecnico · retorno em 12 meses</option><option value="tecnico:momentum_12_1">tecnico · momentum 12-1</option><option value="tecnico:drawdown_52s">tecnico · distância da máxima de 52 semanas</option><option value="tecnico:vol_60d">tecnico · volatilidade anualizada (60 pregões)</option><option value="tecnico:preco_sobre_mm200">tecnico · preço / média de 200 pregões − 1</option><option value="fato:receita_ttm">fato · receita 12 meses</option><option value="fato:ebit_ttm">fato · EBIT 12 meses</option><option value="fato:margem_ebit_ttm">fato · margem EBIT 12 meses</option><option value="fato:capex_sobre_receita_ttm">fato · capex / receita 12 meses</option><option value="fato:fco_ttm">fato · fluxo de caixa operacional 12 meses</option><option value="triagem:crescimento_exigido_5a">triagem · crescimento de 5 anos que o preço exige (a.a.)</option><option value="triagem:retorno_implicito">triagem · retorno implícito no preço (TIR)</option><option value="triagem:folga_retorno">triagem · retorno implícito − WACC</option><option value="triagem:nota_qualidade">triagem · nota de qualidade (0 a 1)</option><option value="triagem:wacc">triagem · WACC mecânico</option><option value="gestora:peso">gestora · peso do papel na carteira da gestora (CDA mais recente)</option></select></label>
+<label>Gestora (para peso) <input name="i0_parametro" value="" maxlength="80"></label>
+<label>Operador <select name="i0_operador"><option value="&lt;">&lt;</option><option value="&lt;=">&lt;=</option><option value="&gt;">&gt;</option><option value="&gt;=" selected>&gt;=</option></select></label>
+<label>Limiar <input name="i0_limiar" value="" inputmode="decimal" placeholder="0,15 = 15%"></label>
+<label>Checar até <input type="date" name="i0_checar_ate" value=""></label>
+
+</fieldset>
+<label class="largo">Nota da versão <input name="nota" maxlength="300" placeholder="o que mudou"></label>
+<button type="submit">Salvar versão 3</button> <a href="/teses/1">Cancelar</a>
+</form></section>
+</main>
+<footer class="rodape">
+  <p><span class="selo neutro" title="O banco da memória ainda não existe.">Memória ausente</span></p>
+  <p>No mundo financeiro: somente leitura. O Investir propõe; quem executa é você. Nenhuma ordem sai daqui.</p>
+  <p>Escrita local, auditável: seus dados, rascunhos de teses, triagem, pedidos e memória.
+    Os trabalhadores registram na memória; o painel só a lê.</p>
+  <p><a href="/saude/detalhe">Saúde operacional</a></p>
+</footer>
+</body>
+</html>

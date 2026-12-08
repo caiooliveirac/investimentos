@@ -393,8 +393,11 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
 /* teses guiadas */
 .acoes-tese { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .acoes-tese form.inline { display: inline; margin: 0; }
-.botao, .form-tese button, .acoes-tese button { font: inherit; font-size: 13.5px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--linha-forte); background: var(--superficie); color: var(--tinta); text-decoration: none; cursor: pointer; }
+.botao, .form-tese button, .acoes-tese button { font: inherit; font-size: 13.5px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--linha-forte); background: var(--superficie); color: var(--tinta); text-decoration: none; cursor: pointer; max-width: 100%; }
 .acoes-tese button[disabled] { opacity: .5; cursor: not-allowed; }
+.tese-origem { margin: 0 0 12px; font-size: 13.5px; color: var(--tinta-2); line-height: 1.45; overflow-wrap: anywhere; }
+.tese-origem a, .tese-origem-curta a, .tese-temas a { color: var(--tinta); font-weight: 500; }
+.tese-temas { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; line-height: 1.45; }
 .etapas { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
 .etapa { display: flex; gap: 10px; font-size: 13.5px; }
 .etapa ul { margin: 4px 0 0; padding-left: 16px; color: var(--tinta-3); font-size: 12.5px; }
@@ -412,13 +415,20 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
 .comentarios { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 10px; }
 .comentarios p { margin: 2px 0 0; }
 .form-tese { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; align-items: end; }
-.form-tese label { display: grid; gap: 4px; font-size: 12.5px; color: var(--tinta-2); }
+.form-tese label { display: grid; gap: 4px; font-size: 12.5px; color: var(--tinta-2); min-width: 0; }
 .form-tese .largo, .form-tese h3, .form-tese fieldset { grid-column: 1 / -1; }
-.form-tese input, .form-tese textarea, .form-tese select { font: inherit; font-size: 14px; padding: 7px 9px; border: 1px solid var(--linha); border-radius: 8px; background: var(--papel); color: var(--tinta); width: 100%; box-sizing: border-box; }
+.form-tese input, .form-tese textarea, .form-tese select { font: inherit; font-size: 14px; padding: 7px 9px; border: 1px solid var(--linha); border-radius: 8px; background: var(--papel); color: var(--tinta); width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
+.form-tese select { overflow: hidden; text-overflow: ellipsis; }
 .form-tese label.check { display: flex; gap: 6px; align-items: center; }
 .form-tese label.check input { width: auto; }
-.form-tese fieldset { border: 1px solid var(--linha); border-radius: 10px; padding: 12px 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; }
+.form-tese fieldset { border: 1px solid var(--linha); border-radius: 10px; padding: 12px 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; min-width: 0; max-width: 100%; }
 .form-tese fieldset legend { font-size: 12.5px; color: var(--tinta-3); padding: 0 6px; }
+.campo-avancado { min-width: 0; max-width: 100%; padding: 8px 10px; border: 1px dashed var(--linha-forte); border-radius: 8px; background: var(--superficie); }
+.campo-avancado summary { cursor: pointer; font-size: 12.5px; color: var(--tinta-2); line-height: 1.4; }
+.campo-avancado summary:hover { color: var(--tinta); }
+.campo-avancado summary:focus-visible { outline: 2px solid var(--serie-1); outline-offset: 2px; border-radius: 4px; }
+.campo-avancado[open] summary { margin-bottom: 8px; color: var(--tinta); }
+.campo-avancado input { font-family: var(--mono); font-size: 13px; }
 @media (max-width: 760px) {
   .etapas, .debate, .form-tese, .form-tese fieldset { grid-template-columns: 1fr; }
 }

@@ -16,7 +16,15 @@ from investir.store import Store
 from investir.teses import debate as D
 from investir.teses import oficina as O
 from investir.teses import servico
-from investir.teses.evidencia import Dados, conferir_citacao, guardar, localizar, verificar
+from investir.teses.evidencia import (
+    Dados,
+    conferir_citacao,
+    guardar,
+    listar_artefatos,
+    localizar,
+    verificar,
+    verificar_artefato_guardado,
+)
 from investir.teses.modelo import TeseGuiada, etapas
 
 DOC = """Carta aos Investidores 117
@@ -610,3 +618,457 @@ def test_painel_cria_edita_comenta_e_pede_registro(home):
     assert cli.post("/teses/1/registrar", headers=mo, follow_redirects=False).status_code == 303
     assert "Registro pedido" in cli.get("/teses").text
     assert cli.post("/memoria", headers=mo).status_code == 405
+
+
+def _criador_por_origem(home, origem_tipo, origem_id, barreira, fila):
+    with closing(O.abrir()) as c:
+        t = TeseGuiada(
+            ticker="WEGE3",
+            titulo="Concorrência artificial",
+            gestora="Radar",
+            resumo="Teste concorrente de idempotência",
+            origem={"tipo": origem_tipo, "ideia_id": origem_id, "radar_id": origem_id, "url": f"/radar/ideia/{origem_id}"},
+        )
+        barreira.wait(timeout=30)
+        tid, criada = O.obter_ou_criar_por_origem(c, t, "proc", origem_tipo, origem_id)
+        fila.put((tid, criada))
+
+
+def test_oficina_obter_ou_criar_por_origem_idempotente_e_concorrente(home):
+    with closing(O.abrir()) as c:
+        t_radar = TeseGuiada(
+            ticker="VULC3", titulo="Ideia do radar", gestora="Guepardo", resumo="Resumo inicial",
+            origem={"tipo": "radar", "ideia_id": 7, "radar_id": 7, "url": "/radar/ideia/7"},
+        )
+        tid1, criada1 = O.obter_ou_criar_por_origem(c, t_radar, "caio", "radar", 7)
+        tid2, criada2 = O.obter_ou_criar_por_origem(c, t_radar, "caio", "radar", 7)
+        assert criada1 is True and criada2 is False and tid1 == tid2
+        assert O.buscar_por_origem(c, "VULC3", "radar", "7") == tid1
+        assert O.buscar_por_origem(c, "VULC3", "radar", 8) is None
+        assert O.buscar_por_origem(c, "SMFT3", "radar", 7) is None
+
+        # Compatibilidade com registro legado usando apenas `radar_id`
+        t_legado = TeseGuiada(
+            ticker="SMFT3", titulo="Legado radar", gestora="Radar", resumo="Resumo legado",
+            origem={"tipo": "radar", "radar_id": 9},
+        )
+        tid_leg = O.criar(c, t_legado, "caio")
+        assert O.buscar_por_origem(c, "SMFT3", "radar", 9) == tid_leg
+
+        # Origem empresa casa por (ticker, tipo='empresa') e continua achando após edição
+        t_emp = TeseGuiada(
+            ticker="VULC3", titulo="Ficha VULC3", gestora="Pesquisa própria", resumo="Resumo ficha",
+            origem={"tipo": "empresa", "ticker": "VULC3", "url": "/empresas/VULC3"},
+        )
+        tid_e1, cr_e1 = O.obter_ou_criar_por_origem(c, t_emp, "caio", "empresa", "VULC3")
+        tid_e2, cr_e2 = O.obter_ou_criar_por_origem(c, t_emp, "caio", "empresa")
+        assert cr_e1 is True and cr_e2 is False and tid_e1 == tid_e2 != tid1
+        O.salvar(c, tid_e1, t_emp.model_copy(update={"resumo": "Editado"}), "caio", base_n=1)
+        assert O.buscar_por_origem(c, "VULC3", "empresa") == tid_e1
+        # Mesmo que uma edição futura não tenha origem, v1 ainda garante o casamento
+        O.salvar(c, tid_e1, t_emp.model_copy(update={"resumo": "Sem origem na v3", "origem": None}), "caio", base_n=2)
+        assert O.buscar_por_origem(c, "VULC3", "empresa") == tid_e1
+
+    # Dois processos concorrentes criando a mesma origem não duplicam
+    ctx = multiprocessing.get_context("spawn")
+    barreira = ctx.Barrier(2)
+    fila = ctx.Queue()
+    processos = [ctx.Process(target=_criador_por_origem, args=(home, "radar", 42, barreira, fila)) for _ in range(2)]
+    try:
+        for p in processos:
+            p.start()
+        for p in processos:
+            p.join(timeout=45)
+        assert [p.exitcode for p in processos] == [0, 0]
+    finally:
+        for p in processos:
+            if p.pid is not None:
+                if p.is_alive():
+                    p.terminate()
+                p.join()
+                p.close()
+    res = [fila.get(timeout=5), fila.get(timeout=5)]
+    assert len({r[0] for r in res}) == 1
+    assert sorted(r[1] for r in res) == [False, True]
+    with closing(O.abrir_leitura()) as cr:
+        assert len([x for x in O.listar(cr) if x["ticker"] == "WEGE3"]) == 1
+
+
+def test_teses_exibe_origens_seguras_temas_vazios_e_valida_nova(home):
+    from investir.web.app import create_app
+
+    cli = TestClient(create_app(require_auth=False))
+    mo = {"sec-fetch-site": "same-origin"}
+
+    # Origens inválidas e ideia inexistente (radar ausente)
+    assert cli.post("/teses/nova", data={"origem_tipo": "desconhecido", "ticker": "VULC3"}, headers=mo).status_code == 400
+    assert cli.post("/teses/nova", data={"origem_tipo": "radar", "origem_id": "abc"}, headers=mo).status_code == 400
+    assert cli.post("/teses/nova", data={"origem_tipo": "radar", "origem_id": "0"}, headers=mo).status_code == 400
+    assert cli.post("/teses/nova", data={"origem_tipo": "radar", "origem_id": "999"}, headers=mo).status_code == 404
+    assert cli.post("/teses/nova", data={"origem_tipo": "empresa", "ticker": "<script>"}, headers=mo).status_code == 400
+
+    with closing(O.abrir()) as c:
+        tid_leitor = O.criar(c, TeseGuiada(
+            ticker="VULC3", titulo="Da carta", gestora="Guepardo", resumo="Resumo carta",
+            origem={"fonte": "leitor_cartas", "gestora": "guepardo", "documento": "carta-2026-q1",
+                    "provedor": "claude", "modelo": "sonnet"},
+        ), "leitor")
+        tid_tema = O.criar(c, TeseGuiada(
+            ticker="WEGE3", titulo="Do tema", gestora="Explorador", resumo="Resumo tema",
+            origem={"tema": "tema:gargalos-ia", "versao": 2},
+        ), "explorador")
+        tid_xss = O.criar(c, TeseGuiada(
+            ticker="SMFT3", titulo="URL insegura", gestora="Teste", resumo="Resumo",
+            origem={"tipo": "empresa", "ticker": "SMFT3", "url": "//evil.invalid/phish", "nome": "<b>Evil</b>"},
+        ), "teste")
+        tid_js = O.criar(c, TeseGuiada(
+            ticker="RENT3", titulo="JS inseguro", gestora="Teste", resumo="Resumo",
+            origem={"tipo": "externo", "url": "javascript:alert(1)"},
+        ), "teste")
+
+    h_leitor = cli.get(f"/teses/{tid_leitor}").text
+    assert "Leitor automático de cartas" in h_leitor and "carta-2026-q1" in h_leitor
+    assert "Temas econômicos" in h_leitor
+    assert "Nenhum tema econômico ligado a VULC3" in h_leitor
+    assert not (home / "terminal").exists()
+
+    h_tema = cli.get(f"/teses/{tid_tema}").text
+    assert 'href="/explorador/tema/gargalos-ia"' in h_tema and "versão 2" in h_tema
+
+    h_xss = cli.get(f"/teses/{tid_xss}").text
+    assert "//evil.invalid" not in h_xss
+    assert 'href="/empresas/SMFT3"' in h_xss
+    assert "<b>Evil</b>" not in h_xss and "&lt;b&gt;Evil&lt;/b&gt;" in h_xss
+
+    h_js = cli.get(f"/teses/{tid_js}").text
+    assert "javascript:alert(1)" not in h_js
+
+    h_lista = cli.get("/teses").text
+    assert "Leitor automático de cartas" in h_lista and 'href="/explorador/tema/gargalos-ia"' in h_lista
+
+
+def _pdf_artificial(texto: str) -> bytes:
+    import io
+
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    pdf = PdfWriter()
+    page = pdf.add_blank_page(width=200, height=120)
+    font = pdf._add_object(DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    }))
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+    })
+    stream = DecodedStreamObject()
+    stream.set_data(f"BT /F1 10 Tf 10 100 Td ({texto}) Tj ET".encode("latin-1"))
+    page[NameObject("/Contents")] = pdf._add_object(stream)
+    buf = io.BytesIO()
+    pdf.write(buf)
+    return buf.getvalue()
+
+
+def test_listar_e_verificar_artefatos_guardados_somente_leitura(tmp_path, monkeypatch):
+    import os
+
+    ausente = tmp_path / "home-ausente-artefatos"
+    monkeypatch.setenv("INVESTIR_HOME", str(ausente))
+    assert listar_artefatos() == []
+    assert verificar_artefato_guardado("a" * 64) is None
+    assert not ausente.exists()
+
+    raiz = tmp_path / "artefatos"
+    m_pdf = guardar(_pdf_artificial("Margem operacional acima de 20 por cento."), "pdf", "https://exemplo.test/carta.pdf", raiz)
+    m_html = guardar(
+        b"<html><body><script>ignorar()</script><p>Crescimento composto de receita.</p></body></html>",
+        "html",
+        "https://exemplo.test/post.html",
+        raiz,
+    )
+    m_txt = guardar(("Texto local sem endereco " * 60).encode(), "txt", None, raiz)
+
+    # Força timestamps controlados: txt mais recente, depois empate entre html e pdf desempatado por url
+    os.utime(raiz / f"{m_pdf['sha256']}.json", (1_700_000_100, 1_700_000_100))
+    os.utime(raiz / f"{m_html['sha256']}.json", (1_700_000_100, 1_700_000_100))
+    os.utime(raiz / f"{m_txt['sha256']}.json", (1_700_000_200, 1_700_000_200))
+
+    # Arquivos inválidos / órfãos ignorados sem levantar exceção
+    sha_corromp = "1" * 64
+    (raiz / f"{sha_corromp}.json").write_text("{json invalido")
+    (raiz / f"{sha_corromp}.txt.extraido").write_text("ok")
+
+    sha_diverg = "2" * 64
+    (raiz / f"{sha_diverg}.json").write_text(json.dumps({"sha256": "3" * 64, "url": "https://x.test", "tipo": "txt", "bytes": 1, "caracteres": 1}))
+    (raiz / f"{sha_diverg}.txt.extraido").write_text("ok")
+
+    sha_sem_txt = "4" * 64
+    (raiz / f"{sha_sem_txt}.json").write_text(json.dumps({"sha256": sha_sem_txt, "url": "https://x.test", "tipo": "txt", "bytes": 1, "caracteres": 1}))
+
+    (raiz / "nome-curto.json").write_text(json.dumps({"sha256": "nome-curto"}))
+    (raiz / f"{'A' * 64}.json").write_text(json.dumps({"sha256": "A" * 64}))
+
+    lista = listar_artefatos(raiz)
+    assert [a["sha256"] for a in lista] == [m_txt["sha256"], m_pdf["sha256"], m_html["sha256"]]
+    assert lista[0]["url"] is None and lista[0]["tipo"] == "txt" and lista[0]["bytes"] > 1024
+    assert lista[1]["url"] == "https://exemplo.test/carta.pdf" and lista[1]["tipo"] == "pdf"
+    assert lista[2]["url"] == "https://exemplo.test/post.html" and lista[2]["tipo"] == "html"
+    assert all(set(a.keys()) == {"sha256", "url", "tipo", "bytes", "caracteres"} for a in lista)
+
+    # Validação de formato / path traversal bloqueada antes de tocar o disco
+    for invalido in ("", "../etc/passwd", "../../" + "a" * 58, "a" * 63, "A" * 64, "g" * 64):
+        assert verificar_artefato_guardado(invalido, raiz) is None
+    assert verificar_artefato_guardado("0" * 64, raiz) is None
+
+    # Artefato íntegro devolve metadados; mesmo sem .json continua válido se o extraído e o bruto estiverem íntegros
+    assert verificar_artefato_guardado(m_pdf["sha256"], raiz)["url"] == "https://exemplo.test/carta.pdf"
+    (raiz / f"{m_html['sha256']}.json").unlink()
+    meta_sem_json = verificar_artefato_guardado(m_html["sha256"], raiz)
+    assert meta_sem_json is not None and meta_sem_json["sha256"] == m_html["sha256"] and meta_sem_json["caracteres"] > 0
+
+    # Artefato adulterado propaga ValueError
+    (raiz / f"{m_txt['sha256']}.txt").write_bytes(b"conteudo adulterado")
+    with pytest.raises(ValueError, match="adulterado"):
+        verificar_artefato_guardado(m_txt["sha256"], raiz)
+
+
+def test_oficina_seletor_documento_guardado_e_conferencia_trecho(home):
+    import re
+    from investir.web.app import create_app
+
+    raiz = home / "teses" / "artefatos"
+    m_txt = guardar(DOC.encode(), "txt", "https://exemplo.test/carta-117.txt", raiz)
+    m_html = guardar(
+        b"<html><body><p>A gestora destaca retorno sobre capital de 27 por cento.</p></body></html>",
+        "html",
+        "https://exemplo.test/nota.html",
+        raiz,
+    )
+    m_pdf = guardar(_pdf_artificial("Fluxo de caixa livre crescente.") + b"\n" + b"%" * 1400, "pdf", None, raiz)
+    m_js = guardar(b"Trecho com url nao http no metadado.", "txt", "javascript:alert(1)", raiz)
+
+    cli = TestClient(create_app(require_auth=False))
+    mo = {"sec-fetch-site": "same-origin"}
+    r = cli.post(
+        "/teses/nova",
+        data={"ticker": "VULC3", "titulo": "Execução", "gestora": "Guepardo", "resumo": "Resumo inicial"},
+        headers=mo,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and r.headers["location"] == "/teses/1/editar"
+
+    html_edit = cli.get("/teses/1/editar").text
+    assert '<select name="c0_artefato_sha256">' in html_edit
+    assert "— selecione um documento guardado —" in html_edit
+    assert '<details class="campo-avancado largo"><summary>Avançado: colar hash sha256 manualmente</summary>' in html_edit
+    assert '<details class="campo-avancado largo" open>' not in html_edit
+    assert 'name="c0_artefato_sha256_manual"' in html_edit
+
+    # Cada opção mostra endereço (ou rótulo sem endereço), tipo e tamanho, com o hash apenas no value
+    opcoes = dict(re.findall(r'<option value="([a-f0-9]{64})"[^>]*>([^<]+)</option>', html_edit))
+    assert m_txt["sha256"] in opcoes and "https://exemplo.test/carta-117.txt" in opcoes[m_txt["sha256"]]
+    assert "TXT" in opcoes[m_txt["sha256"]] and " B" in opcoes[m_txt["sha256"]]
+    assert m_txt["sha256"] not in opcoes[m_txt["sha256"]]
+    assert m_html["sha256"] in opcoes and "HTML" in opcoes[m_html["sha256"]]
+    assert m_pdf["sha256"] in opcoes and "PDF" in opcoes[m_pdf["sha256"]] and "KB" in opcoes[m_pdf["sha256"]]
+    assert "Documento guardado (sem endereço)" in opcoes[m_pdf["sha256"]]
+    assert m_pdf["sha256"] not in opcoes[m_pdf["sha256"]]
+
+    # 1) Escolher documento pelo <select>, deixando URL em branco -> preenche URL automaticamente e confere trecho
+    form_base = {
+        "base_n": "1", "titulo": "Execução", "gestora": "Guepardo", "resumo": "Resumo atualizado",
+        "c0_id": "", "c0_gestora": "Guepardo", "c0_documento": "carta", "c0_titulo": "Carta 117",
+        "c0_publicado_em": "2026-05-10", "c0_url": "",
+        "c0_trecho": "receita líquida de R$ 776 milhões no trimestre, alta de 10,7%",
+        "c0_artefato_sha256": m_txt["sha256"], "c0_artefato_sha256_manual": "",
+    }
+    rs = cli.post("/teses/1/salvar", data=form_base, headers=mo, follow_redirects=False)
+    assert rs.status_code == 303 and rs.headers["location"] == "/teses/1"
+    with closing(O.abrir_leitura()) as co:
+        t2 = O.ultima(co, 1)["tese"]
+    assert t2.citacoes[0].artefato_sha256 == m_txt["sha256"]
+    assert t2.citacoes[0].url == "https://exemplo.test/carta-117.txt"
+    ver_html = cli.get("/teses/1").text
+    assert "Trecho conferido" in ver_html
+
+    # 2) Trecho que não bate com o documento escolhido -> Trecho não encontrado
+    form_nao = form_base | {"base_n": "2", "c0_id": "c1", "c0_trecho": "trecho inventado que nao existe no documento"}
+    rs2 = cli.post("/teses/1/salvar", data=form_nao, headers=mo, follow_redirects=False)
+    assert rs2.status_code == 303
+    assert "Trecho não encontrado" in cli.get("/teses/1").text
+
+    # 3) Campo avançado recolhido tem precedência sobre o <select> (com normalização strip/lower)
+    #    e URL não-HTTP do metadado (javascript:) não é copiada para c.url
+    form_manual = form_base | {
+        "base_n": "3", "c0_id": "c1", "c0_url": "https://exemplo.test/carta-117.txt",
+        "c1_id": "", "c1_gestora": "Guepardo", "c1_documento": "carta", "c1_titulo": "Nota HTML",
+        "c1_publicado_em": "2026-05-12", "c1_url": "",
+        "c1_trecho": "retorno sobre capital de 27 por cento",
+        "c1_artefato_sha256": m_txt["sha256"],
+        "c1_artefato_sha256_manual": f"  {m_html['sha256'].upper()}  ",
+        "c2_id": "", "c2_gestora": "Guepardo", "c2_documento": "outro", "c2_titulo": "Doc JS",
+        "c2_publicado_em": "2026-05-13", "c2_url": "",
+        "c2_trecho": "Trecho com url nao http no metadado.",
+        "c2_artefato_sha256": m_js["sha256"],
+    }
+    rs3 = cli.post("/teses/1/salvar", data=form_manual, headers=mo, follow_redirects=False)
+    assert rs3.status_code == 303
+    with closing(O.abrir_leitura()) as co:
+        t4 = O.ultima(co, 1)["tese"]
+    assert t4.citacoes[1].artefato_sha256 == m_html["sha256"]
+    assert t4.citacoes[1].url == "https://exemplo.test/nota.html"
+    assert t4.citacoes[2].artefato_sha256 == m_js["sha256"] and t4.citacoes[2].url is None
+    assert "Trecho conferido" in cli.get("/teses/1").text
+
+    # 4) Citação salva apontando para artefato removido do disco aparece como ausente selecionada (não sobrescreve silenciosamente)
+    (raiz / f"{m_html['sha256']}.txt.extraido").unlink()
+    html_aus = cli.get("/teses/1/editar").text
+    assert f'<option value="{m_html["sha256"]}" selected>Documento ausente no servidor ({m_html["sha256"][:12]}…)</option>' in html_aus
+
+
+def test_oficina_salvar_recusa_documento_inexistente_invalido_ou_adulterado(home):
+    from investir.web.app import create_app
+
+    raiz = home / "teses" / "artefatos"
+    m_adul = guardar(b"Conteudo original do documento.", "txt", "https://exemplo.test/adul.txt", raiz)
+    (raiz / f"{m_adul['sha256']}.txt").write_bytes(b"Conteudo alterado no disco.")
+
+    cli = TestClient(create_app(require_auth=False))
+    mo = {"sec-fetch-site": "same-origin"}
+    assert cli.post(
+        "/teses/nova",
+        data={"ticker": "VULC3", "titulo": "Tese", "gestora": "Guepardo", "resumo": "Resumo"},
+        headers=mo,
+        follow_redirects=False,
+    ).status_code == 303
+
+    base_form = {
+        "base_n": "1", "titulo": "Tese", "gestora": "Guepardo", "resumo": "Resumo",
+        "c0_id": "", "c0_gestora": "Guepardo", "c0_documento": "carta", "c0_titulo": "Carta",
+        "c0_publicado_em": "2026-05-10", "c0_trecho": "Trecho qualquer",
+    }
+
+    # 1) 64 hex inexistente pelo <select> -> 400, sem gravar versão, <details> continua recolhido
+    r1 = cli.post("/teses/1/salvar", data=base_form | {"c0_artefato_sha256": "0" * 64}, headers=mo)
+    assert r1.status_code == 400 and "não encontrado" in r1.text
+    assert '<details class="campo-avancado largo" open>' not in r1.text
+
+    # 2) 64 hex inexistente pelo campo manual -> 400, <details open> preservando valor digitado
+    r2 = cli.post("/teses/1/salvar", data=base_form | {"c0_artefato_sha256_manual": "f" * 64}, headers=mo)
+    assert r2.status_code == 400 and "não encontrado" in r2.text
+    assert '<details class="campo-avancado largo" open>' in r2.text
+    assert f'value="{"f" * 64}"' in r2.text
+
+    # 3) Hash inválido / path traversal -> 400
+    for ruim in ("../../etc/passwd", "curto", "g" * 64):
+        r_bad = cli.post("/teses/1/salvar", data=base_form | {"c0_artefato_sha256_manual": ruim}, headers=mo)
+        assert r_bad.status_code == 400
+        assert '<details class="campo-avancado largo" open>' in r_bad.text
+        r_bad_sel = cli.post("/teses/1/salvar", data=base_form | {"c0_artefato_sha256": ruim}, headers=mo)
+        assert r_bad_sel.status_code == 400
+
+    # 4) Artefato adulterado no disco -> 400
+    r4 = cli.post("/teses/1/salvar", data=base_form | {"c0_artefato_sha256": m_adul["sha256"]}, headers=mo)
+    assert r4.status_code == 400 and "adulterado" in r4.text
+
+    # 5) Linha preenchida apenas com hash (sem trecho/título) não é descartada silenciosamente
+    r5 = cli.post("/teses/1/salvar", data={
+        "base_n": "1", "titulo": "Tese", "gestora": "Guepardo", "resumo": "Resumo",
+        "c0_id": "", "c0_artefato_sha256_manual": "e" * 64,
+    }, headers=mo)
+    assert r5.status_code == 400
+
+    # Nenhuma nova versão foi gravada após todas as recusas
+    with closing(O.abrir_leitura()) as co:
+        assert O.ultima(co, 1)["n"] == 1
+
+    # 6) Citação sem documento continua permitida (rascunho incompleto)
+    r6 = cli.post("/teses/1/salvar", data=base_form | {"c0_artefato_sha256": "", "c0_artefato_sha256_manual": ""},
+                  headers=mo, follow_redirects=False)
+    assert r6.status_code == 303
+    with closing(O.abrir_leitura()) as co:
+        v2 = O.ultima(co, 1)
+    assert v2["n"] == 2 and v2["tese"].citacoes[0].artefato_sha256 is None
+    assert "Documento não baixado" in cli.get("/teses/1").text
+
+
+def test_criar_manual_nao_deduplica_e_origem_javascript_nao_vira_link(home):
+    """O.criar e o POST sem origem_tipo continuam abrindo um rascunho novo a cada envio."""
+    from investir.web.app import create_app
+    from investir.web.teses import _url_relativa_segura
+
+    assert _url_relativa_segura("/radar/ideia/3") == "/radar/ideia/3"
+    assert _url_relativa_segura("/empresas/WEGE3") == "/empresas/WEGE3"
+    assert _url_relativa_segura("/explorador/tema/gargalos-ia") == "/explorador/tema/gargalos-ia"
+    for ruim in (
+        "javascript:alert(1)", "//evil.example", "https://evil.example/x",
+        "/ok\n/evil", "/a b", "/user@host", "/\\evil", "/radar/ideia/1:2",
+    ):
+        assert _url_relativa_segura(ruim) is None
+
+    cli = TestClient(create_app(require_auth=False))
+    mo = {"sec-fetch-site": "same-origin"}
+    dados = {"ticker": "VULC3", "titulo": "Manual A", "gestora": "Guepardo", "resumo": "Primeira frase."}
+    r1 = cli.post("/teses/nova", data=dados, headers=mo, follow_redirects=False)
+    r2 = cli.post("/teses/nova", data=dados | {"titulo": "Manual B", "resumo": "Segunda frase."}, headers=mo, follow_redirects=False)
+    assert r1.status_code == 303 and r1.headers["location"] == "/teses/1/editar"
+    assert r2.status_code == 303 and r2.headers["location"] == "/teses/2/editar"
+    with closing(O.abrir_leitura()) as co:
+        assert [t["id"] for t in O.listar(co)] == [1, 2]
+
+    with closing(O.abrir()) as c:
+        tid = O.criar(c, TeseGuiada(
+            ticker="VULC3", titulo="Citação com esquema perigoso", gestora="Guepardo",
+            resumo="<img src=x onerror=alert(1)>",
+            citacoes=[{
+                "id": "c1", "gestora": "Guepardo", "documento": "carta",
+                "titulo": "<script>alert(1)</script>",
+                "url": "javascript:alert(1)",
+                "publicado_em": "2026-05-10",
+                "trecho": "trecho que nao esta no documento",
+            }],
+            origem={"tipo": "tema", "url": "javascript:alert(1)", "titulo": "<img src=x onerror=alert(1)>"},
+        ), "caio@exemplo.com")
+    html = cli.get(f"/teses/{tid}").text
+    assert 'href="javascript:' not in html
+    assert "<script>" not in html and "<img" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "&lt;img src=x onerror=alert(1)&gt;" in html
+
+
+def test_rotulo_de_artefato_escapa_url_e_tipo(home):
+    from investir.web.app import create_app
+    from investir.web.teses import _rotulo_artefato
+
+    raiz = home / "teses" / "artefatos"
+    texto = "A Vulcabras entregou receita líquida de R$ 776 milhões no trimestre."
+    meta = guardar(texto.encode(), "txt", "https://exemplo.test/carta.txt", raiz)
+    bruto = json.loads((raiz / f"{meta['sha256']}.json").read_text())
+    bruto["url"] = "https://exemplo.test/<script>alert(1)</script>/carta.txt"
+    bruto["tipo"] = "<script>alert(1)</script>"
+    (raiz / f"{meta['sha256']}.json").write_text(json.dumps(bruto))
+    js = guardar(b"Outro documento artificial sem endereco http.", "txt", "javascript:alert(1)", raiz)
+    ruim = "cd" * 32
+    (raiz / f"{ruim}.json").write_text("{nao e json", encoding="utf-8")
+    (raiz / f"{ruim}.txt.extraido").write_text("orfao", encoding="utf-8")
+
+    lista = listar_artefatos(raiz)
+    shas = {a["sha256"] for a in lista}
+    assert meta["sha256"] in shas and js["sha256"] in shas and ruim not in shas
+    por_sha = {a["sha256"]: a for a in lista}
+    assert por_sha[meta["sha256"]]["tipo"] == "txt"
+    assert "https://exemplo.test/" in _rotulo_artefato(por_sha[meta["sha256"]])
+    assert "javascript:" not in _rotulo_artefato(por_sha[js["sha256"]])
+    assert _rotulo_artefato(por_sha[js["sha256"]]).startswith("Documento guardado (sem endereço)")
+
+    with closing(O.abrir()) as c:
+        O.criar(c, TeseGuiada(ticker="VULC3", titulo="Tese", gestora="Guepardo", resumo="Resumo."), "caio@exemplo.com")
+    html = TestClient(create_app(require_auth=False)).get("/teses/1/editar").text
+    assert "<script>" not in html
+    assert "javascript:" not in html
+    assert "&lt;script&gt;" in html
+    assert "Documento guardado (sem endereço)" in html
+    assert '<details class="campo-avancado largo">' in html
+    assert '<details class="campo-avancado largo" open>' not in html

@@ -111,6 +111,95 @@ def texto_do_artefato(sha: str, raiz: Path | None = None) -> str | None:
     return p.read_text()
 
 
+_SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
+_TIPO_ARTEFATO_RE = re.compile(r"^[a-z0-9]{1,12}$")
+
+
+def _dir_artefatos_leitura(raiz: Path | None = None) -> Path:
+    return raiz if raiz is not None else config.home(criar=False) / "teses" / "artefatos"
+
+
+def _int_nao_negativo(v: Any) -> int | None:
+    if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+        return v
+    return None
+
+
+def _meta_artefato_do_arquivo(arq: Path, sha: str) -> dict | None:
+    try:
+        bruto = json.loads(arq.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(bruto, dict) or bruto.get("sha256") != sha:
+        return None
+    url_raw = bruto.get("url")
+    if isinstance(url_raw, str):
+        url_limpa = "".join(ch for ch in url_raw.strip() if ord(ch) >= 32)
+        url = url_limpa or None
+    else:
+        url = None
+    tipo_raw = bruto.get("tipo")
+    tipo = tipo_raw.strip().lower() if isinstance(tipo_raw, str) else ""
+    if not _TIPO_ARTEFATO_RE.fullmatch(tipo):
+        tipo = "txt"
+    return {
+        "sha256": sha,
+        "url": url,
+        "tipo": tipo,
+        "bytes": _int_nao_negativo(bruto.get("bytes")),
+        "caracteres": _int_nao_negativo(bruto.get("caracteres")),
+    }
+
+
+def listar_artefatos(raiz: Path | None = None) -> list[dict]:
+    """Lista somente leitura dos documentos guardados em teses/artefatos sem criar diretórios."""
+    pasta = _dir_artefatos_leitura(raiz)
+    try:
+        if not pasta.is_dir():
+            return []
+        entradas = list(pasta.iterdir())
+    except OSError:
+        return []
+    itens: list[tuple[int, dict]] = []
+    for arq in entradas:
+        if arq.suffix != ".json":
+            continue
+        sha = arq.stem
+        if not _SHA256_RE.fullmatch(sha):
+            continue
+        try:
+            if not arq.is_file() or not (pasta / f"{sha}.txt.extraido").is_file():
+                continue
+            mtime_ns = arq.stat().st_mtime_ns
+        except OSError:
+            continue
+        meta = _meta_artefato_do_arquivo(arq, sha)
+        if meta is None:
+            continue
+        itens.append((mtime_ns, meta))
+    itens.sort(key=lambda x: (-x[0], (x[1]["url"] or "").lower(), x[1]["sha256"]))
+    return [meta for _, meta in itens]
+
+
+def verificar_artefato_guardado(sha: str, raiz: Path | None = None) -> dict | None:
+    """Confere formato do hash, presença e integridade do artefato sem criar diretórios."""
+    if not isinstance(sha, str) or not _SHA256_RE.fullmatch(sha):
+        return None
+    pasta = _dir_artefatos_leitura(raiz)
+    try:
+        if not pasta.is_dir():
+            return None
+    except OSError:
+        return None
+    texto = texto_do_artefato(sha, pasta)
+    if texto is None:
+        return None
+    meta = _meta_artefato_do_arquivo(pasta / f"{sha}.json", sha)
+    if meta is not None:
+        return meta
+    return {"sha256": sha, "url": None, "tipo": None, "bytes": None, "caracteres": len(texto)}
+
+
 _TROCAS = str.maketrans({"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'", "–": "-", "—": "-", " ": " ",
                          "­": ""})
 
@@ -202,7 +291,13 @@ class Dados:
             return None
         r = _q1(self.mercado, "SELECT data, payload FROM fundamentos WHERE ticker=? AND fonte='fundamentus' "
                               "AND data <= ? ORDER BY data DESC LIMIT 1", (ticker, self._corte()))
-        return (json.loads(r["payload"]), r["data"]) if r else None
+        if not r:
+            return None
+        try:
+            payload = json.loads(r["payload"])
+        except (TypeError, ValueError):
+            return None
+        return (payload, r["data"]) if isinstance(payload, dict) else None
 
     def _tecnico(self, ticker: str) -> dict | None:
         if not self.mercado:
@@ -297,10 +392,22 @@ class Dados:
 _DATA_ARQ = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
+def _banco_ilegivel(exc: sqlite3.DatabaseError) -> bool:
+    """Arquivo que não é SQLite ou imagem corrompida. Erro de SQL continua subindo."""
+    return type(exc) is sqlite3.DatabaseError
+
+
 def _ro(p: Path) -> sqlite3.Connection | None:
     if not p.exists():
         return None
-    c = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+    try:
+        c = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+    except sqlite3.OperationalError:
+        return None
+    except sqlite3.DatabaseError as exc:
+        if _banco_ilegivel(exc):
+            return None
+        raise
     try:
         c.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
         c.row_factory = sqlite3.Row
@@ -311,6 +418,11 @@ def _ro(p: Path) -> sqlite3.Connection | None:
         # para os serviços que o consultam e/ou auxiliares acessíveis.
         c.close()
         return None
+    except sqlite3.DatabaseError as exc:
+        c.close()
+        if _banco_ilegivel(exc):
+            return None
+        raise
     except BaseException:
         c.close()
         raise
@@ -321,6 +433,10 @@ def _q1(c: sqlite3.Connection, sql: str, args=()) -> sqlite3.Row | None:
         return c.execute(sql, args).fetchone()
     except sqlite3.OperationalError:
         return None
+    except sqlite3.DatabaseError as exc:
+        if _banco_ilegivel(exc):
+            return None
+        raise
 
 
 def _cumpre(v: float, op: str, limiar: float) -> bool:

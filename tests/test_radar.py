@@ -1728,3 +1728,173 @@ def test_materia_que_casa_com_varias_buscas_fica_com_uma_so(sem_rede):
     assert sub["feed:Notícias · Guepardo"]["novos"] == 0 and sub["feed:Notícias · SPX"]["novos"] == 0
     sub = coletor.rodar(["feeds"])["feeds"]["subfontes"]
     assert all(sub[f"feed:Notícias · {n}"]["novos"] == 0 for n in ("Verde", "Guepardo", "SPX"))
+
+
+def test_radar_ideia_cria_rascunho_na_oficina_sem_duplicar_e_preserva_triagem(home):
+    from investir.pesquisa import banco as pbanco
+    from investir.teses import oficina as O
+
+    # Prepara emissor CVM conhecido apenas para WEGE3 (VULC3 fica sem emissor conhecido)
+    with closing(pbanco.conectar()) as cp:
+        cp.execute(
+            "INSERT INTO emissores (id, nome, pais, moeda, tickers) VALUES (?,?,?,?,?)",
+            ("cvm:5410", "WEG S.A.", "BR", "BRL", '["WEGE3"]'),
+        )
+        cp.commit()
+
+    with closing(rb.abrir()) as c:
+        rb.gravar(c, [
+            rb.Item(
+                chave="m6:wege", tipo="carta", fonte="Guepardo",
+                titulo="WEG acelera pedidos de transformadores",
+                resumo="Carteira de pedidos cresceu forte em energia.",
+                data_evento="2026-11-20", tickers=["WEGE3"],
+            ),
+            rb.Item(
+                chave="m6:duplo", tipo="lead", fonte="Dynamo",
+                titulo="Comparação entre VULC3 e WEGE3",
+                resumo="Dois papéis na mesma nota.",
+                data_evento="2026-11-21", tickers=["VULC3", "WEGE3"],
+            ),
+            rb.Item(
+                chave="m6:sem-papel", tipo="carta", fonte="Verde",
+                titulo="Carta macro sem papel específico",
+                resumo="Apenas cenário macro.",
+                data_evento="2026-11-22", tickers=[],
+            ),
+        ])
+        ids = {r["chave"]: r["id"] for r in c.execute("SELECT id, chave FROM itens")}
+
+    cli = TestClient(create_app(require_auth=False))
+    mo = {"sec-fetch-site": "same-origin"}
+
+    # Ideia com papel mostra ação real na Oficina (sem bloco antigo do Claude) e mantém triagem
+    iid_weg = ids["m6:wege"]
+    html = cli.get(f"/radar/ideia/{iid_weg}").text
+    assert 'action="/teses/nova"' in html and 'name="origem_tipo" value="radar"' in html
+    assert f'name="origem_id" value="{iid_weg}"' in html and 'name="ticker" value="WEGE3"' in html
+    assert "Criar rascunho na Oficina (WEGE3)" in html
+    assert "Peça ao Claude" not in html
+    assert f'action="/radar/{iid_weg}/triagem"' in html and "Virar tese" in html
+
+    # Ideia sem papel NÃO mostra botão de criar rascunho na Oficina e POST devolve 400
+    iid_sem = ids["m6:sem-papel"]
+    html_sem = cli.get(f"/radar/ideia/{iid_sem}").text
+    assert 'action="/teses/nova"' not in html_sem and "Criar rascunho" not in html_sem and "Peça ao Claude" not in html_sem
+    assert cli.post(
+        "/teses/nova",
+        data={"origem_tipo": "radar", "origem_id": str(iid_sem)},
+        headers=mo,
+    ).status_code == 400
+
+    # Papel que não pertence à ideia devolve 400
+    assert cli.post(
+        "/teses/nova",
+        data={"origem_tipo": "radar", "origem_id": str(iid_weg), "ticker": "PETR4"},
+        headers=mo,
+    ).status_code == 400
+
+    # Criar rascunho via POST /teses/nova não altera radar.sqlite e preenche emissor + origem
+    radar_antes = (home / "radar" / "radar.sqlite").read_bytes()
+    r1 = cli.post(
+        "/teses/nova",
+        data={"origem_tipo": "radar", "origem_id": str(iid_weg), "ticker": "WEGE3"},
+        headers=mo,
+        follow_redirects=False,
+    )
+    assert r1.status_code == 303 and r1.headers["location"] == "/teses/1/editar"
+    assert (home / "radar" / "radar.sqlite").read_bytes() == radar_antes
+
+    # Reenvio abre o mesmo rascunho sem duplicar
+    r2 = cli.post(
+        "/teses/nova",
+        data={"origem_tipo": "radar", "origem_id": str(iid_weg), "ticker": "WEGE3"},
+        headers=mo,
+        follow_redirects=False,
+    )
+    assert r2.status_code == 303 and r2.headers["location"] == "/teses/1/editar"
+
+    with closing(O.abrir_leitura()) as co:
+        ts = O.listar(co)
+        assert len(ts) == 1
+        t = ts[0]["tese"]
+        assert t.ticker == "WEGE3" and t.emissor == "cvm:5410" and t.gestora == "Guepardo"
+        assert t.origem["tipo"] == "radar" and t.origem["ideia_id"] == iid_weg
+        assert t.origem["url"] == f"/radar/ideia/{iid_weg}"
+
+    # Edição posterior preserva a origem; reenvio ainda abre o mesmo rascunho
+    rs = cli.post(
+        "/teses/1/salvar",
+        data={"base_n": "1", "titulo": "WEG editada", "gestora": "Guepardo", "resumo": "Resumo editado na oficina."},
+        headers=mo,
+        follow_redirects=False,
+    )
+    assert rs.status_code == 303
+    r3 = cli.post(
+        "/teses/nova",
+        data={"origem_tipo": "radar", "origem_id": str(iid_weg), "ticker": "WEGE3"},
+        headers=mo,
+        follow_redirects=False,
+    )
+    assert r3.status_code == 303 and r3.headers["location"] == "/teses/1/editar"
+    with closing(O.abrir_leitura()) as co:
+        assert len(O.listar(co)) == 1
+        editada = O.ultima(co, 1)
+        assert editada["n"] == 2 and editada["tese"].origem["ideia_id"] == iid_weg
+
+    # Página da ideia sinaliza rascunho existente e oferece abrir/ver
+    html_dep = cli.get(f"/radar/ideia/{iid_weg}").text
+    assert "Abrir rascunho na Oficina" in html_dep and 'href="/teses/1"' in html_dep
+
+    # Ideia com múltiplos tickers cria rascunho sem emissor para VULC3, distinto de WEGE3
+    iid_dup = ids["m6:duplo"]
+    html_dup = cli.get(f"/radar/ideia/{iid_dup}").text
+    assert "Criar rascunho de VULC3 na Oficina" in html_dup and "Criar rascunho de WEGE3 na Oficina" in html_dup
+    rv = cli.post(
+        "/teses/nova",
+        data={"origem_tipo": "radar", "origem_id": str(iid_dup), "ticker": "VULC3"},
+        headers=mo,
+        follow_redirects=False,
+    )
+    assert rv.status_code == 303 and rv.headers["location"] == "/teses/2/editar"
+    with closing(O.abrir_leitura()) as co:
+        t2 = O.ultima(co, 2)["tese"]
+        assert t2.ticker == "VULC3" and t2.emissor is None and t2.origem["ideia_id"] == iid_dup
+
+    # Fluxo atual de triagem (promover -> estado='promovido') continua intacto
+    rt = cli.post(
+        f"/radar/{iid_weg}/triagem",
+        data={"acao": "promover", "volta": f"/radar/ideia/{iid_weg}"},
+        headers=mo,
+        follow_redirects=False,
+    )
+    assert rt.status_code == 303 and rt.headers["location"] == f"/radar/ideia/{iid_weg}"
+    with closing(rb.abrir_leitura()) as cr:
+        assert cr.execute("SELECT estado FROM itens WHERE id=?", (iid_weg,)).fetchone()["estado"] == "promovido"
+
+    # Página da tese exibe origem com link de volta para a ideia do Radar e continua incompleta nas etapas
+    ht = cli.get("/teses/1").text
+    assert f'href="/radar/ideia/{iid_weg}"' in ht and f"Ideia #{iid_weg} do Radar" in ht
+    assert "importe ao menos um trecho da gestora" in ht
+
+
+def test_eventos_memoria_ignora_payload_ilegivel():
+    c = sqlite3.connect(":memory:")
+    c.row_factory = sqlite3.Row
+    c.execute(
+        "CREATE TABLE events (id INTEGER PRIMARY KEY, ts TEXT, type TEXT, author TEXT, ref INTEGER, "
+        "payload TEXT, prev_hash TEXT, hash TEXT)"
+    )
+    c.execute("INSERT INTO events VALUES (1, '2026-01-01T00:00:00+00:00', 'tese', 'a', NULL, '{ruim', '', '')")
+    c.execute(
+        "INSERT INTO events VALUES (2, '2026-01-02T00:00:00+00:00', 'tese', 'a', NULL, ?, '', '')",
+        (json.dumps({
+            "tese": "ok", "tema": "t", "tickers": ["WEGE3"], "probabilidade": None,
+            "horizonte_meses": None, "criterio_invalidacao": "",
+        }),),
+    )
+    c.execute("INSERT INTO events VALUES (3, '2026-01-03T00:00:00+00:00', 'tese', 'a', NULL, '\"texto\"', '', '')")
+    assert [e["id"] for e in jogo.eventos_memoria(c, ("tese",))] == [2]
+    lidas = jogo.teses(c)
+    assert len(lidas) == 1 and lidas[0].tickers == ["WEGE3"]
+    c.close()

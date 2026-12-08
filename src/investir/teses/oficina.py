@@ -109,12 +109,105 @@ def _agora() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def criar(c: sqlite3.Connection, tese: TeseGuiada, autor: str, nota: str = "criada") -> int:
+def _inserir(c: sqlite3.Connection, tese: TeseGuiada, autor: str, nota: str = "criada") -> int:
     cur = c.execute("INSERT INTO teses (ticker, criada_em, autor) VALUES (?,?,?)", (tese.ticker, _agora(), autor))
     tid = int(cur.lastrowid)
     _versao(c, tid, 1, tese, autor, nota)
+    return tid
+
+
+def criar(c: sqlite3.Connection, tese: TeseGuiada, autor: str, nota: str = "criada") -> int:
+    tid = _inserir(c, tese, autor, nota)
     c.commit()
     return tid
+
+
+def _id_positivo(val: Any) -> int | None:
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, int):
+        return val if val > 0 else None
+    if isinstance(val, str):
+        s = val.strip()
+        if s.isdigit():
+            n = int(s)
+            return n if n > 0 else None
+    return None
+
+
+def origem_casa(origem: Any, origem_tipo: str, origem_id: int | str | None = None) -> bool:
+    """Confere se o dicionário `origem` corresponde a (origem_tipo, origem_id)."""
+    if not isinstance(origem, dict):
+        return False
+    tipo = (origem_tipo or "").strip().lower()
+    orig_tipo = str(origem.get("tipo") or "").strip().lower()
+    if orig_tipo != tipo:
+        return False
+    if tipo == "radar":
+        alvo = _id_positivo(origem_id)
+        if alvo is None:
+            return False
+        return (
+            _id_positivo(origem.get("ideia_id")) == alvo
+            or _id_positivo(origem.get("radar_id")) == alvo
+        )
+    if tipo == "empresa":
+        return True
+    return False
+
+
+def buscar_por_origem(
+    c: sqlite3.Connection,
+    ticker: str,
+    origem_tipo: str,
+    origem_id: int | str | None = None,
+) -> int | None:
+    """Retorna o id do rascunho existente para (ticker, origem_tipo, origem_id), ou None."""
+    tk = (ticker or "").strip().upper()
+    tipo = (origem_tipo or "").strip().lower()
+    if not tk or tipo not in ("radar", "empresa"):
+        return None
+    if tipo == "radar" and _id_positivo(origem_id) is None:
+        return None
+    rows = c.execute("SELECT id FROM teses WHERE UPPER(ticker) = ? ORDER BY id", (tk,)).fetchall()
+    for r in rows:
+        tid = int(r["id"])
+        for sql in (
+            "SELECT conteudo FROM versoes WHERE tese_id=? ORDER BY n DESC LIMIT 1",
+            "SELECT conteudo FROM versoes WHERE tese_id=? AND n=1 LIMIT 1",
+        ):
+            vr = c.execute(sql, (tid,)).fetchone()
+            if not vr:
+                continue
+            try:
+                dado = json.loads(vr["conteudo"])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(dado, dict) and origem_casa(dado.get("origem"), tipo, origem_id):
+                return tid
+    return None
+
+
+def obter_ou_criar_por_origem(
+    c: sqlite3.Connection,
+    tese: TeseGuiada,
+    autor: str,
+    origem_tipo: str,
+    origem_id: int | str | None = None,
+    nota: str = "criada",
+) -> tuple[int, bool]:
+    """Busca ou cria rascunho de forma atômica por (ticker, origem_tipo, origem_id).
+
+    Usa BEGIN IMMEDIATE para evitar duplicidade mesmo em envios concorrentes, preservando
+    as tabelas só de acréscimo. Retorna `(tese_id, criada)`.
+    """
+    c.execute("BEGIN IMMEDIATE")
+    with c:
+        existente = buscar_por_origem(c, tese.ticker, origem_tipo, origem_id)
+        if existente is not None:
+            return existente, False
+        tid = _inserir(c, tese, autor, nota)
+        return tid, True
 
 
 def _versao(c, tid: int, n: int, tese: TeseGuiada, autor: str, nota: str) -> None:
