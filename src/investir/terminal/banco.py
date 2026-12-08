@@ -314,6 +314,11 @@ def _home_leitura() -> Path:
     return Path(os.environ.get("INVESTIR_HOME", Path.home() / ".investir"))
 
 
+def _banco_ilegivel(exc: BaseException) -> bool:
+    """Arquivo que não é SQLite. Erro de SQL (subclasse) continua subindo."""
+    return type(exc) is sqlite3.DatabaseError
+
+
 def _abrir_ro(caminho: Path) -> sqlite3.Connection | None:
     p = Path(caminho).resolve()
     try:
@@ -321,6 +326,25 @@ def _abrir_ro(caminho: Path) -> sqlite3.Connection | None:
     except sqlite3.OperationalError:
         if not p.exists():
             return None
+        raise
+    except sqlite3.DatabaseError as exc:
+        if _banco_ilegivel(exc):
+            return None
+        raise
+    try:
+        c.execute("SELECT 1").fetchall()
+    except sqlite3.OperationalError:
+        c.close()
+        if not p.exists():
+            return None
+        raise
+    except sqlite3.DatabaseError as exc:
+        c.close()
+        if _banco_ilegivel(exc):
+            return None
+        raise
+    except BaseException:
+        c.close()
         raise
     c.row_factory = sqlite3.Row
     return c

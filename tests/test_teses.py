@@ -992,3 +992,83 @@ def test_oficina_salvar_recusa_documento_inexistente_invalido_ou_adulterado(home
         v2 = O.ultima(co, 1)
     assert v2["n"] == 2 and v2["tese"].citacoes[0].artefato_sha256 is None
     assert "Documento não baixado" in cli.get("/teses/1").text
+
+
+def test_criar_manual_nao_deduplica_e_origem_javascript_nao_vira_link(home):
+    """O.criar e o POST sem origem_tipo continuam abrindo um rascunho novo a cada envio."""
+    from investir.web.app import create_app
+    from investir.web.teses import _url_relativa_segura
+
+    assert _url_relativa_segura("/radar/ideia/3") == "/radar/ideia/3"
+    assert _url_relativa_segura("/empresas/WEGE3") == "/empresas/WEGE3"
+    assert _url_relativa_segura("/explorador/tema/gargalos-ia") == "/explorador/tema/gargalos-ia"
+    for ruim in (
+        "javascript:alert(1)", "//evil.example", "https://evil.example/x",
+        "/ok\n/evil", "/a b", "/user@host", "/\\evil", "/radar/ideia/1:2",
+    ):
+        assert _url_relativa_segura(ruim) is None
+
+    cli = TestClient(create_app(require_auth=False))
+    mo = {"sec-fetch-site": "same-origin"}
+    dados = {"ticker": "VULC3", "titulo": "Manual A", "gestora": "Guepardo", "resumo": "Primeira frase."}
+    r1 = cli.post("/teses/nova", data=dados, headers=mo, follow_redirects=False)
+    r2 = cli.post("/teses/nova", data=dados | {"titulo": "Manual B", "resumo": "Segunda frase."}, headers=mo, follow_redirects=False)
+    assert r1.status_code == 303 and r1.headers["location"] == "/teses/1/editar"
+    assert r2.status_code == 303 and r2.headers["location"] == "/teses/2/editar"
+    with closing(O.abrir_leitura()) as co:
+        assert [t["id"] for t in O.listar(co)] == [1, 2]
+
+    with closing(O.abrir()) as c:
+        tid = O.criar(c, TeseGuiada(
+            ticker="VULC3", titulo="Citação com esquema perigoso", gestora="Guepardo",
+            resumo="<img src=x onerror=alert(1)>",
+            citacoes=[{
+                "id": "c1", "gestora": "Guepardo", "documento": "carta",
+                "titulo": "<script>alert(1)</script>",
+                "url": "javascript:alert(1)",
+                "publicado_em": "2026-05-10",
+                "trecho": "trecho que nao esta no documento",
+            }],
+            origem={"tipo": "tema", "url": "javascript:alert(1)", "titulo": "<img src=x onerror=alert(1)>"},
+        ), "caio@exemplo.com")
+    html = cli.get(f"/teses/{tid}").text
+    assert 'href="javascript:' not in html
+    assert "<script>" not in html and "<img" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "&lt;img src=x onerror=alert(1)&gt;" in html
+
+
+def test_rotulo_de_artefato_escapa_url_e_tipo(home):
+    from investir.web.app import create_app
+    from investir.web.teses import _rotulo_artefato
+
+    raiz = home / "teses" / "artefatos"
+    texto = "A Vulcabras entregou receita líquida de R$ 776 milhões no trimestre."
+    meta = guardar(texto.encode(), "txt", "https://exemplo.test/carta.txt", raiz)
+    bruto = json.loads((raiz / f"{meta['sha256']}.json").read_text())
+    bruto["url"] = "https://exemplo.test/<script>alert(1)</script>/carta.txt"
+    bruto["tipo"] = "<script>alert(1)</script>"
+    (raiz / f"{meta['sha256']}.json").write_text(json.dumps(bruto))
+    js = guardar(b"Outro documento artificial sem endereco http.", "txt", "javascript:alert(1)", raiz)
+    ruim = "cd" * 32
+    (raiz / f"{ruim}.json").write_text("{nao e json", encoding="utf-8")
+    (raiz / f"{ruim}.txt.extraido").write_text("orfao", encoding="utf-8")
+
+    lista = listar_artefatos(raiz)
+    shas = {a["sha256"] for a in lista}
+    assert meta["sha256"] in shas and js["sha256"] in shas and ruim not in shas
+    por_sha = {a["sha256"]: a for a in lista}
+    assert por_sha[meta["sha256"]]["tipo"] == "txt"
+    assert "https://exemplo.test/" in _rotulo_artefato(por_sha[meta["sha256"]])
+    assert "javascript:" not in _rotulo_artefato(por_sha[js["sha256"]])
+    assert _rotulo_artefato(por_sha[js["sha256"]]).startswith("Documento guardado (sem endereço)")
+
+    with closing(O.abrir()) as c:
+        O.criar(c, TeseGuiada(ticker="VULC3", titulo="Tese", gestora="Guepardo", resumo="Resumo."), "caio@exemplo.com")
+    html = TestClient(create_app(require_auth=False)).get("/teses/1/editar").text
+    assert "<script>" not in html
+    assert "javascript:" not in html
+    assert "&lt;script&gt;" in html
+    assert "Documento guardado (sem endereço)" in html
+    assert '<details class="campo-avancado largo">' in html
+    assert '<details class="campo-avancado largo" open>' not in html

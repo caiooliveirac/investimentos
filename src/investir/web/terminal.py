@@ -98,9 +98,17 @@ def _terminal():
 
 
 def _ro(caminho: Path) -> sqlite3.Connection | None:
+    """Abre SQLite só para leitura. Arquivo ausente ou ilegível vira fonte ausente, sem 500."""
     if not caminho.is_file():
         return None
-    c = sqlite3.connect(caminho.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+    try:
+        c = sqlite3.connect(caminho.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+    except sqlite3.OperationalError:
+        return None
+    except sqlite3.DatabaseError as exc:
+        if type(exc) is sqlite3.DatabaseError:
+            return None
+        raise
     c.row_factory = sqlite3.Row
     return c
 
@@ -1201,10 +1209,16 @@ def _radar_por_ticker(ticker: str | None = None, limite: int = 12):
                     "ORDER BY data_evento DESC, id DESC LIMIT ?", (f'%"{ticker}"%', limite))]
             cont: dict[str, int] = defaultdict(int)
             for r in c.execute("SELECT tickers FROM itens WHERE estado != 'descartado'"):
-                for t in json.loads(r["tickers"] or "[]"):
-                    cont[t] += 1
+                try:
+                    bruto = json.loads(r["tickers"] or "[]")
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(bruto, list):
+                    for t in bruto:
+                        if isinstance(t, str):
+                            cont[t] += 1
             return dict(cont)
-        except sqlite3.OperationalError:
+        except sqlite3.Error:
             return [] if ticker else {}
 
 
@@ -1219,7 +1233,7 @@ def _teses_por_ticker() -> dict[str, list[dict]]:
         try:
             for t in oficina.listar(c):
                 out[t["ticker"].upper()].append(t)
-        except sqlite3.OperationalError:
+        except (sqlite3.Error, ValueError, TypeError):
             return {}
     return dict(out)
 
@@ -1239,7 +1253,7 @@ def _teses_e_rascunho_empresa(ticker: str) -> tuple[list[dict], int | None]:
         try:
             lista = [t for t in oficina.listar(c) if t["ticker"].upper() == tk]
             rascunho_id = oficina.buscar_por_origem(c, tk, "empresa")
-        except sqlite3.Error:
+        except (sqlite3.Error, ValueError, TypeError):
             return [], None
     return lista, rascunho_id
 
@@ -1248,10 +1262,21 @@ def _nos_empresa(c) -> list[dict]:
     if c is None:
         return []
     try:
-        return [dict(r) | {"tickers": json.loads(r["tickers"])} for r in c.execute(
-            "SELECT * FROM nos WHERE tipo='empresa' AND anonimo=0 ORDER BY nome")]
-    except sqlite3.OperationalError:
+        rows = c.execute(
+            "SELECT * FROM nos WHERE tipo='empresa' AND anonimo=0 ORDER BY nome").fetchall()
+    except sqlite3.Error:
         return []
+    out = []
+    for r in rows:
+        try:
+            bruto = json.loads(r["tickers"] or "[]")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(bruto, list):
+            continue
+        tickers = [t for t in bruto if isinstance(t, str)]
+        out.append(dict(r) | {"tickers": tickers})
+    return out
 
 
 def _emissor_valido(val) -> str | None:
@@ -1294,31 +1319,48 @@ def temas_da_empresa_na_conexao(
     vistos: set[str] = set()
     ordem_conf = {"alta": 0, "media": 1, "baixa": 2}
     try:
-        for tm in texp.temas(c):
-            tema_id = tm["tema"]
-            if tema_id in vistos:
+        temas = texp.temas(c)
+    except sqlite3.Error:
+        return []
+    for tm in temas:
+        try:
+            tema_id = tm.get("tema") if isinstance(tm, dict) else None
+            if not isinstance(tema_id, str) or not tema_id or tema_id in vistos:
                 continue
-            expostos = [x for x in cadeias.empresas_expostas(c, tema_id) if x["id"] in ids]
+            expostos = [x for x in cadeias.empresas_expostas(c, tema_id) if x.get("id") in ids]
             if not expostos:
                 continue
             melhor = min(expostos, key=lambda x: (x.get("saltos", 99), ordem_conf.get(x.get("confianca"), 3)))
             vistos.add(tema_id)
             slug = tema_id[5:] if tema_id.startswith("tema:") else tema_id
+            if not SLUG.fullmatch(slug):
+                continue
             conteudo = tm.get("conteudo") or {}
+            if not isinstance(conteudo, dict):
+                conteudo = {}
+            titulo = conteudo.get("titulo")
+            if not isinstance(titulo, str) or not titulo.strip():
+                titulo = slug
             conf = melhor.get("confianca")
+            rotulo = CONF.get(conf, (conf if isinstance(conf, str) else "",))[0]
+            if not isinstance(rotulo, str):
+                rotulo = ""
+            saltos = melhor.get("saltos")
+            if isinstance(saltos, bool) or not isinstance(saltos, int):
+                saltos = None
             out.append({
                 "tema": tema_id,
                 "slug": slug,
-                "titulo": conteudo.get("titulo") or slug,
+                "titulo": titulo,
                 "url": f"/explorador/tema/{slug}",
-                "saltos": melhor.get("saltos"),
-                "confianca": conf,
-                "confianca_rotulo": CONF.get(conf, (conf or "",))[0],
+                "saltos": saltos,
+                "confianca": conf if isinstance(conf, str) else None,
+                "confianca_rotulo": rotulo,
                 "exposicao_pct": melhor.get("exposicao_pct"),
                 "exposicao_base": melhor.get("exposicao_base"),
             })
-    except (sqlite3.Error, KeyError, TypeError, ValueError):
-        return []
+        except (sqlite3.Error, KeyError, TypeError, ValueError, AttributeError):
+            continue
     return out
 
 
@@ -1330,7 +1372,7 @@ def temas_da_empresa(ticker: str) -> list[dict]:
     try:
         with _terminal() as c:
             return temas_da_empresa_na_conexao(c, tk)
-    except (sqlite3.Error, OSError):
+    except (sqlite3.Error, OSError, ValueError, TypeError):
         return []
 
 
@@ -1354,7 +1396,7 @@ def identidade_empresa(ticker: str) -> dict[str, str | None]:
                 ]
                 emissor = next((v for x in candidatos if (v := _emissor_valido(x))), None)
                 nome = ((nos[0].get("nome") if nos else None) or (uni or {}).get("nome") or "").strip() or None
-    except (sqlite3.Error, OSError):
+    except (sqlite3.Error, OSError, ValueError, TypeError):
         pass
 
     if emissor is None or nome is None:
@@ -1391,6 +1433,19 @@ def identidade_empresa(ticker: str) -> dict[str, str | None]:
     return {"nome": nome, "emissor": emissor}
 
 
+def html_tema(tm: dict) -> str:
+    """Linha de tema econômico com link interno só quando o slug é seguro. Campos escapados."""
+    titulo = e(tm.get("titulo") or "Tema")
+    url = tm.get("url")
+    slug = ""
+    if isinstance(url, str) and url.startswith("/explorador/tema/"):
+        slug = url.removeprefix("/explorador/tema/")
+    link = f'<a href="{e(url)}">{titulo}</a>' if slug and SLUG.fullmatch(slug) and "\\" not in url else titulo
+    saltos = tm.get("saltos")
+    n = e(saltos) if isinstance(saltos, int) and not isinstance(saltos, bool) else "—"
+    return f'{link} <span class="mudo">· {n} salto(s), {e(tm.get("confianca_rotulo") or "")}</span>'
+
+
 def _investigacoes_com(c, ticker: str) -> list[dict]:
     """Investigações em que a empresa é candidata, com o resumo dos demais candidatos,
     afirmações/motivos ligados a ela e as lacunas registradas naquela investigação."""
@@ -1398,29 +1453,45 @@ def _investigacoes_com(c, ticker: str) -> list[dict]:
         return []
     out = []
     try:
-        for r in c.execute("SELECT r.investigacao, r.conteudo, i.pergunta FROM resultados r JOIN investigacoes i ON i.id=r.investigacao "
-                           "ORDER BY r.investigacao DESC"):
+        rows = c.execute(
+            "SELECT r.investigacao, r.conteudo, i.pergunta FROM resultados r "
+            "JOIN investigacoes i ON i.id=r.investigacao ORDER BY r.investigacao DESC").fetchall()
+    except sqlite3.Error:
+        return []
+    for r in rows:
+        try:
+            res = json.loads(r["conteudo"])
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(res, dict):
+            continue
+        cands = res.get("candidatos") or []
+        if not isinstance(cands, list):
+            continue
+        padrao = re.compile(r"\b" + re.escape(ticker) + r"\b")
+        for pos, x in enumerate(cands, 1):
             try:
-                res = json.loads(r["conteudo"])
-            except ValueError:
-                continue
-            cands = res.get("candidatos") or []
-            for pos, x in enumerate(cands, 1):
-                if x["ticker"] != ticker:
+                if not isinstance(x, dict) or x.get("ticker") != ticker:
                     continue
-                padrao = re.compile(r"\b" + re.escape(ticker) + r"\b")
+                motivos = x.get("motivos") or []
+                if not isinstance(motivos, list):
+                    motivos = []
+                detalhes = [m.get("detalhe") for m in motivos if isinstance(m, dict) and m.get("detalhe")]
+                afirmacoes = res.get("afirmacoes") or []
+                lacunas = res.get("lacunas") or []
                 out.append({
                     "id": r["investigacao"], "pergunta": r["pergunta"], "posicao": pos, "total": len(cands),
-                    "motivo": x["motivos"][0]["detalhe"] if x.get("motivos") else "",
-                    "motivos": [m["detalhe"] for m in x.get("motivos") or []],
-                    "candidatos": [{"ticker": y["ticker"], "nome": y.get("nome") or "", "posicao": j}
-                                   for j, y in enumerate(cands, 1)],
-                    "afirmacoes": [a["texto"] for a in res.get("afirmacoes") or []
-                                   if a.get("texto") and padrao.search(a["texto"])][:6],
-                    "lacunas": [l["pergunta"] for l in res.get("lacunas") or [] if l.get("pergunta")],
+                    "motivo": detalhes[0] if detalhes else "",
+                    "motivos": detalhes,
+                    "candidatos": [{"ticker": y.get("ticker"), "nome": y.get("nome") or "", "posicao": j}
+                                   for j, y in enumerate(cands, 1) if isinstance(y, dict) and y.get("ticker")],
+                    "afirmacoes": [a["texto"] for a in afirmacoes
+                                   if isinstance(a, dict) and a.get("texto") and padrao.search(a["texto"])][:6],
+                    "lacunas": [l["pergunta"] for l in lacunas
+                                if isinstance(l, dict) and l.get("pergunta")],
                 })
-    except sqlite3.OperationalError:
-        return []
+            except (TypeError, ValueError, KeyError):
+                continue
     return out
 
 
@@ -1434,7 +1505,7 @@ def empresas(request: Request) -> Response:
                 for a in cadeias._visiveis(cadeias._estados(c), True):
                     rel[a["origem"]] += 1
                     rel[a["destino"]] += 1
-            except sqlite3.OperationalError:
+            except (sqlite3.Error, ValueError, TypeError, KeyError):
                 pass
         invs = defaultdict(int)
         if c is not None:
@@ -1442,7 +1513,7 @@ def empresas(request: Request) -> Response:
                 for r in c.execute("SELECT conteudo FROM resultados"):
                     for x in json.loads(r["conteudo"])["candidatos"]:
                         invs[x["ticker"]] += 1
-            except sqlite3.OperationalError:
+            except (sqlite3.Error, ValueError, TypeError, KeyError):
                 pass
     teses = _teses_por_ticker()
     radar = _radar_por_ticker()
@@ -1490,20 +1561,21 @@ def empresa(request: Request) -> Response:
         cache: dict = {n["id"]: n for n in nos}
         arestas, lac = [], []
         if c is not None and nos:
-            for n in nos:
-                arestas += cadeias.vizinhos(c, n["id"])
-                lac += tlac.abertas(c, f"no:{n['id']}")
-            vistos = set()
-            arestas = [a for a in arestas if not (a["id"] in vistos or vistos.add(a["id"]))]
-            for a in arestas:
-                lac += tlac.abertas(c, f"aresta:{a['id']}")
+            try:
+                for n in nos:
+                    arestas += cadeias.vizinhos(c, n["id"])
+                    lac += tlac.abertas(c, f"no:{n['id']}")
+                vistos = set()
+                arestas = [a for a in arestas if not (a["id"] in vistos or vistos.add(a["id"]))]
+                for a in arestas:
+                    lac += tlac.abertas(c, f"aresta:{a['id']}")
+            except (sqlite3.Error, ValueError, TypeError, KeyError):
+                arestas, lac = [], []
         temas_exp = temas_da_empresa_na_conexao(c, t, nos)
         cadeia_html = _tabela_arestas(arestas, c, cache) if c is not None and arestas else \
             '<p class="vazio">Esta empresa ainda não aparece no grafo de cadeias.</p>'
         hip_html = [f'Hipótese: {_frase(a, c, cache)}' for a in arestas if a["situacao"] == "hipotese"][:3]
-        temas_html = [f'<a href="{e(tm["url"])}">{e(tm["titulo"])}</a> '
-                      f'<span class="mudo">· {tm["saltos"]} salto(s), {e(tm["confianca_rotulo"])}</span>'
-                      for tm in temas_exp]
+        temas_html = [html_tema(tm) for tm in temas_exp]
         invs = _investigacoes_com(c, t)
     teses, rascunho_empresa_id = _teses_e_rascunho_empresa(t)
     radar = _radar_por_ticker(t)
@@ -1515,7 +1587,7 @@ def empresa(request: Request) -> Response:
         with closing(m):
             try:
                 mercado = mdados.ativo(m, t)
-            except sqlite3.OperationalError:
+            except (sqlite3.Error, ValueError, TypeError):
                 mercado = None
     emissor = (next((n.get("emissor") for n in nos if n.get("emissor")), None)
                or next((n["id"][len("empresa:"):] for n in nos if n["id"].startswith(("empresa:cvm:", "empresa:sec:"))), None)
