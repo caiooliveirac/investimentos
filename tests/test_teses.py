@@ -610,3 +610,130 @@ def test_painel_cria_edita_comenta_e_pede_registro(home):
     assert cli.post("/teses/1/registrar", headers=mo, follow_redirects=False).status_code == 303
     assert "Registro pedido" in cli.get("/teses").text
     assert cli.post("/memoria", headers=mo).status_code == 405
+
+
+def _criador_por_origem(home, origem_tipo, origem_id, barreira, fila):
+    with closing(O.abrir()) as c:
+        t = TeseGuiada(
+            ticker="WEGE3",
+            titulo="Concorrência artificial",
+            gestora="Radar",
+            resumo="Teste concorrente de idempotência",
+            origem={"tipo": origem_tipo, "ideia_id": origem_id, "radar_id": origem_id, "url": f"/radar/ideia/{origem_id}"},
+        )
+        barreira.wait(timeout=30)
+        tid, criada = O.obter_ou_criar_por_origem(c, t, "proc", origem_tipo, origem_id)
+        fila.put((tid, criada))
+
+
+def test_oficina_obter_ou_criar_por_origem_idempotente_e_concorrente(home):
+    with closing(O.abrir()) as c:
+        t_radar = TeseGuiada(
+            ticker="VULC3", titulo="Ideia do radar", gestora="Guepardo", resumo="Resumo inicial",
+            origem={"tipo": "radar", "ideia_id": 7, "radar_id": 7, "url": "/radar/ideia/7"},
+        )
+        tid1, criada1 = O.obter_ou_criar_por_origem(c, t_radar, "caio", "radar", 7)
+        tid2, criada2 = O.obter_ou_criar_por_origem(c, t_radar, "caio", "radar", 7)
+        assert criada1 is True and criada2 is False and tid1 == tid2
+        assert O.buscar_por_origem(c, "VULC3", "radar", "7") == tid1
+        assert O.buscar_por_origem(c, "VULC3", "radar", 8) is None
+        assert O.buscar_por_origem(c, "SMFT3", "radar", 7) is None
+
+        # Compatibilidade com registro legado usando apenas `radar_id`
+        t_legado = TeseGuiada(
+            ticker="SMFT3", titulo="Legado radar", gestora="Radar", resumo="Resumo legado",
+            origem={"tipo": "radar", "radar_id": 9},
+        )
+        tid_leg = O.criar(c, t_legado, "caio")
+        assert O.buscar_por_origem(c, "SMFT3", "radar", 9) == tid_leg
+
+        # Origem empresa casa por (ticker, tipo='empresa') e continua achando após edição
+        t_emp = TeseGuiada(
+            ticker="VULC3", titulo="Ficha VULC3", gestora="Pesquisa própria", resumo="Resumo ficha",
+            origem={"tipo": "empresa", "ticker": "VULC3", "url": "/empresas/VULC3"},
+        )
+        tid_e1, cr_e1 = O.obter_ou_criar_por_origem(c, t_emp, "caio", "empresa", "VULC3")
+        tid_e2, cr_e2 = O.obter_ou_criar_por_origem(c, t_emp, "caio", "empresa")
+        assert cr_e1 is True and cr_e2 is False and tid_e1 == tid_e2 != tid1
+        O.salvar(c, tid_e1, t_emp.model_copy(update={"resumo": "Editado"}), "caio", base_n=1)
+        assert O.buscar_por_origem(c, "VULC3", "empresa") == tid_e1
+        # Mesmo que uma edição futura não tenha origem, v1 ainda garante o casamento
+        O.salvar(c, tid_e1, t_emp.model_copy(update={"resumo": "Sem origem na v3", "origem": None}), "caio", base_n=2)
+        assert O.buscar_por_origem(c, "VULC3", "empresa") == tid_e1
+
+    # Dois processos concorrentes criando a mesma origem não duplicam
+    ctx = multiprocessing.get_context("spawn")
+    barreira = ctx.Barrier(2)
+    fila = ctx.Queue()
+    processos = [ctx.Process(target=_criador_por_origem, args=(home, "radar", 42, barreira, fila)) for _ in range(2)]
+    try:
+        for p in processos:
+            p.start()
+        for p in processos:
+            p.join(timeout=45)
+        assert [p.exitcode for p in processos] == [0, 0]
+    finally:
+        for p in processos:
+            if p.pid is not None:
+                if p.is_alive():
+                    p.terminate()
+                p.join()
+                p.close()
+    res = [fila.get(timeout=5), fila.get(timeout=5)]
+    assert len({r[0] for r in res}) == 1
+    assert sorted(r[1] for r in res) == [False, True]
+    with closing(O.abrir_leitura()) as cr:
+        assert len([x for x in O.listar(cr) if x["ticker"] == "WEGE3"]) == 1
+
+
+def test_teses_exibe_origens_seguras_temas_vazios_e_valida_nova(home):
+    from investir.web.app import create_app
+
+    cli = TestClient(create_app(require_auth=False))
+    mo = {"sec-fetch-site": "same-origin"}
+
+    # Origens inválidas e ideia inexistente (radar ausente)
+    assert cli.post("/teses/nova", data={"origem_tipo": "desconhecido", "ticker": "VULC3"}, headers=mo).status_code == 400
+    assert cli.post("/teses/nova", data={"origem_tipo": "radar", "origem_id": "abc"}, headers=mo).status_code == 400
+    assert cli.post("/teses/nova", data={"origem_tipo": "radar", "origem_id": "0"}, headers=mo).status_code == 400
+    assert cli.post("/teses/nova", data={"origem_tipo": "radar", "origem_id": "999"}, headers=mo).status_code == 404
+    assert cli.post("/teses/nova", data={"origem_tipo": "empresa", "ticker": "<script>"}, headers=mo).status_code == 400
+
+    with closing(O.abrir()) as c:
+        tid_leitor = O.criar(c, TeseGuiada(
+            ticker="VULC3", titulo="Da carta", gestora="Guepardo", resumo="Resumo carta",
+            origem={"fonte": "leitor_cartas", "gestora": "guepardo", "documento": "carta-2026-q1",
+                    "provedor": "claude", "modelo": "sonnet"},
+        ), "leitor")
+        tid_tema = O.criar(c, TeseGuiada(
+            ticker="WEGE3", titulo="Do tema", gestora="Explorador", resumo="Resumo tema",
+            origem={"tema": "tema:gargalos-ia", "versao": 2},
+        ), "explorador")
+        tid_xss = O.criar(c, TeseGuiada(
+            ticker="SMFT3", titulo="URL insegura", gestora="Teste", resumo="Resumo",
+            origem={"tipo": "empresa", "ticker": "SMFT3", "url": "//evil.invalid/phish", "nome": "<b>Evil</b>"},
+        ), "teste")
+        tid_js = O.criar(c, TeseGuiada(
+            ticker="RENT3", titulo="JS inseguro", gestora="Teste", resumo="Resumo",
+            origem={"tipo": "externo", "url": "javascript:alert(1)"},
+        ), "teste")
+
+    h_leitor = cli.get(f"/teses/{tid_leitor}").text
+    assert "Leitor automático de cartas" in h_leitor and "carta-2026-q1" in h_leitor
+    assert "Temas econômicos" in h_leitor
+    assert "Nenhum tema econômico ligado a VULC3" in h_leitor
+    assert not (home / "terminal").exists()
+
+    h_tema = cli.get(f"/teses/{tid_tema}").text
+    assert 'href="/explorador/tema/gargalos-ia"' in h_tema and "versão 2" in h_tema
+
+    h_xss = cli.get(f"/teses/{tid_xss}").text
+    assert "//evil.invalid" not in h_xss
+    assert 'href="/empresas/SMFT3"' in h_xss
+    assert "<b>Evil</b>" not in h_xss and "&lt;b&gt;Evil&lt;/b&gt;" in h_xss
+
+    h_js = cli.get(f"/teses/{tid_js}").text
+    assert "javascript:alert(1)" not in h_js
+
+    h_lista = cli.get("/teses").text
+    assert "Leitor automático de cartas" in h_lista and 'href="/explorador/tema/gargalos-ia"' in h_lista

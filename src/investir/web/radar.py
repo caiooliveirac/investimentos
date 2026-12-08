@@ -24,6 +24,7 @@ from ..radar import cda_revalidacao as cda_rev
 from ..radar import jogo
 from ..radar import historico as rhist
 from ..radar import mercado as rk
+from ..teses import oficina as O
 from . import dados, paginas
 from .paginas import MESES, e
 
@@ -34,6 +35,7 @@ MOV = {"nova": "Nova posição", "aumento": "Aumentou", "reducao": "Reduziu", "z
        "revelada": "Posição revelada (incerta)",
        "volume": "Volume", "maxima": "Máxima 52s", "qualidade_em_queda": "Qualidade em queda"}
 ACOES = {"descartar": "Descartar", "guardar": "Guardar", "promover": "Virar tese"}
+TICKER_OFICINA = re.compile(r"^[A-Z0-9][A-Z0-9.-]{0,11}$")
 
 
 @contextmanager
@@ -581,6 +583,65 @@ depois as ideias novas com mais de uma fonte a favor. Nada aqui é recomendaçã
     return HTMLResponse(paginas._layout("Radar", "radar", request.state.email, corpo, paginas.selo(dados.integridade())))
 
 
+def _bloco_oficina(iid: int, tickers: list[str]) -> str:
+    """Ação real para criar ou abrir rascunho na Oficina quando a ideia tem papel válido."""
+    validos = list(dict.fromkeys(
+        tk.strip().upper() for tk in (tickers or [])
+        if isinstance(tk, str) and TICKER_OFICINA.fullmatch(tk.strip().upper())
+    ))
+    if not validos:
+        return ""
+    existentes: dict[str, int] = {}
+    try:
+        co = O.abrir_leitura()
+    except (sqlite3.Error, OSError):
+        co = None
+    if co is not None:
+        with closing(co):
+            for tk in validos:
+                try:
+                    tid = O.buscar_por_origem(co, tk, "radar", iid)
+                except sqlite3.Error:
+                    tid = None
+                if tid is not None:
+                    existentes[tk] = tid
+    itens = []
+    varios = len(validos) > 1
+    for tk in validos:
+        tid = existentes.get(tk)
+        form_base = (
+            '<form method="post" action="/teses/nova" class="inline">'
+            '<input type="hidden" name="origem_tipo" value="radar">'
+            f'<input type="hidden" name="origem_id" value="{iid}">'
+            f'<input type="hidden" name="ticker" value="{e(tk)}">'
+        )
+        if tid is not None:
+            rotulo = f"Abrir rascunho de {e(tk)}" if varios else "Abrir rascunho na Oficina"
+            aviso = (
+                f'<span class="pilula neutra">Rascunho #{tid} · {e(tk)}</span>'
+                if varios else f'<span class="pilula neutra">Rascunho #{tid} já existe na Oficina</span>'
+            )
+            itens.append(
+                f'<div class="rd-oficina-item">{aviso}'
+                f'{form_base}<button type="submit" class="rd-b promover">{rotulo}</button></form>'
+                f'<a class="botao" href="/teses/{tid}">Ver tese #{tid}</a></div>'
+            )
+        else:
+            rotulo = f"Criar rascunho de {e(tk)} na Oficina" if varios else f"Criar rascunho na Oficina ({e(tk)})"
+            itens.append(
+                f'<div class="rd-oficina-item">{form_base}'
+                f'<button type="submit" class="rd-b promover">{rotulo}</button></form></div>'
+            )
+    return (
+        '<section class="bloco rd-oficina">'
+        '<header class="bloco-topo"><h2>Oficina de teses</h2>'
+        '<p>O rascunho nasce incompleto com papel, emissor (quando conhecido) e link de volta para esta ideia. '
+        'As cinco etapas da Oficina continuam valendo.</p></header>'
+        f'<div class="rd-oficina-acoes">{"".join(itens)}</div>'
+        '</section>'
+    )
+
+
 def ideia(request: Request) -> Response:
     try:
         iid = int(request.path_params["id"])
@@ -601,14 +662,10 @@ def ideia(request: Request) -> Response:
         f'<li><a href="/radar/ideia/{i["id"]}">{e(i["titulo"])}</a><span class="rd-sub">{e(i["fonte"])} · {_dia(i["data_evento"])} · {e(i["estado"])}</span></li>'
         for i in mesmos
     ) or '<li class="rd-sub">Nenhuma outra ideia sobre esses papéis.</li>'
-    pedido = (f"Transforme a ideia {iid} do radar em tese: premissas, horizonte, probabilidade e o que a invalida. "
-              f"Depois conteste-a como um cético.")
+    oficina_html = _bloco_oficina(iid, it["tickers"])
     corpo = f"""<link rel="stylesheet" href="/static/radar.css">
 <p class="rd-voltar"><a href="/radar">← Radar</a></p>
-<div class="rd-grade"><div class="rd-feed um">{cartao}
-<section class="bloco rd-prompt"><header class="bloco-topo"><h2>Virar tese</h2>
-<p>Uma ideia só vira tese com premissas e um critério que a derrube. Peça ao Claude:</p></header>
-<pre>{e(pedido)}</pre></section></div>
+<div class="rd-grade"><div class="rd-feed um">{cartao}{oficina_html}</div>
 <aside class="rd-lateral"><section><h2>Outras ideias sobre {e(", ".join(it["tickers"]) or "o tema")}</h2><ul class="rd-lista">{rel}</ul></section></aside></div>"""
     return HTMLResponse(paginas._layout(it["titulo"][:60], "radar", request.state.email, corpo, paginas.selo(dados.integridade())))
 

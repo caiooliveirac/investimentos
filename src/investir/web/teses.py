@@ -18,11 +18,13 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
 from .. import saude
+from ..radar import base as rbase
 from ..teses import oficina as O
 from ..teses import servico
 from ..teses.evidencia import Dados
 from ..teses.modelo import DOCUMENTOS, METRICAS, OPERADORES, TeseGuiada
 from . import dados as wdados
+from . import terminal as wterminal
 from .paginas import _layout, e, pct, quando, selo
 
 log = logging.getLogger("investir.web.teses")
@@ -137,9 +139,92 @@ def _cartao_oficina(t: dict, v: dict, ret: dict | None) -> str:
     return f"""<article class="bloco tese-cartao"><div class="bloco-topo"><h2><a href="/teses/{t["id"]}">{e(g.ticker)}</a> · {e(g.titulo)}</h2>
 <p>{e(g.gestora)} · v{t["versao"]} · {_registro_curto(t["registro"])}</p></div>
 <p class="es-leitura">{e(g.resumo)}</p>
+{_origem_html(g.origem, curto=True)}
 <p class="es-nota">Etapas {etapas_ok}/5 · {literais} de {len(g.citacoes)} citações literais conferidas · premissas: {de_pe} de pé, {violadas} violadas, {outras} sem dado ou qualitativas{e(retorno)}</p>
 <ul class="es-lista">{premissas}</ul>
 <p class="es-muda"><strong>Próximo passo:</strong> {e(passo)}</p></article>"""
+
+
+def _url_relativa_segura(url: Any) -> str | None:
+    """Aceita apenas caminhos relativos internos iniciados por `/` (e nunca `//`)."""
+    if not isinstance(url, str):
+        return None
+    u = url.strip()
+    if not u.startswith("/") or u.startswith("//") or "\\" in u:
+        return None
+    if any(ord(ch) < 32 for ch in u):
+        return None
+    return u
+
+
+def _origem_html(origem: dict | None, *, curto: bool = False) -> str:
+    if not isinstance(origem, dict) or not origem:
+        return ""
+    cls = "es-nota tese-origem-curta" if curto else "tese-origem"
+    pref = "Origem: " if curto else "<strong>Origem:</strong> "
+    tipo = str(origem.get("tipo") or "").strip().lower()
+    fonte_orig = str(origem.get("fonte") or "").strip()
+
+    if tipo == "radar" or origem.get("ideia_id") is not None or origem.get("radar_id") is not None:
+        iid = O._id_positivo(origem.get("ideia_id")) or O._id_positivo(origem.get("radar_id"))
+        url = _url_relativa_segura(origem.get("url")) or (f"/radar/ideia/{iid}" if iid else None)
+        rotulo = f"Ideia #{iid} do Radar" if iid else "Radar"
+        link = f'<a href="{e(url)}">{e(rotulo)}</a>' if url else e(rotulo)
+        partes = [link]
+        if fonte_orig:
+            partes.append(e(fonte_orig))
+        if not curto:
+            data_ev = str(origem.get("data_evento") or "").strip()
+            if len(data_ev) >= 10 and data_ev[4:5] == "-" and data_ev[7:8] == "-":
+                partes.append(e(_br(data_ev[:10])))
+            titulo = str(origem.get("titulo") or "").strip()
+            if titulo:
+                partes.append(e(titulo[:140]))
+        return f'<p class="{cls}">{pref}{" · ".join(partes)}</p>'
+
+    if tipo == "empresa":
+        tk = str(origem.get("ticker") or "").strip().upper()
+        url = _url_relativa_segura(origem.get("url")) or (f"/empresas/{tk}" if tk and wterminal.TICKER.match(tk) else None)
+        rotulo = f"Ficha da empresa {tk}" if tk else "Ficha da empresa"
+        link = f'<a href="{e(url)}">{e(rotulo)}</a>' if url else e(rotulo)
+        partes = [link]
+        nome = str(origem.get("nome") or "").strip()
+        if not curto and nome and nome.upper() != tk:
+            partes.append(e(nome))
+        return f'<p class="{cls}">{pref}{" · ".join(partes)}</p>'
+
+    if fonte_orig == "leitor_cartas":
+        partes = ["Leitor automático de cartas"]
+        gestora = str(origem.get("gestora") or "").strip()
+        doc = str(origem.get("documento") or "").strip()
+        if gestora:
+            partes.append(e(gestora))
+        if doc:
+            partes.append(e(doc))
+        if not curto:
+            prov = str(origem.get("provedor") or "").strip()
+            mod = str(origem.get("modelo") or "").strip()
+            if prov or mod:
+                partes.append(e("/".join(x for x in (prov, mod) if x)))
+        return f'<p class="{cls}">{pref}{" · ".join(partes)}</p>'
+
+    if origem.get("tema"):
+        tema = str(origem.get("tema") or "").strip()
+        slug = tema[5:] if tema.startswith("tema:") else tema
+        url = _url_relativa_segura(origem.get("url")) or (
+            f"/explorador/tema/{slug}" if wterminal.SLUG.fullmatch(slug) else None
+        )
+        rotulo = f"Tema {slug} no Explorador"
+        link = f'<a href="{e(url)}">{e(rotulo)}</a>' if url else e(rotulo)
+        partes = [link]
+        if not curto and origem.get("versao") is not None:
+            partes.append(f"versão {e(origem['versao'])}")
+        return f'<p class="{cls}">{pref}{" · ".join(partes)}</p>'
+
+    rot = tipo or fonte_orig or "registrada"
+    url = _url_relativa_segura(origem.get("url"))
+    link = f'<a href="{e(url)}">{e(rot)}</a>' if url else e(rot)
+    return f'<p class="{cls}">{pref}{link}</p>'
 
 
 def _br(d: str | None) -> str:
@@ -304,10 +389,11 @@ def ver(request: Request) -> Response:
     if v is None:
         return HTMLResponse(_layout("Tese", "teses", email, '<p class="vazio">Tese não encontrada.</p>', sel), status_code=404)
     t: TeseGuiada = v["tese"]
+    temas = wterminal.temas_da_empresa(t.ticker)
     antiga = ultima and ultima["n"] != v["versao"]
     corpo = "".join([
-        _cabeca(v, t, antiga), _etapas(v), _tese(v, t), _citacoes(v, t), _premissas(v, t), _invalidacoes(v, t),
-        _debate(v, t), _discussao(v, t), _historico(v),
+        _cabeca(v, t, antiga), _etapas(v), _tese(v, t), _temas_economicos(t, temas), _citacoes(v, t),
+        _premissas(v, t), _invalidacoes(v, t), _debate(v, t), _discussao(v, t), _historico(v),
     ])
     return HTMLResponse(_layout(f"{t.ticker} · tese", "teses", email, corpo, sel))
 
@@ -335,7 +421,7 @@ def _cabeca(v: dict, t: TeseGuiada, antiga: bool) -> str:
     return f"""<section class="bloco cabeca-tese">
 <div class="bloco-topo"><h2><a href="/ativo/{e(t.ticker)}">{e(t.ticker)}</a> · {e(t.titulo)}</h2>
 <p>tese da {e(t.gestora)} · versão {v["versao"]} de {quando(v["ts"])} por {e(v["autor"])}</p></div>
-{aviso}{recusa}
+{_origem_html(t.origem)}{aviso}{recusa}
 <div class="acoes-tese">{mem}<a class="botao" href="/teses/{v["id"]}/editar">Editar</a>{botao}</div>
 </section>"""
 
@@ -369,6 +455,27 @@ def _tese(v: dict, t: TeseGuiada) -> str:
     if t.riscos:
         linhas.append("<h3>Riscos declarados</h3><ul>" + "".join(f"<li>{e(r)}</li>" for r in t.riscos) + "</ul>")
     return f'<section class="bloco"><div class="bloco-topo"><h2>A tese</h2></div>{"".join(linhas)}</section>'
+
+
+def _temas_economicos(t: TeseGuiada, temas: list[dict[str, Any]]) -> str:
+    if not temas:
+        corpo = (
+            f'<p class="vazio">Nenhum tema econômico ligado a {e(t.ticker)} '
+            'por relação sustentada no Explorador.</p>'
+        )
+    else:
+        itens = "".join(
+            f'<li><a href="{e(tm["url"])}">{e(tm["titulo"])}</a> '
+            f'<span class="mudo">· {tm["saltos"]} salto(s), {e(tm["confianca_rotulo"])}</span></li>'
+            for tm in temas
+        )
+        corpo = f'<ul class="tese-temas">{itens}</ul>'
+    return (
+        '<section class="bloco">'
+        '<div class="bloco-topo"><h2>Temas econômicos</h2>'
+        f'<p>Cadeias sustentadas no <a href="/explorador">Explorador</a> que alcançam {e(t.ticker)}.</p>'
+        f'</div>{corpo}</section>'
+    )
 
 
 def _citacoes(v: dict, t: TeseGuiada) -> str:
@@ -703,14 +810,119 @@ async def salvar(request: Request) -> Response:
 
 async def nova(request: Request) -> Response:
     form = await request.form()
-    try:
-        t = TeseGuiada(ticker=_f(form, "ticker").upper(), titulo=_f(form, "titulo"), gestora=_f(form, "gestora"),
-                       resumo=_f(form, "resumo"))
-    except ValidationError as ex:
-        return PlainTextResponse(_erro_validacao(ex), status_code=400)
-    with closing(O.abrir()) as c:
-        tid = O.criar(c, t, request.state.email)
-    return RedirectResponse(f"/teses/{tid}/editar", status_code=303)
+    origem_tipo = _f(form, "origem_tipo").lower()
+
+    if not origem_tipo:
+        try:
+            t = TeseGuiada(ticker=_f(form, "ticker").upper(), titulo=_f(form, "titulo"), gestora=_f(form, "gestora"),
+                           resumo=_f(form, "resumo"))
+        except ValidationError as ex:
+            return PlainTextResponse(_erro_validacao(ex), status_code=400)
+        with closing(O.abrir()) as c:
+            tid = O.criar(c, t, request.state.email)
+        return RedirectResponse(f"/teses/{tid}/editar", status_code=303)
+
+    if origem_tipo == "radar":
+        iid = O._id_positivo(_f(form, "origem_id"))
+        if iid is None:
+            return PlainTextResponse("Ideia do Radar inválida.", status_code=400)
+        try:
+            r = rbase.abrir_leitura()
+        except (sqlite3.Error, OSError):
+            return PlainTextResponse("Ideia não encontrada.", status_code=404)
+        if r is None:
+            return PlainTextResponse("Ideia não encontrada.", status_code=404)
+        with closing(r):
+            try:
+                row = r.execute("SELECT * FROM itens WHERE id=?", (iid,)).fetchone()
+            except sqlite3.Error:
+                row = None
+            if row is None:
+                return PlainTextResponse("Ideia não encontrada.", status_code=404)
+            it = rbase.linha(row)
+        tickers_ideia = list(dict.fromkeys(
+            tk.strip().upper() for tk in (it.get("tickers") or [])
+            if isinstance(tk, str) and tk.strip()
+        ))
+        if not tickers_ideia:
+            return PlainTextResponse("Ideia sem papel associado.", status_code=400)
+        ticker_form = _f(form, "ticker").upper()
+        if ticker_form:
+            if ticker_form not in tickers_ideia:
+                return PlainTextResponse("Papel não pertence a esta ideia.", status_code=400)
+            ticker = ticker_form
+        else:
+            ticker = tickers_ideia[0]
+        ident = wterminal.identidade_empresa(ticker)
+        fonte_ideia = str(it.get("fonte") or "").strip()
+        titulo_ideia = str(it.get("titulo") or "").strip()
+        resumo_ideia = str(it.get("resumo") or "").strip()
+        data_evento = str(it.get("data_evento") or "").strip()[:32]
+        gestora = fonte_ideia[:80] or "Radar"
+        titulo = titulo_ideia[:160] or f"Tese sobre {ticker}"
+        resumo = (resumo_ideia or titulo_ideia or f"Rascunho iniciado a partir da ideia #{iid} do Radar.")[:1000]
+        origem: dict[str, Any] = {
+            "tipo": "radar",
+            "ideia_id": iid,
+            "radar_id": iid,
+            "url": f"/radar/ideia/{iid}",
+            "fonte": fonte_ideia[:120],
+            "titulo": titulo_ideia[:200],
+            "data_evento": data_evento,
+        }
+        try:
+            t = TeseGuiada(
+                ticker=ticker,
+                emissor=ident["emissor"],
+                titulo=titulo,
+                gestora=gestora,
+                resumo=resumo,
+                origem=origem,
+            )
+        except ValidationError as ex:
+            return PlainTextResponse(_erro_validacao(ex), status_code=400)
+        with closing(O.abrir()) as c:
+            tid, _criada = O.obter_ou_criar_por_origem(
+                c, t, request.state.email, "radar", iid, nota=f"rascunho criado do radar #{iid}",
+            )
+        return RedirectResponse(f"/teses/{tid}/editar", status_code=303)
+
+    if origem_tipo == "empresa":
+        ticker = _f(form, "ticker").upper()
+        if not ticker or not wterminal.TICKER.match(ticker):
+            return PlainTextResponse("Ticker inválido.", status_code=400)
+        ident = wterminal.identidade_empresa(ticker)
+        nome = ident["nome"]
+        titulo = _f(form, "titulo")[:160] or (
+            f"{ticker} · {nome}"[:160] if nome and nome.upper() != ticker else f"Tese sobre {ticker}"
+        )
+        gestora = _f(form, "gestora")[:80] or "Pesquisa própria"
+        resumo = _f(form, "resumo")[:1000] or (
+            f"Rascunho iniciado a partir da ficha de {nome} ({ticker})."
+            if nome and nome.upper() != ticker
+            else f"Rascunho iniciado a partir da ficha de {ticker}."
+        )
+        origem_emp: dict[str, Any] = {"tipo": "empresa", "ticker": ticker, "url": f"/empresas/{ticker}"}
+        if nome:
+            origem_emp["nome"] = nome[:160]
+        try:
+            t = TeseGuiada(
+                ticker=ticker,
+                emissor=ident["emissor"],
+                titulo=titulo,
+                gestora=gestora,
+                resumo=resumo,
+                origem=origem_emp,
+            )
+        except ValidationError as ex:
+            return PlainTextResponse(_erro_validacao(ex), status_code=400)
+        with closing(O.abrir()) as c:
+            tid, _criada = O.obter_ou_criar_por_origem(
+                c, t, request.state.email, "empresa", ticker, nota=f"rascunho criado da ficha {ticker}",
+            )
+        return RedirectResponse(f"/teses/{tid}/editar", status_code=303)
+
+    return PlainTextResponse("Origem inválida.", status_code=400)
 
 
 async def comentar(request: Request) -> Response:
