@@ -318,179 +318,390 @@ def test_investir_pesquisa_registra_uma_rodada_semanal_sem_ampliar_escrita():
 # ---------------------------------------------------------------- sandbox descartável
 # Git e SQLite reais, apenas o SO/uv/curl simulados. Cada comando do stub
 # recebe caminhos da raiz descartável; não há fallback para systemctl real.
-_STUB = r'''#!/usr/bin/python3 -S
-import json
+# Comandos frequentes usam POSIX sh (_STUB_SH) para evitar centenas de
+# inicializações do Python por teste; uv e injeção de dano SQLite usam _STUB_PY.
+_STUB_SH = r'''#!/bin/sh
+set -eu
+nome=${0##*/}
+raiz=${0%/bin/*}
+repo=$raiz/opt/investir
+etc=$raiz/etc
+dados=$raiz/dados
+st=$raiz/st
+IFS=' '
+printf '%s %s\n' "$nome" "$*" >> "$raiz/log"
+
+if [ "$nome" = "sleep" ]; then
+  exit 0
+fi
+
+ler_linha() {
+  _v=
+  [ -f "$1" ] && IFS= read -r _v < "$1" || :
+}
+
+falhar() {
+  ler_linha "$st/falha"; _f=$_v
+  ler_linha "$st/falhou"; _fo=${_v:-0}
+  if [ "$_f" = "$1" ] && [ "$_fo" = "0" ]; then
+    printf '1\n' > "$st/falhou"
+    exit 1
+  fi
+}
+
+versao() {
+  ler_linha "$repo/versao"
+  _ver=$_v
+}
+
+ativo() {
+  if [ -f "$st/ativos/$1" ]; then
+    ler_linha "$st/ativos/$1"
+    _val=$_v
+  elif [ -e "$etc/$1" ]; then
+    _val=inactive
+  else
+    _val=unknown
+  fi
+}
+
+habilitado() {
+  if [ -f "$st/habilitados/$1" ]; then
+    ler_linha "$st/habilitados/$1"
+    _val=$_v
+  elif [ -e "$etc/$1" ]; then
+    _val=disabled
+  else
+    _val=not-found
+  fi
+}
+
+case "$nome" in
+  systemctl)
+    cmd=$1; shift
+    quiet=0; runtime=0; now=0
+    for _a in "$@"; do
+      case "$_a" in
+        --quiet) quiet=1 ;;
+        --runtime) runtime=1 ;;
+        --now) now=1 ;;
+      esac
+    done
+    case "$cmd" in
+      is-active|is-enabled)
+        u=
+        for _a in "$@"; do
+          case "$_a" in -*) ;; *) u=$_a; break ;; esac
+        done
+        if [ "$cmd" = "is-active" ]; then
+          ativo "$u"
+        else
+          habilitado "$u"
+          ler_linha "$st/ativou"
+          if [ "${_v:-0}" = "1" ]; then
+            versao
+            if [ "$_ver" = "B" ]; then
+              falhar timer-verify
+            fi
+          fi
+        fi
+        if [ "$quiet" = 0 ]; then
+          printf '%s\n' "$_val"
+        fi
+        case "$_val" in
+          active|enabled|enabled-runtime|static) exit 0 ;;
+          *) exit 1 ;;
+        esac
+        ;;
+      list-jobs)
+        if [ -f "$st/jobs" ]; then
+          cat "$st/jobs"
+        else
+          printf '\n'
+        fi
+        ;;
+      daemon-reload)
+        rm -rf "$st/carregadas"
+        mkdir -p "$st/carregadas"
+        for _p in "$etc"/*; do
+          if [ -f "$_p" ]; then
+            cp "$_p" "$st/carregadas/${_p##*/}"
+          fi
+        done
+        falhar daemon-reload
+        ;;
+      enable)
+        for _u in "$@"; do
+          case "$_u" in -*) continue ;; esac
+          if [ "$runtime" = 1 ]; then
+            printf 'enabled-runtime\n' > "$st/habilitados/$_u"
+          else
+            printf 'enabled\n' > "$st/habilitados/$_u"
+          fi
+          if [ "$now" = 1 ]; then
+            printf 'active\n' > "$st/ativos/$_u"
+            printf '1\n' > "$st/ativou"
+            falhar enable
+            ler_linha "$st/falha"; _f=$_v
+            ler_linha "$st/falhou"; _fo=${_v:-0}
+            if [ "$_fo" = "0" ] && { [ "$_f" = "banco-eventos-novos" ] || [ "$_f" = "memoria-mais-nova" ]; }; then
+              /usr/bin/python3 -S "$raiz/bin/_stub.py" danificar
+            fi
+          fi
+        done
+        ;;
+      disable)
+        for _u in "$@"; do
+          case "$_u" in -*) continue ;; esac
+          rm -f "$st/habilitados/$_u"
+        done
+        ;;
+      start|stop|restart)
+        for _u in "$@"; do
+          case "$_u" in -*) continue ;; esac
+          if [ "$cmd" = "stop" ]; then
+            printf 'inactive\n' > "$st/ativos/$_u"
+          else
+            printf 'active\n' > "$st/ativos/$_u"
+          fi
+          if [ "$_u" = "investir-web.service" ]; then
+            if [ "$cmd" = "stop" ]; then
+              rm -f "$st/web_versao"
+            else
+              versao
+              printf '%s\n' "$_ver" > "$st/web_versao"
+              if [ "$cmd" = "restart" ] && [ "$_ver" = "B" ]; then
+                falhar restart
+              fi
+            fi
+          fi
+        done
+        ;;
+      *)
+        exit 99
+        ;;
+    esac
+    ;;
+
+  install)
+    dirs=0; modo=; dono=; grupo=; orig=; dest=
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        -d) dirs=1; shift ;;
+        -m) modo=$2; shift 2 ;;
+        -o) dono=$2; shift 2 ;;
+        -g) grupo=$2; shift 2 ;;
+        *)
+          case "$1" in
+            "$raiz"|"$raiz"/*) ;;
+            *) exit 99 ;;
+          esac
+          case "$1" in
+            */../*|*/..) exit 99 ;;
+          esac
+          if [ "$dirs" = 1 ]; then
+            mkdir -p "$1"
+            chmod "$modo" "$1"
+            if [ -n "$dono" ]; then
+              printf '%s\t%s:%s\n' "$1" "$dono" "$grupo" >> "$st/donos"
+            fi
+          elif [ -z "$orig" ]; then
+            orig=$1
+          else
+            dest=$1
+          fi
+          shift
+          ;;
+      esac
+    done
+    if [ "$dirs" = 1 ]; then
+      if [ "$dono" = "investir" ]; then
+        falhar diretorios
+      fi
+    else
+      cp "$orig" "$dest"
+      chmod "$modo" "$dest"
+      if [ "${dest%/*}" = "$etc" ]; then
+        falhar install
+      else
+        falhar script
+      fi
+    fi
+    ;;
+
+  stat)
+    [ "${1:-}" = "-c" ] && [ "${2:-}" = "%U:%G:%a" ] || exit 99
+    p=$3
+    dono=outro:outro
+    if [ -f "$st/donos" ]; then
+      while IFS='	' read -r _k _v; do
+        if [ "$_k" = "$p" ]; then
+          dono=$_v
+        fi
+      done < "$st/donos"
+    fi
+    modo=$(/usr/bin/stat -c '%a' "$p")
+    printf '%s:%o\n' "$dono" $(( 0$modo & 0777 ))
+    ;;
+
+  curl)
+    ultimo=
+    for _a in "$@"; do ultimo=$_a; done
+    [ "$ultimo" = "http://127.0.0.1:8410/saude" ] || exit 99
+    ativo investir-web.service
+    [ "$_val" = "active" ] || exit 7
+    ler_linha "$st/falha"; _f=$_v
+    versao
+    if [ "$_f" = "saude" ] && [ "$_ver" = "B" ]; then
+      printf 'erro\n'
+    else
+      printf 'ok\n'
+    fi
+    ;;
+
+  runuser)
+    [ "${1:-}" = "-u" ] && [ "${2:-}" = "nobody" ] && [ "${3:-}" = "--" ] || exit 99
+    if [ "$(id -u)" = 0 ]; then
+      exec /usr/sbin/runuser "$@"
+    fi
+    shift 3
+    exec "$@"
+    ;;
+
+  chown)
+    [ "${1:-}" = "-R" ] && [ "${2:-}" = "nobody:nogroup" ] || exit 99
+    case "${3:-}" in
+      "$raiz/scratch"|"$raiz/scratch"/*) ;;
+      *) exit 99 ;;
+    esac
+    if [ "$(id -u)" = 0 ]; then
+      exec /usr/bin/chown "$@"
+    fi
+    ;;
+
+  git)
+    tem_fetch=0; tem_checkout=0
+    for _a in "$@"; do
+      if [ "$_a" = "fetch" ]; then tem_fetch=1; fi
+      if [ "$_a" = "checkout" ]; then tem_checkout=1; fi
+    done
+    if [ "$tem_fetch" = 1 ]; then
+      ler_linha "$st/falha"
+      if [ "$_v" = "fetch" ]; then
+        printf 'SEGREDO_FICTICIO\n' >&2
+        exit 1
+      fi
+    fi
+    ler_linha "$st/git_real"
+    "$_v" "$@"
+    if [ "$tem_checkout" = 1 ]; then
+      versao
+      if [ "$_ver" = "B" ]; then
+        falhar checkout
+      fi
+    fi
+    ;;
+
+  *)
+    exit 99
+    ;;
+esac
+'''
+
+_STUB_PY = r'''#!/usr/bin/python3 -S
 import os
-from pathlib import Path
-import shutil
-import sqlite3
-import subprocess
 import sys
 
-raiz = Path(__file__).resolve().parent.parent
-repo = raiz / "opt" / "investir"
-etc = raiz / "etc"
-dados = raiz / "dados"
-arquivo = raiz / "estado"
-nome = Path(sys.argv[0]).name
+raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+repo = os.path.join(raiz, "opt", "investir")
+dados = os.path.join(raiz, "dados")
+st = os.path.join(raiz, "st")
+nome = os.path.basename(sys.argv[0])
 args = sys.argv[1:]
-with (raiz / "log").open("a") as f:
-    f.write(f"{nome} {' '.join(args)}\n")
-s = json.loads(arquivo.read_text())
 
-def salvar():
-    arquivo.write_text(json.dumps(s))
+
+def ler(chave, padrao=""):
+    p = os.path.join(st, chave)
+    try:
+        with open(p, encoding="utf-8") as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return padrao
+
+
+def gravar(chave, valor):
+    with open(os.path.join(st, chave), "w", encoding="utf-8") as f:
+        f.write(valor + "\n")
+
 
 def falhar(etapa):
-    if s["falha"] == etapa and not s["falhou"]:
-        s["falhou"] = True
-        salvar()
+    if ler("falha") == etapa and ler("falhou", "0") == "0":
+        gravar("falhou", "1")
         sys.exit(1)
+
 
 def danificar_banco():
     # Alterações artificiais, EXCLUSIVAMENTE em arquivos da sandbox.
-    if s["falha"] in ("banco-eventos-novos", "memoria-mais-nova"):
-        sys.path.insert(0, str(repo / "src"))
+    import sqlite3
+    falha = ler("falha")
+    if falha in ("banco-eventos-novos", "memoria-mais-nova"):
+        sys.path.insert(0, os.path.join(repo, "src"))
         from investir.store import Store
-        store = Store(dados / "investir.sqlite")
+        store = Store(os.path.join(dados, "investir.sqlite"))
         store.append("decisao", {"novo": True})
         store.conn.close()
-    if s["falha"] in ("memoria", "memoria-mais-nova"):
-        with sqlite3.connect(dados / "investir.sqlite") as c:
+    if falha in ("memoria", "memoria-mais-nova"):
+        with sqlite3.connect(os.path.join(dados, "investir.sqlite")) as c:
             c.execute("DROP TRIGGER events_no_update")
             c.execute("UPDATE events SET payload='{}' WHERE id=1")
     else:
-        (dados / "radar" / "radar.sqlite").write_bytes(b"danificado")
-    s["falhou"] = True
-    salvar()
+        with open(os.path.join(dados, "radar", "radar.sqlite"), "wb") as f:
+            f.write(b"danificado")
+    gravar("falhou", "1")
 
-def versao():
-    return (repo / "versao").read_text()
 
-def ativo(u):
-    return s["ativos"].get(u, "inactive" if (etc / u).exists() else "unknown")
+if nome == "_stub.py" and args == ["danificar"]:
+    danificar_banco()
+    sys.exit(0)
 
-def habilitado(u):
-    return s["habilitados"].get(u, "disabled" if (etc / u).exists() else "not-found")
+with open(os.path.join(raiz, "log"), "a", encoding="utf-8") as f:
+    f.write(f"{nome} {' '.join(args)}\n")
 
-if nome == "systemctl":
-    cmd, *resto = args
-    alvos = [x for x in resto if not x.startswith("-")]
-    if cmd in ("is-active", "is-enabled"):
-        u = alvos[0]
-        v = ativo(u) if cmd == "is-active" else habilitado(u)
-        if cmd == "is-enabled" and s["ativou"] and versao() == "B":
-            falhar("timer-verify")
-        if "--quiet" not in resto:
-            print(v)
-        sys.exit(0 if v in ("active", "enabled", "enabled-runtime", "static") else 1)
-    if cmd == "list-jobs":
-        print(s.get("jobs", ""))
-    elif cmd == "daemon-reload":
-        s["carregadas"] = {p.name: p.read_text() for p in etc.iterdir() if p.is_file()}
-        salvar()
-        falhar("daemon-reload")
-    elif cmd == "enable":
-        for u in alvos:
-            s["habilitados"][u] = "enabled-runtime" if "--runtime" in resto else "enabled"
-            if "--now" in resto:
-                s["ativos"][u] = "active"
-                s["ativou"] = True
-            salvar()
-            if "--now" in resto:
-                falhar("enable")
-                if s["falha"] in ("banco-eventos-novos", "memoria-mais-nova") and not s["falhou"]:
-                    danificar_banco()
-    elif cmd == "disable":
-        for u in alvos:
-            s["habilitados"].pop(u, None)
-        salvar()
-    elif cmd in ("start", "stop", "restart"):
-        for u in alvos:
-            s["ativos"][u] = "inactive" if cmd == "stop" else "active"
-            if u == "investir-web.service":
-                s["web_versao"] = None if cmd == "stop" else versao()
-                salvar()
-                if cmd == "restart" and versao() == "B":
-                    falhar("restart")
-            salvar()
+if nome != "uv":
+    raise AssertionError(nome)
+
+if args[:2] == ["python", "find"]:
+    print(sys.executable)
+elif args[0] == "sync":
+    cwd = os.getcwd()
+    venv = os.path.join(cwd, ".venv")
+    os.makedirs(venv, exist_ok=True)
+    with open(os.path.join(cwd, "versao"), encoding="utf-8") as f:
+        v = f.read()
+    with open(os.path.join(venv, "versao"), "w", encoding="utf-8") as f:
+        f.write(v)
+    if cwd == repo:
+        # Falha após começar a trocar o ambiente: o anterior precisa
+        # voltar sem depender de novo sync.
+        falhar("sync")
+        if ler("falha") in ("banco", "memoria") and ler("falhou", "0") == "0":
+            danificar_banco()
     else:
-        raise AssertionError(args)
-
-elif nome == "install":
-    alvos = []
-    flags = {}
-    dirs = False
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a == "-d":
-            dirs = True
-        elif a in ("-m", "-o", "-g"):
-            i += 1
-            flags[a] = args[i]
-        else:
-            alvos.append(Path(a))
-        i += 1
-    assert all(p.is_relative_to(raiz) for p in alvos)
-    modo = int(flags["-m"], 8)
-    if dirs:
-        for p in alvos:
-            p.mkdir(parents=True, exist_ok=True)
-            p.chmod(modo)
-            if "-o" in flags:
-                s["donos"][str(p)] = flags["-o"] + ":" + flags["-g"]
-        salvar()
-        if flags.get("-o") == "investir":
-            falhar("diretorios")
-    else:
-        orig, dest = alvos
-        shutil.copyfile(orig, dest)
-        dest.chmod(modo)
-        if dest.parent == etc:
-            falhar("install")
-        else:
-            falhar("script")
-
-elif nome == "stat":
-    assert args[:2] == ["-c", "%U:%G:%a"]
-    p = Path(args[2])
-    print(s["donos"].get(str(p), "outro:outro") + ":" + format(p.stat().st_mode & 0o777, "o"))
-
-elif nome == "curl":
-    assert args[-1] == "http://127.0.0.1:8410/saude"
-    if ativo("investir-web.service") != "active":
-        sys.exit(7)
-    # Simula resposta inválida durante todas as tentativas da versão ruim.
-    print("erro" if s["falha"] == "saude" and versao() == "B" else "ok")
-
-elif nome == "uv":
-    if args[:2] == ["python", "find"]:
-        print(sys.executable)
-    elif args[0] == "sync":
-        cwd = Path.cwd()
-        venv = cwd / ".venv"
-        venv.mkdir(exist_ok=True)
-        (venv / "versao").write_text((cwd / "versao").read_text())
-        if cwd == repo:
-            # Falha após começar a trocar o ambiente: o anterior precisa
-            # voltar sem depender de novo sync.
-            falhar("sync")
-            if s["falha"] in ("banco", "memoria"):
-                danificar_banco()
-        else:
-            assert os.geteuid() != 0
-            assert not Path(os.environ["HOME"]).is_relative_to(dados)
-            assert os.environ["INVESTIR_HOME"] != str(dados)
-            assert "SEGREDO_FICTICIO" not in os.environ
-            if s["falha"] == "sync-teste":
-                sys.exit(1)
-    elif args[0] == "run":
-        assert args[-2:] == ["pytest", "-q"]
-        assert Path.cwd() != repo
-        # Processo real sem privilégio, ambiente e permissões efetivas
-        # (não tenta rodar a suíte recursivamente dentro da suíte).
-        subprocess.run([sys.executable, "-c", """
+        assert os.geteuid() != 0
+        home_real = os.path.realpath(os.environ["HOME"])
+        dados_real = os.path.realpath(dados)
+        assert home_real != dados_real and not home_real.startswith(dados_real + os.sep)
+        assert os.environ["INVESTIR_HOME"] != dados
+        assert "SEGREDO_FICTICIO" not in os.environ
+        if ler("falha") == "sync-teste":
+            sys.exit(1)
+elif args[0] == "run":
+    import subprocess
+    assert args[-2:] == ["pytest", "-q"]
+    assert os.getcwd() != repo
+    # Processo real sem privilégio, ambiente e permissões efetivas
+    # (não tenta rodar a suíte recursivamente dentro da suíte).
+    subprocess.run([sys.executable, "-c", """
 import os
 from pathlib import Path
 assert os.geteuid() != 0
@@ -510,40 +721,12 @@ else:
 finally:
     p.chmod(0o600)
 """], check=True)
-        with (raiz / "log").open("a") as f:
-            f.write(f"suíte uid={os.geteuid()} home={os.environ['HOME']} dados={os.environ['INVESTIR_HOME']}\n")
-        if s["falha"] == "teste":
-            sys.exit(1)
-    else:
-        raise AssertionError(args)
-
-elif nome == "runuser":
-    assert args[:3] == ["-u", "nobody", "--"]
-    if os.geteuid() == 0:
-        os.execv("/usr/sbin/runuser", ["runuser", *args])
-    os.execvp(args[3], args[3:])
-
-elif nome == "chown":
-    assert args[:2] == ["-R", "nobody:nogroup"]
-    assert Path(args[2]).is_relative_to(raiz / "scratch")
-    if os.geteuid() == 0:
-        os.execv("/usr/bin/chown", ["chown", *args])
-
-elif nome == "git":
-    # Git de verdade contra origem local, nunca GitHub. Simula falha de
-    # checkout após alteração e fetch com texto sensível fictício.
-    if "fetch" in args and s["falha"] == "fetch":
-        print("SEGREDO_FICTICIO", file=sys.stderr)
+    with open(os.path.join(raiz, "log"), "a", encoding="utf-8") as f:
+        f.write(f"suíte uid={os.geteuid()} home={os.environ['HOME']} dados={os.environ['INVESTIR_HOME']}\n")
+    if ler("falha") == "teste":
         sys.exit(1)
-    subprocess.run([s["git_real"], *args], check=True)
-    if "checkout" in args and versao() == "B":
-        falhar("checkout")
-
-elif nome == "sleep":
-    pass  # as 15 tentativas de saúde são simuladas, sem demora real
-
 else:
-    raise AssertionError(nome)
+    raise AssertionError(args)
 '''
 
 
@@ -558,29 +741,13 @@ def _git(p: Path, *args: str):
                           text=True).stdout.strip()
 
 
-class Sandbox:
-    def __init__(self, raiz: Path):
-        self.raiz = raiz
-        raiz.chmod(0o755)
-        self.repo = raiz / "opt" / "investir"
-        self.etc, self.sbin, self.dados, self.bin, self.copias, self.scratch, self.origem = (
-            raiz / d for d in ("etc", "sbin", "dados", "bin", "copias", "scratch", "origem"))
-        for d in (self.repo.parent, self.etc, self.sbin, self.bin, self.scratch, self.origem):
-            d.mkdir(parents=True, mode=0o755)
-        self.log = raiz / "log"
-        self.log.touch()
-        self.log.chmod(0o666)  # o subprocesso nobody registra a prova
-        self.estado = raiz / "estado"
-        self.salvar({"falha": "", "falhou": False, "ativou": False, "donos": {},
-                     "ativos": {}, "habilitados": {}, "carregadas": {},
-                     "web_versao": None, "git_real": shutil.which("git")})
-        self.estado.chmod(0o644)
-        stub = self.bin / "_stub.py"
-        stub.write_text(_STUB)
-        stub.chmod(0o755)
-        for cmd in ("systemctl", "install", "stat", "curl", "uv", "runuser", "chown", "git", "sleep"):
-            (self.bin / cmd).symlink_to(stub.name)
+class _SandboxTemplate:
+    """Prepara uma vez por módulo os repositórios Git A/B e o texto do script."""
 
+    def __init__(self, base: Path):
+        self.origem = base / "origem"
+        self.repo = base / "repo"
+        self.origem.mkdir(parents=True)
         _git(self.origem, "init", "-b", "main")
         _git(self.origem, "config", "user.name", "fixture")
         _git(self.origem, "config", "user.email", "fixture@example.invalid")
@@ -595,15 +762,52 @@ class Sandbox:
         _git(self.origem, "add", ".")
         _git(self.origem, "commit", "-m", "A")
         self.a = _git(self.origem, "rev-parse", "HEAD")
-        _git(self.repo.parent, "clone", str(self.origem), str(self.repo))
+        _git(base, "clone", str(self.origem), str(self.repo))
         (self.origem / "versao").write_text("B")
         for p in (self.origem / "deploy").iterdir():
             p.write_text(p.read_text() + "\n# versão B\n")
         _git(self.origem, "add", ".")
         _git(self.origem, "commit", "-m", "B")
         self.b = _git(self.origem, "rev-parse", "HEAD")
+        self.atualizar_texto = ATUALIZAR.read_text()
+        self.git_real = shutil.which("git")
 
-        script = ATUALIZAR.read_text()
+
+class Sandbox:
+    def __init__(self, raiz: Path, template: _SandboxTemplate):
+        self.raiz = raiz
+        raiz.chmod(0o755)
+        self.repo = raiz / "opt" / "investir"
+        self.etc, self.sbin, self.dados, self.bin, self.copias, self.scratch, self.origem, self.st = (
+            raiz / d for d in ("etc", "sbin", "dados", "bin", "copias", "scratch", "origem", "st"))
+        for d in (self.repo.parent, self.etc, self.sbin, self.bin, self.scratch, self.st):
+            d.mkdir(parents=True, mode=0o755)
+        for sub in ("ativos", "habilitados", "carregadas"):
+            (self.st / sub).mkdir(mode=0o755)
+        self.log = raiz / "log"
+        self.log.touch()
+        self.log.chmod(0o666)  # o subprocesso nobody registra a prova
+        self.salvar({"falha": "", "falhou": False, "ativou": False, "donos": {},
+                     "ativos": {}, "habilitados": {}, "carregadas": {},
+                     "web_versao": None, "git_real": template.git_real})
+        stub_sh = self.bin / "_stub.sh"
+        stub_sh.write_text(_STUB_SH)
+        stub_sh.chmod(0o755)
+        stub_py = self.bin / "_stub.py"
+        stub_py.write_text(_STUB_PY)
+        stub_py.chmod(0o755)
+        for cmd in ("systemctl", "install", "stat", "curl", "runuser", "chown", "git", "sleep"):
+            (self.bin / cmd).symlink_to(stub_sh.name)
+        (self.bin / "uv").symlink_to(stub_py.name)
+
+        shutil.copytree(template.origem, self.origem)
+        shutil.copytree(template.repo, self.repo)
+        git_cfg = self.repo / ".git" / "config"
+        git_cfg.write_text(git_cfg.read_text().replace(str(template.origem), str(self.origem)))
+        self.a = template.a
+        self.b = template.b
+
+        script = template.atualizar_texto
         for real, fake in (("/opt/investir", self.repo), ("/var/lib/investir", self.dados),
                            ("/var/backups/investir", self.copias), ("/etc/systemd/system", self.etc),
                            ("/usr/local/sbin", self.sbin), ("/usr/local/bin/uv", self.bin / "uv")):
@@ -611,11 +815,70 @@ class Sandbox:
         self.script = raiz / "atualizar.sh"
         self.script.write_text(script)
 
+    def _ler_linha(self, chave: str, padrao: str = "") -> str:
+        p = self.st / chave
+        return p.read_text().strip() if p.exists() else padrao
+
     def ler(self):
-        return json.loads(self.estado.read_text())
+        donos = {}
+        p_donos = self.st / "donos"
+        if p_donos.exists():
+            for linha in p_donos.read_text().splitlines():
+                if "\t" in linha:
+                    k, v = linha.split("\t", 1)
+                    donos[k] = v
+        web_v = self._ler_linha("web_versao")
+        res = {
+            "falha": self._ler_linha("falha"),
+            "falhou": self._ler_linha("falhou", "0") == "1",
+            "ativou": self._ler_linha("ativou", "0") == "1",
+            "donos": donos,
+            "ativos": {p.name: p.read_text().strip() for p in (self.st / "ativos").iterdir() if p.is_file()},
+            "habilitados": {p.name: p.read_text().strip() for p in (self.st / "habilitados").iterdir() if p.is_file()},
+            "carregadas": {p.name: p.read_text() for p in (self.st / "carregadas").iterdir() if p.is_file()},
+            "web_versao": web_v or None,
+            "git_real": self._ler_linha("git_real"),
+        }
+        p_jobs = self.st / "jobs"
+        if p_jobs.exists():
+            res["jobs"] = p_jobs.read_text()
+        return res
 
     def salvar(self, estado):
-        self.estado.write_text(json.dumps(estado))
+        def gravar(chave: str, valor: str):
+            p = self.st / chave
+            p.write_text(valor + "\n")
+            p.chmod(0o644)
+
+        gravar("falha", estado.get("falha", ""))
+        gravar("falhou", "1" if estado.get("falhou") else "0")
+        gravar("ativou", "1" if estado.get("ativou") else "0")
+        gravar("git_real", estado.get("git_real", ""))
+        p_web = self.st / "web_versao"
+        if estado.get("web_versao") is None:
+            p_web.unlink(missing_ok=True)
+        else:
+            gravar("web_versao", estado["web_versao"])
+        p_jobs = self.st / "jobs"
+        if "jobs" in estado:
+            p_jobs.write_text(estado["jobs"])
+            p_jobs.chmod(0o644)
+        else:
+            p_jobs.unlink(missing_ok=True)
+        p_donos = self.st / "donos"
+        p_donos.write_text("".join(f"{k}\t{v}\n" for k, v in estado.get("donos", {}).items()))
+        p_donos.chmod(0o644)
+        for sub, conteudo in (("ativos", estado.get("ativos", {})),
+                              ("habilitados", estado.get("habilitados", {})),
+                              ("carregadas", estado.get("carregadas", {}))):
+            d = self.st / sub
+            for antigo in d.iterdir():
+                if antigo.name not in conteudo:
+                    antigo.unlink()
+            for k, v in conteudo.items():
+                p = d / k
+                p.write_text(v if sub == "carregadas" else v + "\n")
+                p.chmod(0o644)
 
     def falha(self, etapa):
         s = self.ler()
@@ -716,12 +979,17 @@ class Sandbox:
         self.checar_limpeza()
 
 
+@pytest.fixture(scope="module")
+def _sandbox_template(tmp_path_factory):
+    return _SandboxTemplate(tmp_path_factory.mktemp("deploy-sandbox-base"))
+
+
 @pytest.fixture
-def sandbox():
+def sandbox(_sandbox_template):
     # Diretório diretamente sob /tmp, acessível inclusive ao UID de teste
     # quando iniciado por root. Sem caminhos reais reconfiguráveis por env.
     with tempfile.TemporaryDirectory(prefix="investir-deploy-sandbox-") as tmp:
-        yield Sandbox(Path(tmp))
+        yield Sandbox(Path(tmp), _sandbox_template)
 
 
 def test_atualizar_instalacao_limpa_mesmo_sha(sandbox):
