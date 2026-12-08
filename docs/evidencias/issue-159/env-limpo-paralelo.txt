@@ -1,0 +1,53 @@
+bringing up nodes...
+bringing up nodes...
+
+........................................................................ [  7%]
+........................................................................ [ 15%]
+...................................s.................................... [ 23%]
+........................................................................ [ 30%]
+........................................................................ [ 38%]
+........................................................................ [ 46%]
+........................................................................ [ 53%]
+........................................................................ [ 61%]
+........................................................................ [ 69%]
+........................................................................ [ 76%]
+........................................................................ [ 84%]
+........................................................................ [ 92%]
+........................................................................ [ 99%]
+...                                                                      [100%]
+=============================== warnings summary ===============================
+tests/test_catalisadores.py:20
+tests/test_catalisadores.py:20
+tests/test_catalisadores.py:20
+tests/test_catalisadores.py:20
+  /work/repo/tests/test_catalisadores.py:20: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================= slowest 25 durations =============================
+5.66s call     tests/test_web.py::test_leitura_web_e_trabalhadores_concorrentes_sem_privilegio
+4.50s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[banco-eventos-novos]
+3.83s call     tests/test_store_server.py::test_store_quatro_processos_e_escritor_morto_no_meio_da_transacao
+3.19s call     tests/test_deploy.py::test_memoria_corrompida_com_eventos_novos_recusa_perda
+3.16s call     tests/test_gestoras_ranking.py::test_pipeline_completo_mandatos_sobrevivencia_drawdown_e_cli
+3.12s call     tests/test_store_server.py::test_store_dois_processos_sem_perda_nem_bifurcacao
+2.83s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[sync]
+2.69s setup    tests/test_leitor_cartas.py::test_zero_candidatos_e_valido_e_idempotente
+2.62s call     tests/test_radar.py::test_13f_comparacao_validada_na_tela_padrao_e_idempotencia[10]
+2.60s call     tests/test_radar.py::test_13f_comparacao_validada_na_tela_padrao_e_idempotencia[20]
+2.60s call     tests/test_radar.py::test_13f_falha_posterior_preserva_par_valido_e_ideias
+2.27s setup    tests/test_gestoras_teses.py::test_portao6_numero_inventado_e_portao9_segunda_checagem
+2.26s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[memoria]
+2.02s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[banco]
+1.95s setup    tests/test_gestoras_teses.py::test_tabelas_gt_so_acrescimo
+1.88s call     tests/test_mercado.py::test_coleta_pontuacao_e_saude_em_rodadas_offline
+1.86s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[timer-verify]
+1.84s setup    tests/test_web.py::test_rotas_antigas_continuam
+1.82s call     tests/test_terminal_descoberta.py::test_lote_sic_pendencias_limite_rotacao_e_valor_invalido
+1.82s setup    tests/test_web.py::test_tema_mostra_cadeia_evidencia_exposicao_confianca_lacunas
+1.82s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[saude]
+1.75s setup    tests/test_web.py::test_textos_nao_sugerem_comprar_ou_vender
+1.75s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[restart]
+1.74s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[enable]
+1.71s call     tests/test_revisao_issue_38.py::test_web_tese_hipoteses_diff_ranking_cnpj_e_evidencia_expurgada
+938 passed, 1 skipped, 4 warnings in 87.43s (0:01:27)

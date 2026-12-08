@@ -330,7 +330,7 @@ runuser -u nobody -- env -i PATH=/usr/local/bin:/usr/bin:/bin \
   HOME="$TESTE/home" USER=nobody LOGNAME=nobody TMPDIR="$TESTE/tmp" \
   INVESTIR_HOME="$TESTE/dados" UV_CACHE_DIR="$TESTE/home/cache" \
   UV_PYTHON_INSTALL_DIR="$TESTE/home/python" \
-  bash -c '[ "$(id -u)" != 0 ] && cd "$1" && "$2" sync -q --frozen && "$2" run -q --frozen --no-sync pytest -q' \
+  bash -c '[ "$(id -u)" != 0 ] && cd "$1" && "$2" sync -q --frozen && "$2" run -q --frozen --no-sync pytest -n auto --maxprocesses=4 -q' \
   _ "$TESTE/src" "$UV" 9>&-
 limpar_teste
 
