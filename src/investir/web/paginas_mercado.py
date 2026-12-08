@@ -6,7 +6,7 @@ from datetime import date, datetime
 from typing import Any, Callable
 from urllib.parse import quote, urlencode
 
-from .mercado import CLASSES, Linha
+from .mercado import CLASSES, REFERENCIAS_PASSIVAS, Linha
 from .paginas import MESES, TIPOS, _layout, _resumo_evento, data_curta, e, pilula_tese, quando
 
 # ---------- formatação ----------
@@ -104,6 +104,7 @@ COLUNAS: dict[str, list[Col]] = {
     ],
 }
 VARIACOES = {"ret_1m", "ret_3m", "ret_12m", "vs_mm200", "drawdown_52s"}
+METRICAS_TECNICAS_REF = {"preco", "ret_12m", "vs_mm200", "liquidez"}
 LIQUIDEZES = [(0, "Qualquer"), (100_000, "R$ 100 mil"), (1_000_000, "R$ 1 mi"), (10_000_000, "R$ 10 mi")]
 LIMITE = 300
 PLURAL = {"acao": "ações", "fii": "FIIs", "etf": "ETFs"}
@@ -118,7 +119,95 @@ def _qs(params: dict, **mud) -> str:
     return "?" + urlencode(p) if p else ""
 
 
-def mercado(todas: dict[str, list[Linha]], params: dict, datas: dict, coletas: list[dict], email: str, selo: str) -> str:
+def _resolver_referencia(
+    classe: str, todas: dict[str, list[Linha]], referencias: dict[str, Linha | None] | None
+) -> tuple[str, str, Linha | None] | None:
+    if classe not in REFERENCIAS_PASSIVAS:
+        return None
+    ticker, indice = REFERENCIAS_PASSIVAS[classe]
+    if referencias is not None and classe in referencias:
+        return ticker, indice, referencias[classe]
+    for lista in todas.values():
+        for l in lista:
+            if l.ticker == ticker:
+                return ticker, indice, l
+    return ticker, indice, None
+
+
+def _data_tec(t: dict[str, Any]) -> str:
+    raw = (t or {}).get("data") or ""
+    if not raw:
+        return ""
+    try:
+        return data_curta(date.fromisoformat(str(raw)[:10]))
+    except ValueError:
+        return str(raw)
+
+
+def _valor_tecnico_ref(ref: Linha, chave: str) -> Any:
+    t = ref.t or {}
+    if not t:
+        return None
+    if chave == "preco":
+        return t.get("fechamento")
+    if chave == "ret_12m":
+        return t.get("ret_12m")
+    if chave == "vs_mm200":
+        mm, p = t.get("mm200"), t.get("fechamento")
+        return p / mm - 1 if mm and p else None
+    if chave == "liquidez":
+        return t.get("volume_fin_med_60d")
+    return None
+
+
+def _linha_referencia(cols: list[Col], ref_info: tuple[str, str, Linha | None] | None) -> str:
+    if ref_info is None:
+        return ""
+    ticker, indice, ref = ref_info
+    if ref is None:
+        celulas = "".join('<td class="num mudo">—</td>' for _ in cols)
+        return (
+            f'<tr class="ref-passiva ausente">'
+            f'<th scope="row" class="fixa">{e(ticker)}<small>Referência passiva · {e(indice)}</small></th>'
+            f'<td class="setor">Ausente na base</td>{celulas}</tr>'
+        )
+    if not ref.t:
+        celulas = "".join('<td class="num mudo">—</td>' for _ in cols)
+        return (
+            f'<tr class="ref-passiva ausente">'
+            f'<th scope="row" class="fixa"><a href="/ativo/{e(ticker)}">{e(ticker)}</a>'
+            f'<small>Referência passiva · {e(indice)}</small></th>'
+            f'<td class="setor">Sem indicadores técnicos</td>{celulas}</tr>'
+        )
+    data_txt = _data_tec(ref.t)
+    celulas = []
+    for k, _, fmt, _ in cols:
+        if k in METRICAS_TECNICAS_REF:
+            v = _valor_tecnico_ref(ref, k)
+            tom = tom_var(v) if k in VARIACOES else ""
+            celulas.append(f'<td class="num{tom}">{fmt(v)}</td>')
+        else:
+            celulas.append('<td class="num mudo">—</td>')
+    rot_setor_ref = f"Ref. passiva · {data_txt}" if data_txt else "Ref. passiva"
+    return (
+        f'<tr class="ref-passiva">'
+        f'<th scope="row" class="fixa"><a href="/ativo/{e(ticker)}">{e(ticker)}</a>'
+        f'<small>Referência passiva · {e(indice)}</small></th>'
+        f'<td class="setor" title="Referência passiva ({e(indice)})">{e(rot_setor_ref)}</td>'
+        f'{"".join(celulas)}</tr>'
+    )
+
+
+def mercado(
+    todas: dict[str, list[Linha]],
+    params: dict,
+    datas: dict,
+    coletas: list[dict],
+    email: str,
+    selo: str,
+    *,
+    referencias: dict[str, Linha | None] | None = None,
+) -> str:
     classe = params.get("classe") if params.get("classe") in CLASSES else "acao"
     base = todas.get(classe, [])
     setor = params.get("setor") or ""
@@ -217,16 +306,27 @@ def mercado(todas: dict[str, list[Linha]], params: dict, datas: dict, coletas: l
             f'<tr><th scope="row" class="fixa"><a href="/ativo/{e(l.ticker)}">{e(l.ticker)}</a>{marca}'
             f'<small>{e(_nome_curto(l))}</small></th><td class="setor">{e(l.setor or "—")}</td>{"".join(celulas)}</tr>'
         )
+    ref_info = _resolver_referencia(classe, todas, referencias)
+    linha_ref = _linha_referencia(cols, ref_info)
     if not corpo:
         vazio = ("Nenhum ativo com esses filtros. Remova um filtro acima ou baixe a liquidez mínima."
                  if base else "Ainda não há dados de mercado. A primeira coleta roda às 06:15 e às 21:30.")
-        tabela = f'<p class="vazio">{vazio}</p>'
+        nota_ref = ""
+        if ref_info is not None:
+            tk_ref, ind_ref, obj_ref = ref_info
+            if obj_ref is None:
+                nota_ref = (f'<p class="ref-passiva ausente">Referência passiva ({e(tk_ref)} · {e(ind_ref)}) '
+                            f'ausente na base de mercado.</p>')
+            elif not obj_ref.t:
+                nota_ref = (f'<p class="ref-passiva ausente">Referência passiva (<a href="/ativo/{e(tk_ref)}">'
+                            f'{e(tk_ref)}</a> · {e(ind_ref)}) sem indicadores técnicos ainda.</p>')
+        tabela = f'<p class="vazio">{vazio}</p>{nota_ref}'
     else:
         legenda = f"{total} {PLURAL[classe]}" + (f", mostrando as {LIMITE} primeiras" if total > LIMITE else "")
         tabela = f"""<div class="tabela-rolagem larga"><table class="triagem">
   <caption>{legenda}, ordenadas por {e(_rotulo(classe, ordem))} ({"maior primeiro" if direcao == "desc" else "menor primeiro"})</caption>
   <thead><tr>{cab}</tr></thead>
-  <tbody>{"".join(corpo)}</tbody>
+  <tbody>{linha_ref}{"".join(corpo)}</tbody>
 </table></div>"""
 
     n_liq = sum(1 for l in base if (l.valor("liquidez") or 0) >= 1_000_000)

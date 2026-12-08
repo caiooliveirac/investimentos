@@ -224,7 +224,7 @@ def pagina(email: str, selo: str, erro: str | None = None) -> str:
 </section>''' if pol.core else ''}
 <div class="acoes-form"><button type="submit">Salvar e recalcular</button><a href="/">Cancelar</a></div>
 </form>"""
-    return paginas._layout("Meus dados", "hoje", email, corpo, selo)
+    return paginas._layout("Meus dados", "dados", email, corpo, selo)
 
 
 def tela(request: Request) -> Response:

@@ -304,6 +304,13 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
 .triagem .nota-celula { vertical-align: middle; padding-top: 5px; padding-bottom: 5px; min-width: 112px; }
 .triagem .nota-celula small { display: block; margin-top: 3px; font-size: 11.5px; color: var(--tinta-3); white-space: normal; }
 .triagem .nota-antiga { background: var(--trilho); color: var(--tinta-2); }
+.triagem tr.ref-passiva > * { background: color-mix(in srgb, var(--verde-fundo) 45%, var(--superficie)); border-bottom: 2px solid var(--linha-forte); }
+.triagem tr.ref-passiva > .fixa { background: color-mix(in srgb, var(--verde-fundo) 45%, var(--superficie)); }
+.triagem tbody tr.ref-passiva:hover > * { background: color-mix(in srgb, var(--verde-fundo) 65%, var(--superficie)); }
+.triagem tr.ref-passiva.ausente > * { background: var(--trilho); color: var(--tinta-2); border-bottom: 2px solid var(--linha-forte); }
+.triagem tr.ref-passiva.ausente > .fixa { background: var(--trilho); }
+.triagem tbody tr.ref-passiva.ausente:hover > * { background: var(--trilho); }
+p.ref-passiva.ausente { margin: 12px 0 0; font-size: 13px; color: var(--tinta-3); }
 
 /* ---------- Ativo ---------- */
 .cabeca-ativo { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 24px; padding: 40px 0 28px; }
@@ -366,11 +373,6 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
   .componentes li { grid-template-columns: 96px 1fr 28px; }
 }
 @media (max-width: 760px) { .triagem .setor { max-width: 110px; } }
-@media (max-width: 760px) {
-  .nav { order: 3; width: 100%; overflow-x: auto; scrollbar-width: none; margin: 0 -4px; }
-  .nav::-webkit-scrollbar { display: none; }
-  .nav a { flex: none; padding: 6px 10px; }
-}
 
 /* Renda variável: teses, carteira, linha do tempo */
 .teses { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
@@ -423,7 +425,7 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
   .etapas, .debate, .form-tese, .form-tese fieldset { grid-template-columns: 1fr; }
 }
 
-/* navegação em oito áreas (entrega t7): cabe no desktop; no celular vira uma faixa rolável */
+/* navegação em nove áreas: cabe no desktop; em telas estreitas quebra em linhas sem rolagem escondida */
 .topo-in { max-width: 1240px; gap: 20px; }
 .nav { flex-wrap: wrap; gap: 2px; }
 .nav a { padding: 6px 10px; white-space: nowrap; }
@@ -431,9 +433,12 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
 .subnav a { text-decoration: none; color: var(--tinta-2); padding: 4px 12px; border-radius: 999px; border: 1px solid var(--linha); }
 .subnav a[aria-current] { color: var(--tinta); background: var(--superficie); border-color: var(--linha-forte); }
 @media (max-width: 960px) {
+  .topo { position: static; }
   .topo-in { flex-wrap: wrap; row-gap: 8px; }
-  .nav { order: 3; width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -4px; padding-bottom: 2px; }
-  .nav::-webkit-scrollbar { display: none; }
+  .nav { order: 3; width: 100%; flex-wrap: wrap; gap: 4px; }
+}
+@media (max-width: 760px) {
+  .nav a { padding: 5px 9px; font-size: 13px; line-height: 1.25; }
 }
 
 /* Meus dados */
