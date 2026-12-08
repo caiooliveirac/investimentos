@@ -1,4 +1,6 @@
 import json
+import shutil
+import sqlite3
 import time
 from datetime import date, timedelta
 from decimal import Decimal as D
@@ -42,8 +44,23 @@ class FakeJWKS:
         return _Key(self.public_key)
 
 
-@pytest.fixture
+def _consolidar_sqlite(raiz):
+    for db in raiz.rglob("*.sqlite"):
+        with sqlite3.connect(db) as c:
+            c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for suf in ("-wal", "-shm"):
+            aux = db.with_name(db.name + suf)
+            if aux.exists():
+                aux.unlink()
+
+
+@pytest.fixture(scope="session")
 def chave():
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture(scope="session")
+def outra_chave():
     return rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
@@ -86,9 +103,8 @@ def test_token_invalido_e_negado(cliente, chave, kw):
     assert cliente.get("/", headers=h(token(chave, **kw))).status_code == 403
 
 
-def test_assinatura_de_outra_chave_e_negada(cliente):
-    outra = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    assert cliente.get("/", headers=h(token(outra))).status_code == 403
+def test_assinatura_de_outra_chave_e_negada(cliente, outra_chave):
+    assert cliente.get("/", headers=h(token(outra_chave))).status_code == 403
 
 
 def test_somente_leitura(cliente, chave):
@@ -166,27 +182,35 @@ def test_dividas_seguem_regua_do_motor(cliente, chave, home):
     assert 'class="barata"' in _linha(html, "travada")
 
 
-@pytest.fixture
-def mercado_demo(home):
+@pytest.fixture(scope="module")
+def _mercado_demo_base(tmp_path_factory):
     from investir.mercado import base, coletor, cotahist
     from test_mercado import linha_cotahist, HTML_ACOES
     from investir.mercado import fundamentus
-    c = base.abrir()
-    from datetime import timedelta
-    d0 = date(2025, 6, 2)
-    dias = [d0 + timedelta(days=i) for i in range(300) if (d0 + timedelta(days=i)).weekday() < 5]
-    coletor.importar_pregoes(c, cotahist.parse(
-        [linha_cotahist(d, "PETR4", 30 + i * 0.01, vol=5e7) for i, d in enumerate(dias)]
-        + [linha_cotahist(d, "HGLG11", 160, codbdi="12", especi="CI", vol=2e7) for d in dias]), set())
-    coletor.gravar_fundamentos(c, fundamentus.parse_resultado(HTML_ACOES, fundamentus.ACOES), "acao", dias[-1].isoformat())
-    coletor.calcular_tecnicos(c)
-    c.execute("INSERT INTO noticias VALUES ('PETR4','2026-03-01','fato_relevante','FR <b>x</b>','CVM','https://x.invalid/1','t')")
-    import json
-    c.execute("INSERT INTO fundamentos VALUES ('2026-10-01','HGLG11','cvm-fii',?)", (json.dumps(
-        {"tipo": "Tijolo", "composicao": {"papel": 0.02, "tijolo": 0.95, "fof": 0}, "segmento_declarado": "Multicategoria",
-         "data_referencia": "2026-10-01", "cotistas": 500000, "vp_cota": 150.0}),))
-    c.commit()
-    c.close()
+    raiz = tmp_path_factory.mktemp("mercado-demo-base")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("INVESTIR_HOME", str(raiz))
+        c = base.abrir()
+        d0 = date(2025, 6, 2)
+        dias = [d0 + timedelta(days=i) for i in range(300) if (d0 + timedelta(days=i)).weekday() < 5]
+        coletor.importar_pregoes(c, cotahist.parse(
+            [linha_cotahist(d, "PETR4", 30 + i * 0.01, vol=5e7) for i, d in enumerate(dias)]
+            + [linha_cotahist(d, "HGLG11", 160, codbdi="12", especi="CI", vol=2e7) for d in dias]), set())
+        coletor.gravar_fundamentos(c, fundamentus.parse_resultado(HTML_ACOES, fundamentus.ACOES), "acao", dias[-1].isoformat())
+        coletor.calcular_tecnicos(c)
+        c.execute("INSERT INTO noticias VALUES ('PETR4','2026-03-01','fato_relevante','FR <b>x</b>','CVM','https://x.invalid/1','t')")
+        c.execute("INSERT INTO fundamentos VALUES ('2026-10-01','HGLG11','cvm-fii',?)", (json.dumps(
+            {"tipo": "Tijolo", "composicao": {"papel": 0.02, "tijolo": 0.95, "fof": 0}, "segmento_declarado": "Multicategoria",
+             "data_referencia": "2026-10-01", "cotistas": 500000, "vp_cota": 150.0}),))
+        c.commit()
+        c.close()
+    _consolidar_sqlite(raiz)
+    return raiz
+
+
+@pytest.fixture
+def mercado_demo(home, _mercado_demo_base):
+    shutil.copytree(_mercado_demo_base, home, dirs_exist_ok=True)
     return home
 
 
@@ -267,10 +291,21 @@ def painel(home, monkeypatch):
     return TestClient(create_app(require_auth=False))
 
 
+@pytest.fixture(scope="module")
+def _terminal_demo_base(tmp_path_factory):
+    raiz = tmp_path_factory.mktemp("terminal-demo-base")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("INVESTIR_HOME", str(raiz))
+        mp.delenv("INVESTIR_LLM", raising=False)
+        feitas = _demo().preparar()
+        assert [f["estado"] for f in feitas] == ["concluida", "concluida"]
+    _consolidar_sqlite(raiz)
+    return raiz
+
+
 @pytest.fixture
-def terminal_demo(home):
-    feitas = _demo().preparar()
-    assert [f["estado"] for f in feitas] == ["concluida", "concluida"]
+def terminal_demo(home, _terminal_demo_base):
+    shutil.copytree(_terminal_demo_base, home, dirs_exist_ok=True)
     return home
 
 
@@ -1779,81 +1814,91 @@ def _fato(emissor, conceito, valor, unidade, *, inicio=None, fim="2025-12-31", p
             "localizador": localizador, "origem": origem}
 
 
-@pytest.fixture
-def pesquisa_demo(home):
+@pytest.fixture(scope="module")
+def _pesquisa_demo_base(tmp_path_factory):
     """BR (PETR4) e EUA (FN) fora dos pilotos, com fatos, pacotes, triagem e estados SEC artificiais."""
     from investir.pesquisa import banco as pbanco, fatos as pfatos
     from investir.terminal import fila as tfila
 
+    raiz = tmp_path_factory.mktemp("pesquisa-demo-base")
     sha_br = hashlib.sha256(b"artefato artificial BR issue-150").hexdigest()
     sha_us = hashlib.sha256(b"artefato artificial EUA issue-150").hexdigest()
-    with closing_(pbanco.conectar()) as cp:
-        cp.execute("INSERT OR IGNORE INTO artefatos VALUES (?,?,?,?,?,?,?,?)",
-                   (sha_br, "https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?artificial=150", "cvm",
-                    "2026-03-02T00:00:00+00:00", 1000, "application/zip", "brutos/artificial-150.zip", "fixture artificial"))
-        cp.execute("INSERT OR IGNORE INTO artefatos VALUES (?,?,?,?,?,?,?,?)",
-                   (sha_us, "https://data.sec.gov/api/xbrl/companyfacts/CIK0001408710.json", "sec",
-                    "2026-08-16T00:00:00+00:00", 2000, "application/json", "brutos/artificial-150-us.json", "fixture artificial"))
-        cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
-                   ("cvm:9512", "Petrobras (fixture artificial)", "BR", "BRL", None, None, '["PETR4", "PETR3"]', "Petróleo e Gás"))
-        cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
-                   ("sec:0001408710", "Fabrinet (fixture artificial)", "US", "USD", None, "0001408710", '["FN"]', "SIC 3672"))
-        cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
-                   ("sec:0001633978", "First Solar (fixture artificial)", "US", "USD", None, "0001633978", '["FSLR"]', "SIC 3674"))
-        cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
-                   ("sec:0001463101", "Enphase (fixture artificial)", "US", "USD", None, "0001463101", '["ENPH"]', "SIC 3674"))
-        cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
-                   ("sec:0001419612", "SolarEdge (fixture artificial)", "US", "USD", None, "0001419612", '["SEDG"]', "SIC 3674"))
-        pfatos.gravar(cp, [
-            _fato("cvm:9512", "receita", 5e11, "BRL", inicio="2025-01-01", artefato=sha_br),
-            _fato("cvm:9512", "ebit", 1.5e11, "BRL", inicio="2025-01-01", artefato=sha_br),
-            _fato("cvm:9512", "lucro_liquido", 1e11, "BRL", inicio="2025-01-01", artefato=sha_br),
-            _fato("cvm:9512", "fco", 2e11, "BRL", inicio="2025-01-01", artefato=sha_br),
-            _fato("cvm:9512", "capex", 8e10, "BRL", inicio="2025-01-01", artefato=sha_br),
-            _fato("cvm:9512", "patrimonio_liquido", 4e11, "BRL", artefato=sha_br),
-            _fato("cvm:9512", "caixa", 6e10, "BRL", artefato=sha_br),
-            _fato("cvm:9512", "emprestimos_cp", 2e10, "BRL", artefato=sha_br),
-            _fato("cvm:9512", "emprestimos_lp", 3e11, "BRL", artefato=sha_br),
-            _fato("cvm:9512", "acoes_em_circulacao", 1.3e10, "acoes", artefato=sha_br),
-            _fato("sec:0001408710", "receita", 3e9, "USD", inicio="2025-01-01", publicado="2026-08-15",
-                  documento="10-K 0001408710-26-000012", artefato=sha_us,
-                  localizador="companyfacts us-gaap:Revenues accn=0001408710-26-000012 (fixture)", origem="us-gaap:Revenues"),
-            _fato("sec:0001408710", "ebit", 4e8, "USD", inicio="2025-01-01", publicado="2026-08-15",
-                  documento="10-K 0001408710-26-000012", artefato=sha_us, origem="us-gaap:OperatingIncomeLoss"),
-            _fato("sec:0001408710", "acoes_em_circulacao", 3.6e7, "acoes", publicado="2026-08-15",
-                  documento="10-K 0001408710-26-000012", artefato=sha_us, origem="dei:EntityCommonStockSharesOutstanding"),
-        ])
-    _gravar_pacote(home, _pacote_fixture("PETR4", "cvm:9512", crescimento=0.0, nome="Petrobras (fixture artificial)"))
-    _gravar_pacote(home, _pacote_fixture("FN", "sec:0001408710", moeda="USD", crescimento=0.08,
-                                         nome="Fabrinet (fixture artificial)"))
-    _gravar_pacote(home, _pacote_fixture("BBAS3", "cvm:0", aplicavel=False,
-                                         motivo="banco: o caixa operacional mistura captação e empréstimos; "
-                                                "o FCFF genérico não separa o negócio financeiro",
-                                         nome="Banco do Brasil (fixture artificial)"))
-    tri = {"versao": "triagem-0.1.0", "data_base": "2026-11-30", "universo": 1,
-           "linhas": [{"ticker": "FLRY3", "nome": "Fleury (fixture artificial)", "setor": "Serviços médicos",
-                       "hash_pacote": hashlib.sha256(b"pacote triagem fixture").hexdigest(), "preco": 15.0, "wacc": 0.11,
-                       "expectativa": {"crescimento_exigido_5a": 0.0, "diagnostico": "solução única",
-                                       "percentil_taxa_base": 0.1, "fracao_que_entregou": 0.9, "amostra": 150,
-                                       "retorno_implicito": 0.14},
-                       "qualidade": {}, "lacunas": ["amostra da taxa-base sem prova de disponibilidade na época"],
-                       "ressalva_setor": None}],
-           "fora": [{"ticker": "BBDC4", "motivo": "financeira/holding (Intermediários Financeiros): FCFF não se aplica"}],
-           "falhas": []}
-    d = home / "pesquisa" / "triagem"
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "2026-11-30.json").write_text(json.dumps(tri, ensure_ascii=False))
-    with closing_(tfila.abrir()) as cf:
-        tfila.pedir_sec(cf, "0001633978", "FSLR", "terminal", "fixture", motivo="sem fatos SEC")
-        r_enph = tfila.pedir_sec(cf, "0001463101", "ENPH", "terminal", "fixture", motivo="sem fatos SEC")
-    with closing_(pbanco.conectar()) as cp:
-        cp.execute(
-            "INSERT INTO ingestao_sec_execucoes(pedido_id, cik, ts, status, fatos_novos, artefato, motivo) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (r_enph["pedido_id"], "0001463101", "2099-01-01T00:00:00+00:00", "bloqueada_config", 0, None,
-             "Falta configurar INVESTIR_SEC_UA (ausente)."),
-        )
-        cp.commit()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("INVESTIR_HOME", str(raiz))
+        with closing_(pbanco.conectar()) as cp:
+            cp.execute("INSERT OR IGNORE INTO artefatos VALUES (?,?,?,?,?,?,?,?)",
+                       (sha_br, "https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?artificial=150", "cvm",
+                        "2026-03-02T00:00:00+00:00", 1000, "application/zip", "brutos/artificial-150.zip", "fixture artificial"))
+            cp.execute("INSERT OR IGNORE INTO artefatos VALUES (?,?,?,?,?,?,?,?)",
+                       (sha_us, "https://data.sec.gov/api/xbrl/companyfacts/CIK0001408710.json", "sec",
+                        "2026-08-16T00:00:00+00:00", 2000, "application/json", "brutos/artificial-150-us.json", "fixture artificial"))
+            cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                       ("cvm:9512", "Petrobras (fixture artificial)", "BR", "BRL", None, None, '["PETR4", "PETR3"]', "Petróleo e Gás"))
+            cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                       ("sec:0001408710", "Fabrinet (fixture artificial)", "US", "USD", None, "0001408710", '["FN"]', "SIC 3672"))
+            cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                       ("sec:0001633978", "First Solar (fixture artificial)", "US", "USD", None, "0001633978", '["FSLR"]', "SIC 3674"))
+            cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                       ("sec:0001463101", "Enphase (fixture artificial)", "US", "USD", None, "0001463101", '["ENPH"]', "SIC 3674"))
+            cp.execute("INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                       ("sec:0001419612", "SolarEdge (fixture artificial)", "US", "USD", None, "0001419612", '["SEDG"]', "SIC 3674"))
+            pfatos.gravar(cp, [
+                _fato("cvm:9512", "receita", 5e11, "BRL", inicio="2025-01-01", artefato=sha_br),
+                _fato("cvm:9512", "ebit", 1.5e11, "BRL", inicio="2025-01-01", artefato=sha_br),
+                _fato("cvm:9512", "lucro_liquido", 1e11, "BRL", inicio="2025-01-01", artefato=sha_br),
+                _fato("cvm:9512", "fco", 2e11, "BRL", inicio="2025-01-01", artefato=sha_br),
+                _fato("cvm:9512", "capex", 8e10, "BRL", inicio="2025-01-01", artefato=sha_br),
+                _fato("cvm:9512", "patrimonio_liquido", 4e11, "BRL", artefato=sha_br),
+                _fato("cvm:9512", "caixa", 6e10, "BRL", artefato=sha_br),
+                _fato("cvm:9512", "emprestimos_cp", 2e10, "BRL", artefato=sha_br),
+                _fato("cvm:9512", "emprestimos_lp", 3e11, "BRL", artefato=sha_br),
+                _fato("cvm:9512", "acoes_em_circulacao", 1.3e10, "acoes", artefato=sha_br),
+                _fato("sec:0001408710", "receita", 3e9, "USD", inicio="2025-01-01", publicado="2026-08-15",
+                      documento="10-K 0001408710-26-000012", artefato=sha_us,
+                      localizador="companyfacts us-gaap:Revenues accn=0001408710-26-000012 (fixture)", origem="us-gaap:Revenues"),
+                _fato("sec:0001408710", "ebit", 4e8, "USD", inicio="2025-01-01", publicado="2026-08-15",
+                      documento="10-K 0001408710-26-000012", artefato=sha_us, origem="us-gaap:OperatingIncomeLoss"),
+                _fato("sec:0001408710", "acoes_em_circulacao", 3.6e7, "acoes", publicado="2026-08-15",
+                      documento="10-K 0001408710-26-000012", artefato=sha_us, origem="dei:EntityCommonStockSharesOutstanding"),
+            ])
+        _gravar_pacote(raiz, _pacote_fixture("PETR4", "cvm:9512", crescimento=0.0, nome="Petrobras (fixture artificial)"))
+        _gravar_pacote(raiz, _pacote_fixture("FN", "sec:0001408710", moeda="USD", crescimento=0.08,
+                                             nome="Fabrinet (fixture artificial)"))
+        _gravar_pacote(raiz, _pacote_fixture("BBAS3", "cvm:0", aplicavel=False,
+                                             motivo="banco: o caixa operacional mistura captação e empréstimos; "
+                                                    "o FCFF genérico não separa o negócio financeiro",
+                                             nome="Banco do Brasil (fixture artificial)"))
+        tri = {"versao": "triagem-0.1.0", "data_base": "2026-11-30", "universo": 1,
+               "linhas": [{"ticker": "FLRY3", "nome": "Fleury (fixture artificial)", "setor": "Serviços médicos",
+                           "hash_pacote": hashlib.sha256(b"pacote triagem fixture").hexdigest(), "preco": 15.0, "wacc": 0.11,
+                           "expectativa": {"crescimento_exigido_5a": 0.0, "diagnostico": "solução única",
+                                           "percentil_taxa_base": 0.1, "fracao_que_entregou": 0.9, "amostra": 150,
+                                           "retorno_implicito": 0.14},
+                           "qualidade": {}, "lacunas": ["amostra da taxa-base sem prova de disponibilidade na época"],
+                           "ressalva_setor": None}],
+               "fora": [{"ticker": "BBDC4", "motivo": "financeira/holding (Intermediários Financeiros): FCFF não se aplica"}],
+               "falhas": []}
+        d = raiz / "pesquisa" / "triagem"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "2026-11-30.json").write_text(json.dumps(tri, ensure_ascii=False))
+        with closing_(tfila.abrir()) as cf:
+            tfila.pedir_sec(cf, "0001633978", "FSLR", "terminal", "fixture", motivo="sem fatos SEC")
+            r_enph = tfila.pedir_sec(cf, "0001463101", "ENPH", "terminal", "fixture", motivo="sem fatos SEC")
+        with closing_(pbanco.conectar()) as cp:
+            cp.execute(
+                "INSERT INTO ingestao_sec_execucoes(pedido_id, cik, ts, status, fatos_novos, artefato, motivo) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (r_enph["pedido_id"], "0001463101", "2099-01-01T00:00:00+00:00", "bloqueada_config", 0, None,
+                 "Falta configurar INVESTIR_SEC_UA (ausente)."),
+            )
+            cp.commit()
+    _consolidar_sqlite(raiz)
+    return raiz
+
+
+@pytest.fixture
+def pesquisa_demo(home, _pesquisa_demo_base):
+    shutil.copytree(_pesquisa_demo_base, home, dirs_exist_ok=True)
     return home
 
 
@@ -2039,7 +2084,8 @@ def test_ficha_pesquisa_integracao_real_t1_t2_futuro_xss_e_anual(painel, home, m
     assert "01 out 2024 – 31 dez 2024" not in t  # preferiu anual 12M ao trimestre 3M
     # Contrato real de t1: fracao_ao_ano formatada como % a.a. (não 0,1x), PIT.limitacoes, ressalva_setor, cobertura.ausentes
     assert "% a.a." in t and "0,1x" not in t
-    assert "Point-in-time:" in t and "Damodaran 2026-01" in t
+    # A edição exibida vem do artefato (página sintética declara 'Date updated: January 2026'), não de constante.
+    assert "Point-in-time:" in t and "Damodaran 2026-01" in t and "anacronismo declarado" in t
     assert "concessão regulada" in t
     assert "Cobertura de fatos incompleta:" in t and "capex" in t
     # Nenhuma palavra de recomendação de compra/venda
@@ -2078,6 +2124,68 @@ def test_ficha_pesquisa_integracao_real_t1_t2_futuro_xss_e_anual(painel, home, m
     assert "<img src=x onerror=alert(1)>" not in rx.text
     assert "&lt;img src=x onerror=alert(1)&gt;" in rx.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rx.text
+
+
+def test_ficha_pesquisa_compatibilidade_pacotes_2027_fallback_e_legado(painel, home, monkeypatch):
+    """Regressão #174: /empresas/{ticker} renderiza pacotes novos (edição 2027 + fallback) e legado ('jan/2026')."""
+    from datetime import UTC, datetime
+    import fixtures_dossie as FX
+    from investir.pesquisa import artefatos, banco as pbanco, dossie, mercado as M, taxa_base
+    from investir.web import empresa_pesquisa as ep
+
+    FX.bloquear_rede(monkeypatch)
+    M._MEMO.clear()
+    taxa_base._MEMO.clear()
+    hoje_2027 = date(2027, 1, 15)
+    agora_2027 = datetime(2027, 1, 15, 12, 0, tzinfo=UTC)
+
+    class _Data2027(date):
+        @classmethod
+        def today(cls):
+            return hoje_2027
+
+    with closing_(pbanco.conectar()) as cp:
+        w = FX.mundo(cp, home, coletado_em=agora_2027)
+        # ctryprem.html sem data (fallback coleta 2026-12-01) e Betas/margin/EVA com edição 5-Jan-27
+        artefatos.registrar(cp, M.DAMO.format(f="ctryprem.html"), "damodaran",
+                            FX.paginas_damodaran(None)["ctryprem.html"],
+                            coletado_em=datetime(2026, 12, 1, 12, 0, tzinfo=UTC))
+        # Registrar novamente para o teste ter a página sem data como a mais recente (2027-01-10)
+        cp.execute("DELETE FROM artefatos WHERE url=?", (M.DAMO.format(f="ctryprem.html"),))
+        artefatos.registrar(cp, M.DAMO.format(f="ctryprem.html"), "damodaran",
+                            FX.paginas_damodaran(None)["ctryprem.html"],
+                            coletado_em=datetime(2027, 1, 10, 12, 0, tzinfo=UTC))
+        for arq_d in ("Betas.html", "margin.html", "EVA.html"):
+            artefatos.registrar(cp, M.DAMO.format(f=arq_d), "damodaran",
+                                FX.paginas_damodaran("5-Jan-27")[arq_d], coletado_em=agora_2027)
+        emp = dossie.resolver_empresa(cp, "FICT3", mercado_sqlite=w["mercado"], em=hoje_2027)
+        p_novo = dossie.montar(cp, emp, hoje_2027, w["mercado"], hoje=hoje_2027, agora=agora_2027)
+        dossie.salvar_pacote(p_novo)
+
+    monkeypatch.setattr(ep, "date", _Data2027)
+    r_novo = painel.get("/empresas/FICT3")
+    assert r_novo.status_code == 200
+    assert "Damodaran (NYU Stern), edição coletada em 2027-01-10" in r_novo.text
+    assert "Damodaran (NYU Stern), edição 2027-01-05" in r_novo.text
+    assert "jan/2026" not in r_novo.text
+
+    # Pacote congelado legado pré-#160 (data_damodaran: "2026-01", rótulo 'jan/2026', sem edicoes_damodaran)
+    legado = json.loads(json.dumps(p_novo))
+    legado["empresa"]["ticker"] = "LEGA3"
+    legado["data_base"] = "2026-12-07"
+    legado["custo_capital"].pop("edicoes_damodaran", None)
+    legado["custo_capital"]["data_damodaran"] = "2026-01"
+    for prem in legado["premissas"].values():
+        prem["fonte"] = (prem["fonte"]
+                         .replace("edição coletada em 2027-01-10", "jan/2026")
+                         .replace("edição 2027-01-05", "jan/2026"))
+    legado["hash"] = dossie.hash_pacote(legado)
+    dossie.salvar_pacote(legado)
+
+    r_leg = painel.get("/empresas/LEGA3")
+    assert r_leg.status_code == 200
+    assert "Damodaran (NYU Stern), jan/2026" in r_leg.text
+    assert "hash divergente" not in r_leg.text
 
 
 # ------------------------------------------------------------------ M6 critério 4 (issue #166)

@@ -2,8 +2,9 @@
 
 Ideia de Kahneman/Mauboussin (The Base Rate Book): antes de discutir a história, olhar a distribuição
 empírica. Usamos o próprio corte transversal das fontes primárias:
-- Brasil: receita (3.01) e EBIT (3.05) consolidados de todas as companhias na DFP da CVM, 2014-2025.
-- EUA: frames XBRL da SEC (um valor anual por empresa) para as tags de receita.
+- Brasil: receita (3.01) e EBIT (3.05) consolidados de todas as companhias na DFP da CVM, desde 2014.
+- EUA: frames XBRL da SEC (um valor anual por empresa) para as tags de receita, de 2014 até o ano-calendário
+  anterior ao da consulta; ano cujo frame ainda não existe é lacuna declarada (não entra na amostra, sem erro nem zero).
 
 Limitações declaradas: viés de sobrevivência (empresa que deixou de entregar DFP some da janela),
 crescimento nominal (Brasil inclui inflação; EUA em USD), aquisições contam como crescimento.
@@ -12,11 +13,14 @@ crescimento nominal (Brasil inclui inflação; EUA em USD), aquisições contam 
 from __future__ import annotations
 
 import logging
+import math
 import sqlite3
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 from statistics import median
+
+import httpx
 
 from .. import sec_contato
 from . import cvm, sec
@@ -126,36 +130,61 @@ def resumo(amostra: list[dict], chave: str, alvo: float, descricao: str) -> dict
 TAGS_RECEITA_US = ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"]
 
 
-def series_us(c: sqlite3.Connection, anos: range, *, em: date | None = None
-              ) -> tuple[dict[str, dict[int, float]], list[str]]:
-    """Receita anual por emissor SEC a partir dos frames XBRL.
+def series_us_detalhe(c: sqlite3.Connection, anos: range, *, em: date | None = None, hoje: date | None = None,
+                      agora: datetime | None = None, client: httpx.Client | None = None) -> dict:
+    """Receita anual por emissor SEC (frames XBRL) com o motivo de eventual recusa e os anos sem frame.
 
-    Consulta histórica (`em` anterior a hoje) devolve amostra vazia sem tocar em `sec.frame`: o frame não
-    traz `filed`, então usá-lo seria misturar dado que o mercado ainda não conhecia (ver LIMITACAO_FRAMES).
+    Devolve `{"rec", "artefatos", "motivo", "anos_ausentes"}`:
+    - motivo "historico": `em` anterior a `hoje`; amostra vazia sem tocar em `sec.frame` (o frame não traz
+      `filed`, então usá-lo seria misturar dado que o mercado ainda não conhecia; ver LIMITACAO_FRAMES).
+    - motivo "config_sec": bloqueio de configuração SEC (contato não declarado/válido); o motivo do erro
+      tipado é registrado em log, sem vazar o contato.
+    - motivo None: consulta do presente; `anos_ausentes` lista os anos-calendário (ex.: "CY2026") cujo frame
+      não existe ou não trouxe dado válido em nenhuma tag — lacuna a declarar, não erro nem zero.
     """
+    hoje = hoje or date.today()
     rec: dict[str, dict[int, float]] = defaultdict(dict)
     artefatos: list[str] = []
-    if em is not None and em < date.today():
+    anos = list(anos)
+    if em is not None and em < hoje:
         log.info("series_us: %s (data-base %s)", LIMITACAO_FRAMES, em.isoformat())
-        return rec, artefatos
+        return {"rec": rec, "artefatos": artefatos, "motivo": "historico", "anos_ausentes": []}
+    ok_ano: set[int] = set()
     for tag in TAGS_RECEITA_US:
         for ano in anos:
             try:
-                sha, dados = sec.frame(c, tag, f"CY{ano}")
+                sha, dados = sec.frame(c, tag, f"CY{ano}", agora=agora, client=client)
             except sec_contato.ErroConfiguracaoSEC as exc:
                 log.info("series_us: bloqueada por configuração SEC (%s)", exc.motivo)
-                return rec, artefatos
+                return {"rec": rec, "artefatos": artefatos, "motivo": "config_sec", "anos_ausentes": []}
             except RuntimeError:
                 continue
             artefatos.append(sha)
+            if not isinstance(dados, list):
+                continue
             for x in dados:
                 if not isinstance(x, dict):
                     continue
+                bruto_val = x.get("val")
+                if isinstance(bruto_val, bool):
+                    continue
                 try:
                     c10 = sec.validar_cik(x.get("cik"))
-                    val = float(x["val"])
+                    val = float(bruto_val)
                 except (KeyError, TypeError, ValueError):
+                    continue
+                if not math.isfinite(val):
                     continue
                 em_id = f"sec:{c10}"
                 rec[em_id][ano] = max(rec[em_id].get(ano, 0.0), val)
-    return rec, artefatos
+                ok_ano.add(ano)
+    ausentes = [f"CY{a}" for a in anos if a not in ok_ano]
+    return {"rec": rec, "artefatos": artefatos, "motivo": None, "anos_ausentes": ausentes}
+
+
+def series_us(c: sqlite3.Connection, anos: range, *, em: date | None = None, hoje: date | None = None,
+              agora: datetime | None = None, client: httpx.Client | None = None
+              ) -> tuple[dict[str, dict[int, float]], list[str]]:
+    """2-tupla `(rec, artefatos)` de `series_us_detalhe` (retrocompatível; ver lá os motivos de recusa)."""
+    det = series_us_detalhe(c, anos, em=em, hoje=hoje, agora=agora, client=client)
+    return det["rec"], det["artefatos"]

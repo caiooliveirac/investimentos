@@ -250,3 +250,128 @@ def anomalias_diarias(
                 "retorno": round(r, 6),
             })
     return out
+
+
+# ---------- Comparação de séries diárias (deduplicação de feeder encerrado, issue #161) ----------
+
+# Parâmetros versionados da regra "feeder encerrado = mesma estratégia de um veículo vivo" (ADR 004 §4.2).
+# Gravados em `execucoes.parametros["deduplicacao_feeder_encerrado"]`; mudar qualquer valor exige subir `versao`.
+PARAMETROS_DEDUP_FEEDER: dict = {
+    "versao": "dedup-feeder-1",
+    # Pares de datas comuns consecutivas só contam como um retorno se distarem no máximo isto (feriado/fim de semana)
+    "max_intervalo_dias": 7,
+    "min_dias_comuns": 60,
+    "correlacao_min": 0.985,
+    # Sensível à escala: exposição pela metade tem correlação ~1, mas razão de vol ~0,5 e tracking error alto
+    "razao_vol_min": 0.85,
+    "razao_vol_max": 1.15,
+    "tracking_error_anual_max": 0.03,
+    "mediana_diff_diaria_max": 0.001,
+    # Tolerância para taxa/caixa diferentes (ex.: feeder cobra 0,5 p.p. a.a. a mais)
+    "dif_retorno_anual_max": 0.05,
+    # Desvio-padrão diário abaixo disto é tratado como variância nula (sem correlação definida)
+    "vol_diaria_min": 1e-6,
+}
+
+
+def retornos_diarios_comuns(
+    serie_a: list[tuple[date, float]],
+    serie_b: list[tuple[date, float]],
+    *,
+    max_intervalo_dias: int = 7,
+) -> list[tuple[date, float, float]]:
+    """Retornos `(dia, r_a, r_b)` sobre pares consecutivos de datas presentes nas DUAS séries.
+
+    Só usa o par `(d0, d1)` quando `d1 - d0 <= max_intervalo_dias` dias corridos; buracos maiores
+    são descartados em vez de virarem um "retorno diário" de vários dias.
+    """
+    mapa_a = {d: v for d, v in serie_a if v > 0}
+    mapa_b = {d: v for d, v in serie_b if v > 0}
+    comuns = sorted(set(mapa_a) & set(mapa_b))
+    out: list[tuple[date, float, float]] = []
+    for d0, d1 in zip(comuns, comuns[1:]):
+        if (d1 - d0).days > max_intervalo_dias:
+            continue
+        out.append((d1, mapa_a[d1] / mapa_a[d0] - 1.0, mapa_b[d1] / mapa_b[d0] - 1.0))
+    return out
+
+
+def _media(xs: list[float]) -> float:
+    return sum(xs) / len(xs)
+
+
+def _desvio(xs: list[float], m: float) -> float:
+    if len(xs) < 2:
+        return 0.0
+    return (sum((x - m) ** 2 for x in xs) / (len(xs) - 1)) ** 0.5
+
+
+def _mediana(xs: list[float]) -> float:
+    o = sorted(xs)
+    n = len(o)
+    meio = n // 2
+    return o[meio] if n % 2 else (o[meio - 1] + o[meio]) / 2.0
+
+
+def comparar_series_diarias(
+    serie_a: list[tuple[date, float]],
+    serie_b: list[tuple[date, float]],
+    parametros: dict | None = None,
+) -> dict:
+    """Compara duas séries de cotas no período comum e diz se replicam a mesma estratégia (função pura).
+
+    `serie_a` é o candidato (ex.: feeder encerrado), `serie_b` a referência (veículo vivo).
+    Devolve as estatísticas e `mesma_estrategia` (bool) com `motivos` de reprovação. Todos os
+    critérios precisam passar: dias comuns, correlação de Pearson, razão de volatilidade,
+    tracking error anualizado, mediana do desvio absoluto diário e diferença média anualizada.
+    Séries de variância (quase) nula nunca são declaradas iguais (sem divisão por zero).
+    """
+    p = {**PARAMETROS_DEDUP_FEEDER, **(parametros or {})}
+    rets = retornos_diarios_comuns(serie_a, serie_b, max_intervalo_dias=int(p["max_intervalo_dias"]))
+    n = len(rets)
+    out: dict = {
+        "n_dias_comuns": n,
+        "inicio_comum": rets[0][0].isoformat() if rets else None,
+        "fim_comum": rets[-1][0].isoformat() if rets else None,
+        "correlacao": None,
+        "razao_vol": None,
+        "tracking_error_anual": None,
+        "mediana_diff_diaria": None,
+        "dif_retorno_anual": None,
+        "mesma_estrategia": False,
+        "motivos": [],
+    }
+    min_req = max(2, int(p["min_dias_comuns"]))
+    if n < min_req:
+        out["motivos"].append(f"dias_comuns:{n}<{min_req}")
+        return out
+
+    ra = [x[1] for x in rets]
+    rb = [x[2] for x in rets]
+    diffs = [a - b for a, b in zip(ra, rb)]
+    ma, mb, md = _media(ra), _media(rb), _media(diffs)
+    sa, sb, sd = _desvio(ra, ma), _desvio(rb, mb), _desvio(diffs, md)
+
+    out["tracking_error_anual"] = sd * 252 ** 0.5
+    out["mediana_diff_diaria"] = _mediana([abs(x) for x in diffs])
+    out["dif_retorno_anual"] = md * 252
+
+    vmin = float(p["vol_diaria_min"])
+    if sa < vmin or sb < vmin:
+        out["motivos"].append("variancia_nula")
+    else:
+        cov = sum((a - ma) * (b - mb) for a, b in zip(ra, rb)) / (n - 1)
+        out["correlacao"] = max(-1.0, min(1.0, cov / (sa * sb)))
+        out["razao_vol"] = sa / sb
+        if out["correlacao"] < float(p["correlacao_min"]):
+            out["motivos"].append("correlacao")
+        if not (float(p["razao_vol_min"]) <= out["razao_vol"] <= float(p["razao_vol_max"])):
+            out["motivos"].append("razao_vol")
+    if out["tracking_error_anual"] > float(p["tracking_error_anual_max"]):
+        out["motivos"].append("tracking_error")
+    if out["mediana_diff_diaria"] > float(p["mediana_diff_diaria_max"]):
+        out["motivos"].append("mediana_diff_diaria")
+    if abs(out["dif_retorno_anual"]) > float(p["dif_retorno_anual_max"]):
+        out["motivos"].append("dif_retorno_anual")
+    out["mesma_estrategia"] = not out["motivos"]
+    return out
