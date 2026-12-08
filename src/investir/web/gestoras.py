@@ -164,6 +164,8 @@ def _linhas_ranking(rows, *, mostra_casa=False):
             if not (r.get("cancelado_em") and str(x).lower() == "encerrado")
         ]
         if ress_extra:
+            # Janela fixa truncada pelo encerramento vem primeiro para não sumir no corte de 70 caracteres (#161)
+            ress_extra.sort(key=lambda x: "encerrou na janela" not in x)
             txt_res = "; ".join(ress_extra[:3])
             badges.append(f'<small class="mudo" title="{e(txt_res)}">{e(txt_res[:70])}</small>')
         if badges:

@@ -1,0 +1,31 @@
+# Data: 2026-12-07 · SHA código+testes: b2cec16f43e0f67022d3d69eccc199e9d1144693 · Base: origin/main (de4b1dab962752bdc348b301f2b8dbf9a6fe751c)
+
+## id
+uid=1000(agente) gid=1000(agente) groups=1000(agente)
+
+## git diff --check
+exit=0 (limpo)
+
+## python3 scripts/checar_pr.py --base origin/main
+git diff --check: ok
+Segredos/dados locais: 730 arquivos; 0 ocorrências.
+exit=0
+
+## grep -rnE 'DATA_DAMODARAN|jan/2026|min\(.*2026|2014[-–]2025' src/investir/pesquisa/ docs/STOCK_PICKING.md
+(sem saida; 0 ocorrencias)
+
+## git diff origin/main --stat (código, docs e testes)
+ docs/STOCK_PICKING.md                             |   6 +-
+ docs/evidencias/issue-164/README.md               |  80 +++
+ docs/evidencias/issue-164/aceite-grep-e-check.txt |   9 +
+ docs/evidencias/issue-164/suite-completa.txt      |   0
+ docs/evidencias/issue-164/testes-focados.txt      |  31 ++
+ src/investir/pesquisa/artefatos.py                |  13 +-
+ src/investir/pesquisa/dossie.py                   | 118 +++--
+ src/investir/pesquisa/mercado.py                  | 246 +++++++--
+ src/investir/pesquisa/sec.py                      |  13 +-
+ src/investir/pesquisa/taxa_base.py                |  57 +-
+ tests/fixtures_dossie.py                          |  83 +--
+ tests/test_pesquisa.py                            | 604 +++++++++++++++++++++-
+ tests/test_web.py                                 |  65 ++-
+ 13 files changed, 1197 insertions(+), 128 deletions(-)

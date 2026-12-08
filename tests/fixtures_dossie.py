@@ -1,7 +1,9 @@
 """Mundo SINTÉTICO e offline para o dossiê: emissores fictícios, tabelas Damodaran, Tesouro, FRED e cadastro CVM.
 
-Nada aqui é dado real. Os artefatos são registrados com data de coleta atual para que `artefatos.obter`
-use o cache e nunca vá à rede (e os testes ainda bloqueiam `httpx.Client`).
+Nada aqui é dado real. Os artefatos são registrados com data de coleta atual (ou `coletado_em` injetado,
+para testes com relógio simulado) para que `artefatos.obter` use o cache e nunca vá à rede (e os testes
+ainda bloqueiam `httpx.Client`). As páginas Damodaran declaram uma edição sintética ('January 2026');
+`atualizado=None` gera páginas sem data de atualização, para exercitar o fallback da primeira coleta.
 """
 
 from __future__ import annotations
@@ -29,45 +31,56 @@ def bloquear_rede(monkeypatch) -> None:
     monkeypatch.setattr(httpx, "Client", proibido)
 
 
-def _tabela(cab: list[str], linhas: list[list[str]]) -> bytes:
+def _tabela(cab: list[str], linhas: list[list[str]], atualizado: str | None = None) -> bytes:
     tr = lambda cs, tag: "<tr>" + "".join(f"<{tag}>{x}</{tag}>" for x in cs) + "</tr>"
-    return ("<html><table>" + tr(cab, "th") + "".join(tr(l, "td") for l in linhas) + "</table></html>").encode("latin-1")
+    edicao = f"<p>Date updated: {atualizado}</p>" if atualizado else ""
+    return ("<html>" + edicao + "<table>" + tr(cab, "th") + "".join(tr(l, "td") for l in linhas)
+            + "</table></html>").encode("latin-1")
 
 
 INDUSTRIAS = ["Machinery", "Total Market (without financials)", "Software (System & Application)"]
 
 
-def damodaran(c) -> None:
-    artefatos.registrar(c, M.DAMO.format(f="ctryprem.html"), "damodaran", _tabela(
-        ["Country", "Adj. Default Spread", "Country Risk Premium", "Equity Risk Premium", "Corporate Tax Rate"],
-        [["Brazil", "3.00%", "3.50%", "8.00%", "34.00%"], ["United States", "0.00%", "0.00%", "4.50%", "25.00%"]]))
-    artefatos.registrar(c, M.DAMO.format(f="Betas.html"), "damodaran", _tabela(
-        ["Industry Name", "Number of firms", "Unlevered beta corrected for cash"],
-        [[i, "100", "1.00"] for i in INDUSTRIAS]))
-    artefatos.registrar(c, M.DAMO.format(f="margin.html"), "damodaran", _tabela(
-        ["Industry Name", "Pre-tax Operating Margin"], [[i, "12.00%"] for i in INDUSTRIAS]))
-    artefatos.registrar(c, M.DAMO.format(f="EVA.html"), "damodaran", _tabela(
-        ["Industry Name", "ROC"], [[i, "15.00%"] for i in INDUSTRIAS]))
+def paginas_damodaran(atualizado: str | None = "January 2026") -> dict[str, bytes]:
+    """Páginas sintéticas por arquivo, com a edição declarada (ou sem data, com atualizado=None)."""
+    return {
+        "ctryprem.html": _tabela(
+            ["Country", "Adj. Default Spread", "Country Risk Premium", "Equity Risk Premium", "Corporate Tax Rate"],
+            [["Brazil", "3.00%", "3.50%", "8.00%", "34.00%"], ["United States", "0.00%", "0.00%", "4.50%", "25.00%"]],
+            atualizado),
+        "Betas.html": _tabela(
+            ["Industry Name", "Number of firms", "Unlevered beta corrected for cash"],
+            [[i, "100", "1.00"] for i in INDUSTRIAS], atualizado),
+        "margin.html": _tabela(
+            ["Industry Name", "Pre-tax Operating Margin"], [[i, "12.00%"] for i in INDUSTRIAS], atualizado),
+        "EVA.html": _tabela(["Industry Name", "ROC"], [[i, "15.00%"] for i in INDUSTRIAS], atualizado),
+    }
 
 
-def taxas(c) -> None:
+def damodaran(c, *, coletado_em=None, atualizado: str | None = "January 2026") -> None:
+    for arq, corpo in paginas_damodaran(atualizado).items():
+        artefatos.registrar(c, M.DAMO.format(f=arq), "damodaran", corpo, coletado_em=coletado_em)
+
+
+def taxas(c, *, coletado_em=None) -> None:
     artefatos.registrar(c, M.FRED.format(s="DGS10"), "fred",
-                        b"observation_date,DGS10\n2025-06-27,4.50\n2025-06-30,4.40\n2026-11-30,9.99\n")
+                        b"observation_date,DGS10\n2025-06-27,4.50\n2025-06-30,4.40\n2026-11-30,9.99\n",
+                        coletado_em=coletado_em)
     linhas = ["Tipo Titulo;Data Vencimento;Data Base;Taxa Compra Manha;Taxa Venda Manha"]
     for base, pre, ipca in (("27/06/2025", "12,00", "6,50"), ("30/11/2026", "20,00", "9,00")):
         linhas.append(f"Tesouro Prefixado;01/01/2035;{base};{pre};{pre}")
         linhas.append(f"Tesouro IPCA+;15/05/2035;{base};{ipca};{ipca}")
-    artefatos.registrar(c, M.TESOURO, "tesouro", "\n".join(linhas).encode("latin-1"))
+    artefatos.registrar(c, M.TESOURO, "tesouro", "\n".join(linhas).encode("latin-1"), coletado_em=coletado_em)
 
 
-def cadastro(c) -> None:
+def cadastro(c, *, coletado_em=None) -> None:
     linhas = ["CD_CVM;DENOM_SOCIAL;CNPJ_CIA;SETOR_ATIV;SIT",
               "099001;FICTICIA MAQUINAS S.A.;11.111.111/0001-11;Máquinas, Equipamentos, Veículos e Peças;ATIVO",
               "099002;PAR UM S.A.;22.222.222/0001-22;Comércio (Atacado e Varejo);ATIVO",
               "099003;PAR DOIS S.A.;33.333.333/0001-33;Têxtil e Vestuário;ATIVO",
               "099004;PAR TRES S.A.;44.444.444/0001-44;Alimentos;ATIVO",
               "099005;BANCO FICTICIO S.A.;55.555.555/0001-55;Bancos;ATIVO"]
-    artefatos.registrar(c, cvm.CADASTRO, "cvm", "\n".join(linhas).encode("latin-1"))
+    artefatos.registrar(c, cvm.CADASTRO, "cvm", "\n".join(linhas).encode("latin-1"), coletado_em=coletado_em)
 
 
 def _f(emissor, conceito, valor, inicio, fim, pub, unidade, sha, doc="DOC"):
@@ -77,9 +90,9 @@ def _f(emissor, conceito, valor, inicio, fim, pub, unidade, sha, doc="DOC"):
 
 
 def empresa_fatos(c, emissor: str, moeda: str, *, base: float = 1.0e9, anos=range(2019, 2025),
-                  acoes: float = 100e6, sem: tuple[str, ...] = ()) -> None:
+                  acoes: float = 100e6, sem: tuple[str, ...] = (), coletado_em=None) -> None:
     sha = artefatos.registrar(c, f"fixture://fatos/{emissor}", "cvm" if emissor.startswith("cvm:") else "sec",
-                              json.dumps({"emissor": emissor}).encode())
+                              json.dumps({"emissor": emissor}).encode(), coletado_em=coletado_em)
     ls = []
     pl = 1.2e9
     for i, ano in enumerate(anos):
@@ -104,9 +117,9 @@ def empresa_fatos(c, emissor: str, moeda: str, *, base: float = 1.0e9, anos=rang
     F.gravar(c, ls)
 
 
-def pares_taxa_base(c) -> None:
+def pares_taxa_base(c, *, coletado_em=None) -> None:
     """Três companhias BR com receita 2014-2024 para a taxa-base (e uma DFP publicada no futuro)."""
-    sha = artefatos.registrar(c, "fixture://corte", "cvm", b"corte")
+    sha = artefatos.registrar(c, "fixture://corte", "cvm", b"corte", coletado_em=coletado_em)
     ls = []
     for k, (emissor, g) in enumerate((("cvm:99002", 0.05), ("cvm:99003", 0.08), ("cvm:99004", 0.12))):
         for i, ano in enumerate(range(2014, 2025)):
@@ -164,20 +177,22 @@ def emissores_pesquisa(c) -> None:
     c.commit()
 
 
-def preco_registrado(c, simbolo: str, data: str, valor: float, moeda: str = "USD", provedor: str = "manual") -> str:
+def preco_registrado(c, simbolo: str, data: str, valor: float, moeda: str = "USD", provedor: str = "manual",
+                     *, coletado_em=None) -> str:
     sha = artefatos.registrar(c, f"fixture://preco/{simbolo}/{data}/{provedor}", provedor,
-                              json.dumps({"simbolo": simbolo, "data": data, "valor": valor}).encode())
+                              json.dumps({"simbolo": simbolo, "data": data, "valor": valor}).encode(),
+                              coletado_em=coletado_em)
     M._gravar(c, M.Dado(f"preco:{simbolo}", data, valor, moeda, sha, f"fixture {simbolo} {data}", provedor))
     return sha
 
 
-def mundo(c, pasta: Path) -> dict:
-    damodaran(c)
-    taxas(c)
-    cadastro(c)
-    empresa_fatos(c, BR, "BRL")
-    empresa_fatos(c, US, "USD", base=1.5e9)
-    pares_taxa_base(c)
+def mundo(c, pasta: Path, *, coletado_em=None) -> dict:
+    damodaran(c, coletado_em=coletado_em)
+    taxas(c, coletado_em=coletado_em)
+    cadastro(c, coletado_em=coletado_em)
+    empresa_fatos(c, BR, "BRL", coletado_em=coletado_em)
+    empresa_fatos(c, US, "USD", base=1.5e9, coletado_em=coletado_em)
+    pares_taxa_base(c, coletado_em=coletado_em)
     emissores_pesquisa(c)
-    preco_registrado(c, "FICU", "2025-06-27", 30.0)
+    preco_registrado(c, "FICU", "2025-06-27", 30.0, coletado_em=coletado_em)
     return {"mercado": mercado_sqlite(pasta), "terminal": terminal_sqlite(pasta)}

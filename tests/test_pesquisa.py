@@ -7,7 +7,7 @@ import io
 import json
 import zipfile
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -742,12 +742,23 @@ def test_series_us_recusa_frames_em_consulta_historica(c, monkeypatch):
 
 
 def test_damodaran_sem_prova_historica():
-    assert M.DATA_DAMODARAN == "2026-01"
-    ok, nota = M.damodaran_disponivel_em(date(2025, 6, 30), hoje=date(2026, 12, 7))
+    # A edição é do artefato (não há constante no código): a regra point-in-time compara com ela.
+    ok, nota = M.damodaran_disponivel_em(date(2025, 6, 30), "2026-01", hoje=date(2026, 12, 7))
     assert not ok and "posterior" in nota
-    ok, nota = M.damodaran_disponivel_em(date(2026, 6, 30), hoje=date(2026, 12, 7))
+    ok, nota = M.damodaran_disponivel_em(date(2026, 6, 30), "2026-01", hoje=date(2026, 12, 7))
     assert not ok and "sem prova" in nota
-    assert M.damodaran_disponivel_em(date(2026, 12, 7), hoje=date(2026, 12, 7)) == (True, None)
+    assert M.damodaran_disponivel_em(date(2026, 12, 7), "2026-01", hoje=date(2026, 12, 7)) == (True, None)
+    # aceita YYYY-MM-DD, date, Dado e EdicaoDamodaran, com o mesmo resultado
+    ed = M.EdicaoDamodaran("ctryprem.html", "2026-01-05", "pagina", "a" * 64)
+    dado = M.Dado("damodaran:x", "2026-01-05", 0.045, "fracao", "a" * 64, "loc", ed.rotulo)
+    for equivalente in ("2026-01-05", date(2026, 1, 5), ed, dado):
+        assert M.damodaran_disponivel_em(date(2026, 12, 7), equivalente, hoje=date(2026, 12, 7)) == (True, None)
+        ok, nota = M.damodaran_disponivel_em(date(2025, 6, 30), equivalente, hoje=date(2026, 12, 7))
+        assert not ok and "posterior" in nota
+    # falha fechada para edição vazia/inválida (nunca assume disponibilidade)
+    for ruim in (None, "", "   ", "jan/2026", "2026-13", "2026-02-30", "2026-1-5", 2026):
+        ok, nota = M.damodaran_disponivel_em(date(2026, 12, 7), ruim, hoje=date(2026, 12, 7))
+        assert not ok and nota and "falha fechada" in nota
 
 
 def test_preco_registrado_guarda_yahoo_e_moeda(c, mundo, monkeypatch):
@@ -1026,3 +1037,586 @@ def test_revisao_t5_cik_invalido_series_us_sem_ua_porte_e_borda(c, mundo, monkey
     c.commit()
     with pytest.raises(dossie.InsumosInsuficientes, match="receita TTM"):
         dossie.montar(c, emp_br, FX.EM, mundo["mercado"])
+
+
+# ------------------------------------------------------------------ issue #164: edição por artefato e janela dinâmica
+# Relógio injetado em 2027 e HTTP simulado (httpx.MockTransport): zero rede real, dados artificiais.
+AGORA_2027 = datetime(2027, 1, 15, 12, 0, tzinfo=UTC)
+HOJE_2027 = date(2027, 1, 15)
+DEZ2026 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+UA_2027 = "Pesquisa Fixture operador@invalid.test"
+
+
+def _cliente_simulado(monkeypatch, responder):
+    """httpx.Client sempre com MockTransport: zero rede real; URL inesperada quebra o teste."""
+    cliente_real = httpx.Client
+    monkeypatch.setattr(httpx, "Client",
+                        lambda *a, **kw: cliente_real(*a, transport=httpx.MockTransport(responder), **kw))
+
+
+def _pagina_damo(atualizado=None, rotulo="Date updated", em_celulas=False):
+    """ctryprem.html sintético com (ou sem) data de atualização, em texto ou em células <td>."""
+    cab = ["Country", "Adj. Default Spread", "Country Risk Premium", "Equity Risk Premium", "Corporate Tax Rate"]
+    linhas = [["Brazil", "3.00%", "3.50%", "8.00%", "34.00%"], ["United States", "0.00%", "0.00%", "4.50%", "25.00%"]]
+    tr = lambda cs, tag: "<tr>" + "".join(f"<{tag}>{x}</{tag}>" for x in cs) + "</tr>"
+    if atualizado is None:
+        prefixo = ""
+    elif em_celulas:
+        prefixo = "<table>" + tr([f"{rotulo}:", atualizado], "td") + "</table>"
+    else:
+        prefixo = f"<p>{rotulo}: {atualizado}</p>"
+    return ("<html><head><title>Damodaran (fixture)</title></head>" + prefixo + "<table>" + tr(cab, "th")
+            + "".join(tr(l, "td") for l in linhas) + "</table></html>").encode("latin-1")
+
+
+def _responder_frames(falhar_2026):
+    """Frames SEC sintéticos CY2014..CY2026; 'Revenues' responde, demais tags 404 (opcionalmente CY2026 também)."""
+    pedidos = []
+
+    def responder(req):
+        pedidos.append(str(req.url))
+        assert req.url.host == "data.sec.gov"
+        partes = req.url.path.split("/")
+        tag, periodo = partes[5], partes[7].removesuffix(".json")
+        ano = int(periodo[2:])
+        if tag != "Revenues" or (falhar_2026 and ano == 2026):
+            return httpx.Response(404, text="not found")
+        dados = [{"cik": 999001, "val": 2e9 * 1.05 ** (ano - 2014), "accn": f"f{ano}", "form": "10-K"},
+                 {"cik": 999002, "val": 3e9 * 1.08 ** (ano - 2014), "accn": f"g{ano}", "form": "10-K"}]
+        return httpx.Response(200, json={"data": dados})
+
+    return responder, pedidos
+
+
+def test_damodaran_edicao_da_pagina_apos_cache_expirado(c, monkeypatch):
+    """(i) Tabela nova baixada em 2027 após expiração do cache de 30 dias recebe a própria edição."""
+    M._MEMO.clear()
+    url = M.DAMO.format(f="ctryprem.html")
+    artefatos.registrar(c, url, "damodaran", _pagina_damo("5-Jan-2026"), coletado_em=DEZ2026)
+    antigo = M.damodaran_linha(c, "ctryprem.html", "United States", agora=DEZ2026)
+    assert antigo["Equity Risk Premium"].data == "2026-01-05"
+    novo_html = _pagina_damo("5-Jan-27")
+    pedidos = []
+
+    def responder(req):
+        pedidos.append(str(req.url))
+        assert req.url.host == "pages.stern.nyu.edu"
+        return httpx.Response(200, content=novo_html, headers={"content-type": "text/html"})
+
+    _cliente_simulado(monkeypatch, responder)
+    d = M.damodaran_linha(c, "ctryprem.html", "United States", agora=AGORA_2027)
+    assert pedidos == [url]  # cache de 30 dias expirou: coletou de novo (simulado)
+    erp = d["Equity Risk Premium"]
+    assert erp.data == "2027-01-05" and erp.valor == pytest.approx(0.045)
+    assert erp.fonte == "Damodaran (NYU Stern), edição 2027-01-05" and "jan/2026" not in erp.fonte
+    ed = M.edicao_damodaran(c, "ctryprem.html", agora=AGORA_2027)
+    assert (ed.data, ed.origem, ed.sha256) == ("2027-01-05", "pagina", erp.artefato)
+    assert M.damodaran_disponivel_em(HOJE_2027, ed, hoje=HOJE_2027) == (True, None)
+    row = c.execute("SELECT coletado_em FROM artefatos WHERE sha256=?", (ed.sha256,)).fetchone()
+    assert row["coletado_em"] == AGORA_2027.isoformat(timespec="seconds")
+    # a linha antiga (edição 2026) continua em series, sem reetiquetar; a nova tem a edição real
+    rows = c.execute("SELECT data, artefato FROM series WHERE serie=?",
+                     ("damodaran:ctryprem.html:United States:Equity Risk Premium",)).fetchall()
+    assert {r["data"] for r in rows} == {"2026-01-05", "2027-01-05"}
+    assert len({r["artefato"] for r in rows}) == 2
+
+
+@pytest.mark.parametrize("rotulo,atualizado,esperado,em_celulas", [
+    ("Date updated", "5-Jan-27", "2027-01-05", False),
+    ("Date updated", "5-Jan-2027", "2027-01-05", False),
+    ("Last updated", "January 5, 2027", "2027-01-05", False),
+    ("As of", "January 2027", "2027-01", False),
+    ("Updated", "Jan 2027", "2027-01", False),
+    ("Data updated", "2027-01-05", "2027-01-05", False),
+    ("Date updated", "2027-01", "2027-01", False),
+    ("Date updated", "5-Jan-27", "2027-01-05", True),   # <td>Date updated:</td><td>5-Jan-27</td>
+    ("Date updated", "February 30, 2027", None, False),  # data inválida: falha fechada p/ coleta
+    ("Date updated", "2027-13", None, False),
+    ("Date updated", "2027-01-5", None, False),          # dia malformado não vira mês silenciosamente
+    ("Date updated", "5-Xyz-2027", None, False),
+    (None, None, None, False),                           # sem rótulo: não inventa edição
+])
+def test_damodaran_formatos_de_data_edicao(c, monkeypatch, rotulo, atualizado, esperado, em_celulas):
+    M._MEMO.clear()
+    html = _pagina_damo(atualizado, rotulo=rotulo or "Date updated", em_celulas=em_celulas)
+
+    def responder(req):
+        assert req.url.host == "pages.stern.nyu.edu"
+        return httpx.Response(200, content=html, headers={"content-type": "text/html"})
+
+    _cliente_simulado(monkeypatch, responder)
+    d = M.damodaran_linha(c, "ctryprem.html", "Brazil", agora=AGORA_2027)
+    erp = d["Equity Risk Premium"]
+    if esperado is None:
+        assert erp.data == "2027-01-15"
+        assert erp.fonte == "Damodaran (NYU Stern), edição coletada em 2027-01-15"
+    else:
+        assert erp.data == esperado
+        assert erp.fonte == f"Damodaran (NYU Stern), edição {esperado}"
+    assert "jan/2026" not in erp.fonte
+
+
+def test_damodaran_sem_data_na_pagina_usa_primeira_coleta(c, tmp_path, monkeypatch):
+    """(i) Página sem data: rótulo 'edição coletada em', preservando a PRIMEIRA coleta daquele sha256."""
+    M._MEMO.clear()
+    url = M.DAMO.format(f="ctryprem.html")
+    pagina = _pagina_damo(None)
+    artefatos.registrar(c, url, "damodaran", pagina, coletado_em=DEZ2026)
+    pedidos = []
+
+    def responder(req):
+        pedidos.append(str(req.url))
+        return httpx.Response(200, content=pagina, headers={"content-type": "text/html"})
+
+    _cliente_simulado(monkeypatch, responder)
+    # re-coleta em 2027 (cache expirado) com o MESMO conteúdo: a data da primeira coleta prevalece
+    d = M.damodaran_linha(c, "ctryprem.html", "Brazil", agora=AGORA_2027)
+    assert pedidos == [url]
+    assert d["Equity Risk Premium"].data == "2026-12-01"
+    assert d["Equity Risk Premium"].fonte == "Damodaran (NYU Stern), edição coletada em 2026-12-01"
+    ed = M.edicao_damodaran(c, "ctryprem.html", agora=AGORA_2027)
+    assert (ed.data, ed.origem) == ("2026-12-01", "coletado_em")
+    # o memo guarda só o parsing: em OUTRO banco, o mesmo sha com outra coleta lê a data daquele banco
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path / "outro-banco"))
+    c2 = banco.conectar()
+    artefatos.registrar(c2, url, "damodaran", pagina, coletado_em=datetime(2027, 1, 12, 9, 0, tzinfo=UTC))
+    ed2 = M.edicao_damodaran(c2, "ctryprem.html", agora=AGORA_2027)
+    assert (ed2.data, ed2.origem, ed2.sha256) == ("2027-01-12", "coletado_em", ed.sha256)
+    assert M.edicao_damodaran(c, "ctryprem.html", agora=AGORA_2027).data == "2026-12-01"
+    c2.close()
+
+
+def test_dossie_2027_leva_edicao_real_por_artefato(c, tmp_path, monkeypatch):
+    """(i) Pacote do dossiê em 2027 leva a edição real de cada artefato (e premissas citam a sua fonte)."""
+    M._MEMO.clear()
+    taxa_base._MEMO.clear()
+    monkeypatch.delenv("INVESTIR_YAHOO_AUTORIZADO", raising=False)
+    FX.taxas(c, coletado_em=AGORA_2027)
+    FX.cadastro(c, coletado_em=AGORA_2027)
+    FX.empresa_fatos(c, FX.BR, "BRL", coletado_em=AGORA_2027)
+    FX.pares_taxa_base(c, coletado_em=AGORA_2027)
+    FX.emissores_pesquisa(c)
+    mercado = FX.mercado_sqlite(tmp_path)
+    # tabelas antigas (edição jan/2026, coletadas em 01/12/2026): cache de 30 dias expirado em 15/01/2027
+    FX.damodaran(c, coletado_em=DEZ2026, atualizado="5-Jan-2026")
+    M.damodaran_linha(c, "ctryprem.html", "Brazil", agora=DEZ2026)  # grava linhas com a edição antiga
+    paginas = FX.paginas_damodaran("5-Jan-27")
+    paginas["Betas.html"] = FX.paginas_damodaran("January 2027")["Betas.html"]  # edições distintas por arquivo
+    pedidos = []
+
+    def responder(req):
+        assert req.url.host == "pages.stern.nyu.edu"
+        arquivo = req.url.path.rsplit("/", 1)[-1]
+        pedidos.append(arquivo)
+        return httpx.Response(200, content=paginas[arquivo], headers={"content-type": "text/html"})
+
+    _cliente_simulado(monkeypatch, responder)
+    emp = dossie.resolver_empresa(c, "FICT3", mercado_sqlite=mercado, em=HOJE_2027)
+    p = dossie.montar(c, emp, HOJE_2027, mercado, hoje=HOJE_2027, agora=AGORA_2027)
+    assert sorted(pedidos) == sorted(paginas)  # os quatro arquivos foram re-coletados (simulado)
+    cc = p["custo_capital"]
+    assert cc["data_damodaran"] == "2027-01-05"  # a mais recente quando as edições diferem
+    ed = cc["edicoes_damodaran"]
+    assert ed["ctryprem.html"]["data"] == "2027-01-05" and ed["ctryprem.html"]["origem"] == "pagina"
+    assert ed["Betas.html"]["data"] == "2027-01" and ed["Betas.html"]["origem"] == "pagina"
+    assert all(ed[a]["sha256"] for a in paginas)
+    assert p["premissas"]["imposto_terminal"]["fonte"] == "Damodaran (NYU Stern), edição 2027-01-05"
+    assert p["premissas"]["imposto_terminal"]["data"] == "2027-01-05"
+    assert "edição 2027-01-05" in p["premissas"]["wacc_inicial"]["fonte"]
+    assert "edição 2027-01" in p["premissas"]["wacc_inicial"]["fonte"]  # β vem do Betas (edição mensal)
+    assert p["premissas"]["roic_terminal"]["fonte"].endswith("Damodaran (NYU Stern), edição 2027-01-05")
+    assert any("ERP de Damodaran é da edição 2027-01-05" in x for x in p["lacunas"])
+    assert any("edições Damodaran distintas por arquivo" in x for x in p["lacunas"])
+    assert "jan/2026" not in json.dumps(p)
+    assert p["point_in_time"]["eh_historico"] is False
+    assert not any("Damodaran" in x for x in p["point_in_time"]["limitacoes"])  # presente, edição <= data-base
+    datas = {r["data"] for r in c.execute(
+        "SELECT DISTINCT data FROM series WHERE serie='damodaran:ctryprem.html:Brazil:Equity Risk Premium'")}
+    assert datas == {"2026-01-05", "2027-01-05"}  # linhas antigas preservadas, sem reetiquetar
+    _checar_proveniencia(p)
+    assert dossie.reproduzir(json.loads(json.dumps(p))) == p
+
+
+@pytest.mark.parametrize("falhar_2026", [False, True])
+def test_taxa_base_eua_2027_alcanca_cy2026_ou_declara_lacuna(c, monkeypatch, falhar_2026):
+    """(ii) Janela em 2027 alcança CY2026; com 404 em todas as tags, lacuna explícita (sem erro nem zero)."""
+    M._MEMO.clear()
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_2027)
+    monkeypatch.setattr(sec_contato.time, "sleep", lambda s: None)  # ritmo SEC sem dormir de verdade
+    responder, pedidos = _responder_frames(falhar_2026)
+    _cliente_simulado(monkeypatch, responder)
+    det = taxa_base.series_us_detalhe(c, range(2014, 2027), em=HOJE_2027, hoje=HOJE_2027, agora=AGORA_2027)
+    assert det["motivo"] is None
+    assert det["rec"]["sec:0000999001"][2025] == pytest.approx(2e9 * 1.05 ** 11)
+    assert any("CY2026" in u for u in pedidos)  # o ano foi tentado
+    if falhar_2026:
+        assert det["anos_ausentes"] == ["CY2026"]
+        assert all(2026 not in s for s in det["rec"].values())  # excluído da amostra, sem imputar zero
+    else:
+        assert det["anos_ausentes"] == []
+        assert det["rec"]["sec:0000999001"][2026] == pytest.approx(2e9 * 1.05 ** 12)
+        assert det["rec"]["sec:0000999002"][2026] == pytest.approx(3e9 * 1.08 ** 12)
+    # retrocompatibilidade: series_us continua devolvendo a 2-tupla; os frames que existiam vêm do cache
+    # (404 não é cacheado: a ausência é reconfirmada a cada consulta, sem virar número)
+    ok_antes = sum(1 for u in pedidos if "/Revenues/" in u and "/CY2026." not in u)
+    rec, arts = taxa_base.series_us(c, range(2014, 2027), em=HOJE_2027, hoje=HOJE_2027, agora=AGORA_2027)
+    assert dict(rec) == dict(det["rec"]) and arts == det["artefatos"]
+    assert sum(1 for u in pedidos if "/Revenues/" in u and "/CY2026." not in u) == ok_antes
+
+
+@pytest.mark.parametrize("falhar_2026", [False, True])
+def test_dossie_eua_2027_janela_dinamica_e_lacuna_de_frame(c, tmp_path, monkeypatch, falhar_2026):
+    """(ii) Dossiê EUA em 2027: janela CY2014-CY2026; frame ausente vira lacuna declarada no pacote."""
+    M._MEMO.clear()
+    taxa_base._MEMO.clear()
+    monkeypatch.delenv("INVESTIR_YAHOO_AUTORIZADO", raising=False)
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_2027)
+    monkeypatch.setattr(sec_contato.time, "sleep", lambda s: None)
+    mundo = FX.mundo(c, tmp_path, coletado_em=AGORA_2027)
+    FX.empresa_fatos(c, FX.US, "USD", base=1.5e9, anos=range(2019, 2027), coletado_em=AGORA_2027)
+    FX.preco_registrado(c, "FICU", "2027-01-14", 30.0)
+    responder, _ = _responder_frames(falhar_2026)
+    _cliente_simulado(monkeypatch, responder)
+    emp = dossie.resolver_empresa(c, "FICU", terminal_sqlite=mundo["terminal"], em=HOJE_2027)
+    p = dossie.montar(c, emp, HOJE_2027, hoje=HOJE_2027, agora=AGORA_2027)
+    assert p["point_in_time"]["eh_historico"] is False
+    fonte_tb = p["entradas_congeladas"]["taxa_base"]["fonte"]
+    assert "CY2014-CY2026" in fonte_tb  # sem teto fixo: alcança o ano anterior ao da consulta
+    amostra = p["entradas_congeladas"]["taxa_base"]["amostra5"]
+    assert amostra
+    if falhar_2026:
+        assert any("CY2026" in x and "ausente" in x for x in p["lacunas"])
+        assert "CY2026" in fonte_tb and "excluídos" in fonte_tb  # descrição honesta da fonte
+        assert all(a["inicio"] + 5 <= 2025 for a in amostra)
+    else:
+        assert not any("CY2026" in x and "ausente" in x for x in p["lacunas"])
+        assert any(a["inicio"] + 5 == 2026 for a in amostra)
+    _checar_proveniencia(p)
+    assert dossie.reproduzir(json.loads(json.dumps(p))) == p
+
+
+def test_pacote_congelado_legado_reproduz_em_2027_sem_reetiquetar(c, tmp_path, monkeypatch):
+    """(iii) Pacote congelado com edição antiga reproduz o mesmo hash em 2027, com tabela nova no banco."""
+    import sqlite3 as _sqlite3
+    M._MEMO.clear()
+    taxa_base._MEMO.clear()
+    monkeypatch.delenv("INVESTIR_YAHOO_AUTORIZADO", raising=False)
+    FX.bloquear_rede(monkeypatch)
+    quando2026 = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+    mundo = FX.mundo(c, tmp_path, coletado_em=quando2026)
+    emp = dossie.resolver_empresa(c, "FICT3", mercado_sqlite=mundo["mercado"], em=date(2026, 12, 7))
+    p = dossie.montar(c, emp, date(2026, 12, 7), mundo["mercado"], hoje=date(2026, 12, 7), agora=quando2026)
+    assert p["custo_capital"]["data_damodaran"] == "2026-01"
+    # congela no formato legado (rótulo 'jan/2026', sem edicoes_damodaran), como gravado pelo código anterior
+    legado = json.loads(json.dumps(p))
+    for s in legado["referencias"]["series"].values():
+        if s["fonte"].startswith("Damodaran"):
+            s["fonte"] = "Damodaran (NYU Stern), jan/2026"
+    for prem in legado["premissas"].values():
+        prem["fonte"] = prem["fonte"].replace("edição 2026-01", "jan/2026")
+    legado["lacunas"] = [x.replace("é da edição 2026-01", "é de 2026-01") for x in legado["lacunas"]]
+    legado["custo_capital"].pop("edicoes_damodaran")
+    legado["hash"] = dossie.hash_pacote(legado)
+    arq = dossie.salvar_pacote(legado)
+    # 2027: tabela nova no banco e linhas novas em series (a edição nova não reetiqueta o passado)
+    M._MEMO.clear()
+    for arq_, corpo in FX.paginas_damodaran("5-Jan-27").items():
+        artefatos.registrar(c, M.DAMO.format(f=arq_), "damodaran", corpo, coletado_em=AGORA_2027)
+    novo = M.damodaran_linha(c, "ctryprem.html", "Brazil", agora=AGORA_2027)
+    assert novo["Equity Risk Premium"].data == "2027-01-05"
+    rows = c.execute("SELECT DISTINCT data FROM series WHERE serie=?",
+                     ("damodaran:ctryprem.html:Brazil:Equity Risk Premium",)).fetchall()
+    assert {r["data"] for r in rows} == {"2026-01", "2027-01-05"}
+    # reprodução pura em 2027: mesmo hash, sem banco nem rede, sem reetiquetar o pacote
+    def sem_banco(*a, **kw):
+        raise AssertionError("reproduzir abriu banco")
+    monkeypatch.setattr(_sqlite3, "connect", sem_banco)
+    lido = json.loads(arq.read_text())
+    r = dossie.reproduzir(lido)
+    assert r == legado and r["hash"] == legado["hash"]
+    assert r["custo_capital"]["data_damodaran"] == "2026-01"
+    assert any(s["fonte"] == "Damodaran (NYU Stern), jan/2026" for s in r["referencias"]["series"].values())
+
+
+def test_consulta_historica_em_2027_recusa_damodaran_e_frames(c, tmp_path, monkeypatch):
+    """(iv) Consulta histórica com relógio em 2027: recusa Damodaran (anacronismo e sem prova) e frames."""
+    M._MEMO.clear()
+    taxa_base._MEMO.clear()
+    monkeypatch.delenv("INVESTIR_YAHOO_AUTORIZADO", raising=False)
+    FX.bloquear_rede(monkeypatch)
+    mundo = FX.mundo(c, tmp_path, coletado_em=AGORA_2027)
+    # anacronismo: edição posterior à data-base
+    ok, nota = M.damodaran_disponivel_em(date(2025, 6, 30), "2027-01-05", hoje=HOJE_2027)
+    assert not ok and "posterior" in nota
+    # sem prova de disponibilidade na época (edição antiga, consulta histórica)
+    ok, nota = M.damodaran_disponivel_em(date(2026, 6, 30), "2026-01", hoje=HOJE_2027)
+    assert not ok and "sem prova" in nota
+    # frames recusados sem tocar em sec.frame
+    def proibido(*a, **kw):
+        raise AssertionError("frame consultado em data histórica")
+    monkeypatch.setattr(sec, "frame", proibido)
+    rec, arts = taxa_base.series_us(c, range(2014, 2027), em=date(2026, 6, 30), hoje=HOJE_2027)
+    assert dict(rec) == {} and arts == []
+    det = taxa_base.series_us_detalhe(c, range(2014, 2027), em=date(2026, 6, 30), hoje=HOJE_2027)
+    assert det["motivo"] == "historico" and det["anos_ausentes"] == []
+    # dossiê histórico em relógio de 2027 declara as limitações (sem prova / anacronismo)
+    emp = dossie.resolver_empresa(c, "FICU", terminal_sqlite=mundo["terminal"], em=date(2026, 6, 30))
+    p = dossie.montar(c, emp, date(2026, 6, 30), hoje=HOJE_2027, agora=AGORA_2027)
+    assert p["point_in_time"]["eh_historico"] is True
+    assert any("Damodaran" in x and "sem prova" in x for x in p["point_in_time"]["limitacoes"])
+    assert any("frames" in x for x in p["point_in_time"]["limitacoes"])
+    assert any("taxa-base vazia" in x for x in p["lacunas"])
+    p2 = dossie.montar(c, emp, FX.EM, hoje=HOJE_2027, agora=AGORA_2027)
+    assert any("Damodaran" in x and "posterior" in x for x in p2["point_in_time"]["limitacoes"])
+
+
+def test_dossie_janela_vazia_em_2014_nao_inverte(c, tmp_path, monkeypatch):
+    """Borda: data-base em 2014 (janela anual vazia) não formata janela invertida nem consulta frames."""
+    M._MEMO.clear()
+    taxa_base._MEMO.clear()
+    monkeypatch.delenv("INVESTIR_YAHOO_AUTORIZADO", raising=False)
+    FX.bloquear_rede(monkeypatch)
+    quando = datetime(2014, 6, 30, 12, 0, tzinfo=UTC)
+    em2014 = date(2014, 6, 30)
+    FX.damodaran(c, coletado_em=quando, atualizado="January 2014")
+    artefatos.registrar(c, M.FRED.format(s="DGS10"), "fred",
+                        b"observation_date,DGS10\n2014-06-27,4.50\n", coletado_em=quando)
+    FX.cadastro(c, coletado_em=quando)
+    FX.empresa_fatos(c, FX.US, "USD", base=1.5e9, anos=range(2009, 2014), coletado_em=quando)
+    FX.emissores_pesquisa(c)
+    FX.preco_registrado(c, "FICU", "2014-06-27", 30.0, coletado_em=quando)
+    terminal = FX.terminal_sqlite(tmp_path)
+
+    def proibido(*a, **kw):
+        raise AssertionError("frame consultado com janela vazia")
+    monkeypatch.setattr(sec, "frame", proibido)
+    emp = dossie.resolver_empresa(c, "FICU", terminal_sqlite=terminal, em=em2014)
+    p = dossie.montar(c, emp, em2014, hoje=em2014, agora=quando)
+    fonte_tb = p["entradas_congeladas"]["taxa_base"]["fonte"]
+    assert "vazia" in fonte_tb and "CY2014-CY" not in fonte_tb
+    assert p["entradas_congeladas"]["taxa_base"]["amostra5"] == []
+    assert any("taxa-base vazia" in x for x in p["lacunas"])
+    assert p["custo_capital"]["data_damodaran"] == "2014-01"
+    _checar_proveniencia(p)
+
+
+# ------------------------------------------------------------------ issue #174 (revisão t2): bordas adversariais
+@pytest.mark.parametrize("prefixo,esperado,proibidos", [
+    # <script>, <style> e comentário HTML tentando injetar data falsa não podem ser aceitos nem vazar
+    ('<script>var x = "Date updated: 2099-01-01"; alert(1);</script>', None, ("<script", "alert", "2099")),
+    ('<style>/* Updated: 2099-02-01 */</style><!-- Date updated: 2099-03-01 -->', None, ("<style", "2099")),
+    # Script/tag maliciosa ao lado de Date updated válido: apenas a data normalizada sai, nunca HTML cru
+    ('<p>Date updated: <script>alert("xss")</script>5-Jan-27</p>', "2027-01-05", ("<script", "alert", "xss")),
+    ('<p>Date updated: <img src=x onerror=alert(1)>31-Feb-2027</p>', None, ("<img", "onerror", "alert", "31-Feb")),
+    # Datas inválidas / bissexto / prefixos falsos de mês / 3 dígitos / sufixos colados / anos absurdos
+    ('<p>Date updated: 31-Feb-2027</p>', None, ("31-Feb",)),
+    ('<p>Date updated: 29-Feb-2027</p>', None, ("29-Feb",)),
+    ('<p>Date updated: 29-Feb-2028</p>', "2028-02-29", ()),
+    ('<p>Date updated: Apricot 2027</p>', None, ("Apricot",)),
+    ('<p>Updated: Decade 2027</p>', None, ("Decade",)),
+    ('<p>Date updated: 5-Janitor-2027</p>', None, ("Janitor",)),
+    ('<p>Date updated: 5-Jan-202</p>', None, ("0202",)),
+    ('<p>Date updated: 0001-01-01</p>', None, ("0001",)),
+    ('<p>Date updated: 9999-01-01</p>', None, ("9999",)),
+    ('<p>Date updated: 5-Jan-2027abc</p>', None, ("abc",)),
+    ('<p>Date updated: 5-Jan-2027-99</p>', None, ("-99",)),
+    # Anos históricos sem marcador de atualização ou como faixa 1928-2025
+    ('<p>Historical returns 1928-2025</p>', None, ("1928", "2025")),
+    ('<p>Date updated: 1928-2025</p>', None, ("1928", "2025")),
+    # Células separadas <td>Date updated:</td><td>5-Jan-27</td>
+    ('<table><tr><td>Date updated:</td><td>5-Jan-27</td></tr></table>', "2027-01-05", ("<td",)),
+])
+def test_revisao_t2_damodaran_parser_html_nao_confiavel_e_bordas(c, monkeypatch, prefixo, esperado, proibidos):
+    """HTML externo é dado não confiável: scripts/estilos/comentários/datas inválidas caem no fallback sem vazar texto."""
+    M._MEMO.clear()
+    cab = "<tr><th>Country</th><th>Equity Risk Premium</th></tr>"
+    # Corpo da tabela traz anos históricos 1928-2025 e marcador falso: jamais podem virar edição
+    corpo = ("<tr><td>Brazil</td><td>8.00%</td></tr>"
+             "<tr><td>Updated: 5-Jan-2098 (1928-2025)</td><td>1.00%</td></tr>")
+    pagina = f"<html><head><title>Damo</title></head>{prefixo}<table>{cab}{corpo}</table></html>".encode("latin-1")
+
+    def responder(req):
+        assert req.url.host == "pages.stern.nyu.edu"
+        return httpx.Response(200, content=pagina, headers={"content-type": "text/html"})
+
+    _cliente_simulado(monkeypatch, responder)
+    d = M.damodaran_linha(c, "ctryprem.html", "Brazil", agora=AGORA_2027)
+    erp = d["Equity Risk Premium"]
+    ed = M.edicao_damodaran(c, "ctryprem.html", agora=AGORA_2027)
+    if esperado is None:
+        assert erp.data == "2027-01-15" and ed.origem == "coletado_em"
+        assert erp.fonte == "Damodaran (NYU Stern), edição coletada em 2027-01-15"
+    else:
+        assert erp.data == esperado and ed.origem == "pagina"
+        assert erp.fonte == f"Damodaran (NYU Stern), edição {esperado}"
+    for proibido in (*proibidos, "2098", "jan/2026"):
+        assert proibido not in erp.fonte and proibido not in erp.data
+    # Mensagem de damodaran_disponivel_em preserva YYYY-MM sem inventar dia '-01'
+    ok_m, nota_m = M.damodaran_disponivel_em(date(2025, 6, 30), "2026-01", hoje=HOJE_2027)
+    assert not ok_m and "Damodaran 2026-01 é posterior" in nota_m and "2026-01-01" not in nota_m
+    ok_d, nota_d = M.damodaran_disponivel_em(date(2026, 6, 30), "2027-01-05", hoje=HOJE_2027)
+    assert not ok_d and "Damodaran 2027-01-05 é posterior" in nota_d
+
+
+def test_revisao_t2_damodaran_4_arquivos_anacronismo_sem_recoleta_dupla_e_exportar(c, tmp_path, monkeypatch):
+    """4 arquivos Damodaran com edições distintas (incl. fallback + anacronismo): 1 GET/arquivo, sem silenciar anacronismo."""
+    M._MEMO.clear()
+    taxa_base._MEMO.clear()
+    monkeypatch.delenv("INVESTIR_YAHOO_AUTORIZADO", raising=False)
+    FX.taxas(c, coletado_em=AGORA_2027)
+    FX.cadastro(c, coletado_em=AGORA_2027)
+    FX.empresa_fatos(c, FX.BR, "BRL", coletado_em=AGORA_2027)
+    FX.pares_taxa_base(c, coletado_em=AGORA_2027)
+    FX.emissores_pesquisa(c)
+    mercado = FX.mercado_sqlite(tmp_path)
+
+    # ctryprem.html SEM data, coletado pela 1ª vez em 01/12/2026 (expirado em 15/01/2027, servidor devolve idêntico)
+    pag_ctry = FX.paginas_damodaran(None)["ctryprem.html"]
+    artefatos.registrar(c, M.DAMO.format(f="ctryprem.html"), "damodaran", pag_ctry, coletado_em=DEZ2026)
+    # Os outros 3 também expirados, recebendo edições distintas em 2027 — margin.html é posterior à data-base (anacronismo!)
+    for arq_ant, corpo_ant in FX.paginas_damodaran("5-Jan-2026").items():
+        if arq_ant != "ctryprem.html":
+            artefatos.registrar(c, M.DAMO.format(f=arq_ant), "damodaran", corpo_ant, coletado_em=DEZ2026)
+
+    paginas = {
+        "ctryprem.html": pag_ctry,                                     # fallback -> 2026-12-01 (coletado_em)
+        "Betas.html": FX.paginas_damodaran("5-Jan-27")["Betas.html"],  # pagina -> 2027-01-05
+        "margin.html": FX.paginas_damodaran("20-Jan-2027")["margin.html"],  # pagina -> 2027-01-20 (> HOJE_2027!)
+        "EVA.html": FX.paginas_damodaran("December 2026")["EVA.html"],  # pagina -> 2026-12
+    }
+    pedidos = []
+
+    def responder(req):
+        assert req.url.host == "pages.stern.nyu.edu"
+        arquivo = req.url.path.rsplit("/", 1)[-1]
+        pedidos.append(arquivo)
+        return httpx.Response(200, content=paginas[arquivo], headers={"content-type": "text/html"})
+
+    _cliente_simulado(monkeypatch, responder)
+    emp = dossie.resolver_empresa(c, "FICT3", mercado_sqlite=mercado, em=HOJE_2027)
+    p = dossie.montar(c, emp, HOJE_2027, mercado, hoje=HOJE_2027, agora=AGORA_2027)
+
+    # Sem re-coleta dupla: mesmo com ctryprem.html expirado/idêntico, dossie.montar busca cada arquivo 1 única vez
+    assert sorted(pedidos) == sorted(M.ARQUIVOS_DAMODARAN)
+    cc = p["custo_capital"]
+    ed = cc["edicoes_damodaran"]
+    assert cc["data_damodaran"] == "2027-01-20"
+    assert (ed["ctryprem.html"]["data"], ed["ctryprem.html"]["origem"]) == ("2026-12-01", "coletado_em")
+    assert (ed["Betas.html"]["data"], ed["Betas.html"]["origem"]) == ("2027-01-05", "pagina")
+    assert (ed["margin.html"]["data"], ed["margin.html"]["origem"]) == ("2027-01-20", "pagina")
+    assert (ed["EVA.html"]["data"], ed["EVA.html"]["origem"]) == ("2026-12", "pagina")
+    # Anacronismo de margin.html (2027-01-20 > 2027-01-15) NÃO é silenciado
+    assert any("Damodaran 2027-01-20 é posterior à data-base 2027-01-15" in x for x in p["point_in_time"]["limitacoes"])
+    # Premissas e lacunas preservam origem 'coletada em' sem fingir mês/data de edição
+    assert p["premissas"]["imposto_terminal"]["fonte"] == "Damodaran (NYU Stern), edição coletada em 2026-12-01"
+    assert "edição coletada em 2026-12-01" in p["premissas"]["wacc_inicial"]["fonte"]
+    assert "edição 2027-01-05" in p["premissas"]["wacc_inicial"]["fonte"]
+    assert p["premissas"]["roic_terminal"]["fonte"].endswith("Damodaran (NYU Stern), edição 2026-12")
+    assert any("ERP de Damodaran é da edição coletada em 2026-12-01" in x for x in p["lacunas"])
+    assert any("ctryprem.html=2026-12-01 (coletada)" in x for x in p["lacunas"])
+    # shas batem com as séries gravadas
+    series_por_arq = {s["serie"].split(":")[1]: s["artefato"]
+                      for s in p["referencias"]["series"].values() if s["serie"].startswith("damodaran:")}
+    for arq_s, sha_s in series_por_arq.items():
+        assert ed[arq_s]["sha256"] == sha_s
+    _checar_proveniencia(p)
+    # exportar.publico funciona com pacote novo (edições distintas + fallback) e com pacote legado
+    pub_novo = exportar.publico(p, None)
+    assert pub_novo["custo_capital"]["edicoes_damodaran"]["ctryprem.html"]["origem"] == "coletado_em"
+    assert all(k not in json.dumps(pub_novo) for k in exportar.PROIBIDO)
+    legado = json.loads(json.dumps(p))
+    legado["custo_capital"].pop("edicoes_damodaran")
+    legado["custo_capital"]["data_damodaran"] = "2026-01"
+    for s in legado["referencias"]["series"].values():
+        if s["fonte"].startswith("Damodaran"):
+            s["fonte"] = "Damodaran (NYU Stern), jan/2026"
+    legado["hash"] = dossie.hash_pacote(legado)
+    pub_legado = exportar.publico(legado, None)
+    assert pub_legado["custo_capital"]["data_damodaran"] == "2026-01"
+    assert any(s["fonte"] == "Damodaran (NYU Stern), jan/2026" for s in pub_legado["fontes"]["series"])
+
+
+def test_revisao_t2_taxa_base_eua_tags_parciais_sem_ua_2027_cache_parcial_e_2013(c, tmp_path, monkeypatch, caplog):
+    """Taxa-base EUA: (c) 1 tag 404 + outra 200; NaN/bool ignorados; (d) sem UA em 2027 (vazio e cache parcial); (e) 2013."""
+    M._MEMO.clear()
+    taxa_base._MEMO.clear()
+    monkeypatch.delenv("INVESTIR_YAHOO_AUTORIZADO", raising=False)
+    monkeypatch.setattr(sec_contato.time, "sleep", lambda s: None)
+
+    # (c) Apenas SalesRevenueNet responde 200 em CY2026 (Revenues/RevenueFromContract 404); 2025 só tem NaN/bool -> ausente
+    monkeypatch.setenv("INVESTIR_SEC_UA", UA_2027)
+
+    def responder_tags(req):
+        partes = req.url.path.split("/")
+        tag, ano = partes[5], int(partes[7].removesuffix(".json")[2:])
+        if ano == 2025:
+            return httpx.Response(200, json={"data": [
+                {"cik": 999001, "val": True}, {"cik": 999002, "val": "NaN"}, {"cik": 999003, "val": "inf"},
+            ]})
+        if ano == 2026 and tag == "SalesRevenueNet":
+            return httpx.Response(200, json={"data": [{"cik": 999001, "val": 5e9}]})
+        if ano == 2024 and tag == "Revenues":
+            return httpx.Response(200, json={"data": [{"cik": 999001, "val": 4e9}]})
+        return httpx.Response(404, text="not found")
+
+    _cliente_simulado(monkeypatch, responder_tags)
+    det = taxa_base.series_us_detalhe(c, range(2024, 2027), em=HOJE_2027, hoje=HOJE_2027, agora=AGORA_2027)
+    assert det["motivo"] is None
+    assert det["anos_ausentes"] == ["CY2025"]  # 2024 (Revenues) e 2026 (SalesRevenueNet) ok; 2025 só lixo -> ausente
+    assert det["rec"]["sec:0000999001"][2024] == pytest.approx(4e9)
+    assert det["rec"]["sec:0000999001"][2026] == pytest.approx(5e9)
+    assert 2025 not in det["rec"]["sec:0000999001"]
+
+    # artefatos.obter com agora naive não quebra na subtração com coletado_em UTC
+    sha_cache = artefatos.obter(c, sec.FRAMES.format(tag="Revenues", periodo="CY2024"), "sec",
+                                max_idade=timedelta(days=30), agora=datetime(2027, 1, 15, 12, 0))
+    assert sha_cache in det["artefatos"]
+
+    # (d) INVESTIR_SEC_UA ausente em 2027 (banco limpo): não crasha, não vaza UA, sem falsa lacuna de frame ausente
+    m_sem_ua = tmp_path / "m_sem_ua"
+    m_sem_ua.mkdir()
+    c_limpo = banco.conectar(tmp_path / "sem_ua.sqlite")
+    monkeypatch.delenv("INVESTIR_SEC_UA", raising=False)
+    FX.bloquear_rede(monkeypatch)
+    mundo = FX.mundo(c_limpo, m_sem_ua, coletado_em=AGORA_2027)
+    FX.empresa_fatos(c_limpo, FX.US, "USD", base=1.5e9, anos=range(2019, 2027), coletado_em=AGORA_2027)
+    FX.preco_registrado(c_limpo, "FICU", "2027-01-14", 30.0, coletado_em=AGORA_2027)
+    with caplog.at_level("INFO", logger="investir.pesquisa.taxa_base"):
+        emp = dossie.resolver_empresa(c_limpo, "FICU", terminal_sqlite=mundo["terminal"], em=HOJE_2027)
+        p_sem_ua = dossie.montar(c_limpo, emp, HOJE_2027, hoje=HOJE_2027, agora=AGORA_2027)
+    assert "bloqueados por configuração" in p_sem_ua["entradas_congeladas"]["taxa_base"]["fonte"]
+    assert not any("frame da SEC ausente" in x for x in p_sem_ua["lacunas"])
+    assert any("taxa-base vazia" in x for x in p_sem_ua["lacunas"])
+    assert UA_2027 not in caplog.text and UA_2027 not in json.dumps(p_sem_ua)
+
+    # (d2) Cache parcial (CY2014..CY2025 em cache fresco) + INVESTIR_SEC_UA ausente: não mente "amostra vazia"
+    for ano in range(2014, 2026):
+        dados_ano = [{"cik": 999001, "val": 2e9 * 1.05 ** (ano - 2014)},
+                     {"cik": 999002, "val": 3e9 * 1.08 ** (ano - 2014)}]
+        artefatos.registrar(c_limpo, sec.FRAMES.format(tag="Revenues", periodo=f"CY{ano}"), "sec",
+                            json.dumps({"data": dados_ano}).encode(), coletado_em=AGORA_2027)
+    p_parcial = dossie.montar(c_limpo, emp, HOJE_2027, hoje=HOJE_2027, agora=AGORA_2027)
+    assert p_parcial["entradas_congeladas"]["taxa_base"]["amostra5"]  # tem amostra do cache
+    assert "amostra vazia" not in p_parcial["entradas_congeladas"]["taxa_base"]["fonte"]
+    assert "parciais do cache" in p_parcial["entradas_congeladas"]["taxa_base"]["fonte"]
+    assert any("taxa-base EUA incompleta" in x and "configuração" in x for x in p_parcial["lacunas"])
+    assert any("taxa-base EUA por frames da SEC" in x for x in p_parcial["point_in_time"]["limitacoes"])
+    c_limpo.close()
+
+    # (e) em.year < 2014 (2013): janela vazia sem janela invertida nem consulta a sec.frame
+    c_2013 = banco.conectar(tmp_path / "em_2013.sqlite")
+    quando13 = datetime(2013, 6, 30, 12, 0, tzinfo=UTC)
+    em2013 = date(2013, 6, 30)
+    FX.damodaran(c_2013, coletado_em=quando13, atualizado="January 2013")
+    artefatos.registrar(c_2013, M.FRED.format(s="DGS10"), "fred",
+                        b"observation_date,DGS10\n2013-06-28,4.50\n", coletado_em=quando13)
+    FX.cadastro(c_2013, coletado_em=quando13)
+    FX.empresa_fatos(c_2013, FX.US, "USD", base=1.5e9, anos=range(2008, 2013), coletado_em=quando13)
+    FX.emissores_pesquisa(c_2013)
+    FX.preco_registrado(c_2013, "FICU", "2013-06-28", 30.0, coletado_em=quando13)
+    monkeypatch.setattr(sec, "frame", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("frame em 2013")))
+    emp13 = dossie.resolver_empresa(c_2013, "FICU", terminal_sqlite=mundo["terminal"], em=em2013)
+    p13 = dossie.montar(c_2013, emp13, em2013, hoje=em2013, agora=quando13)
+    assert "vazia" in p13["entradas_congeladas"]["taxa_base"]["fonte"]
+    assert "CY2014-CY" not in p13["entradas_congeladas"]["taxa_base"]["fonte"]
+    c_2013.close()

@@ -20,6 +20,7 @@ from pathlib import Path
 
 from ...radar.base import sem_acento
 from . import benchmarks as B
+from . import deduplicacao as D
 from . import metricas as M
 from . import series as S
 from .veiculos import (
@@ -59,12 +60,42 @@ PARAMETROS_PADRAO: dict = {
     "score_min_meses": 36,
     "score_grupo_min": 5,
     "score_min_componentes": 3,
+    # Emenda da issue #161 (ADR 004 §4.2): feeder encerrado que replica estratégia viva não vira estratégia própria
+    "deduplicacao_feeder_encerrado": dict(S.PARAMETROS_DEDUP_FEEDER),
 }
+
+MARCA_ENCERROU_JANELA = "encerrou na janela"
+
+
+def marca_encerrou_janela(n_meses: int, janela_meses: int) -> str:
+    """Marcador das métricas parciais de janela fixa truncada pelo encerramento (issue #161)."""
+    return f"{MARCA_ENCERROU_JANELA} ({n_meses} de {janela_meses} meses)"
+
+
+def _marcar_motivo(motivo: str, marca: str) -> str:
+    """Acrescenta o marcador sem quebrar motivos JSON (drawdown/recuperação ganham a chave `nota`)."""
+    if motivo.startswith("{"):
+        try:
+            j = json.loads(motivo)
+        except json.JSONDecodeError:
+            j = None
+        if isinstance(j, dict):
+            j["nota"] = marca
+            return json.dumps(j, ensure_ascii=False)
+    return f"{motivo}; {marca}" if motivo else marca
 
 
 def ultimo_dia_mes(ym: str) -> date:
     a, m = int(ym[:4]), int(ym[5:7])
     return date(a, m, calendar.monthrange(a, m)[1])
+
+
+def ultimo_dia_util_mes(ym: str) -> date:
+    """Último dia de semana (seg–sex) do mês; feriados não são conhecidos aqui (limite declarado)."""
+    d = ultimo_dia_mes(ym)
+    while d.weekday() >= 5:
+        d = d.fromordinal(d.toordinal() - 1)
+    return d
 
 
 def meses_atras_ym(ym: str, n: int) -> str:
@@ -120,6 +151,8 @@ def _recorte_janela_meses(
     """Recorta a série para uma janela de `meses` terminando em `corte_ym`.
 
     Retorna `(pontos, inicio_efetivo, fim_efetivo, encerrou_na_janela)`.
+    `encerrou_na_janela` só é verdadeiro quando `encerrada_ate` cai antes do último dia útil do mês de
+    corte: fundo que fechou no último pregão do mês cobriu a janela inteira (issue #161).
     O ponto inicial inclui a última cota do mês `meses_atras_ym(corte_ym, meses)` como base t=0
     (quando existente nos últimos 12 dias daquele mês; caso contrário usa o último dia calendário
     de `mes_base`, garantindo que fundos sem cota no mês-base reprovem na cobertura).
@@ -137,7 +170,8 @@ def _recorte_janela_meses(
 
     encerrou = False
     fim_efetivo = fim_esperado
-    if encerrada_ate is not None and encerrada_ate < fim_esperado:
+    ultimo_dia_util_corte = ultimo_dia_util_mes(corte_ym)
+    if encerrada_ate is not None and encerrada_ate < ultimo_dia_util_corte:
         encerrou = True
         fim_efetivo = encerrada_ate
 
@@ -449,7 +483,10 @@ def calcular(
     """Executa o cálculo completo do ranking histórico e grava nova execução só de acréscimo (ADR 004 §4.8)."""
     params = json.loads(json.dumps(PARAMETROS_PADRAO))
     if parametros:
+        dedup_override = parametros.get("deduplicacao_feeder_encerrado")
         params.update(parametros)
+        if isinstance(dedup_override, dict):
+            params["deduplicacao_feeder_encerrado"] = {**PARAMETROS_PADRAO["deduplicacao_feeder_encerrado"], **dedup_override}
 
     corte_ym = corte or corte_padrao()
     data_corte = ultimo_dia_mes(corte_ym)
@@ -527,6 +564,23 @@ def calcular(
         )
     ]
     total_universo = c.execute("SELECT COUNT(*) FROM veiculos").fetchone()[0]
+
+    # Feeders encerrados que replicam estratégia viva (issue #161): os já vinculados no banco têm referencia=0
+    # e não entram aqui; os ainda não vinculados (banco montado à mão, limiar alterado) são detectados em memória
+    # com os mesmos parâmetros e saem do score, do `n_grupo` e da sobrevivência — sem apagar nada do banco.
+    feeders_vinculados: list[dict] = [
+        {"veiculo": r["id"], "estrategia": r["estrategia"], "origem": "banco", "regra": r["regra_referencia"]}
+        for r in c.execute(
+            "SELECT id, estrategia, regra_referencia, situacao, cancelado_em FROM veiculos WHERE origem = 'cadastro' "
+            "AND (regra_referencia LIKE 'vinculado_feeder_encerrado%' OR regra_referencia LIKE 'vinculado_feeder_blc2%') "
+            "ORDER BY id"
+        )
+        if D.eh_cancelado(dict(r))
+    ]
+    em_memoria = D.detectar_feeders_encerrados(c, params["deduplicacao_feeder_encerrado"], fim=data_corte)
+    vinculados_mem = {v["veiculo"]: v for v in em_memoria}
+    feeders_vinculados.extend({**v, "origem": "calcular", "regra": D.regra_referencia(v)} for v in em_memoria)
+    veiculos_rows = [v for v in veiculos_rows if v["id"] not in vinculados_mem]
 
     # Computar métricas por veículo em memória antes de gravar tudo atomicamente na mesma transação
     metricas_por_veiculo: dict[str, dict[str, dict]] = {}  # vid -> janela -> dict de métricas
@@ -629,16 +683,31 @@ def calcular(
                     sobrevivencia[mandato][nome_j]["encerrados_na_janela"] += 1
 
             ok_j, cov_j = S.verificar_cobertura(pts_j, ini_esp, fim_ef, min_fracao_meses=min_frac, max_buraco_uteis=max_buraco)
-            # Se encerrou no meio da janela, só gera métricas parciais se teve >= 12 meses dentro da janela
             n_m_j = len(S.retornos_mensais(pts_j))
-            if ok_j and (not encerrou_j or n_m_j >= 12):
+            n_m_completos = n_m_j
+            if encerrou_j and pts_j:
+                ult_d = pts_j[-1][0]
+                if ult_d < ultimo_dia_util_mes(f"{ult_d.year:04d}-{ult_d.month:02d}"):
+                    n_m_completos = max(0, n_m_j - 1)
+                n_m_completos = min(n_m_completos, max(0, int(jm) - 1))
+            # Janela fixa só compõe posição/percentil se cobre a janela INTEIRA (issue #161). Quem encerrou no
+            # meio e cobriu >= 12 meses completos até o encerramento mantém métricas parciais visíveis, marcadas
+            # e fora do percentil (`cobertura_ok=False`).
+            if ok_j and (not encerrou_j or n_m_completos >= 12):
                 bloco_j = _calcular_bloco_janela(
                     pts_j, mandato, bench_cod, bcache, params, incluir_rolling=False, incluir_bootstrap=fazer_boot
                 )
-                bloco_j["cobertura_ok"] = True
+                bloco_j["cobertura_ok"] = not encerrou_j
                 bloco_j["cobertura"] = cov_j
                 bloco_j["encerrou_na_janela"] = encerrou_j
                 bloco_j["estava_vivo_inicio"] = estava_vivo_inicio
+                if encerrou_j:
+                    marca = marca_encerrou_janela(n_m_completos, int(jm))
+                    bloco_j["parcial"] = marca
+                    bloco_j["metricas"] = {
+                        m: (val, _marcar_motivo(mot, marca), bm, bq, ilo, ihi)
+                        for m, (val, mot, bm, bq, ilo, ihi) in bloco_j["metricas"].items()
+                    }
                 metricas_por_veiculo[vid][nome_j] = bloco_j
             else:
                 metricas_por_veiculo[vid][nome_j] = {
@@ -766,7 +835,7 @@ def calcular(
             else:
                 conf = M.classificar_confianca(n_princ, ic_lo, ic_hi)
 
-            # Elegível para o grupo de score: n >= 36 meses em 60m/36m (ou desde_inicio se encerrado/ativo com >=36m)
+            # Elegível para o grupo de score: janela fixa completa de 60m ou 36m até o corte (n >= 36 meses, issue #161)
             elegivel = (b60_ok or b36_ok) and (n_princ >= min_meses_score)
 
             # 5 componentes segundo ADR 004 §4.8
@@ -803,6 +872,12 @@ def calcular(
                 ressalvas.append(f"benchmark {inf['benchmark_efetivo']} via proxy_etf")
             if me.get("benchmark_regulamento"):
                 ressalvas.append(f"regulamento declara {me['benchmark_regulamento']}; comparado a {inf['benchmark_efetivo']}")
+            # Marcador da janela truncada vai na frente (maior janela primeiro): o painel resume as ressalvas
+            ressalvas[0:0] = [
+                metricas_por_veiculo[vid][f"{jm}m"]["parcial"]
+                for jm in sorted(params["janelas_meses"], reverse=True)
+                if metricas_por_veiculo.get(vid, {}).get(f"{jm}m", {}).get("parcial")
+            ]
             if inf["encerrado_data"] is not None:
                 ressalvas.append(f"encerrado em {inf['encerrado_data'].isoformat()}")
             elif inf["serie_interrompida_em"] is not None:
@@ -844,7 +919,8 @@ def calcular(
         elegiveis = [x for x in candidatas if x["elegivel"]]
         n_grupo = len(elegiveis)
 
-        # Percentis no grupo de elegíveis (inclui estratégias encerradas que cumpriram o critério na janela)
+        # Percentis só no grupo de elegíveis: janela fixa completa (60m ou 36m) até o corte. Encerradas no meio
+        # da janela ficam fora (issue #161), mas seguem em `scores` (sem posição) e na sobrevivência.
         if n_grupo >= min_grupo:
             p_exc = _percentis_grupo({x["estrategia"]: x["brutos"]["excesso"] for x in elegiveis}, menor_melhor=False)
             p_rol = _percentis_grupo({x["estrategia"]: x["brutos"]["rolling"] for x in elegiveis}, menor_melhor=False)
@@ -874,6 +950,8 @@ def calcular(
             if not x["elegivel"]:
                 if info_veiculo[x["veiculo"]].get("serie_interrompida_em") is not None:
                     ressalvas.append("cobertura insuficiente nas janelas até o corte (série da classe interrompida)")
+                elif any(MARCA_ENCERROU_JANELA in r for r in ressalvas):
+                    ressalvas.append("fora do score e do percentil: janela fixa truncada pelo encerramento")
                 else:
                     ressalvas.append(f"cobertura insuficiente para score (< {min_meses_score} meses em janela elegível)")
             elif n_grupo < min_grupo:
@@ -926,6 +1004,7 @@ def calcular(
             for m in MANDATOS_ORDEM
         },
         "sobrevivencia": {m: dict(js) for m, js in sobrevivencia.items()},
+        "feeders_encerrados_vinculados": feeders_vinculados,
         "regimes_detectados": len(regimes_exec),
         "diferenca_proxy_2025": B.medir_diferenca_proxy_2025(c),
     }

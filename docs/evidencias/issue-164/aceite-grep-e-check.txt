@@ -1,0 +1,9 @@
+$ grep -rnE "DATA_DAMODARAN|jan/2026|min\(.*2026|2014[-–]2025" src/investir/pesquisa/ docs/STOCK_PICKING.md
+(sem saída: nenhuma data fixa no código de pesquisa nem nas linhas de contrato)
+
+$ python3 scripts/checar_pr.py --base origin/main
+git diff --check: ok
+Segredos/dados locais: 723 arquivos; 0 ocorrências.
+
+$ git diff --check
+(limpo)

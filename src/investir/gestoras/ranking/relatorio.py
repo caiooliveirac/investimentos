@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -66,10 +67,31 @@ def _fmt_rec(item: dict, janela: str) -> str:
     v = d.get("valor")
     if v is None:
         mot = d.get("motivo") or ""
-        if mot == "nao_recuperado":
+        if mot.startswith("nao_recuperado"):
             return "não recuperado"
         return "—"
     return f"{int(round(v))}d"
+
+
+_RE_MARCA = re.compile(re.escape(S.MARCA_ENCERROU_JANELA) + r" \(\d+ de \d+ meses\)")
+
+
+def _marca_janela(item: dict, janela: str) -> str:
+    """Marcador `encerrou na janela (N de M meses)` das métricas parciais de janela fixa (issue #161)."""
+    for d in item.get("metricas", {}).get(janela, {}).values():
+        m = _RE_MARCA.search(d.get("motivo") or "")
+        if m:
+            return m.group(0)
+    return ""
+
+
+def _par_janela(item: dict, janela: str) -> str:
+    cg = _mv(item, janela, "cagr")
+    exv = _mv(item, janela, "excesso")
+    if cg is None and exv is None:
+        return "—"
+    marca = _marca_janela(item, janela)
+    return f"{_pct(cg, 1)} / {_pct(exv, 1, True)}" + (f" ⚠ *{marca}*" if marca else "")
 
 
 def _fmt_ic(item: dict, janela: str) -> str:
@@ -215,7 +237,7 @@ def gerar_relatorio(
         n_grp = itens[0]["n_grupo"] if itens else 0
         linhas.append(
             f"Total no mandato: `{len(itens)}` estratégias (`{len(ativos_json)}` mapeadas em `veiculos.json`, `{len(encerrados_cad)}` encerradas via cadastro CVM) · "
-            f"Elegíveis (≥ 36m): `{n_grp}` · Com score: `{n_com}`."
+            f"Elegíveis (janela completa ≥ 36m): `{n_grp}` · Com score: `{n_com}`."
         )
         linhas.append("")
 
@@ -238,11 +260,7 @@ def gerar_relatorio(
             fat = _num(it["fator_reputacao_derivado"], 3)
 
             def _par(j: str) -> str:
-                cg = _mv(it, j, "cagr")
-                exv = _mv(it, j, "excesso")
-                if cg is None and exv is None:
-                    return "—"
-                return f"{_pct(cg, 1)} / {_pct(exv, 1, True)}"
+                return _par_janela(it, j)
 
             # IC 90% da janela principal (desde_inicio se ok, senão 60m/36m)
             ic_s = _fmt_ic(it, "desde_inicio")
@@ -366,9 +384,30 @@ def gerar_relatorio(
     linhas.append(
         "> **Limite declarado (ADR 004 §4.7):** o registro de gestoras foi montado em 2026 com casas ativas hoje. "
         "O viés de seleção de gestoras (casas extintas antes de 2026) não é corrigido; apenas o viés entre fundos das 32 casas listadas é controlado pela inclusão das classes canceladas do cadastro CVM (`cad_fi.csv` e `registro_fundo_classe.zip`). "
-        "Para fundos encerrados antigos sem CDA histórica carregada (`BLC_2`), múltiplos feeders de uma mesma estratégia encerrada podem constar individualmente na tabela abaixo."
+        "Para fundos encerrados antigos sem CDA histórica carregada (`BLC_2`), múltiplos feeders de uma mesma estratégia **inteiramente descontinuada** "
+        "(sem veículo vivo para comparar) podem constar individualmente na tabela abaixo."
     )
     linhas.append("")
+    linhas.append(
+        "> **Feeders encerrados e janelas truncadas (ADR 004 §4.2/§4.8, emenda da issue #161):** um fundo encerrado do cadastro que replica um veículo vivo "
+        "da mesma gestora (feeder com master no `BLC_2`, ou mesmo CNPJ de gestor e série de retornos diários praticamente idêntica no período comum, "
+        "limiares versionados em `deduplicacao_feeder_encerrado`) é vinculado a essa estratégia e não disputa o ranking nem conta como estratégia encerrada. "
+        "Janela fixa (`12m`, `36m`, `60m`, `120m`) só compõe posição, score e percentil se o veículo cobre a janela inteira até o corte; "
+        "quem encerrou no meio mantém as métricas parciais visíveis, marcadas `encerrou na janela (N de M meses)`, fora do grupo elegível. "
+        "Fundos encerrados que não são duplicata continuam no universo, na sobrevivência e nesta seção."
+    )
+    linhas.append("")
+    vinc = resumo.get("feeders_encerrados_vinculados") or []
+    if vinc:
+        linhas.append(f"Feeders encerrados vinculados a estratégias vivas nesta execução: `{len(vinc)}`.")
+        linhas.append("")
+        linhas.append("| Veículo encerrado | Estratégia viva | Origem do vínculo | Regra |")
+        linhas.append("|---|---|---|---|")
+        for v in vinc[:40]:
+            linhas.append(f"| `{v.get('veiculo')}` | `{v.get('estrategia')}` | {v.get('origem')} | {v.get('regra') or '—'} |")
+        if len(vinc) > 40:
+            linhas.append(f"| *... +{len(vinc) - 40} vínculos adicionais em `execucoes.resumo`* | | | |")
+        linhas.append("")
     surv = resumo.get("sobrevivencia") or {}
     if surv:
         linhas.append("### Taxa de Sobrevivência por Mandato e Janela")
@@ -389,16 +428,20 @@ def gerar_relatorio(
         linhas.append(f"### Estratégias Encerradas com Histórico Observado ({len(com_dados)} com ≥ 6 meses de {len(encerrados_lista)} encerradas no universo)")
         linhas.append("")
         if com_dados:
-            linhas.append("| Estratégia | Gestora | Mandato | CNPJ | Cancelado em | Meses | CAGR Desde Início | Excesso | Max DD |")
-            linhas.append("|---|---|---|---|---|---:|---:|---:|---:|")
+            linhas.append(
+                "| Estratégia | Gestora | Mandato | CNPJ | Cancelado em | Meses | CAGR Desde Início | Excesso | Max DD | "
+                "36m parcial (CAGR / Exc) | 60m parcial (CAGR / Exc) |"
+            )
+            linhas.append("|---|---|---|---|---|---:|---:|---:|---:|---|---|")
             for e in sorted(com_dados, key=lambda x: (x["mandato"], -(x["metricas"].get("desde_inicio", {}).get("cagr", {}).get("n_meses") or 0)))[:40]:
                 nm = _m(e, "desde_inicio", "cagr").get("n_meses") or 0
                 linhas.append(
                     f"| `{e['estrategia']}` | `{e['gestora']}` | `{e['mandato']}` | `{_fmt_cnpj(e['cnpj_classe'])}` | {e['cancelado_em']} | {nm} | "
-                    f"{_pct(_mv(e, 'desde_inicio', 'cagr'), 1)} | {_pct(_mv(e, 'desde_inicio', 'excesso'), 1, True)} | {_pct(_mv(e, 'desde_inicio', 'max_drawdown'), 1)} |"
+                    f"{_pct(_mv(e, 'desde_inicio', 'cagr'), 1)} | {_pct(_mv(e, 'desde_inicio', 'excesso'), 1, True)} | {_pct(_mv(e, 'desde_inicio', 'max_drawdown'), 1)} | "
+                    f"{_par_janela(e, '36m')} | {_par_janela(e, '60m')} |"
                 )
             if len(com_dados) > 40:
-                linhas.append(f"| *... +{len(com_dados) - 40} estratégias encerradas adicionais registradas em `ranking.sqlite`* | | | | | | | | |")
+                linhas.append(f"| *... +{len(com_dados) - 40} estratégias encerradas adicionais registradas em `ranking.sqlite`* | | | | | | | | | | |")
             linhas.append("")
 
     if sem_score_lista:
