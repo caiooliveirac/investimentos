@@ -393,8 +393,11 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
 /* teses guiadas */
 .acoes-tese { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .acoes-tese form.inline { display: inline; margin: 0; }
-.botao, .form-tese button, .acoes-tese button { font: inherit; font-size: 13.5px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--linha-forte); background: var(--superficie); color: var(--tinta); text-decoration: none; cursor: pointer; }
+.botao, .form-tese button, .acoes-tese button { font: inherit; font-size: 13.5px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--linha-forte); background: var(--superficie); color: var(--tinta); text-decoration: none; cursor: pointer; max-width: 100%; }
 .acoes-tese button[disabled] { opacity: .5; cursor: not-allowed; }
+.tese-origem { margin: 0 0 12px; font-size: 13.5px; color: var(--tinta-2); line-height: 1.45; overflow-wrap: anywhere; }
+.tese-origem a, .tese-origem-curta a, .tese-temas a { color: var(--tinta); font-weight: 500; }
+.tese-temas { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; line-height: 1.45; }
 .etapas { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
 .etapa { display: flex; gap: 10px; font-size: 13.5px; }
 .etapa ul { margin: 4px 0 0; padding-left: 16px; color: var(--tinta-3); font-size: 12.5px; }

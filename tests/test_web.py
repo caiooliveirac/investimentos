@@ -2072,3 +2072,165 @@ def test_ficha_pesquisa_integracao_real_t1_t2_futuro_xss_e_anual(painel, home, m
     assert "<img src=x onerror=alert(1)>" not in rx.text
     assert "&lt;img src=x onerror=alert(1)&gt;" in rx.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rx.text
+
+
+def test_rascunho_da_ficha_empresa_br_eua_origem_preservada_e_temas_na_tese(painel, terminal_demo):
+    from investir.pesquisa import banco as pbanco
+    from investir.teses import oficina as O
+    from investir.terminal import banco as tbanco, cadeias
+    from investir.terminal.modelo import No
+
+    # Adiciona empresa com emissor `ext:` para garantir que não vira `emissor` inválido em TeseGuiada,
+    # e garante emissor SEC de 10 dígitos para MU no pesquisa.sqlite.
+    with closing_(tbanco.conectar()) as ct:
+        cadeias.garantir_no(ct, No(id="empresa:ext:ext9", tipo="empresa", nome="Externa S.A.", pais="BR", tickers=["EXT9"]))
+    with closing_(pbanco.conectar()) as cp:
+        cp.execute(
+            "INSERT OR IGNORE INTO emissores (id, nome, pais, moeda, tickers) VALUES (?,?,?,?,?)",
+            ("sec:0000723125", "Micron Technology", "US", "USD", '["MU"]'),
+        )
+        cp.execute(
+            "INSERT OR IGNORE INTO emissores (id, nome, pais, moeda, tickers) VALUES (?,?,?,?,?)",
+            ("b3:EXT9", "Externa S.A.", "BR", "BRL", '["EXT9"]'),
+        )
+        cp.commit()
+
+    mo = {"sec-fetch-site": "same-origin"}
+
+    # Ficha BR (WEGE3 -> cvm:5410 no terminal_demo) mostra botão Criar rascunho na Oficina
+    ficha_br = painel.get("/empresas/WEGE3")
+    assert ficha_br.status_code == 200
+    assert 'action="/teses/nova"' in ficha_br.text and 'name="origem_tipo" value="empresa"' in ficha_br.text
+    assert "Criar rascunho na Oficina" in ficha_br.text
+
+    r1 = painel.post("/teses/nova", data={"origem_tipo": "empresa", "ticker": "WEGE3"}, headers=mo, follow_redirects=False)
+    assert r1.status_code == 303 and r1.headers["location"] == "/teses/1/editar"
+    # Reenvio não duplica
+    r2 = painel.post("/teses/nova", data={"origem_tipo": "empresa", "ticker": "WEGE3"}, headers=mo, follow_redirects=False)
+    assert r2.status_code == 303 and r2.headers["location"] == "/teses/1/editar"
+
+    # Ficha agora sinaliza que já existe rascunho
+    assert "Abrir rascunho na Oficina" in painel.get("/empresas/WEGE3").text
+
+    # Ficha EUA (MU -> sec:0000723125) e ficha com emissor inválido (EXT9 -> emissor None)
+    rmu = painel.post("/teses/nova", data={"origem_tipo": "empresa", "ticker": "MU"}, headers=mo, follow_redirects=False)
+    assert rmu.status_code == 303 and rmu.headers["location"] == "/teses/2/editar"
+    rext = painel.post("/teses/nova", data={"origem_tipo": "empresa", "ticker": "EXT9"}, headers=mo, follow_redirects=False)
+    assert rext.status_code == 303 and rext.headers["location"] == "/teses/3/editar"
+
+    with closing_(O.abrir_leitura()) as co:
+        t_br = O.ultima(co, 1)["tese"]
+        t_us = O.ultima(co, 2)["tese"]
+        t_ext = O.ultima(co, 3)["tese"]
+        assert t_br.ticker == "WEGE3" and t_br.emissor == "cvm:5410" and t_br.origem["tipo"] == "empresa"
+        assert t_br.origem["url"] == "/empresas/WEGE3"
+        assert t_us.ticker == "MU" and t_us.emissor == "sec:0000723125" and t_us.origem["url"] == "/empresas/MU"
+        assert t_ext.ticker == "EXT9" and t_ext.emissor is None
+
+    # Editar e salvar preserva `origem` e continua exigindo as 5 etapas
+    rs = painel.post(
+        "/teses/1/salvar",
+        data={
+            "base_n": "1",
+            "titulo": "WEG em energia e IA",
+            "gestora": "Pesquisa própria",
+            "emissor": "cvm:5410",
+            "resumo": "Expansão de capacidade em transformadores.",
+            "nota": "refino inicial",
+        },
+        headers=mo,
+        follow_redirects=False,
+    )
+    assert rs.status_code == 303 and rs.headers["location"] == "/teses/1"
+    with closing_(O.abrir_leitura()) as co:
+        v2 = O.ultima(co, 1)
+        assert v2["n"] == 2 and v2["tese"].origem["tipo"] == "empresa" and v2["tese"].origem["url"] == "/empresas/WEGE3"
+
+    # Página da tese exibe origem com link de volta e temas econômicos ligados à empresa no Explorador
+    ht = painel.get("/teses/1").text
+    assert 'href="/empresas/WEGE3"' in ht and "Ficha da empresa WEGE3" in ht
+    assert "Temas econômicos" in ht
+    assert 'href="/explorador/tema/gargalos-ia"' in ht and "Gargalos de IA" in ht
+    assert "importe ao menos um trecho da gestora" in ht  # rascunho segue incompleto nas 5 etapas
+
+    # Cartão na lista /teses também exibe origem concisa
+    assert 'href="/empresas/WEGE3"' in painel.get("/teses").text
+
+
+def test_teses_nova_por_origem_exige_access_e_mesma_origem(cliente, chave, home):
+    from investir.radar import base as rbase
+
+    with closing_(rbase.abrir()) as r:
+        rbase.gravar(r, [rbase.Item(chave="sec:weg", tipo="lead", fonte="Casa", titulo="WEG", data_evento="2026-11-20", tickers=["WEGE3"])])
+        iid = r.execute("SELECT id FROM itens").fetchone()[0]
+
+    tok = h(token(chave))
+    mo = {"sec-fetch-site": "same-origin"}
+    cross = {"sec-fetch-site": "cross-site"}
+
+    for payload in (
+        {"origem_tipo": "empresa", "ticker": "WEGE3"},
+        {"origem_tipo": "radar", "origem_id": str(iid), "ticker": "WEGE3"},
+    ):
+        # Sem mesma origem / cross-site -> 405
+        assert cliente.post("/teses/nova", data=payload, headers=tok).status_code == 405
+        assert cliente.post("/teses/nova", data=payload, headers=tok | cross).status_code == 405
+        # Sem token Access (mesmo com mesma origem) -> 403
+        assert cliente.post("/teses/nova", data=payload, headers=mo).status_code == 403
+        # Com token e mesma origem -> 303
+        resp = cliente.post("/teses/nova", data=payload, headers=tok | mo, follow_redirects=False)
+        assert resp.status_code == 303
+
+
+def test_novos_fluxos_oficina_fecham_conexoes_e_get_nao_cria_home(painel, terminal_demo, tmp_path, monkeypatch):
+    import sqlite3
+    from investir.radar import base as rbase
+
+    with closing_(rbase.abrir()) as r:
+        rbase.gravar(r, [rbase.Item(chave="conn:weg", tipo="lead", fonte="Casa", titulo="WEG", data_evento="2026-11-20", tickers=["WEGE3"])])
+        iid = r.execute("SELECT id FROM itens").fetchone()[0]
+
+    abertas = []
+    original = sqlite3.connect
+
+    class Conexao(sqlite3.Connection):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            abertas.append(self)
+            self.fechada = False
+
+        def close(self):
+            super().close()
+            self.fechada = True
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: original(*a, **(kw | {"factory": Conexao})))
+    mo = {"sec-fetch-site": "same-origin"}
+
+    def checar():
+        assert abertas and all(c.fechada for c in abertas)
+        abertas.clear()
+
+    assert painel.get(f"/radar/ideia/{iid}").status_code == 200
+    checar()
+    assert painel.post("/teses/nova", data={"origem_tipo": "radar", "origem_id": str(iid), "ticker": "WEGE3"},
+                       headers=mo, follow_redirects=False).status_code == 303
+    checar()
+    assert painel.post("/teses/nova", data={"origem_tipo": "radar", "origem_id": "9999", "ticker": "WEGE3"},
+                       headers=mo).status_code == 404
+    checar()
+    assert painel.post("/teses/nova", data={"origem_tipo": "empresa", "ticker": "WEGE3"},
+                       headers=mo, follow_redirects=False).status_code == 303
+    checar()
+    assert painel.get("/empresas/WEGE3").status_code == 200
+    checar()
+    assert painel.get("/teses/1").status_code == 200
+    checar()
+    assert painel.get(f"/radar/ideia/{iid}").status_code == 200
+    checar()
+
+    # Em diretório inexistente, GET em /radar/ideia/1, /empresas/WEGE3 e /teses/1 não cria $INVESTIR_HOME
+    ausente = tmp_path / "home-m6-vazio"
+    monkeypatch.setenv("INVESTIR_HOME", str(ausente))
+    for rota in ("/radar/ideia/1", "/empresas/WEGE3", "/teses/1"):
+        assert painel.get(rota).status_code == 404
+        assert not ausente.exists(), f"GET {rota} criou {ausente}"
