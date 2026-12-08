@@ -1,0 +1,21 @@
+# Resumo de execuções de teste — Issue #195 (commit a503d4a)
+
+## 1. Testes focados (novos)
+Comando: uv run pytest -q tests/test_mudancas_materiais.py
+Resultado: 13 passed in 2.25s
+
+## 2. Bateria dos critérios de aceite (sem rede, modelo desligado)
+Comando: INVESTIR_LLM=nenhum uv run pytest -q tests/test_mudancas_materiais.py tests/test_documentos_diff.py tests/test_terminal_descoberta.py tests/test_teses.py tests/test_pesquisa.py
+Resultado: 276 passed, 1 warning in 51.75s
+
+## 3. Suíte completa
+Comando: INVESTIR_LLM=nenhum uv run pytest -q
+Resultado: 1054 passed, 1 skipped, 1 warning in 218.57s (0:03:38)
+Observação: 1 warning pré-existente em tests/test_catalisadores.py:20 (StarletteDeprecationWarning).
+
+## 4. Verificações estáticas / PR
+Comando: git diff --check origin/mission/192
+Resultado: ok (código 0)
+
+Comando: python3 scripts/checar_pr.py --base origin/mission/192
+Resultado: git diff --check: ok | Segredos/dados locais: 769 arquivos; 0 ocorrências.
