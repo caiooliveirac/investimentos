@@ -91,7 +91,7 @@ def ler(c: sqlite3.Connection, sha: str) -> bytes:
         raise KeyError(f"artefato {sha} não registrado")
     if not row["caminho"]:
         raise FileNotFoundError(f"artefato {sha} registrado sem bruto guardado")
-    dado = (raiz() / "brutos" / row["caminho"]).read_bytes()
+    dado = (raiz(criar=False) / "brutos" / row["caminho"]).read_bytes()
     if hashlib.sha256(dado).hexdigest() != sha:
         raise ValueError(f"artefato {sha} adulterado no disco")
     return dado

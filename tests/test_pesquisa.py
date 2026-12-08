@@ -1620,3 +1620,90 @@ def test_revisao_t2_taxa_base_eua_tags_parciais_sem_ua_2027_cache_parcial_e_2013
     assert "vazia" in p13["entradas_congeladas"]["taxa_base"]["fonte"]
     assert "CY2014-CY" not in p13["entradas_congeladas"]["taxa_base"]["fonte"]
     c_2013.close()
+
+
+def test_banco_abrir_leitura_e_artefatos_ler_somente_leitura(tmp_path, monkeypatch):
+    import os
+    import sqlite3
+
+    # 1. Home ausente: abrir_leitura e raiz(criar=False) não criam nenhum diretório ou arquivo
+    home_ausente = tmp_path / "home_ausente"
+    monkeypatch.setenv("INVESTIR_HOME", str(home_ausente))
+    assert banco.raiz(criar=False) == home_ausente / "pesquisa"
+    assert banco.abrir_leitura() is None
+    assert not home_ausente.exists()
+
+    # 2. Arquivo ilegível / não-SQLite devolve None
+    home_corromp = tmp_path / "home_corromp"
+    (home_corromp / "pesquisa").mkdir(parents=True)
+    (home_corromp / "pesquisa" / "pesquisa.sqlite").write_bytes(b"nao e um banco sqlite")
+    monkeypatch.setenv("INVESTIR_HOME", str(home_corromp))
+    assert banco.abrir_leitura() is None
+
+    # 3. Diretório somente leitura: abrir_leitura e artefatos.ler funcionam sem criar pastas/arquivos
+    home_ro = tmp_path / "home_ro"
+    monkeypatch.setenv("INVESTIR_HOME", str(home_ro))
+    c_rw = banco.conectar()
+    sha = artefatos.registrar(c_rw, "https://exemplo.invalid/doc.txt", "cvm", b"bytes imutaveis")
+    c_rw.close()
+
+    pesq_dir = home_ro / "pesquisa"
+    modos: list[tuple[str, int]] = []
+    for root, dirs, files in os.walk(pesq_dir, topdown=False):
+        for nome in files:
+            p = os.path.join(root, nome)
+            modos.append((p, os.stat(p).st_mode))
+            os.chmod(p, 0o444)
+        for nome in dirs:
+            p = os.path.join(root, nome)
+            modos.append((p, os.stat(p).st_mode))
+            os.chmod(p, 0o555)
+    modos.append((str(pesq_dir), os.stat(pesq_dir).st_mode))
+    os.chmod(pesq_dir, 0o555)
+    modos.append((str(home_ro), os.stat(home_ro).st_mode))
+    os.chmod(home_ro, 0o555)
+
+    try:
+        antes = sorted(str(p) for p in home_ro.rglob("*"))
+        c_ro = banco.abrir_leitura()
+        assert c_ro is not None
+        try:
+            assert artefatos.ler(c_ro, sha) == b"bytes imutaveis"
+            with pytest.raises(KeyError):
+                artefatos.ler(c_ro, "0" * 64)
+            with pytest.raises(sqlite3.OperationalError):
+                c_ro.execute("DELETE FROM artefatos WHERE sha256=?", (sha,))
+        finally:
+            c_ro.close()
+        depois = sorted(str(p) for p in home_ro.rglob("*"))
+        assert depois == antes
+    finally:
+        for p, modo in reversed(modos):
+            os.chmod(p, modo)
+
+    # 4. artefatos.ler sem pasta brutos/ em diretório somente leitura levanta FileNotFoundError sem criar nada
+    home_sem_brutos = tmp_path / "home_sem_brutos"
+    (home_sem_brutos / "pesquisa").mkdir(parents=True)
+    db_sem = home_sem_brutos / "pesquisa" / "pesquisa.sqlite"
+    c_tmp = banco.conectar(db_sem)
+    sha_fake = "e" * 64
+    c_tmp.execute(
+        "INSERT INTO artefatos VALUES (?,?,?,?,?,?,?,?)",
+        (sha_fake, "https://exemplo.invalid/x", "cvm", "2025-01-01T00:00:00+00:00", 1, "text/plain",
+         f"{sha_fake[:2]}/{sha_fake}", ""),
+    )
+    c_tmp.commit()
+    c_tmp.close()
+    monkeypatch.setenv("INVESTIR_HOME", str(home_sem_brutos))
+    os.chmod(home_sem_brutos / "pesquisa", 0o555)
+    try:
+        c_ro2 = banco.abrir_leitura()
+        assert c_ro2 is not None
+        try:
+            with pytest.raises(FileNotFoundError):
+                artefatos.ler(c_ro2, sha_fake)
+            assert not (home_sem_brutos / "pesquisa" / "brutos").exists()
+        finally:
+            c_ro2.close()
+    finally:
+        os.chmod(home_sem_brutos / "pesquisa", 0o755)
