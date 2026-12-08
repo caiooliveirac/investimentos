@@ -1714,9 +1714,11 @@ def empresa(request: Request) -> Response:
         resumo_pesq.append(f'pacote congelado <code class="tr-ref">{e(str(pesq["pacote"].get("hash", ""))[:12])}</code>')
     elif pesq["triagem"] is not None:
         resumo_pesq.append("expectativa do preço pela última triagem")
+    frase_docs = epesq.frase_mudanca_documentos(pesq)
     quatro = _blocos(
         _lista(([f'Radar: {radar_html[0]}'] if radar_html else []) + ([f'Investigação: {inv_resumo[0]}'] if inv_resumo else [])
-               + ([f'Pesquisa: {" · ".join(resumo_pesq)}'] if resumo_pesq else []),
+               + ([f'Pesquisa: {" · ".join(resumo_pesq)}'] if resumo_pesq else [])
+               + ([frase_docs] if frase_docs else []),
                "Nada novo no radar, nas investigações nem na pesquisa."),
         _lista(temas_html, "Não está ligada a nenhum tema econômico por relação sustentada."),
         _lista(hip_html + lac_txt[:2],
@@ -1728,6 +1730,7 @@ def empresa(request: Request) -> Response:
 <div class="acoes-tese">{"".join(links)}</div></div></section>
 {quatro}
 {epesq.bloco_fatos(pesq)}
+{epesq.bloco_documentos_diff(pesq)}
 {epesq.bloco_dcf(pesq)}
 {epesq.bloco_premissas(pesq)}
 <section class="bloco"><div class="bloco-topo"><h2>Cadeias</h2><p>Relações desta empresa no grafo, com a evidência de cada uma.</p></div>{cadeia_html}</section>

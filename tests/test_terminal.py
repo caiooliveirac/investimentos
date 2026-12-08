@@ -534,3 +534,309 @@ def test_falsificadores_checar_aceita_gestora_peso_yyyymm_e_data_invalida(base, 
     assert res[id_g1]["valor"] == pytest.approx(0.08) and res[id_g1]["cumpriu"] is False
     assert res[id_g2]["valor"] == pytest.approx(0.03) and res[id_g2]["cumpriu"] is True
     assert res[id_g3]["valor"] is None and res[id_g3]["cumpriu"] is None
+
+
+# ------------------------------------------------------------------ documentos oficiais (issue #197)
+_PROIBIDOS_DOC = ("ordem", "order", "comprar", "vender", "buy", "sell", "trade", "executar", "enviar",
+                  "transferir", "pagar", "aplicar", "resgatar", "operar")
+_FRASE_DOC = "FORNECEDORES-CRITICOS-XYZ"
+_SENTINELA_DOC = "SENTINELA-99-BILHOES"
+_SENTINELA_ADUL = "SENTINELA_ADULTERADA_NAO_EXIBIR"
+
+_TEXTO_DFP_V1 = """[página 1]
+4. Fatores de Risco
+A companhia esta exposta a variacao cambial.
+
+[página 2]
+Projecoes e Estimativas
+Para 2026, a companhia projeta receita liquida de R$ 4,0 bilhoes.
+"""
+
+_TEXTO_DFP_V2 = f"""[página 1]
+4. Fatores de Risco
+A companhia esta exposta a variacao cambial e concentracao de {_FRASE_DOC}.
+
+[página 2]
+Projecoes e Estimativas
+Para 2026, a companhia projeta receita liquida de R$ 4,5 bilhoes.
+"""
+
+_TEXTO_MISTO_ANUAL = """[página 1]
+4. Fatores de Risco
+Risco anual estavel da companhia, sem numero novo.
+"""
+
+_TEXTO_MISTO_TRI = f"""[página 1]
+4. Fatores de Risco
+Risco trimestral com {_SENTINELA_DOC} que nao pode ser exibido.
+"""
+
+
+def _arquivos(raiz: Path) -> dict[str, bytes]:
+    if not raiz.exists():
+        return {}
+    return {str(p.relative_to(raiz)): p.read_bytes() for p in sorted(raiz.rglob("*")) if p.is_file()}
+
+
+def _run_pesquisa(argv, capsys):
+    from investir.pesquisa import cli as pcli
+
+    capsys.readouterr()
+    rc = pcli.main(argv)
+    out = capsys.readouterr().out
+    return rc, out
+
+
+def _run_terminal(argv, capsys):
+    from investir.terminal import cli
+
+    capsys.readouterr()
+    monkey_argv = ["investir-terminal", *argv]
+    antigo = sys.argv
+    sys.argv = monkey_argv
+    try:
+        rc = cli.main()
+    finally:
+        sys.argv = antigo
+    out = capsys.readouterr().out
+    return rc, out
+
+
+def test_cli_pesquisa_documentos_registrar_versoes_e_diff(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "home"
+    monkeypatch.setenv("INVESTIR_HOME", str(home))
+    fontes = tmp_path / "fontes"
+    fontes.mkdir()
+    (fontes / "dfp-v1.txt").write_text(_TEXTO_DFP_V1, encoding="utf-8")
+    (fontes / "dfp-v2.txt").write_text(_TEXTO_DFP_V2, encoding="utf-8")
+    (fontes / "misto-anual.txt").write_text(_TEXTO_MISTO_ANUAL, encoding="utf-8")
+    (fontes / "misto-tri.txt").write_text(_TEXTO_MISTO_TRI, encoding="utf-8")
+
+    rc, out = _run_pesquisa([
+        "documentos", "registrar", "--emissor", "cvm:5410", "--documento", "DFP-2025", "--tipo", "DFP",
+        "--arquivo", str(tmp_path / "nao-existe.txt"), "--url", "https://exemplo.test/ausente",
+        "--publicado-em", "2026-03-15", "--periodo-fim", "2025-12-31", "--periodo-tipo", "anual",
+    ], capsys)
+    assert rc == 1
+    assert json.loads(out)["status"] == "entrada_invalida"
+    assert not (home / "pesquisa").exists()
+
+    rc, out = _run_pesquisa(["documentos", "versoes", "WEGE3", "--json"], capsys)
+    assert rc == 0 and json.loads(out)["lacunas"][0]["codigo"] == "base_ausente"
+    rc, out = _run_pesquisa(["documentos", "diff", "WEGE3", "--json"], capsys)
+    assert rc == 0 and json.loads(out)["status"] == "base_ausente" and "Nada foi criado" in out
+    assert not (home / "pesquisa").exists()
+
+    def registrar(arquivo, documento, tipo, publicado, inicio, fim, periodo, titulo="DFP"):
+        return _run_pesquisa([
+            "documentos", "registrar", "WEGE3", "--documento", documento, "--tipo", tipo,
+            "--arquivo", str(arquivo), "--url", f"https://exemplo.test/{arquivo.name}",
+            "--publicado-em", publicado, "--periodo-inicio", inicio, "--periodo-fim", fim,
+            "--periodo-tipo", periodo, "--titulo", titulo,
+        ], capsys)
+
+    rc, out = registrar(fontes / "dfp-v1.txt", "DFP-2025", "DFP", "2026-03-15", "2024-01-01", "2024-12-31", "anual")
+    assert rc == 0
+    reg1 = json.loads(out)
+    assert set(reg1) >= {"id", "versao", "artefato_sha256", "publicado_em", "secoes_count"}
+    assert reg1["versao"] == 1 and reg1["publicado_em"] == "2026-03-15"
+    assert len(reg1["artefato_sha256"]) == 64 and reg1["secoes_count"] >= 1
+
+    rc, out = registrar(fontes / "dfp-v2.txt", "DFP-2025", "DFP", "2026-06-20", "2025-01-01", "2025-12-31", "anual",
+                        "DFP 2025")
+    assert rc == 0 and json.loads(out)["versao"] == 2
+    rc, out = registrar(fontes / "misto-anual.txt", "MISTO-PERIOD", "DFP", "2026-02-01", "2024-01-01", "2024-12-31",
+                        "anual", "Misto anual")
+    assert rc == 0
+    rc, out = registrar(fontes / "misto-tri.txt", "MISTO-PERIOD", "ITR", "2026-04-30", "2026-01-01", "2026-03-31",
+                        "trimestral", "Misto trimestral")
+    assert rc == 0
+
+    pesquisa_dir = home / "pesquisa"
+    fora = [p for p in home.rglob("*") if p.is_file() and "pesquisa" not in p.relative_to(home).parts]
+    assert fora == []
+    assert (pesquisa_dir / "pesquisa.sqlite").is_file()
+
+    rc, out = _run_pesquisa(["documentos", "versoes", "WEGE3", "--json"], capsys)
+    assert rc == 0
+    lista = json.loads(out)
+    assert lista["emissor"] == "cvm:5410" and lista["modo"] == "deterministico" and lista["chamadas_modelo"] == 0
+    assert {v["documento"] for v in lista["versoes"]} == {"DFP-2025", "MISTO-PERIOD"}
+    for v in lista["versoes"]:
+        assert {"versao", "documento", "publicado_em", "periodo", "artefato_sha256"} <= set(v)
+        assert set(v["periodo"]) == {"inicio", "fim", "tipo"}
+
+    rc, out = _run_pesquisa(["documentos", "versoes", "cvm:5410", "--documento", "DFP-2025"], capsys)
+    assert rc == 0 and "v1 DFP-2025" in out and "v2 DFP-2025" in out and reg1["artefato_sha256"] in out
+
+    rc, out = _run_pesquisa(["documentos", "diff", "WEGE3", "--documento", "DFP-2025", "--json"], capsys)
+    assert rc == 0
+    diff = json.loads(out)
+    assert diff["compativel"] is True and diff["modo"] == "deterministico" and diff["chamadas_modelo"] == 0
+    assert len(diff["diff_hash"]) == 64
+    assert any(_FRASE_DOC in json.dumps(s, ensure_ascii=False) for s in diff["secoes_alteradas"])
+    prova = next(p for s in diff["secoes_alteradas"] for p in s["provas"] if p.get("trecho") and _FRASE_DOC in p["trecho"])
+    assert prova["artefato_sha256"] and prova["secao_id"] and prova["pagina"] == 1
+    assert prova["localizador"] and prova["periodo"]["fim"] == "2025-12-31"
+    rc2, out2 = _run_pesquisa(["documentos", "diff", "WEGE3", "--documento", "DFP-2025", "--anterior", "v1",
+                               "--atual", "v2", "--json"], capsys)
+    assert rc2 == 0 and json.loads(out2)["diff_hash"] == diff["diff_hash"]
+
+    rc, out = _run_pesquisa(["documentos", "diff", "WEGE3", "--documento", "DFP-2025"], capsys)
+    assert rc == 0 and "Compatível: sim" in out and _FRASE_DOC in out and "página=1" in out
+
+    rc, out = _run_pesquisa(["documentos", "diff", "WEGE3", "--documento", "MISTO-PERIOD", "--json"], capsys)
+    assert rc == 0
+    inc = json.loads(out)
+    assert inc["compativel"] is False and inc["status"] == "periodo_incompativel"
+    assert inc["secoes_alteradas"] == [] and _SENTINELA_DOC not in out
+    assert any(l.get("codigo") for l in inc["lacunas"])
+
+    rc, out = _run_pesquisa(["documentos", "diff", "WEGE3", "--documento", "DFP-2025", "--anterior", "v9",
+                             "--atual", "v2", "--json"], capsys)
+    assert rc == 1 and json.loads(out)["status"] == "versao_inexistente"
+
+    rc, out = _run_pesquisa(["documentos", "diff", "WEGE3", "--documento", "DFP-2025", "--anterior", "v1",
+                             "--atual", "v2", "--em", "2026-03-16", "--json"], capsys)
+    assert rc == 1
+    corte = json.loads(out)
+    assert corte["status"] == "versao_fora_do_corte" and _FRASE_DOC not in out
+
+    rc, out = _run_pesquisa(["documentos", "diff", "WEGE3", "--documento", "DFP-2025", "--max-secoes", "0", "--json"],
+                            capsys)
+    assert rc == 0
+    teto = json.loads(out)
+    assert teto["secoes_nao_lidas"] and teto["secoes_alteradas"] == []
+
+    rc, out = _run_pesquisa(["documentos", "versoes", "ZZZZ9", "--json"], capsys)
+    assert rc == 1 and "ZZZZ9" in out
+
+
+def test_cli_terminal_documentos_nao_cria_nem_altera_pesquisa(tmp_path, monkeypatch, capsys):
+    from investir.pesquisa import banco as pbanco
+    from investir.pesquisa import documentos as docs
+
+    home = tmp_path / "home"
+    monkeypatch.setenv("INVESTIR_HOME", str(home))
+    vazio = tmp_path / "vazio"
+    monkeypatch.setenv("INVESTIR_HOME", str(vazio))
+    rc, out = _run_terminal(["documentos", "versoes", "WEGE3", "--json"], capsys)
+    assert rc == 0
+    assert json.loads(out)["lacunas"][0]["codigo"] == "base_ausente"
+    assert "Nada foi criado" in out
+    rc, out = _run_terminal(["documentos", "diff", "WEGE3"], capsys)
+    assert rc == 0 and "base_ausente" in out and not vazio.exists()
+
+    monkeypatch.setenv("INVESTIR_HOME", str(home))
+    with pbanco.conectar() as c:
+        v1 = docs.registrar_versao(
+            c, emissor="cvm:5410", documento="DFP-2025", documento_tipo="DFP",
+            conteudo=_TEXTO_DFP_V1.encode(), url="https://exemplo.test/dfp-v1",
+            publicado_em="2026-03-15", periodo_inicio="2024-01-01", periodo_fim="2024-12-31", periodo_tipo="anual",
+            titulo="DFP v1",
+        )
+        v2 = docs.registrar_versao(
+            c, emissor="cvm:5410", documento="DFP-2025", documento_tipo="DFP",
+            conteudo=_TEXTO_DFP_V2.encode(), url="https://exemplo.test/dfp-v2",
+            publicado_em="2026-06-20", periodo_inicio="2025-01-01", periodo_fim="2025-12-31", periodo_tipo="anual",
+            titulo="DFP v2",
+        )
+    sqlite = home / "pesquisa" / "pesquisa.sqlite"
+    antes = sqlite.read_bytes()
+    arvore = _arquivos(home / "pesquisa")
+
+    rc, out = _run_terminal(["documentos", "versoes", "WEGE3", "--documento", "DFP-2025", "--json"], capsys)
+    assert rc == 0
+    lista = json.loads(out)
+    assert [v["versao"] for v in lista["versoes"]] == [1, 2]
+    assert lista["versoes"][1]["artefato_sha256"] == v2.artefato_sha256
+
+    rc, out = _run_terminal(["documentos", "diff", "cvm:5410", "--documento", "DFP-2025", "--json"], capsys)
+    assert rc == 0
+    diff = json.loads(out)
+    assert diff["compativel"] is True and len(diff["diff_hash"]) == 64 and _FRASE_DOC in out
+    assert sqlite.read_bytes() == antes and _arquivos(home / "pesquisa") == arvore
+
+    rc, out = _run_terminal(["documentos", "diff", "WEGE3", "--anterior", "v9", "--atual", "1", "--json"], capsys)
+    assert rc == 1 and json.loads(out)["status"] == "versao_inexistente"
+    rc, out = _run_terminal(["documentos", "versoes", "ZZZZ9", "--json"], capsys)
+    assert rc == 1 and json.loads(out)["status"] == "emissor_desconhecido"
+    assert sqlite.read_bytes() == antes and _arquivos(home / "pesquisa") == arvore
+
+    bruto = home / "pesquisa" / "brutos" / v2.artefato_sha256[:2] / v2.artefato_sha256
+    bruto.write_bytes(f"{_SENTINELA_ADUL}\n".encode())
+    rc, out = _run_terminal(["documentos", "diff", "WEGE3", "--documento", "DFP-2025", "--anterior", v1.id,
+                             "--atual", v2.id, "--json"], capsys)
+    assert rc == 0
+    recusa = json.loads(out)
+    assert recusa["compativel"] is False and recusa["status"] == "artefato_invalido"
+    assert recusa["secoes_alteradas"] == [] and _SENTINELA_ADUL not in out and "adulterado" in out
+    assert sqlite.read_bytes() == antes
+
+
+def test_mcp_documentos_somente_leitura_sem_verbo_de_execucao(tmp_path, monkeypatch):
+    from investir.pesquisa import banco as pbanco
+    from investir.pesquisa import documentos as docs
+    from investir.pesquisa.ferramentas import pesquisa_diff_documentos, pesquisa_documentos_versoes
+
+    nomes = {"pesquisa_documentos_versoes", "pesquisa_diff_documentos"}
+    tools = [t for t in asyncio.run(server.mcp.list_tools()) if t.name in nomes]
+    assert {t.name for t in tools} == nomes
+    assert all(t.annotations.readOnlyHint and not t.annotations.openWorldHint for t in tools)
+    for t in tools:
+        texto = f"{t.name} {t.description or ''}".lower()
+        assert not any(p in texto for p in _PROIBIDOS_DOC), texto
+
+    ausente = tmp_path / "ausente"
+    monkeypatch.setenv("INVESTIR_HOME", str(ausente))
+
+    async def chamar(nome, **kw):
+        r = await server.mcp.call_tool(nome, kw)
+        return json.loads(r[0][0].text) if isinstance(r, tuple) else json.loads(r[0].text)
+
+    lista = asyncio.run(chamar("pesquisa_documentos_versoes", emissor_ou_ticker="WEGE3"))
+    diff = asyncio.run(chamar("pesquisa_diff_documentos", emissor_ou_ticker="WEGE3"))
+    assert lista["lacunas"][0]["codigo"] == "base_ausente" and lista["versoes"] == []
+    assert diff["status"] == "base_ausente" and diff["modo"] == "deterministico" and diff["chamadas_modelo"] == 0
+    assert not ausente.exists()
+    direto = pesquisa_documentos_versoes("cvm:5410")
+    assert direto["lacunas"][0]["codigo"] == "base_ausente" and not ausente.exists()
+    assert pesquisa_diff_documentos("cvm:5410")["status"] == "base_ausente"
+
+    home = tmp_path / "home"
+    monkeypatch.setenv("INVESTIR_HOME", str(home))
+    with pbanco.conectar() as c:
+        docs.registrar_versao(
+            c, emissor="cvm:5410", documento="DFP-2025", documento_tipo="DFP",
+            conteudo=_TEXTO_DFP_V1.encode(), url="https://exemplo.test/dfp-v1",
+            publicado_em="2026-03-15", periodo_inicio="2024-01-01", periodo_fim="2024-12-31", periodo_tipo="anual",
+        )
+        docs.registrar_versao(
+            c, emissor="cvm:5410", documento="DFP-2025", documento_tipo="DFP",
+            conteudo=_TEXTO_DFP_V2.encode(), url="https://exemplo.test/dfp-v2",
+            publicado_em="2026-06-20", periodo_inicio="2025-01-01", periodo_fim="2025-12-31", periodo_tipo="anual",
+        )
+        docs.registrar_versao(
+            c, emissor="cvm:5410", documento="MISTO-PERIOD", documento_tipo="DFP",
+            conteudo=_TEXTO_MISTO_ANUAL.encode(), url="https://exemplo.test/misto-a",
+            publicado_em="2026-02-01", periodo_inicio="2024-01-01", periodo_fim="2024-12-31", periodo_tipo="anual",
+        )
+        docs.registrar_versao(
+            c, emissor="cvm:5410", documento="MISTO-PERIOD", documento_tipo="ITR",
+            conteudo=_TEXTO_MISTO_TRI.encode(), url="https://exemplo.test/misto-t",
+            publicado_em="2026-04-30", periodo_inicio="2026-01-01", periodo_fim="2026-03-31", periodo_tipo="trimestral",
+        )
+    antes = (home / "pesquisa" / "pesquisa.sqlite").read_bytes()
+    arvore = _arquivos(home / "pesquisa")
+    diff = asyncio.run(chamar(
+        "pesquisa_diff_documentos", emissor_ou_ticker="WEGE3", documento="DFP-2025",
+        versao_anterior="v1", versao_atual="v2",
+    ))
+    assert diff["compativel"] is True and diff["modo"] == "deterministico" and len(diff["diff_hash"]) == 64
+    assert _FRASE_DOC in json.dumps(diff["secoes_alteradas"], ensure_ascii=False)
+    assert "mudancas_materiais" in diff and "guidance_comparacoes" in diff and "recusas" in diff
+    inc = pesquisa_diff_documentos("cvm:5410", documento="MISTO-PERIOD")
+    assert inc["compativel"] is False and inc["status"] == "periodo_incompativel"
+    assert _SENTINELA_DOC not in json.dumps(inc, ensure_ascii=False)
+    assert (home / "pesquisa" / "pesquisa.sqlite").read_bytes() == antes
+    assert _arquivos(home / "pesquisa") == arvore
