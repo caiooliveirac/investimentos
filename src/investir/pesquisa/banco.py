@@ -81,13 +81,164 @@ CREATE TABLE IF NOT EXISTS ingestao_sec_execucoes (
     motivo TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS ingestao_sec_execucoes_cik ON ingestao_sec_execucoes(cik, id);
+
+-- Versões imutáveis de documentos oficiais CVM/SEC por emissor, chave lógica e hash do bruto.
+-- Guardas de só acréscimo (triggers) aplicam-se apenas a estas tabelas aditivas.
+CREATE TABLE IF NOT EXISTS documento_versoes (
+    id TEXT PRIMARY KEY,
+    emissor TEXT NOT NULL,
+    provedor TEXT NOT NULL CHECK (provedor IN ('cvm', 'sec')),
+    documento TEXT NOT NULL CHECK (length(documento) > 0),
+    documento_tipo TEXT NOT NULL CHECK (documento_tipo IN (
+        '10-K', '10-K/A', '10-Q', '10-Q/A', '20-F', '20-F/A', '40-F', '8-K',
+        'DFP', 'ITR', 'FRE', 'IPE'
+    )),
+    versao INTEGER NOT NULL CHECK (versao >= 1),
+    versao_fonte TEXT NOT NULL DEFAULT '',
+    artefato_sha256 TEXT NOT NULL CHECK (length(artefato_sha256) = 64 AND artefato_sha256 NOT GLOB '*[^0-9a-f]*'),
+    url TEXT NOT NULL CHECK (length(url) > 0),
+    formato TEXT NOT NULL CHECK (formato IN ('pdf', 'html', 'txt')),
+    titulo TEXT NOT NULL DEFAULT '',
+    publicado_em TEXT NOT NULL CHECK (date(publicado_em) IS NOT NULL AND date(publicado_em) = publicado_em),
+    periodo_inicio TEXT CHECK (periodo_inicio IS NULL OR (date(periodo_inicio) IS NOT NULL AND date(periodo_inicio) = periodo_inicio)),
+    periodo_fim TEXT NOT NULL CHECK (date(periodo_fim) IS NOT NULL AND date(periodo_fim) = periodo_fim),
+    periodo_tipo TEXT NOT NULL CHECK (periodo_tipo IN ('anual', 'trimestral', 'semestral', 'pontual', 'eventual')),
+    secoes_sha256 TEXT NOT NULL CHECK (length(secoes_sha256) = 64 AND secoes_sha256 NOT GLOB '*[^0-9a-f]*'),
+    secoes_count INTEGER NOT NULL CHECK (secoes_count >= 0),
+    registrado_em TEXT NOT NULL,
+    CHECK (
+        (provedor = 'cvm'
+         AND emissor GLOB 'cvm:[0-9]*'
+         AND length(emissor) > 4
+         AND substr(emissor, 5, 1) <> '0'
+         AND substr(emissor, 5) NOT GLOB '*[^0-9]*'
+         AND CAST(substr(emissor, 5) AS INTEGER) > 0)
+        OR
+        (provedor = 'sec'
+         AND emissor GLOB 'sec:[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
+         AND substr(emissor, 5) <> '0000000000')
+    ),
+    CHECK (
+        (provedor = 'cvm' AND documento_tipo IN ('DFP', 'ITR', 'FRE', 'IPE'))
+        OR
+        (provedor = 'sec' AND documento_tipo IN ('10-K', '10-K/A', '10-Q', '10-Q/A', '20-F', '20-F/A', '40-F', '8-K'))
+    ),
+    CHECK (periodo_inicio IS NULL OR periodo_inicio <= periodo_fim),
+    UNIQUE (emissor, documento, versao),
+    UNIQUE (emissor, documento, artefato_sha256)
+);
+CREATE INDEX IF NOT EXISTS documento_versoes_emissor
+    ON documento_versoes(emissor, documento, publicado_em, versao);
+CREATE INDEX IF NOT EXISTS documento_versoes_artefato
+    ON documento_versoes(artefato_sha256);
+
+CREATE TABLE IF NOT EXISTS documento_secoes (
+    versao_id TEXT NOT NULL REFERENCES documento_versoes(id),
+    ordem INTEGER NOT NULL CHECK (ordem >= 1),
+    secao_id TEXT NOT NULL CHECK (length(secao_id) > 0),
+    titulo TEXT NOT NULL,
+    categoria TEXT NOT NULL CHECK (categoria IN ('riscos', 'guidance', 'receita_geografia', 'arrendamentos', 'geral')),
+    pagina_inicio INTEGER CHECK (pagina_inicio IS NULL OR pagina_inicio >= 1),
+    pagina_fim INTEGER CHECK (pagina_fim IS NULL OR (pagina_inicio IS NOT NULL AND pagina_fim >= pagina_inicio)),
+    localizador TEXT NOT NULL,
+    hash_secao TEXT NOT NULL CHECK (length(hash_secao) = 64 AND hash_secao NOT GLOB '*[^0-9a-f]*'),
+    caracteres INTEGER NOT NULL CHECK (caracteres >= 0),
+    PRIMARY KEY (versao_id, ordem)
+);
+CREATE INDEX IF NOT EXISTS documento_secoes_secao
+    ON documento_secoes(versao_id, secao_id);
+
+CREATE TRIGGER IF NOT EXISTS documento_versoes_update
+BEFORE UPDATE ON documento_versoes
+BEGIN
+    SELECT RAISE(ABORT, 'só acréscimo');
+END;
+
+CREATE TRIGGER IF NOT EXISTS documento_versoes_delete
+BEFORE DELETE ON documento_versoes
+BEGIN
+    SELECT RAISE(ABORT, 'só acréscimo');
+END;
+
+CREATE TRIGGER IF NOT EXISTS documento_secoes_update
+BEFORE UPDATE ON documento_secoes
+BEGIN
+    SELECT RAISE(ABORT, 'só acréscimo');
+END;
+
+CREATE TRIGGER IF NOT EXISTS documento_secoes_delete
+BEFORE DELETE ON documento_secoes
+BEGIN
+    SELECT RAISE(ABORT, 'só acréscimo');
+END;
+
+CREATE TRIGGER IF NOT EXISTS documento_versoes_exige_artefato
+BEFORE INSERT ON documento_versoes
+BEGIN
+    SELECT RAISE(ABORT, 'artefato inexistente ou provedor divergente')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM artefatos a
+        WHERE a.sha256 = NEW.artefato_sha256
+          AND a.provedor = NEW.provedor
+    );
+END;
+
+CREATE TRIGGER IF NOT EXISTS documento_secoes_exige_versao
+BEFORE INSERT ON documento_secoes
+BEGIN
+    SELECT RAISE(ABORT, 'versão de documento inexistente')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM documento_versoes v
+        WHERE v.id = NEW.versao_id
+    );
+END;
 """
 
 
-def raiz() -> Path:
-    p = config.home() / "pesquisa"
-    (p / "brutos").mkdir(parents=True, exist_ok=True)
+def raiz(criar: bool = True) -> Path:
+    p = config.home(criar=criar) / "pesquisa"
+    if criar:
+        (p / "brutos").mkdir(parents=True, exist_ok=True)
     return p
+
+
+def _banco_ilegivel(exc: BaseException) -> bool:
+    """Arquivo que não é SQLite ou imagem corrompida. Erro de SQL (subclasse) continua subindo."""
+    return type(exc) is sqlite3.DatabaseError
+
+
+def abrir_leitura(caminho: Path | None = None) -> sqlite3.Connection | None:
+    """Abre pesquisa.sqlite em modo somente leitura (?mode=ro) sem criar pastas ou arquivos."""
+    p = Path(caminho if caminho is not None else raiz(criar=False) / "pesquisa.sqlite").resolve()
+    if not p.is_file():
+        return None
+    try:
+        c = sqlite3.connect(p.as_uri() + "?mode=ro", uri=True, timeout=30)
+    except sqlite3.OperationalError:
+        if not p.exists():
+            return None
+        raise
+    except sqlite3.DatabaseError as exc:
+        if _banco_ilegivel(exc):
+            return None
+        raise
+    try:
+        c.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+    except sqlite3.OperationalError:
+        c.close()
+        if not p.exists():
+            return None
+        raise
+    except sqlite3.DatabaseError as exc:
+        c.close()
+        if _banco_ilegivel(exc):
+            return None
+        raise
+    except BaseException:
+        c.close()
+        raise
+    c.row_factory = sqlite3.Row
+    return c
 
 
 def conectar(caminho: Path | None = None) -> sqlite3.Connection:

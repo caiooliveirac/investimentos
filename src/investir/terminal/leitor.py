@@ -12,6 +12,7 @@ import re
 
 from pydantic import Field, ValidationError
 
+from ..pesquisa import mudancas as pesquisa_mudancas
 from ..teses.modelo import Registro
 from . import modelos
 from ..teses.evidencia import normalizar
@@ -145,3 +146,23 @@ def extrair_arestas(c, documento: dict, nos_alvo: list[str], conta: modelos.Cont
         nota=f"proposta por leitor:{modelo}; trecho conferido pelo validador",
     ) for p in aceitas]
     return {"arestas": arestas, "recusadas": recusadas, "chamada": registro, "autor": f"leitor:{modelo}"}
+
+
+def validar_mudancas_secao(
+    resposta,
+    *,
+    versao_anterior,
+    secoes_anteriores,
+    versao_atual,
+    secoes_atuais,
+    max_bytes: int = modelos.SAIDA_MAX,
+) -> pesquisa_mudancas.ResultadoValidacao:
+    """Ponte mecânica determinística (0 chamadas de modelo) delegando a `pesquisa.mudancas.validar_mudancas`."""
+    return pesquisa_mudancas.validar_mudancas(
+        resposta,
+        versao_anterior=versao_anterior,
+        secoes_anteriores=secoes_anteriores,
+        versao_atual=versao_atual,
+        secoes_atuais=secoes_atuais,
+        max_bytes=max_bytes,
+    )

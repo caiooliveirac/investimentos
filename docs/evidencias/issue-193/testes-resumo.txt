@@ -1,0 +1,17 @@
+# Resumo de execuções de teste — Issue #193 (commit d2cd12d)
+
+## 1. Testes focados
+Comando: uv run pytest -q tests/test_documentos_diff.py tests/test_pesquisa.py
+Resultado: 123 passed in 23.70s
+
+## 2. Suíte completa
+Comando: uv run pytest -q
+Resultado: 1039 passed, 1 skipped, 1 warning in 239.87s (0:03:59)
+Observação: 1 warning pré-existente em tests/test_catalisadores.py:20 (StarletteDeprecationWarning).
+
+## 3. Verificações estáticas / PR
+Comando: git diff --check origin/mission/192
+Resultado: ok (código 0)
+
+Comando: python3 scripts/checar_pr.py --base origin/mission/192
+Resultado: git diff --check: ok | Segredos/dados locais: 764 arquivos; 0 ocorrências.

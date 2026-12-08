@@ -1072,3 +1072,127 @@ def test_rotulo_de_artefato_escapa_url_e_tipo(home):
     assert "Documento guardado (sem endereço)" in html
     assert '<details class="campo-avancado largo">' in html
     assert '<details class="campo-avancado largo" open>' not in html
+
+
+def test_interoperabilidade_documentos_mudancas_com_teses_evidencia_pdf_e_html(home):
+    import io
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    from investir.pesquisa import banco as pbanco, documentos as pdoc, mudancas as pmud
+    from investir.teses.evidencia import pagina_do_trecho, texto_html, texto_pdf
+    from investir.teses.modelo import Citacao
+
+    def montar_pdf(paginas: list[list[str]]) -> bytes:
+        pdf = PdfWriter()
+        for linhas in paginas:
+            page = pdf.add_blank_page(width=612, height=792)
+            font = pdf._add_object(DictionaryObject({
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            }))
+            page[NameObject("/Resources")] = DictionaryObject({
+                NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+            })
+            cmds = ["BT", "/F1 11 Tf", "50 740 Td", "16 TL"]
+            for i, linha in enumerate(linhas):
+                esc = linha.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+                cmds.append(f"({esc}) Tj" if i == 0 else f"T* ({esc}) Tj")
+            cmds.append("ET")
+            stream = DecodedStreamObject()
+            stream.set_data("\n".join(cmds).encode("latin-1"))
+            page[NameObject("/Contents")] = pdf._add_object(stream)
+        buf = io.BytesIO()
+        pdf.write(buf)
+        return buf.getvalue()
+
+    raiz_teses = home / "teses" / "artefatos"
+    pdf_v1 = montar_pdf([
+        ["4. Fatores de Risco", "Risco cambial monitorado anualmente."],
+        ["Nota Explicativa 14 - Arrendamentos", "Passivo de arrendamento IFRS 16: R$ 100 milhoes."],
+    ])
+    pdf_v2 = montar_pdf([
+        ["4. Fatores de Risco", "Risco cambial e risco de concentracao de clientes."],
+        ["Nota Explicativa 14 - Arrendamentos", "Passivo de arrendamento IFRS 16: R$ 135 milhoes."],
+    ])
+    html_v1 = (
+        b"<html><body>"
+        b"<h1>Item 1A. Risk Factors</h1><p>Supply constraints in semiconductors.</p>"
+        b"<h1>Item 7. Outlook</h1><p>Full-year 2026 revenue guidance is $10.0 billion.</p>"
+        b"</body></html>"
+    )
+    html_v2 = (
+        b"<html><body>"
+        b"<h1>Item 1A. Risk Factors</h1><p>Supply constraints and export tariff exposure in semiconductors.</p>"
+        b"<h1>Item 7. Outlook</h1><p>Full-year 2026 revenue guidance is $11.5 billion.</p>"
+        b"</body></html>"
+    )
+
+    with closing(pbanco.conectar()) as cp:
+        vp1 = pdoc.registrar_versao(
+            cp, emissor="cvm:5410", documento="DFP-2025", documento_tipo="DFP", conteudo=pdf_v1,
+            url="https://dados.cvm.gov.br/dfp_v1.pdf",
+            publicado_em="2026-02-20", periodo_inicio="2025-01-01", periodo_fim="2025-12-31", periodo_tipo="anual",
+        )
+        vp2 = pdoc.registrar_versao(
+            cp, emissor="cvm:5410", documento="DFP-2025", documento_tipo="DFP", conteudo=pdf_v2,
+            url="https://dados.cvm.gov.br/dfp_v2.pdf",
+            publicado_em="2026-03-10", periodo_inicio="2025-01-01", periodo_fim="2025-12-31", periodo_tipo="anual",
+        )
+        dp = pdoc.diff_versoes(cp, vp1.id, vp2.id)
+        sp1 = pdoc.normalizar_secoes(pdf_v1, formato="pdf", documento_rotulo="DFP-2025")
+        sp2 = pdoc.normalizar_secoes(pdf_v2, formato="pdf", documento_rotulo="DFP-2025")
+        res_pdf = pmud.analisar_diff_materiais(
+            dp, versao_anterior=vp1, secoes_anteriores=sp1, versao_atual=vp2, secoes_atuais=sp2
+        )
+
+        vh1 = pdoc.registrar_versao(
+            cp, emissor="sec:0000789019", documento="10-K-2025", documento_tipo="10-K", conteudo=html_v1,
+            url="https://www.sec.gov/10k_v1.htm",
+            publicado_em="2026-02-15", periodo_inicio="2025-01-01", periodo_fim="2025-12-31", periodo_tipo="anual",
+        )
+        vh2 = pdoc.registrar_versao(
+            cp, emissor="sec:0000789019", documento="10-K-2025", documento_tipo="10-K/A", conteudo=html_v2,
+            url="https://www.sec.gov/10k_v2.htm",
+            publicado_em="2026-03-01", periodo_inicio="2025-01-01", periodo_fim="2025-12-31", periodo_tipo="anual",
+        )
+        dh = pdoc.diff_versoes(cp, vh1.id, vh2.id)
+        sh1 = pdoc.normalizar_secoes(html_v1, formato="html", documento_rotulo="10-K")
+        sh2 = pdoc.normalizar_secoes(html_v2, formato="html", documento_rotulo="10-K/A")
+        res_html = pmud.analisar_diff_materiais(
+            dh, versao_anterior=vh1, secoes_anteriores=sh1, versao_atual=vh2, secoes_atuais=sh2
+        )
+
+    assert len(res_pdf.mudancas) >= 2 and res_pdf.recusadas == []
+    assert len(res_html.mudancas) >= 2 and res_html.recusadas == []
+
+    # Guarda PDF e HTML na oficina de teses e confere cada prova produzida por mudancas
+    meta_pdf = guardar(pdf_v2, "pdf", vp2.url, raiz_teses)
+    txt_pdf = texto_pdf(pdf_v2)
+    assert meta_pdf["sha256"] == vp2.artefato_sha256
+    for idx, m in enumerate(res_pdf.mudancas, 1):
+        assert m.prova_atual is not None
+        assert localizar(m.prova_atual.trecho, txt_pdf)
+        assert pagina_do_trecho(m.prova_atual.trecho, txt_pdf) == m.prova_atual.pagina
+        cit = Citacao(
+            id=f"c{idx}", gestora="CVM", documento="cvm", titulo="DFP 2025",
+            publicado_em=m.prova_atual.publicado_em, trecho=m.prova_atual.trecho,
+            localizador=m.prova_atual.localizador, artefato_sha256=m.prova_atual.artefato_sha256,
+        )
+        conf = conferir_citacao(cit, raiz_teses)
+        assert conf["estado"] == "conferida" and conf["pagina"] == m.prova_atual.pagina
+
+    meta_html = guardar(html_v2, "html", vh2.url, raiz_teses)
+    txt_html = texto_html(html_v2)
+    assert meta_html["sha256"] == vh2.artefato_sha256
+    for idx, m in enumerate(res_html.mudancas, 10):
+        assert m.prova_atual is not None
+        assert localizar(m.prova_atual.trecho, txt_html)
+        cit = Citacao(
+            id=f"c{idx}", gestora="SEC", documento="relatorio", titulo="10-K/A 2025",
+            publicado_em=m.prova_atual.publicado_em, trecho=m.prova_atual.trecho,
+            localizador=m.prova_atual.localizador, artefato_sha256=m.prova_atual.artefato_sha256,
+        )
+        conf = conferir_citacao(cit, raiz_teses)
+        assert conf["estado"] == "conferida"

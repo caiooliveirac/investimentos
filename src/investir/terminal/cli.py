@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .. import execucoes
 from ..pesquisa import banco as pesquisa
+from ..pesquisa import consulta_documentos as cdocs
 from ..teses import oficina
 from . import banco, cadeias, carga, explorador, falsificadores
 from .modelo import NAO_E_RECOMENDACAO
@@ -57,6 +58,7 @@ def _parser():
     checar.add_argument("--registrar-rodada", action="store_true", help="registra o resumo operacional da checagem")
 
     _parser_entrega2(grupos)
+    _parser_documentos(grupos)
 
     for cmd in consultas:
         cmd.add_argument("--data", type=date.fromisoformat)
@@ -105,6 +107,73 @@ def _parser_entrega2(grupos):
     voz.add_argument("--desde")
     for g in (carregar, sic, trabalhar, custos):
         g.add_argument("--json", action="store_true")
+
+
+def _parser_documentos(grupos):
+    """Somente leitura: não cria nem escreve em pesquisa/."""
+    docs = grupos.add_parser("documentos", help="versões e diff de documentos oficiais já gravados")
+    sub = docs.add_subparsers(dest="comando", required=True)
+    ver = sub.add_parser("versoes", help="lista versões armazenadas")
+    ver.add_argument("emissor_ou_ticker")
+    ver.add_argument("--documento")
+    dif = sub.add_parser("diff", help="diff determinístico entre duas versões")
+    dif.add_argument("emissor_ou_ticker")
+    dif.add_argument("--documento")
+    dif.add_argument("--anterior")
+    dif.add_argument("--atual")
+    dif.add_argument("--max-secoes", type=int, default=None)
+    for cmd in (ver, dif):
+        cmd.add_argument("--data", help="corte de publicação YYYY-MM-DD; no diff, também a data-base do guidance")
+        cmd.add_argument("--json", action="store_true")
+
+
+def _documentos_main(args) -> int:
+    como_json = bool(args.json or args.json_global)
+    try:
+        data = cdocs.validar_data(args.data, "--data")
+        c = pesquisa.abrir_leitura()
+        try:
+            if c is None:
+                payload = cdocs.base_ausente_lista(getattr(args, "documento", None), data) if args.comando == "versoes" \
+                    else cdocs.base_ausente_diff()
+            else:
+                try:
+                    emissor = cdocs.resolver_emissor(c, args.emissor_ou_ticker, em=data)
+                except LookupError as exc:
+                    payload = cdocs.erro_diff(str(exc), status="emissor_desconhecido")
+                    _emitir_doc(payload, como_json, args.comando)
+                    return 1
+                except ValueError as exc:
+                    payload = cdocs.erro_diff(str(exc))
+                    _emitir_doc(payload, como_json, args.comando)
+                    return 1
+                if args.comando == "versoes":
+                    payload = cdocs.listar_consulta(c, emissor, documento=args.documento, ate=data)
+                else:
+                    payload = cdocs.diff_consulta(
+                        c, emissor, documento=args.documento, anterior=args.anterior, atual=args.atual,
+                        max_secoes=args.max_secoes, em=data,
+                    )
+        finally:
+            if c is not None:
+                c.close()
+    except ValueError as exc:
+        payload = cdocs.erro_diff(str(exc))
+        _emitir_doc(payload, como_json, args.comando)
+        return 1
+    _emitir_doc(payload, como_json, args.comando)
+    if args.comando == "versoes":
+        return 1 if payload.get("lacunas") and payload.get("status") == "emissor_desconhecido" else 0
+    return cdocs.codigo_diff(payload)
+
+
+def _emitir_doc(payload: dict, como_json: bool, comando: str) -> None:
+    if como_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+    elif comando == "versoes":
+        print(cdocs.texto_versoes(payload))
+    else:
+        print(cdocs.texto_diff(payload))
 
 
 def _sem_investigacao(inv_id: int) -> dict:
@@ -355,6 +424,8 @@ def _imprimir_descoberta(r):
 def main():
     parser = _parser()
     args = parser.parse_args()
+    if args.grupo == "documentos":
+        return _documentos_main(args)
     if args.grupo == "trabalhar":
         try:
             with execucoes.registrar("terminal") as registro:

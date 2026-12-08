@@ -2911,3 +2911,195 @@ def test_setor_renderizacao_candidatos_e_empresa(painel, terminal_demo, slug, ro
     if slug:
         assert f"<code>{paginas.e(slug)}</code>" in cab
     assert '<code>Fonte &lt;b&gt;&quot;artificial&quot;&lt;/b&gt;</code>' in cab
+
+
+# ------------------------------------------------------------------ documentos oficiais na ficha (issue #197)
+_FRASE_DOC = "FORNECEDORES-CRITICOS-XYZ"
+_SENTINELA_INC = "SENTINELA-99-BILHOES"
+_SENTINELA_ADUL = "SENTINELA_ADULTERADA_NAO_EXIBIR"
+_FRASE_SOME = "FRASE-ORIGINAL-NAO-EXIBIR-ADULTERADA"
+
+
+def _arvore(raiz):
+    if not raiz.exists():
+        return {}
+    return {str(p.relative_to(raiz)): p.read_bytes() for p in sorted(raiz.rglob("*")) if p.is_file()}
+
+
+def _pesquisa_conn():
+    from investir.pesquisa import banco as pbanco
+    return pbanco.conectar()
+
+
+def _emissor_doc(eid, nome, ticker):
+    c = _pesquisa_conn()
+    try:
+        c.execute(
+            "INSERT OR REPLACE INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+            (eid, nome, "BR", "BRL", None, None, json.dumps([ticker]), "fixture #197"),
+        )
+        c.commit()
+    finally:
+        c.close()
+
+
+def _versao_doc(emissor, documento, tipo, texto, url, publicado, inicio, fim, periodo, titulo=""):
+    from investir.pesquisa import documentos as docs
+
+    c = _pesquisa_conn()
+    try:
+        return docs.registrar_versao(
+            c, emissor=emissor, documento=documento, documento_tipo=tipo, conteudo=texto.encode(),
+            url=url, publicado_em=publicado, periodo_inicio=inicio, periodo_fim=fim, periodo_tipo=periodo,
+            titulo=titulo,
+        )
+    finally:
+        c.close()
+
+
+def test_ficha_documentos_diff_prova_lacuna_xss_e_sqlite_intacto(painel, cliente, chave, home):
+    """GET /empresas/{ticker} mostra o diff determinístico e não escreve em pesquisa/."""
+    import re
+    dfp_v1 = (
+        "[página 1]\n4. Fatores de Risco\nA companhia esta exposta a variacao cambial.\n\n"
+        "[página 2]\nProjecoes e Estimativas\nPara 2026, a companhia projeta receita liquida de R$ 4,0 bilhoes.\n"
+    )
+    dfp_v2 = (
+        "[página 1]\n4. Fatores de Risco\n"
+        f"A companhia esta exposta a variacao cambial e concentracao de {_FRASE_DOC}.\n\n"
+        "[página 2]\nProjecoes e Estimativas\nPara 2026, a companhia projeta receita liquida de R$ 4,5 bilhoes.\n"
+    )
+    _emissor_doc("cvm:1971", "Doc Fixture", "DOCX3")
+    _versao_doc("cvm:1971", "DFP-DOCX", "DFP", dfp_v1, "https://exemplo.test/docx-v1",
+                "2026-03-15", "2024-01-01", "2024-12-31", "anual", "DFP 2024")
+    _versao_doc("cvm:1971", "DFP-DOCX", "DFP", dfp_v2, "https://exemplo.test/docx-v2",
+                "2026-06-20", "2025-01-01", "2025-12-31", "anual", "DFP 2025")
+
+    _emissor_doc("cvm:1972", "Incompativel Fixture", "INCP3")
+    _versao_doc("cvm:1972", "MISTO-INC", "DFP",
+                "[página 1]\n4. Fatores de Risco\nRisco anual estavel.\n",
+                "https://exemplo.test/inc-a", "2026-02-01", "2024-01-01", "2024-12-31", "anual", "Anual")
+    _versao_doc("cvm:1972", "MISTO-INC", "ITR",
+                f"[página 1]\n4. Fatores de Risco\nRisco trimestral {_SENTINELA_INC} 9,9 bilhões.\n",
+                "https://exemplo.test/inc-t", "2026-04-30", "2026-01-01", "2026-03-31", "trimestral", "Trimestral")
+
+    _emissor_doc("cvm:1973", "Adulterada Fixture", "ADUL3")
+    _versao_doc("cvm:1973", "DFP-ADUL", "DFP",
+                "[página 1]\n4. Fatores de Risco\nTexto base estavel.\n",
+                "https://exemplo.test/adul-v1", "2026-03-15", "2024-01-01", "2024-12-31", "anual", "Base")
+    v_adul = _versao_doc(
+        "cvm:1973", "DFP-ADUL", "DFP",
+        f"[página 1]\n4. Fatores de Risco\nTexto novo {_FRASE_SOME}.\n",
+        "https://exemplo.test/adul-v2", "2026-06-20", "2025-01-01", "2025-12-31", "anual", "Nova",
+    )
+    bruto = home / "pesquisa" / "brutos" / v_adul.artefato_sha256[:2] / v_adul.artefato_sha256
+    bruto.write_bytes(f"{_SENTINELA_ADUL}\n".encode())
+
+    _emissor_doc("cvm:1974", "XSS Fixture", "XSSS3")
+    titulo_xss = "<script>alert(1)</script>"
+    _versao_doc("cvm:1974", "DFP-XSS", "DFP",
+                "[página 1]\n4. Fatores de Risco\nTexto estavel da versao um.\n",
+                "javascript:alert(1)", "2026-03-01", "2023-01-01", "2023-12-31", "anual", titulo_xss)
+    _versao_doc("cvm:1974", "DFP-XSS", "DFP",
+                "[página 1]\n4. Fatores de Risco\nTrecho <img src=x onerror=alert(1)> conferido.\n",
+                "https://exemplo.test/xss-dfp", "2026-03-20", "2024-01-01", "2024-12-31", "anual", titulo_xss)
+
+    _emissor_doc("cvm:1975", "Unica Fixture", "UNIC3")
+    _versao_doc("cvm:1975", "DFP-UNIC", "DFP",
+                "[página 1]\n4. Fatores de Risco\nSo uma versao gravada.\n",
+                "https://exemplo.test/unic", "2026-03-01", "2025-01-01", "2025-12-31", "anual", "Unica")
+
+    _emissor_doc("cvm:1976", "Sem documento Fixture", "SEMD3")
+
+    antes = _arvore(home / "pesquisa")
+    assert cliente.get("/empresas/DOCX3").status_code == 403
+    assert cliente.get("/empresas/DOCX3", headers=h(token(chave))).status_code == 200
+
+    feliz = painel.get("/empresas/DOCX3")
+    assert feliz.status_code == 200
+    html = feliz.text
+    assert html.lower().count("<script") == 1  # só o PWA; o título do documento sai escapado
+    assert "Mudanças em documentos oficiais" in html
+    bloco = html.split("Mudanças em documentos oficiais", 1)[1]
+    antes_det, _, detalhes = bloco.partition("<details")
+    m = re.search(r"diff_hash</dt><dd><code class=\"tr-ref\">([a-f0-9]{64})</code>", detalhes)
+    assert m, detalhes[:500]
+    diff_hash = m.group(1)
+    assert diff_hash not in antes_det and diff_hash[:12] in antes_det
+    assert _FRASE_DOC in antes_det and "p. 1" in antes_det
+    assert "01 jan 2025" in antes_det and "31 dez 2025" in antes_det and "anual" in antes_det
+    mudou = html.split("<h2>O que mudou</h2>", 1)[1].split("</div>", 1)[0]
+    assert mudou.count("Documentos oficiais:") == 1 and "DFP-DOCX" in mudou
+    lacunas = html.split("<h2>Lacunas</h2>", 1)[1].split("</section>", 1)[0]
+    assert _FRASE_DOC not in lacunas and "DFP-DOCX" not in lacunas
+
+    inc = painel.get("/empresas/INCP3")
+    assert inc.status_code == 200
+    assert "período incompatível" in inc.text
+    assert _SENTINELA_INC not in inc.text and "9,9" not in inc.text
+    assert "Documentos oficiais:" not in inc.text
+    lac_inc = inc.text.split("<h2>Lacunas</h2>", 1)[1].split("</section>", 1)[0]
+    assert "incompatível" not in lac_inc
+
+    adul = painel.get("/empresas/ADUL3")
+    assert adul.status_code == 200
+    assert "adulterado" in adul.text and "artefato recusado" in adul.text
+    assert _SENTINELA_ADUL not in adul.text and _FRASE_SOME not in adul.text
+
+    xss = painel.get("/empresas/XSSS3")
+    assert xss.status_code == 200
+    assert "<script>alert(1)</script>" not in xss.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in xss.text
+    assert "<img" not in xss.text
+    assert "&lt;img src=x onerror=alert(1)&gt;" in xss.text
+    assert 'href="javascript:' not in xss.text
+    assert 'href="https://exemplo.test/xss-dfp"' in xss.text and 'rel="noopener noreferrer"' in xss.text
+
+    unica = painel.get("/empresas/UNIC3")
+    assert unica.status_code == 200
+    assert "Falta outra versão" in unica.text and "Nenhum número foi inferido" in unica.text
+    assert "Documentos oficiais:" not in unica.text
+    lac_u = unica.text.split("<h2>Lacunas</h2>", 1)[1].split("</section>", 1)[0]
+    assert "Falta outra versão" not in lac_u
+
+    sem = painel.get("/empresas/SEMD3")
+    assert sem.status_code == 200 and "Mudanças em documentos oficiais" not in sem.text
+    assert painel.get("/empresas/ZZZZ9").status_code == 404
+    assert _arvore(home / "pesquisa") == antes
+
+
+def test_ficha_banco_antigo_sem_documento_versoes_nao_quebra(painel, home):
+    pasta = home / "pesquisa"
+    pasta.mkdir(parents=True)
+    db = pasta / "pesquisa.sqlite"
+    with sqlite3.connect(db) as c:
+        c.execute(
+            """CREATE TABLE emissores (
+                id TEXT PRIMARY KEY, nome TEXT, pais TEXT, moeda TEXT,
+                cnpj TEXT, cik TEXT, tickers TEXT, setor_fonte TEXT
+            )"""
+        )
+        c.execute(
+            "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+            ("cvm:1978", "Banco antigo", "BR", "BRL", None, None, '["OLDB3"]', None),
+        )
+    antes = _arvore(pasta)
+    r = painel.get("/empresas/OLDB3")
+    assert r.status_code == 200
+    assert "Mudanças em documentos oficiais" not in r.text
+    assert _arvore(pasta) == antes
+
+
+def test_ficha_operationalerror_em_versoes_nao_vira_500(painel, home, monkeypatch):
+    _emissor_doc("cvm:1977", "Erro Fixture", "ERRD3")
+
+    def boom(*_a, **_k):
+        raise sqlite3.OperationalError("schema antigo")
+
+    monkeypatch.setattr("investir.web.empresa_pesquisa.cdocs.painel_empresa", boom)
+    antes = _arvore(home / "pesquisa")
+    r = painel.get("/empresas/ERRD3")
+    assert r.status_code == 200
+    assert "Mudanças em documentos oficiais" not in r.text
+    assert "schema antigo" not in r.text
+    assert _arvore(home / "pesquisa") == antes

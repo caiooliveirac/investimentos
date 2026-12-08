@@ -1,4 +1,7 @@
-"""Ferramentas MCP da pesquisa. Leitura de fatos/dossiês e recálculo pelo motor; nenhuma toca o patrimônio."""
+"""Ferramentas MCP da pesquisa. Leitura de fatos/dossiês e recálculo pelo motor; nenhuma toca o patrimônio.
+
+As ferramentas de documentos oficiais só leem `pesquisa.sqlite` em mode=ro e não criam pasta nem arquivo.
+"""
 
 from __future__ import annotations
 
@@ -7,9 +10,11 @@ from dataclasses import asdict, replace
 from datetime import date
 
 from ..server import mcp
-from . import banco, cli, dossie
+from . import banco, cli, consulta_documentos as cdocs, dossie
 from . import fatos as F
 from .valuation import Entradas, dcf, reverso
+
+_LEITURA = {"readOnlyHint": True, "openWorldHint": False}
 
 
 def _entradas(p: dict, julgamentos: dict[str, float] | None) -> Entradas:
@@ -118,3 +123,89 @@ def pesquisa_triagem(quadrante: str | None = None, minimo_qualidade: float = 0.0
             "conviccao_rotulo": r.get("conviccao_rotulo", ROTULO_LEGADO if r.get("conviccao_mes") else None),
             "conviccao_extratos": r.get("conviccao_extratos", {}),
             "empresas": len(r["linhas"]), "falhas": len(r["falhas"]), "linhas": ls[:limite]}
+
+
+def _data_doc(valor: str | None) -> date | None:
+    return cdocs.validar_data(valor, "data")
+
+
+def _com_leitura(funcao):
+    c = banco.abrir_leitura()
+    try:
+        return funcao(c)
+    finally:
+        if c is not None:
+            c.close()
+
+
+@mcp.tool(annotations=_LEITURA)
+def pesquisa_documentos_versoes(emissor_ou_ticker: str, documento: str | None = None, data: str | None = None) -> dict:
+    """Lista versões armazenadas de um documento oficial CVM/SEC (emissor ou ticker).
+
+    Cada versão traz número, documento, data de publicação, período e hash do artefato.
+    Somente leitura: não cria pasta nem arquivo. Sem modelo.
+    """
+    try:
+        corte = _data_doc(data)
+    except ValueError as exc:
+        return cdocs.erro_diff(str(exc)) | {"versoes": [], "ate": None, "documento": documento}
+
+    def ler(c):
+        if c is None:
+            return cdocs.base_ausente_lista(documento, corte)
+        try:
+            emissor = cdocs.resolver_emissor(c, emissor_ou_ticker, em=corte)
+        except LookupError as exc:
+            saida = cdocs.base_ausente_lista(documento, corte)
+            saida["lacunas"] = [cdocs._lacuna("emissor_desconhecido", str(exc))]
+            saida["status"] = "emissor_desconhecido"
+            return saida
+        except ValueError as exc:
+            return cdocs.erro_diff(str(exc)) | {"versoes": [], "ate": corte.isoformat() if corte else None, "documento": documento}
+        return cdocs.listar_consulta(c, emissor, documento=documento or None, ate=corte)
+
+    return _com_leitura(ler)
+
+
+@mcp.tool(annotations=_LEITURA)
+def pesquisa_diff_documentos(
+    emissor_ou_ticker: str,
+    versao_anterior: str | None = None,
+    versao_atual: str | None = None,
+    documento: str | None = None,
+    max_secoes: int | None = None,
+    data: str | None = None,
+) -> dict:
+    """Diff determinístico entre duas versões de documento oficial CVM/SEC.
+
+    Devolve seções alteradas, provas literais (trecho, hash, seção, página, período),
+    mudanças materiais, comparação de guidance com o realizado já gravado, recusas,
+    seções não lidas e lacunas. Somente leitura, sem modelo. Período incompatível
+    volta compativel=false, sem inventar número.
+    """
+    try:
+        corte = _data_doc(data)
+        teto = cdocs.validar_max_secoes(max_secoes)
+    except ValueError as exc:
+        return cdocs.erro_diff(str(exc))
+
+    def ler(c):
+        if c is None:
+            return cdocs.base_ausente_diff()
+        try:
+            emissor = cdocs.resolver_emissor(c, emissor_ou_ticker, em=corte)
+        except LookupError as exc:
+            return cdocs.erro_diff(str(exc), status="emissor_desconhecido")
+        except ValueError as exc:
+            return cdocs.erro_diff(str(exc))
+        return cdocs.diff_consulta(
+            c,
+            emissor,
+            documento=documento or None,
+            anterior=versao_anterior or None,
+            atual=versao_atual or None,
+            max_secoes=teto,
+            em=corte,
+        )
+
+    return _com_leitura(ler)

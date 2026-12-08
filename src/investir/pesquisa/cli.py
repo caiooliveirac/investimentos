@@ -1,4 +1,4 @@
-"""CLI da pesquisa: investir-pesquisa {ingerir,ingerir-sec,dossie,debate,falsificadores,exportar,taxa-base}.
+"""CLI da pesquisa: investir-pesquisa {ingerir,ingerir-sec,dossie,debate,falsificadores,exportar,taxa-base,documentos}.
 
 Exemplos:
   investir-pesquisa ingerir WEGE3 MSFT        # baixa CVM/SEC e grava fatos
@@ -8,6 +8,10 @@ Exemplos:
   investir-pesquisa debate WEGE3              # Claude × Codex sobre o último pacote, com árbitro
   investir-pesquisa falsificadores            # avalia falsificadores das teses v2 contra fatos novos
   investir-pesquisa exportar WEGE3 --para ../investing/dossies
+  investir-pesquisa documentos registrar --emissor cvm:5410 --documento DFP-2025 --tipo DFP \\
+      --arquivo ./dfp.txt --url https://exemplo --publicado-em 2026-03-15 --periodo-fim 2025-12-31 --periodo-tipo anual
+  investir-pesquisa documentos versoes WEGE3 --json
+  investir-pesquisa documentos diff WEGE3 --documento DFP-2025 --json
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ from pathlib import Path
 
 from .. import config, execucoes
 from ..store import Store
-from . import banco, cvm, debate, dossie, exportar, sec
+from . import banco, consulta_documentos as cdocs, cvm, debate, documentos, dossie, exportar, sec
 
 
 def _dir(ticker: str) -> Path:
@@ -131,6 +135,133 @@ def _limite_positivo(v: str) -> int:
     return n
 
 
+def _dumps(payload: dict) -> str:
+    return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+
+
+def _emitir(payload: dict, como_json: bool, texto: str) -> None:
+    print(_dumps(payload) if como_json else texto)
+
+
+def _falha_doc(mensagem: str, *, como_json: bool = True) -> int:
+    payload = cdocs.erro_diff(mensagem)
+    _emitir(payload, como_json, mensagem)
+    return 1
+
+
+def _emissor_da_pesquisa(ident: str, c, *, em: date | None = None) -> str:
+    """`cvm:`/`sec:` direto, ou ticker resolvido por `_empresa` (cadastro local)."""
+    bruto = ident.strip()
+    if bruto.lower().startswith(("cvm:", "sec:")):
+        return documentos.validar_emissor(bruto)[0]
+    return _empresa(c, bruto, em=em).emissor
+
+
+def _identificador_doc(args) -> str:
+    posicional = getattr(args, "emissor_ou_ticker", None)
+    explicito = getattr(args, "emissor", None)
+    if explicito and posicional and explicito.strip() != posicional.strip():
+        raise ValueError("informe o emissor em --emissor ou o ticker posicional, não os dois diferentes")
+    ident = (explicito or posicional or "").strip()
+    if not ident:
+        raise ValueError("informe --emissor ou o ticker")
+    return ident
+
+
+def _documentos(args) -> int:
+    """Registrar grava só em pesquisa/. Versões e diff leem com abrir_leitura()."""
+    try:
+        if args.doc_cmd == "registrar":
+            return _documentos_registrar(args)
+        if args.doc_cmd == "versoes":
+            return _documentos_versoes(args)
+        return _documentos_diff(args)
+    except SystemExit as exc:
+        if isinstance(exc.code, int):
+            raise
+        return _falha_doc(str(exc.code or "emissor não encontrado"), como_json=getattr(args, "json", True))
+    except ValueError as exc:
+        return _falha_doc(str(exc), como_json=getattr(args, "json", True))
+
+
+def _documentos_registrar(args) -> int:
+    ident = _identificador_doc(args)
+    caminho = Path(args.arquivo)
+    if not caminho.is_file():
+        return _falha_doc(f"arquivo não encontrado: {caminho}")
+    try:
+        conteudo = caminho.read_bytes()
+    except OSError as exc:
+        return _falha_doc(f"não foi possível ler o arquivo ({exc.strerror or 'erro de leitura'})")
+    c = banco.conectar()
+    try:
+        emissor = _emissor_da_pesquisa(ident, c)
+        versao = documentos.registrar_versao(
+            c,
+            emissor=emissor,
+            documento=args.documento,
+            documento_tipo=args.tipo,
+            conteudo=conteudo,
+            url=args.url,
+            publicado_em=args.publicado_em,
+            periodo_fim=args.periodo_fim,
+            periodo_tipo=args.periodo_tipo,
+            periodo_inicio=args.periodo_inicio,
+            versao_fonte=args.versao_fonte or "",
+            titulo=args.titulo or "",
+        )
+    finally:
+        c.close()
+    print(_dumps({
+        "id": versao.id,
+        "versao": versao.versao,
+        "artefato_sha256": versao.artefato_sha256,
+        "publicado_em": versao.publicado_em,
+        "secoes_count": versao.secoes_count,
+    }))
+    return 0
+
+
+def _documentos_versoes(args) -> int:
+    ate = cdocs.validar_data(args.ate, "--ate")
+    c = banco.abrir_leitura()
+    try:
+        if c is None:
+            payload = cdocs.base_ausente_lista(args.documento, ate)
+        else:
+            emissor = _emissor_da_pesquisa(args.emissor_ou_ticker, c, em=ate)
+            payload = cdocs.listar_consulta(c, emissor, documento=args.documento, ate=ate)
+    finally:
+        if c is not None:
+            c.close()
+    _emitir(payload, args.json, cdocs.texto_versoes(payload))
+    return 0
+
+
+def _documentos_diff(args) -> int:
+    em = cdocs.validar_data(args.em, "--em")
+    c = banco.abrir_leitura()
+    try:
+        if c is None:
+            payload = cdocs.base_ausente_diff()
+        else:
+            emissor = _emissor_da_pesquisa(args.emissor_ou_ticker, c, em=em)
+            payload = cdocs.diff_consulta(
+                c,
+                emissor,
+                documento=args.documento,
+                anterior=args.anterior,
+                atual=args.atual,
+                max_secoes=args.max_secoes,
+                em=em,
+            )
+    finally:
+        if c is not None:
+            c.close()
+    _emitir(payload, args.json, cdocs.texto_diff(payload))
+    return cdocs.codigo_diff(payload)
+
+
 def _ingerir_sec(limite: int) -> int:
     """Rodada do trabalhador SEC: JSON seguro na saída; 1 só quando nada pôde ser feito."""
     from . import ingestao_sec
@@ -160,11 +291,41 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--limite", type=int); a.add_argument("--sem-radar", action="store_true")
     a.add_argument("--ingerir", action="store_true", help="reingere DFP/ITR de todas as companhias antes")
     a = sub.add_parser("exportar"); a.add_argument("tickers", nargs="+"); a.add_argument("--para", required=True)
+    docs = sub.add_parser("documentos", help="versões e diff determinístico de documentos oficiais CVM/SEC")
+    dsub = docs.add_subparsers(dest="doc_cmd", required=True)
+    reg = dsub.add_parser("registrar", help="grava uma versão imutável em pesquisa/ e imprime o JSON")
+    reg.add_argument("emissor_ou_ticker", nargs="?")
+    reg.add_argument("--emissor", help="id cvm: ou sec:; se omitido, o positional é um ticker")
+    reg.add_argument("--documento", required=True)
+    reg.add_argument("--tipo", required=True, help="DFP, ITR, FRE, IPE ou formulário SEC")
+    reg.add_argument("--arquivo", required=True, help="PDF, HTML ou TXT local; nada é baixado")
+    reg.add_argument("--url", required=True)
+    reg.add_argument("--publicado-em", required=True)
+    reg.add_argument("--periodo-fim", required=True)
+    reg.add_argument("--periodo-tipo", required=True)
+    reg.add_argument("--periodo-inicio")
+    reg.add_argument("--versao-fonte", default="")
+    reg.add_argument("--titulo", default="")
+    ver = dsub.add_parser("versoes", help="lista versões já gravadas (não cria a base)")
+    ver.add_argument("emissor_ou_ticker")
+    ver.add_argument("--documento")
+    ver.add_argument("--ate", help="só publicações até esta data YYYY-MM-DD")
+    ver.add_argument("--json", action="store_true")
+    dif = dsub.add_parser("diff", help="diff determinístico entre duas versões (não cria a base)")
+    dif.add_argument("emissor_ou_ticker")
+    dif.add_argument("--anterior", help="id da versão ou número (v1, 1)")
+    dif.add_argument("--atual")
+    dif.add_argument("--documento")
+    dif.add_argument("--max-secoes", type=int, default=None)
+    dif.add_argument("--em", help="corte de publicação e data-base da comparação de guidance")
+    dif.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     if args.cmd == "semanal":
         return _semanal()
     if args.cmd == "ingerir-sec":
         return _ingerir_sec(args.limite)
+    if args.cmd == "documentos":
+        return _documentos(args)
     c = banco.conectar()
     hoje = date.today()
 
