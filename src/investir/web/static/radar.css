@@ -119,6 +119,11 @@
 .rd-tab .pos { color: var(--verde); } .rd-tab .neg { color: var(--tijolo); }
 .rd-voltar a { text-decoration: none; color: var(--tinta-2); font-size: 14px; }
 .rd-prompt pre { white-space: pre-wrap; font: 13px/1.5 var(--mono); background: var(--trilho); padding: 12px; border-radius: 10px; margin: 0; }
+.rd-oficina { min-width: 0; max-width: 100%; }
+.rd-oficina-acoes { display: flex; flex-direction: column; gap: 10px; min-width: 0; max-width: 100%; }
+.rd-oficina-item { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; max-width: 100%; }
+.rd-oficina-item form.inline { display: inline; margin: 0; max-width: 100%; }
+.rd-oficina-item .rd-b { white-space: normal; text-align: left; max-width: 100%; }
 
 @media (max-width: 900px) {
   .rd-grade { grid-template-columns: 1fr; }

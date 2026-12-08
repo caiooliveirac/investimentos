@@ -41,7 +41,13 @@ def eventos_memoria(mem: sqlite3.Connection | None, tipos: tuple[str, ...]) -> l
     out = []
     for r in mem.execute(f"SELECT id, ts, type, author, ref, payload FROM events WHERE type IN ({marc}) ORDER BY id", tipos):
         d = dict(r)
-        d["payload"] = json.loads(d["payload"])
+        try:
+            payload = json.loads(d["payload"])
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        d["payload"] = payload
         out.append(d)
     return out
 
