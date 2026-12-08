@@ -135,3 +135,8 @@ contra produção. Aceite operacional em produção e confirmação visual
 **aguarda operador**; após integração, conferir SHA/alvo do atualizador,
 units/permissões, vida/prontidão/saúde autenticada, frescor/rotinas,
 integridade da memória e snapshots recuperáveis, segundo o contrato de saúde.
+
+## Reconciliações posteriores com a `main`
+
+- [Integração #186 (`c129b3e`)](../issue-186/README.md): merge da `main` com #172, #177 e #179.
+- [Reconciliação com `4cf7d5c` (PR #191 / missão #162)](reconciliacao-4cf7d5c.md): merge `4e100bb` resolvendo o conflito em `tests/test_web.py` com preservação das duas entregas — [suíte completa](suite-completa.txt) e [checagem de PR](checar-pr.txt).
