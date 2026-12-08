@@ -415,13 +415,20 @@ h1, h2, h3 { margin: 0; font-weight: 500; }
 .comentarios { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 10px; }
 .comentarios p { margin: 2px 0 0; }
 .form-tese { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; align-items: end; }
-.form-tese label { display: grid; gap: 4px; font-size: 12.5px; color: var(--tinta-2); }
+.form-tese label { display: grid; gap: 4px; font-size: 12.5px; color: var(--tinta-2); min-width: 0; }
 .form-tese .largo, .form-tese h3, .form-tese fieldset { grid-column: 1 / -1; }
-.form-tese input, .form-tese textarea, .form-tese select { font: inherit; font-size: 14px; padding: 7px 9px; border: 1px solid var(--linha); border-radius: 8px; background: var(--papel); color: var(--tinta); width: 100%; box-sizing: border-box; }
+.form-tese input, .form-tese textarea, .form-tese select { font: inherit; font-size: 14px; padding: 7px 9px; border: 1px solid var(--linha); border-radius: 8px; background: var(--papel); color: var(--tinta); width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
+.form-tese select { overflow: hidden; text-overflow: ellipsis; }
 .form-tese label.check { display: flex; gap: 6px; align-items: center; }
 .form-tese label.check input { width: auto; }
-.form-tese fieldset { border: 1px solid var(--linha); border-radius: 10px; padding: 12px 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; }
+.form-tese fieldset { border: 1px solid var(--linha); border-radius: 10px; padding: 12px 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; min-width: 0; max-width: 100%; }
 .form-tese fieldset legend { font-size: 12.5px; color: var(--tinta-3); padding: 0 6px; }
+.campo-avancado { min-width: 0; max-width: 100%; padding: 8px 10px; border: 1px dashed var(--linha-forte); border-radius: 8px; background: var(--superficie); }
+.campo-avancado summary { cursor: pointer; font-size: 12.5px; color: var(--tinta-2); line-height: 1.4; }
+.campo-avancado summary:hover { color: var(--tinta); }
+.campo-avancado summary:focus-visible { outline: 2px solid var(--serie-1); outline-offset: 2px; border-radius: 4px; }
+.campo-avancado[open] summary { margin-bottom: 8px; color: var(--tinta); }
+.campo-avancado input { font-family: var(--mono); font-size: 13px; }
 @media (max-width: 760px) {
   .etapas, .debate, .form-tese, .form-tese fieldset { grid-template-columns: 1fr; }
 }
