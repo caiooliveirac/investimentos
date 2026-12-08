@@ -1,0 +1,31 @@
+$ uv run pytest -q tests/test_pesquisa.py tests/test_triagem.py
+........................................................................ [ 69%]
+...............................                                          [100%]
+103 passed in 25.78s
+
+$ uv run pytest tests/test_pesquisa.py -k "2027 or damodaran or 2014 or legado" -v (cenários i-iv da issue #160)
+tests/test_pesquisa.py::test_damodaran_sem_prova_historica PASSED        [  4%]
+tests/test_pesquisa.py::test_damodaran_edicao_da_pagina_apos_cache_expirado PASSED [  8%]
+tests/test_pesquisa.py::test_damodaran_formatos_de_data_edicao[Date updated-5-Jan-27-2027-01-05-False] PASSED [ 12%]
+tests/test_pesquisa.py::test_damodaran_formatos_de_data_edicao[Date updated-5-Jan-2027-2027-01-05-False] PASSED [ 16%]
+tests/test_pesquisa.py::test_damodaran_formatos_de_data_edicao[Last updated-January 5, 2027-2027-01-05-False] PASSED [ 20%]
+tests/test_pesquisa.py::test_damodaran_formatos_de_data_edicao[As of-January 2027-2027-01-False] PASSED [ 25%]
+tests/test_pesquisa.py::test_damodaran_formatos_de_data_edicao[Updated-Jan 2027-2027-01-False] PASSED [ 29%]
+tests/test_pesquisa.py::test_damodaran_formatos_de_data_edicao[Data updated-2027-01-05-2027-01-05-False] PASSED [ 33%]
+tests/test_pesquisa.py::test_damodaran_formatos_de_data_edicao[Date updated-2027-01-2027-01-False] PASSED [ 37%]
+tests/test_pesquisa.py::test_damodaran_formatos_de_data_edicao[Date updated-5-Jan-27-2027-01-05-True] PASSED [ 41%]
+tests/test_pesquisa.py::test_damodaran_formatos_de_data_edicao[Date updated-February 30, 2027-None-False] PASSED [ 45%]
+tests/test_pesquisa.py::test_damodaran_formatos_de_data_edicao[Date updated-2027-13-None-False] PASSED [ 50%]
+tests/test_pesquisa.py::test_damodaran_formatos_de_data_edicao[Date updated-2027-01-5-None-False] PASSED [ 54%]
+tests/test_pesquisa.py::test_damodaran_formatos_de_data_edicao[Date updated-5-Xyz-2027-None-False] PASSED [ 58%]
+tests/test_pesquisa.py::test_damodaran_formatos_de_data_edicao[None-None-None-False] PASSED [ 62%]
+tests/test_pesquisa.py::test_damodaran_sem_data_na_pagina_usa_primeira_coleta PASSED [ 66%]
+tests/test_pesquisa.py::test_dossie_2027_leva_edicao_real_por_artefato PASSED [ 70%]
+tests/test_pesquisa.py::test_taxa_base_eua_2027_alcanca_cy2026_ou_declara_lacuna[False] PASSED [ 75%]
+tests/test_pesquisa.py::test_taxa_base_eua_2027_alcanca_cy2026_ou_declara_lacuna[True] PASSED [ 79%]
+tests/test_pesquisa.py::test_dossie_eua_2027_janela_dinamica_e_lacuna_de_frame[False] PASSED [ 83%]
+tests/test_pesquisa.py::test_dossie_eua_2027_janela_dinamica_e_lacuna_de_frame[True] PASSED [ 87%]
+tests/test_pesquisa.py::test_pacote_congelado_legado_reproduz_em_2027_sem_reetiquetar PASSED [ 91%]
+tests/test_pesquisa.py::test_consulta_historica_em_2027_recusa_damodaran_e_frames PASSED [ 95%]
+tests/test_pesquisa.py::test_dossie_janela_vazia_em_2014_nao_inverte PASSED [100%]
+====================== 24 passed, 66 deselected in 7.16s =======================

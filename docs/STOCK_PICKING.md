@@ -36,8 +36,8 @@ fonte primária ──► artefato (sha256) ──► fato point-in-time ──�
 | `pesquisa/cvm.py` | DFP/ITR consolidados: contas de código fixo (3.01, 3.05, 1.01.01, 2.01.04, 6.01, 7.04.01…), capex e dividendos por linha do DFC (cada linha guardada), ações em circulação (composição do capital); data de publicação = `DT_RECEB` |
 | `pesquisa/sec.py` | companyfacts XBRL com tags em ordem de preferência, `filed` como data de publicação, arrendamentos financeiros e capex por arrendamento separados; frames para a taxa-base |
 | `pesquisa/fatos.py` | Consulta "o que se sabia em D" (reapresentação só aparece depois de publicada) e TTM = anual + acumulado − acumulado anterior (nunca soma trimestre solto) |
-| `pesquisa/mercado.py` | Preço (COTAHIST via mercado.sqlite; Yahoo para EUA), rf (FRED DGS10; Tesouro Prefixado ~10a), inflação implícita (Prefixado × IPCA+), Damodaran (ERP/CRP por país; β desalavancado, margens e ROC por indústria) |
-| `pesquisa/taxa_base.py` | Distribuição de CAGR de receita (5 e 10 anos) e de margem EBIT sustentada, por porte, a partir de **todas** as companhias da CVM (2014–2025) e dos frames da SEC |
+| `pesquisa/mercado.py` | Preço (COTAHIST via mercado.sqlite; Yahoo para EUA), rf (FRED DGS10; Tesouro Prefixado ~10a), inflação implícita (Prefixado × IPCA+), Damodaran (ERP/CRP por país; β desalavancado, margens e ROC por indústria), cada dado com a edição real do artefato usado |
+| `pesquisa/taxa_base.py` | Distribuição de CAGR de receita (5 e 10 anos) e de margem EBIT sustentada, por porte, a partir de **todas** as companhias da CVM (desde 2014) e dos frames da SEC (janela anual de 2014 até o ano anterior ao da consulta; ano sem frame vira lacuna declarada, não erro nem zero) |
 | `pesquisa/valuation.py` | FCFF em 10 anos com convergência de crescimento, margem, imposto e WACC; terminal com reinvestimento = g/ROIC; DCF reverso por grade + bisseção (informa sem solução / soluções múltiplas); sensibilidade; WACC (Hamada) |
 | `pesquisa/dossie.py` | Monta o pacote: histórico, TTM, balanço, múltiplos, custo de capital com proveniência, premissas por **regras mecânicas declaradas**, valuation, reverso, taxa-base do implícito, cenários, falsificadores checáveis, lacunas; hash do pacote |
 | `pesquisa/debate.py` | Claude × Codex (fornecedores diferentes), esquema JSON obrigatório, compromisso por hash, contestação por id, árbitro mecânico, custo |
@@ -105,7 +105,7 @@ Os papéis foram trocados entre os dois dossiês para separar fornecedor de pape
 - Arrendamentos IFRS 16 sem conta fixa na CVM: quando a companhia não usa 2.01.04.03/2.02.01.03, ficam fora da dívida.
 - Receita por geografia não é ingerida (λ = 1 é conservador e está no pacote com alternativas λ = 0 / 0,5).
 - Taxa-base com viés de sobrevivência, crescimento nominal e janelas sobrepostas; aquisições contam como crescimento.
-- ERP do Damodaran é de jan/2026; rf é do dia.
+- ERP do Damodaran é da edição do artefato coletado (data de atualização declarada na página ou, na falta, a primeira coleta do sha256, rotulada 'edição coletada em AAAA-MM-DD'); rf é do dia.
 - Preço da MSFT de fonte única não oficial.
 - Bancos, seguradoras e FIIs precisam de outro método (não cobertos).
 
