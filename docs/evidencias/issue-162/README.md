@@ -78,11 +78,36 @@ uv run python docs/evidencias/issue-162/gerar_demo.py
 demonstração offline gerada sem navegador, sem rede e sem patrimônio real
 ```
 
-O aviso único da suíte é o depreciação do `httpx` no `TestClient` do Starlette. A branch está 3 commits atrás de `origin/main` (`9108a30`, `7cc27d2`, `c129b3e`). Esta parte não fez merge.
+O aviso único da suíte é a depreciação do `httpx` no `TestClient` do Starlette.
+
+### Atualização pós-merge com `main` (`c129b3e`)
+
+No commit de merge `0230d0f`, a branch `mission/162` incorporou os três commits de `origin/main` (`9108a30`, `7cc27d2`, `c129b3e`), resolvendo o conflito em `tests/test_web.py` com preservação integral tanto do teste de regressão `#174` (`test_ficha_pesquisa_compatibilidade_pacotes_2027_fallback_e_legado`) quanto dos 7 testes da Oficina M6. Além disso, `docs/evidencias/issue-162/gerar_demo.py` foi ajustado para carregar `exemplos/painel/demo.py` diretamente via `importlib.util` após `#177` alterar a assinatura da fixture `terminal_demo`, e a demonstração offline foi regenerada e verificada.
+
+Verificação completa pós-merge (usuário sem privilégio `agente`):
+
+```text
+uv run --frozen pytest -n auto --maxprocesses=4 -q tests/test_web.py tests/test_teses.py tests/test_radar.py tests/test_leitor_cartas.py
+251 passed, 4 warnings in 25.42s
+
+uv run --frozen pytest -n auto --maxprocesses=4 -q
+1005 passed, 1 skipped, 4 warnings in 81.34s (0:01:21)
+
+uv run pytest -q
+1005 passed, 1 skipped, 1 warning in 189.39s (0:03:09)
+
+uv run python docs/evidencias/issue-162/gerar_demo.py
+/radar/ideia/1 -> html/radar-ideia-com-papel.html (4402 bytes)
+/radar/ideia/2 -> html/radar-ideia-sem-papel.html (3543 bytes)
+/empresas/WEGE3 -> html/empresas-WEGE3.html (6769 bytes)
+/teses/1 -> html/teses-1.html (6051 bytes)
+/teses/1/editar -> html/teses-1-editar.html (13667 bytes)
+demonstração offline gerada sem navegador, sem rede e sem patrimônio real
+```
 
 ## Demonstração offline
 
-`docs/evidencias/issue-162/gerar_demo.py` segue o padrão de `docs/evidencias/issue-150/gerar_demo.py`. Cria um `$INVESTIR_HOME` temporário, reutiliza a fixture artificial `terminal_demo` (WEGE3 e o tema `gargalos-ia`), grava duas ideias fictícias e um `.txt` artificial, e pede o HTML às rotas reais com `require_auth=False`. Sem rede, sem `INVESTIR_LLM`, sem navegador.
+`docs/evidencias/issue-162/gerar_demo.py` segue o padrão de `docs/evidencias/issue-150/gerar_demo.py`. Cria um `$INVESTIR_HOME` temporário, executa `exemplos/painel/demo.py::preparar()` (WEGE3 e o tema `gargalos-ia`), grava duas ideias fictícias e um `.txt` artificial, e pede o HTML às rotas reais com `require_auth=False`. Sem rede, sem `INVESTIR_LLM`, sem navegador.
 
 Arquivos em `docs/evidencias/issue-162/html/`:
 
@@ -119,4 +144,4 @@ No preview do PR, no computador e em 390×844:
 - `mesma_origem` (`src/investir/web/radar.py`) aceita `Sec-Fetch-Site: same-origin` e, nesse caso, não consulta o `Origin`. Um cliente que consiga enviar esse cabeçalho junto com `Origin: null` passa. O navegador não deixa outra página forjar `Sec-Fetch-Site`. O caminho sem esse cabeçalho recusa `Origin: null` e origem externa. `Guarda` e `mesma_origem` ficaram como estão.
 - `POST` de salvar ainda passa por `oficina.raiz()`, que cria `teses/artefatos` se a pasta não existir. Os GET da missão não criam. Não mexi em `raiz()` porque a escrita da Oficina já dependia disso.
 - A URL digitada na citação continua gravada como texto. Só `http`/`https` vira link. Apertar o modelo `Citacao.url` ficaria fora do recorte e poderia esbarrar em rascunhos já gravados.
-- A branch não incorpora os três commits que a `main` ganhou depois da base da missão. O diff contra `origin/main` inclui o inverso desses commits até o PR final da missão.
+- Após o merge `0230d0f`, a branch incorpora `origin/main` (`c129b3e`); o diff contra `origin/main` contém apenas os arquivos da missão #162.

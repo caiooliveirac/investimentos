@@ -16,19 +16,17 @@ embutido; as folhas estão em /static e só carregam no preview.
 
 from __future__ import annotations
 
+import importlib.util
 import os
-import sys
 import tempfile
 from contextlib import closing
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(RAIZ / "tests"))
 os.environ["INVESTIR_HOME"] = tempfile.mkdtemp(prefix="investir-demo-162-")
 os.environ.pop("INVESTIR_LLM", None)
 os.environ.pop("INVESTIR_SEC_UA", None)
 
-import test_web  # noqa: E402  (fixture artificial reutilizada sem duplicar código)
 from starlette.testclient import TestClient  # noqa: E402
 
 from investir.radar import base as rbase  # noqa: E402
@@ -36,7 +34,11 @@ from investir.teses import evidencia  # noqa: E402
 from investir.web.app import create_app  # noqa: E402
 
 home = Path(os.environ["INVESTIR_HOME"])
-test_web.terminal_demo.__wrapped__(home)
+_spec = importlib.util.spec_from_file_location("demo_painel", RAIZ / "exemplos" / "painel" / "demo.py")
+_demo = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_demo)
+feitas = _demo.preparar()
+assert [f["estado"] for f in feitas] == ["concluida", "concluida"], feitas
 
 with closing(rbase.abrir()) as r:
     rbase.gravar(r, [
