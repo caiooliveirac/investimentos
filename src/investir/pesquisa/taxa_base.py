@@ -13,6 +13,7 @@ crescimento nominal (Brasil inclui inflação; EUA em USD), aquisições contam 
 from __future__ import annotations
 
 import logging
+import math
 import sqlite3
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
@@ -159,13 +160,20 @@ def series_us_detalhe(c: sqlite3.Connection, anos: range, *, em: date | None = N
             except RuntimeError:
                 continue
             artefatos.append(sha)
+            if not isinstance(dados, list):
+                continue
             for x in dados:
                 if not isinstance(x, dict):
                     continue
+                bruto_val = x.get("val")
+                if isinstance(bruto_val, bool):
+                    continue
                 try:
                     c10 = sec.validar_cik(x.get("cik"))
-                    val = float(x["val"])
+                    val = float(bruto_val)
                 except (KeyError, TypeError, ValueError):
+                    continue
+                if not math.isfinite(val):
                     continue
                 em_id = f"sec:{c10}"
                 rec[em_id][ano] = max(rec[em_id].get(ano, 0.0), val)
