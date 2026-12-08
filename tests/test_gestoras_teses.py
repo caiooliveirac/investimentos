@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -33,8 +34,131 @@ from investir.teses import evidencia as tevid, oficina
 FIX = Path(__file__).resolve().parent / "fixtures" / "gestoras" / "teses"
 
 
+@pytest.fixture(scope="module")
+def _ambiente_base(tmp_path_factory):
+    raiz = tmp_path_factory.mktemp("gestoras-teses-base")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("INVESTIR_HOME", str(raiz))
+        mp.setenv("INVESTIR_LLM", "nenhum")
+        ct = tbanco.conectar()
+        gtbanco.preparar(ct)
+        gcal.preparar(ct)
+        cf = fbanco.abrir()
+        cp = pbanco.conectar()
+        cm = mbase.abrir()
+        cr = rbase.abrir()
+        try:
+            # Emissores oficiais no pesquisa.sqlite e mercado.sqlite
+            cp.execute(
+                "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                ("cvm:5410", "WEG S.A.", "BR", "BRL", "84429695000111", None, json.dumps(["WEGE3"]), "Bens Industriais"),
+            )
+            cp.execute(
+                "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                ("cvm:19739", "LOCALIZA RENT A CAR S.A.", "BR", "BRL", "16670085000155", None, json.dumps(["RENT3"]), "Locação"),
+            )
+            cp.execute(
+                "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                ("cvm:24910", "SMART FIT ESCOLA DE GINÁSTICA E DANÇA S.A.", "BR", "BRL", "07594978000178", None, json.dumps(["SMFT3"]), "Serviços"),
+            )
+            cp.execute(
+                "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                ("cvm:19348", "ITAU UNIBANCO HOLDING S.A.", "BR", "BRL", "60872504000123", None, json.dumps(["ITUB4", "ITUB3"]), "Bancos"),
+            )
+            cp.execute(
+                "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                ("cvm:4170", "VALE S.A.", "BR", "BRL", "33592510000154", None, json.dumps(["VALE3"]), "Mineração"),
+            )
+            cp.execute(
+                "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                ("cvm:21610", "B3 S.A. - BRASIL, BOLSA, BALCÃO", "BR", "BRL", "09346601000125", None, json.dumps(["B3SA3"]), "Serviços Financeiros"),
+            )
+            cp.commit()
+
+            for tk, cnpj, nome in (
+                ("WEGE3", "84.429.695/0001-11", "WEG S.A."),
+                ("RENT3", "16.670.085/0001-55", "LOCALIZA RENT A CAR S.A."),
+                ("SMFT3", "07.594.978/0001-78", "SMART FIT S.A."),
+                ("ITUB4", "60.872.504/0001-23", "ITAU UNIBANCO HOLDING S.A."),
+                ("VALE3", "33.592.510/0001-54", "VALE S.A."),
+                ("B3SA3", "09.346.601/0001-25", "B3 S.A."),
+            ):
+                cm.execute("INSERT INTO emissores VALUES (?,?,?)", (tk, cnpj, nome))
+            cm.commit()
+
+            # Fatos point-in-time no pesquisa.sqlite (cada documento oficial com artefato e localizador próprios)
+            sha_dfp_loc = partefatos.registrar(cp, "https://dados.cvm.gov.br/dfp_2025_loc.zip", "cvm", b"dfp-fixture-2025-loc")
+            sha_itr_26 = partefatos.registrar(cp, "https://dados.cvm.gov.br/itr_2026_loc.zip", "cvm", b"itr-fixture-2026-loc")
+            sha_itr_25 = partefatos.registrar(cp, "https://dados.cvm.gov.br/itr_2025_loc.zip", "cvm", b"itr-fixture-2025-loc")
+            sha_dfp_weg = partefatos.registrar(cp, "https://dados.cvm.gov.br/dfp_2025_weg.zip", "cvm", b"dfp-fixture-2025-weg")
+            pfatos.gravar(
+                cp,
+                [
+                    # Localiza até 2026-09-30 (publicado 2026-03-20): receita 40bi, EBIT 9.2bi (margem 23%), FCO 11bi, D&A 3bi, dívida líq 28bi -> DL/EBITDA ~ 2.3x
+                    {"emissor": "cvm:19739", "conceito": "receita", "valor": 40_000_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-03-20", "documento": "DFP 2025", "artefato": sha_dfp_loc, "localizador": "DFP 2025 cvm:19739 DRE 3.01", "origem": "3.01"},
+                    {"emissor": "cvm:19739", "conceito": "ebit", "valor": 9_200_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-03-20", "documento": "DFP 2025", "artefato": sha_dfp_loc, "localizador": "DFP 2025 cvm:19739 DRE 3.05", "origem": "3.05"},
+                    {"emissor": "cvm:19739", "conceito": "fco", "valor": 11_000_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-03-20", "documento": "DFP 2025", "artefato": sha_dfp_loc, "localizador": "DFP 2025 cvm:19739 DFC 6.01", "origem": "6.01"},
+                    {"emissor": "cvm:19739", "conceito": "da", "valor": -3_000_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-03-20", "documento": "DFP 2025", "artefato": sha_dfp_loc, "localizador": "DFP 2025 cvm:19739 DVA", "origem": "dva"},
+                    {"emissor": "cvm:19739", "conceito": "caixa", "valor": 5_000_000_000, "unidade": "BRL", "inicio": None, "fim": "2025-12-31", "publicado_em": "2026-03-20", "documento": "DFP 2025", "artefato": sha_dfp_loc, "localizador": "DFP 2025 cvm:19739 BPA", "origem": "1.01.01"},
+                    {"emissor": "cvm:19739", "conceito": "emprestimos_lp", "valor": 33_000_000_000, "unidade": "BRL", "inicio": None, "fim": "2025-12-31", "publicado_em": "2026-03-20", "documento": "DFP 2025", "artefato": sha_dfp_loc, "localizador": "DFP 2025 cvm:19739 BPP", "origem": "2.02.01"},
+                    # Fato posterior (publicado só em 2026-11-10 -> invisível em 2026-09-30, visível em 2026-12-01!)
+                    {"emissor": "cvm:19739", "conceito": "receita", "valor": 33_000_000_000, "unidade": "BRL", "inicio": "2026-01-01", "fim": "2026-09-30", "publicado_em": "2026-11-10", "documento": "ITR 3T26", "artefato": sha_itr_26, "localizador": "ITR 3T26 cvm:19739 DRE 3.01", "origem": "3.01"},
+                    {"emissor": "cvm:19739", "conceito": "receita", "valor": 29_000_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-09-30", "publicado_em": "2025-11-10", "documento": "ITR 3T25", "artefato": sha_itr_25, "localizador": "ITR 3T25 cvm:19739 DRE 3.01", "origem": "3.01"},
+                    # WEG até 2026-09-30
+                    {"emissor": "cvm:5410", "conceito": "receita", "valor": 38_000_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-02-26", "documento": "DFP 2025", "artefato": sha_dfp_weg, "localizador": "DFP 2025 cvm:5410 DRE 3.01", "origem": "3.01"},
+                    {"emissor": "cvm:5410", "conceito": "ebit", "valor": 8_360_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-02-26", "documento": "DFP 2025", "artefato": sha_dfp_weg, "localizador": "DFP 2025 cvm:5410 DRE 3.05", "origem": "3.05"},
+                    {"emissor": "cvm:5410", "conceito": "fco", "valor": 7_500_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-02-26", "documento": "DFP 2025", "artefato": sha_dfp_weg, "localizador": "DFP 2025 cvm:5410 DFC 6.01", "origem": "6.01"},
+                ],
+            )
+
+            # Triagem (DCF reverso) para WEGE3 e RENT3
+            tri_dir = raiz / "pesquisa" / "triagem"
+            tri_dir.mkdir(parents=True, exist_ok=True)
+            (tri_dir / "2026-10-01.json").write_text(
+                json.dumps(
+                    {
+                        "versao": "tri-1",
+                        "data_base": "2026-10-01",
+                        "linhas": [
+                            {
+                                "ticker": "RENT3",
+                                "wacc": 0.13,
+                                "nota_qualidade": 0.82,
+                                "expectativa": {"crescimento_exigido_5a": 0.08, "retorno_implicito": 0.165, "folga_retorno": 0.035},
+                            },
+                            {
+                                "ticker": "WEGE3",
+                                "wacc": 0.12,
+                                "nota_qualidade": 0.94,
+                                "expectativa": {"crescimento_exigido_5a": 0.16, "retorno_implicito": 0.11, "folga_retorno": -0.01},
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # Carteiras CDA no radar.sqlite (Guepardo com RENT3 em 2026-07 e 2026-08 — defasagem de 30d para carta de 2026-09-30)
+            cr.execute("INSERT INTO carteiras VALUES ('cda:Guepardo', '202607', 'RENT3', 'LOCALIZA', 100000, 4000000, 0.06)")
+            cr.execute("INSERT INTO carteiras VALUES ('cda:Guepardo', '202608', 'RENT3', 'LOCALIZA', 140000, 5600000, 0.085)")
+            cr.execute("INSERT INTO coletas (ts, fonte, status, detalhe) VALUES ('2026-09-15T06:00:00+00:00', 'cda', 'ok', '')")
+            cr.commit()
+        finally:
+            for conn in (ct, cf, cp, cm, cr):
+                conn.close()
+    for db in raiz.rglob("*.sqlite"):
+        with sqlite3.connect(db) as c:
+            c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for suf in ("-wal", "-shm"):
+            aux = db.with_name(db.name + suf)
+            if aux.exists():
+                aux.unlink()
+    return raiz
+
+
 @pytest.fixture
-def ambiente(tmp_path, monkeypatch):
+def ambiente(tmp_path, monkeypatch, _ambiente_base):
+    shutil.copytree(_ambiente_base, tmp_path, dirs_exist_ok=True)
     monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
     monkeypatch.setenv("INVESTIR_LLM", "nenhum")
     for v in (
@@ -48,108 +172,10 @@ def ambiente(tmp_path, monkeypatch):
         monkeypatch.delenv(v, raising=False)
 
     ct = tbanco.conectar()
-    gtbanco.preparar(ct)
-    gcal.preparar(ct)
     cf = fbanco.abrir()
     cp = pbanco.conectar()
     cm = mbase.abrir()
     cr = rbase.abrir()
-
-    # Emissores oficiais no pesquisa.sqlite e mercado.sqlite
-    cp.execute(
-        "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
-        ("cvm:5410", "WEG S.A.", "BR", "BRL", "84429695000111", None, json.dumps(["WEGE3"]), "Bens Industriais"),
-    )
-    cp.execute(
-        "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
-        ("cvm:19739", "LOCALIZA RENT A CAR S.A.", "BR", "BRL", "16670085000155", None, json.dumps(["RENT3"]), "Locação"),
-    )
-    cp.execute(
-        "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
-        ("cvm:24910", "SMART FIT ESCOLA DE GINÁSTICA E DANÇA S.A.", "BR", "BRL", "07594978000178", None, json.dumps(["SMFT3"]), "Serviços"),
-    )
-    cp.execute(
-        "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
-        ("cvm:19348", "ITAU UNIBANCO HOLDING S.A.", "BR", "BRL", "60872504000123", None, json.dumps(["ITUB4", "ITUB3"]), "Bancos"),
-    )
-    cp.execute(
-        "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
-        ("cvm:4170", "VALE S.A.", "BR", "BRL", "33592510000154", None, json.dumps(["VALE3"]), "Mineração"),
-    )
-    cp.execute(
-        "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
-        ("cvm:21610", "B3 S.A. - BRASIL, BOLSA, BALCÃO", "BR", "BRL", "09346601000125", None, json.dumps(["B3SA3"]), "Serviços Financeiros"),
-    )
-    cp.commit()
-
-    for tk, cnpj, nome in (
-        ("WEGE3", "84.429.695/0001-11", "WEG S.A."),
-        ("RENT3", "16.670.085/0001-55", "LOCALIZA RENT A CAR S.A."),
-        ("SMFT3", "07.594.978/0001-78", "SMART FIT S.A."),
-        ("ITUB4", "60.872.504/0001-23", "ITAU UNIBANCO HOLDING S.A."),
-        ("VALE3", "33.592.510/0001-54", "VALE S.A."),
-        ("B3SA3", "09.346.601/0001-25", "B3 S.A."),
-    ):
-        cm.execute("INSERT INTO emissores VALUES (?,?,?)", (tk, cnpj, nome))
-    cm.commit()
-
-    # Fatos point-in-time no pesquisa.sqlite (cada documento oficial com artefato e localizador próprios)
-    sha_dfp_loc = partefatos.registrar(cp, "https://dados.cvm.gov.br/dfp_2025_loc.zip", "cvm", b"dfp-fixture-2025-loc")
-    sha_itr_26 = partefatos.registrar(cp, "https://dados.cvm.gov.br/itr_2026_loc.zip", "cvm", b"itr-fixture-2026-loc")
-    sha_itr_25 = partefatos.registrar(cp, "https://dados.cvm.gov.br/itr_2025_loc.zip", "cvm", b"itr-fixture-2025-loc")
-    sha_dfp_weg = partefatos.registrar(cp, "https://dados.cvm.gov.br/dfp_2025_weg.zip", "cvm", b"dfp-fixture-2025-weg")
-    pfatos.gravar(
-        cp,
-        [
-            # Localiza até 2026-09-30 (publicado 2026-03-20): receita 40bi, EBIT 9.2bi (margem 23%), FCO 11bi, D&A 3bi, dívida líq 28bi -> DL/EBITDA ~ 2.3x
-            {"emissor": "cvm:19739", "conceito": "receita", "valor": 40_000_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-03-20", "documento": "DFP 2025", "artefato": sha_dfp_loc, "localizador": "DFP 2025 cvm:19739 DRE 3.01", "origem": "3.01"},
-            {"emissor": "cvm:19739", "conceito": "ebit", "valor": 9_200_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-03-20", "documento": "DFP 2025", "artefato": sha_dfp_loc, "localizador": "DFP 2025 cvm:19739 DRE 3.05", "origem": "3.05"},
-            {"emissor": "cvm:19739", "conceito": "fco", "valor": 11_000_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-03-20", "documento": "DFP 2025", "artefato": sha_dfp_loc, "localizador": "DFP 2025 cvm:19739 DFC 6.01", "origem": "6.01"},
-            {"emissor": "cvm:19739", "conceito": "da", "valor": -3_000_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-03-20", "documento": "DFP 2025", "artefato": sha_dfp_loc, "localizador": "DFP 2025 cvm:19739 DVA", "origem": "dva"},
-            {"emissor": "cvm:19739", "conceito": "caixa", "valor": 5_000_000_000, "unidade": "BRL", "inicio": None, "fim": "2025-12-31", "publicado_em": "2026-03-20", "documento": "DFP 2025", "artefato": sha_dfp_loc, "localizador": "DFP 2025 cvm:19739 BPA", "origem": "1.01.01"},
-            {"emissor": "cvm:19739", "conceito": "emprestimos_lp", "valor": 33_000_000_000, "unidade": "BRL", "inicio": None, "fim": "2025-12-31", "publicado_em": "2026-03-20", "documento": "DFP 2025", "artefato": sha_dfp_loc, "localizador": "DFP 2025 cvm:19739 BPP", "origem": "2.02.01"},
-            # Fato posterior (publicado só em 2026-11-10 -> invisível em 2026-09-30, visível em 2026-12-01!)
-            {"emissor": "cvm:19739", "conceito": "receita", "valor": 33_000_000_000, "unidade": "BRL", "inicio": "2026-01-01", "fim": "2026-09-30", "publicado_em": "2026-11-10", "documento": "ITR 3T26", "artefato": sha_itr_26, "localizador": "ITR 3T26 cvm:19739 DRE 3.01", "origem": "3.01"},
-            {"emissor": "cvm:19739", "conceito": "receita", "valor": 29_000_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-09-30", "publicado_em": "2025-11-10", "documento": "ITR 3T25", "artefato": sha_itr_25, "localizador": "ITR 3T25 cvm:19739 DRE 3.01", "origem": "3.01"},
-            # WEG até 2026-09-30
-            {"emissor": "cvm:5410", "conceito": "receita", "valor": 38_000_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-02-26", "documento": "DFP 2025", "artefato": sha_dfp_weg, "localizador": "DFP 2025 cvm:5410 DRE 3.01", "origem": "3.01"},
-            {"emissor": "cvm:5410", "conceito": "ebit", "valor": 8_360_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-02-26", "documento": "DFP 2025", "artefato": sha_dfp_weg, "localizador": "DFP 2025 cvm:5410 DRE 3.05", "origem": "3.05"},
-            {"emissor": "cvm:5410", "conceito": "fco", "valor": 7_500_000_000, "unidade": "BRL", "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-02-26", "documento": "DFP 2025", "artefato": sha_dfp_weg, "localizador": "DFP 2025 cvm:5410 DFC 6.01", "origem": "6.01"},
-        ],
-    )
-
-    # Triagem (DCF reverso) para WEGE3 e RENT3
-    tri_dir = tmp_path / "pesquisa" / "triagem"
-    tri_dir.mkdir(parents=True, exist_ok=True)
-    (tri_dir / "2026-10-01.json").write_text(
-        json.dumps(
-            {
-                "versao": "tri-1",
-                "data_base": "2026-10-01",
-                "linhas": [
-                    {
-                        "ticker": "RENT3",
-                        "wacc": 0.13,
-                        "nota_qualidade": 0.82,
-                        "expectativa": {"crescimento_exigido_5a": 0.08, "retorno_implicito": 0.165, "folga_retorno": 0.035},
-                    },
-                    {
-                        "ticker": "WEGE3",
-                        "wacc": 0.12,
-                        "nota_qualidade": 0.94,
-                        "expectativa": {"crescimento_exigido_5a": 0.16, "retorno_implicito": 0.11, "folga_retorno": -0.01},
-                    },
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    # Carteiras CDA no radar.sqlite (Guepardo com RENT3 em 2026-07 e 2026-08 — defasagem de 30d para carta de 2026-09-30)
-    cr.execute("INSERT INTO carteiras VALUES ('cda:Guepardo', '202607', 'RENT3', 'LOCALIZA', 100000, 4000000, 0.06)")
-    cr.execute("INSERT INTO carteiras VALUES ('cda:Guepardo', '202608', 'RENT3', 'LOCALIZA', 140000, 5600000, 0.085)")
-    cr.execute("INSERT INTO coletas (ts, fonte, status, detalhe) VALUES ('2026-09-15T06:00:00+00:00', 'cda', 'ok', '')")
-    cr.commit()
 
     yield {"tmp": tmp_path, "ct": ct, "cf": cf, "cp": cp, "cm": cm, "cr": cr}
 

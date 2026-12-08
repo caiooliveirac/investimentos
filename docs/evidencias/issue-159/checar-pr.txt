@@ -1,0 +1,12 @@
+$ bash -n deploy/investir-atualizar.sh
+ok (exit 0)
+
+$ git diff --check
+ok (exit 0)
+
+$ git diff --check origin/main...HEAD
+ok (exit 0)
+
+$ python3 scripts/checar_pr.py --base origin/main
+git diff --check: ok
+Segredos/dados locais: 729 arquivos; 0 ocorrências.
