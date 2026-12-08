@@ -1,0 +1,62 @@
+........................................................................ [  7%]
+........................................................................ [ 15%]
+........................................................................ [ 23%]
+.........s.............................................................. [ 30%]
+........................................................................ [ 38%]
+........................................................................ [ 46%]
+........................................................................ [ 53%]
+........................................................................ [ 61%]
+........................................................................ [ 69%]
+........................................................................ [ 76%]
+........................................................................ [ 84%]
+........................................................................ [ 92%]
+........................................................................ [ 99%]
+..                                                                       [100%]
+=============================== warnings summary ===============================
+tests/test_catalisadores.py:20
+  /work/repo/tests/test_catalisadores.py:20: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================= slowest 40 durations =============================
+26.74s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[banco-eventos-novos]
+21.01s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[sync]
+17.46s call     tests/test_deploy.py::test_memoria_corrompida_com_eventos_novos_recusa_perda
+15.24s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[saude]
+14.31s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[timer-verify]
+13.72s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[memoria]
+13.71s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[banco]
+13.61s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[daemon-reload]
+13.44s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[enable]
+13.38s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[restart]
+12.96s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[script]
+12.93s call     tests/test_deploy.py::test_atualizar_converge_units_novas_sem_commit_novo
+12.77s call     tests/test_deploy.py::test_deploy_converge_carga_e_checagem_com_trabalhador_ja_instalado
+12.19s call     tests/test_deploy.py::test_rollback_instalacao_limpa_remove_units_e_venv_novos
+11.84s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[checkout]
+11.26s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[install]
+10.11s call     tests/test_deploy.py::test_atualizar_commit_novo_testa_antes_de_instalar
+8.90s call     tests/test_deploy.py::test_atualizar_instalacao_limpa_mesmo_sha
+7.75s call     tests/test_deploy.py::test_snapshot_previo_reprovado_impede_troca
+7.30s call     tests/test_deploy.py::test_falha_recupera_versao_units_servicos_e_dados[diretorios]
+6.73s call     tests/test_deploy.py::test_rotina_em_andamento_adia_deploy_sem_matar_trabalhador
+5.04s call     tests/test_web.py::test_leitura_web_e_trabalhadores_concorrentes_sem_privilegio
+3.52s call     tests/test_store_server.py::test_store_quatro_processos_e_escritor_morto_no_meio_da_transacao
+3.19s call     tests/test_gestoras_ranking.py::test_pipeline_completo_mandatos_sobrevivencia_drawdown_e_cli
+3.03s call     tests/test_store_server.py::test_store_dois_processos_sem_perda_nem_bifurcacao
+2.59s call     tests/test_radar.py::test_13f_falha_posterior_preserva_par_valido_e_ideias
+2.58s call     tests/test_radar.py::test_13f_comparacao_validada_na_tela_padrao_e_idempotencia[20]
+2.58s call     tests/test_radar.py::test_13f_comparacao_validada_na_tela_padrao_e_idempotencia[10]
+1.63s setup    tests/test_gestoras_teses.py::test_contraditorio_cinco_checagens_mecanicas
+1.62s setup    tests/test_gestoras_teses.py::test_pipeline_completo_tese_completa_parcial_mencao_e_tres_rejeicoes
+1.60s setup    tests/test_gestoras_teses.py::test_portao6_numero_inventado_e_portao9_segunda_checagem
+1.56s call     tests/test_radar.py::test_13f_misto_nao_renova_sucesso_do_grupo
+1.52s setup    tests/test_gestoras_teses.py::test_teto_diario_recoloca_na_fila_e_expurgo_efemero
+1.51s call     tests/test_radar.py::test_13f_visivel_mesmo_fora_dos_3000_sinais_diarios
+1.51s setup    tests/test_gestoras_teses.py::test_historico_backfill_diff_resultado_e_oficina
+1.51s setup    tests/test_gestoras_teses.py::test_tabelas_gt_so_acrescimo
+1.48s setup    tests/test_gestoras_teses.py::test_modo_deterministico_zero_teses_e_mencoes_com_pagina
+1.47s setup    tests/test_gestoras_teses.py::test_trecho_alterado_em_uma_letra_impede_atribuicao
+1.47s setup    tests/test_gestoras_teses.py::test_entidades_resolucao_e_ambiguidade
+1.43s setup    tests/test_gestoras_teses.py::test_esquema_invalido_leitor_e_analista_llm_cego
+937 passed, 1 skipped, 1 warning in 544.86s (0:09:04)
