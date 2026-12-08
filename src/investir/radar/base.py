@@ -357,10 +357,21 @@ def saude_fontes(path: Path | None = None, *, agora_em: datetime | None = None) 
     return {"status": status_base, "fontes": fontes}
 
 
+def _json_tipo(raw: Any, default: Any) -> Any:
+    """JSON de coluna do radar. Valor ilegível ou do tipo errado vira o padrão, sem exceção."""
+    if raw in (None, ""):
+        return default
+    try:
+        v = json.loads(raw)
+    except (TypeError, ValueError):
+        return default
+    return v if isinstance(v, type(default)) else default
+
+
 def linha(r: sqlite3.Row) -> dict[str, Any]:
     d = dict(r)
-    d["tickers"] = json.loads(d.get("tickers") or "[]")
-    d["payload"] = json.loads(d.get("payload") or "{}")
+    d["tickers"] = _json_tipo(d.get("tickers"), [])
+    d["payload"] = _json_tipo(d.get("payload"), {})
     return d
 
 

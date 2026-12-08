@@ -112,6 +112,7 @@ def texto_do_artefato(sha: str, raiz: Path | None = None) -> str | None:
 
 
 _SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
+_TIPO_ARTEFATO_RE = re.compile(r"^[a-z0-9]{1,12}$")
 
 
 def _dir_artefatos_leitura(raiz: Path | None = None) -> Path:
@@ -132,9 +133,15 @@ def _meta_artefato_do_arquivo(arq: Path, sha: str) -> dict | None:
     if not isinstance(bruto, dict) or bruto.get("sha256") != sha:
         return None
     url_raw = bruto.get("url")
-    url = url_raw.strip() or None if isinstance(url_raw, str) else None
+    if isinstance(url_raw, str):
+        url_limpa = "".join(ch for ch in url_raw.strip() if ord(ch) >= 32)
+        url = url_limpa or None
+    else:
+        url = None
     tipo_raw = bruto.get("tipo")
-    tipo = tipo_raw.strip().lower() if isinstance(tipo_raw, str) and tipo_raw.strip() else "txt"
+    tipo = tipo_raw.strip().lower() if isinstance(tipo_raw, str) else ""
+    if not _TIPO_ARTEFATO_RE.fullmatch(tipo):
+        tipo = "txt"
     return {
         "sha256": sha,
         "url": url,
@@ -284,7 +291,13 @@ class Dados:
             return None
         r = _q1(self.mercado, "SELECT data, payload FROM fundamentos WHERE ticker=? AND fonte='fundamentus' "
                               "AND data <= ? ORDER BY data DESC LIMIT 1", (ticker, self._corte()))
-        return (json.loads(r["payload"]), r["data"]) if r else None
+        if not r:
+            return None
+        try:
+            payload = json.loads(r["payload"])
+        except (TypeError, ValueError):
+            return None
+        return (payload, r["data"]) if isinstance(payload, dict) else None
 
     def _tecnico(self, ticker: str) -> dict | None:
         if not self.mercado:
@@ -379,10 +392,22 @@ class Dados:
 _DATA_ARQ = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
+def _banco_ilegivel(exc: sqlite3.DatabaseError) -> bool:
+    """Arquivo que não é SQLite ou imagem corrompida. Erro de SQL continua subindo."""
+    return type(exc) is sqlite3.DatabaseError
+
+
 def _ro(p: Path) -> sqlite3.Connection | None:
     if not p.exists():
         return None
-    c = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+    try:
+        c = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+    except sqlite3.OperationalError:
+        return None
+    except sqlite3.DatabaseError as exc:
+        if _banco_ilegivel(exc):
+            return None
+        raise
     try:
         c.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
         c.row_factory = sqlite3.Row
@@ -393,6 +418,11 @@ def _ro(p: Path) -> sqlite3.Connection | None:
         # para os serviços que o consultam e/ou auxiliares acessíveis.
         c.close()
         return None
+    except sqlite3.DatabaseError as exc:
+        c.close()
+        if _banco_ilegivel(exc):
+            return None
+        raise
     except BaseException:
         c.close()
         raise
@@ -403,6 +433,10 @@ def _q1(c: sqlite3.Connection, sql: str, args=()) -> sqlite3.Row | None:
         return c.execute(sql, args).fetchone()
     except sqlite3.OperationalError:
         return None
+    except sqlite3.DatabaseError as exc:
+        if _banco_ilegivel(exc):
+            return None
+        raise
 
 
 def _cumpre(v: float, op: str, limiar: float) -> bool:

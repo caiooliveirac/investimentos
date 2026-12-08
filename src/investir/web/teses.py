@@ -154,7 +154,8 @@ def _url_relativa_segura(url: Any) -> str | None:
     u = url.strip()
     if not u.startswith("/") or u.startswith("//") or "\\" in u:
         return None
-    if any(ord(ch) < 32 for ch in u):
+    # Controle, espaço, esquema (`javascript:`) e credencial não entram em href.
+    if any(ord(ch) <= 32 for ch in u) or ":" in u or "@" in u:
         return None
     return u
 
@@ -466,11 +467,7 @@ def _temas_economicos(t: TeseGuiada, temas: list[dict[str, Any]]) -> str:
             'por relação sustentada no Explorador.</p>'
         )
     else:
-        itens = "".join(
-            f'<li><a href="{e(tm["url"])}">{e(tm["titulo"])}</a> '
-            f'<span class="mudo">· {tm["saltos"]} salto(s), {e(tm["confianca_rotulo"])}</span></li>'
-            for tm in temas
-        )
+        itens = "".join(f"<li>{wterminal.html_tema(tm)}</li>" for tm in temas)
         corpo = f'<ul class="tese-temas">{itens}</ul>'
     return (
         '<section class="bloco">'
@@ -487,7 +484,11 @@ def _citacoes(v: dict, t: TeseGuiada) -> str:
         itens = []
         for c in t.citacoes:
             ver = v["verificacao"]["citacoes"].get(c.id, {})
-            fonte = f'<a href="{e(c.url)}" rel="noopener noreferrer" target="_blank">{e(c.titulo)}</a>' if c.url else e(c.titulo)
+            url_ok = _url_http_segura(c.url)
+            fonte = (
+                f'<a href="{e(url_ok)}" rel="noopener noreferrer" target="_blank">{e(c.titulo)}</a>'
+                if url_ok else e(c.titulo)
+            )
             itens.append(f"""<figure class="citacao" id="{e(c.id)}">
 <blockquote>{e(c.trecho)}</blockquote>
 <figcaption><b>{e(c.id)}</b> · {e(c.gestora)} · {e(c.documento)} · {fonte} · {c.publicado_em.strftime('%d/%m/%Y')}
@@ -642,11 +643,14 @@ def _tamanho_legivel(n: int | None) -> str:
 
 def _rotulo_artefato(artefato: dict) -> str:
     url = str(artefato.get("url") or "").strip()
-    if url:
+    # O endereço só aparece no rótulo quando é http(s). javascript: e outros esquemas ficam de fora.
+    if _url_http_segura(url):
         ender = url if len(url) <= 120 else f"{url[:117]}…"
     else:
         ender = "Documento guardado (sem endereço)"
     tipo = str(artefato.get("tipo") or "txt").strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{1,12}", tipo):
+        tipo = "TXT"
     tam = _tamanho_legivel(artefato.get("bytes"))
     partes = [ender, tipo]
     if tam:
@@ -987,9 +991,15 @@ async def nova(request: Request) -> Response:
                 row = None
             if row is None:
                 return PlainTextResponse("Ideia não encontrada.", status_code=404)
-            it = rbase.linha(row)
+            try:
+                it = rbase.linha(row)
+            except (TypeError, ValueError):
+                return PlainTextResponse("Ideia não encontrada.", status_code=404)
+        brutos = it.get("tickers")
+        if not isinstance(brutos, list):
+            brutos = []
         tickers_ideia = list(dict.fromkeys(
-            tk.strip().upper() for tk in (it.get("tickers") or [])
+            tk.strip().upper() for tk in brutos
             if isinstance(tk, str) and tk.strip()
         ))
         if not tickers_ideia:
