@@ -3,6 +3,7 @@
 import asyncio
 import inspect
 import json
+import shutil
 import sqlite3
 from contextlib import closing
 from datetime import date, timedelta
@@ -69,33 +70,56 @@ def _fatos(cp, emissor, ebit, da, emp_cp, emp_lp, caixa):
     fatos.gravar(cp, linhas)
 
 
+@pytest.fixture(scope="module")
+def _mundo_base(tmp_path_factory):
+    raiz = tmp_path_factory.mktemp("terminal-descoberta-base")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("INVESTIR_HOME", str(raiz))
+        mp.delenv("INVESTIR_LLM", raising=False)
+        c, cp, cf = banco.conectar(), pesquisa.conectar(), fila.abrir()
+        try:
+            for no in (No(id=TEMA, tipo="tema", nome="IA teste"),
+                       No(id=ALFA, tipo="empresa", nome="Alpha Memory", emissor="sec:0000000001", tickers=["ALFM"]),
+                       No(id=BETA, tipo="empresa", nome="Beta Foundry", emissor="sec:0000000002", tickers=["BFAB"]),
+                       No(id=GAMA, tipo="empresa", nome="Gamma GPU", emissor="sec:0000000009", tickers=["GGPU"]),
+                       No(id=ZETA, tipo="empresa", nome="Zeta Corp", emissor="sec:0000000007", tickers=["ZETA"])):
+                cadeias.garantir_no(c, no)
+            sha = artefatos.registrar(cp, DOC, "sec", TEXTO, "text/html")
+
+            def ev(trecho):
+                return EvidenciaEntrada(fonte="sec", sha256=sha, publicado_em=date(2026, 2, 1), as_of=date(2025, 12, 31),
+                                        localizador="10-K · Suppliers", trecho=trecho)
+
+            cadeias.registrar_aresta(c, ArestaEntrada(origem=ALFA, tipo="fornecedor", destino=GAMA, evidencias=[
+                ev("Alpha Memory supplies HBM memory to Gamma GPU for AI data centers.")]), "teste", cp)
+            cadeias.registrar_aresta(c, ArestaEntrada(origem=BETA, tipo="fornecedor", destino=GAMA, evidencias=[
+                ev("Beta Foundry manufactures wafers for Gamma GPU.")]), "teste", cp)
+            cadeias.registrar_aresta(c, ArestaEntrada(origem=GAMA, tipo="exposto_a", destino=TEMA, evidencias=[
+                ev("Gamma GPU for AI data centers")]), "teste", cp)
+            for pais in ("BR", "US"):
+                universo.carregar(c, pais, [l for l in UNIVERSO if l["pais"] == pais], f"fixture {pais}")
+            _fatos(cp, "cvm:100", ebit=800e6, da=-200e6, emp_cp=300e6, emp_lp=900e6, caixa=200e6)   # (1.2-0.2)/1.0 = 1.0
+            _fatos(cp, "cvm:200", ebit=150e6, da=-50e6, emp_cp=200e6, emp_lp=500e6, caixa=100e6)     # 0.6/0.2 = 3.0
+        finally:
+            for x in (c, cp, cf):
+                x.close()
+    for db in raiz.rglob("*.sqlite"):
+        with sqlite3.connect(db) as conn:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for suf in ("-wal", "-shm"):
+            aux = db.with_name(db.name + suf)
+            if aux.exists():
+                aux.unlink()
+    return raiz, sha
+
+
 @pytest.fixture
-def mundo(tmp_path, monkeypatch):
+def mundo(tmp_path, monkeypatch, _mundo_base):
+    raiz, sha = _mundo_base
+    shutil.copytree(raiz, tmp_path, dirs_exist_ok=True)
     monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
     monkeypatch.delenv("INVESTIR_LLM", raising=False)
     c, cp, cf = banco.conectar(), pesquisa.conectar(), fila.abrir()
-    for no in (No(id=TEMA, tipo="tema", nome="IA teste"),
-               No(id=ALFA, tipo="empresa", nome="Alpha Memory", emissor="sec:0000000001", tickers=["ALFM"]),
-               No(id=BETA, tipo="empresa", nome="Beta Foundry", emissor="sec:0000000002", tickers=["BFAB"]),
-               No(id=GAMA, tipo="empresa", nome="Gamma GPU", emissor="sec:0000000009", tickers=["GGPU"]),
-               No(id=ZETA, tipo="empresa", nome="Zeta Corp", emissor="sec:0000000007", tickers=["ZETA"])):
-        cadeias.garantir_no(c, no)
-    sha = artefatos.registrar(cp, DOC, "sec", TEXTO, "text/html")
-
-    def ev(trecho):
-        return EvidenciaEntrada(fonte="sec", sha256=sha, publicado_em=date(2026, 2, 1), as_of=date(2025, 12, 31),
-                                localizador="10-K · Suppliers", trecho=trecho)
-
-    cadeias.registrar_aresta(c, ArestaEntrada(origem=ALFA, tipo="fornecedor", destino=GAMA, evidencias=[
-        ev("Alpha Memory supplies HBM memory to Gamma GPU for AI data centers.")]), "teste", cp)
-    cadeias.registrar_aresta(c, ArestaEntrada(origem=BETA, tipo="fornecedor", destino=GAMA, evidencias=[
-        ev("Beta Foundry manufactures wafers for Gamma GPU.")]), "teste", cp)
-    cadeias.registrar_aresta(c, ArestaEntrada(origem=GAMA, tipo="exposto_a", destino=TEMA, evidencias=[
-        ev("Gamma GPU for AI data centers")]), "teste", cp)
-    for pais in ("BR", "US"):
-        universo.carregar(c, pais, [l for l in UNIVERSO if l["pais"] == pais], f"fixture {pais}")
-    _fatos(cp, "cvm:100", ebit=800e6, da=-200e6, emp_cp=300e6, emp_lp=900e6, caixa=200e6)   # (1.2-0.2)/1.0 = 1.0
-    _fatos(cp, "cvm:200", ebit=150e6, da=-50e6, emp_cp=200e6, emp_lp=500e6, caixa=100e6)     # 0.6/0.2 = 3.0
     yield c, cp, cf, sha
     for x in (c, cp, cf):
         x.close()
@@ -104,14 +128,19 @@ def mundo(tmp_path, monkeypatch):
 VOCAB_TESTE = None
 
 
-@pytest.fixture(autouse=True)
-def vocab_com_tema(monkeypatch, tmp_path_factory):
-    """Acrescenta o tema da fixture ao vocabulário real, sem alterar o arquivo do pacote."""
+@pytest.fixture(scope="module")
+def _vocab_com_tema_path(tmp_path_factory):
     texto = consulta.VOCABULARIO.read_text().replace(
         '[temas]\n', '[temas]\n"tema:ia-teste" = ["ia de teste", "ai test"]\n', 1)
     p = tmp_path_factory.mktemp("vocab") / "vocabulario.toml"
     p.write_text(texto)
-    monkeypatch.setattr(consulta, "VOCABULARIO", p)
+    return p
+
+
+@pytest.fixture(autouse=True)
+def vocab_com_tema(monkeypatch, _vocab_com_tema_path):
+    """Acrescenta o tema da fixture ao vocabulário real, sem alterar o arquivo do pacote."""
+    monkeypatch.setattr(consulta, "VOCABULARIO", _vocab_com_tema_path)
 
 
 # ------------------------------------------------------------------ intérprete

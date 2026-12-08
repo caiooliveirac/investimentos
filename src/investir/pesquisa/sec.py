@@ -11,7 +11,7 @@ import json
 import math
 import re
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import httpx
 
@@ -176,7 +176,12 @@ def ingerir(c: sqlite3.Connection, cik: str, *, client: httpx.Client | None = No
             "fim_exercicio": sub.get("fiscalYearEnd")}
 
 
-def frame(c: sqlite3.Connection, tag: str, periodo: str) -> tuple[str, list[dict]]:
-    """Corte transversal: um valor por empresa para o período (ex.: CY2019). Para a taxa-base."""
-    sha = artefatos.obter(c, FRAMES.format(tag=tag, periodo=periodo), "sec", max_idade=timedelta(days=30))
+def frame(c: sqlite3.Connection, tag: str, periodo: str, *, agora: datetime | None = None,
+          client: httpx.Client | None = None) -> tuple[str, list[dict]]:
+    """Corte transversal: um valor por empresa para o período (ex.: CY2019). Para a taxa-base.
+
+    `agora` é o relógio da consulta (default: agora real, UTC), repassado ao cache de 30 dias.
+    """
+    sha = artefatos.obter(c, FRAMES.format(tag=tag, periodo=periodo), "sec", max_idade=timedelta(days=30),
+                          client=client, agora=agora)
     return sha, json.loads(artefatos.ler(c, sha)).get("data", [])

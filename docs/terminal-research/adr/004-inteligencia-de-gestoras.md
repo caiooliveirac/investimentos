@@ -460,6 +460,7 @@ gestora ─┬─ estratégia (mandato + nome: "long only", "small caps", "long 
 - **Mandato** por veículo, não por gestora: `long_only`, `long_bias`, `long_short`, `macro`, com `mandato_fonte` (regulamento, lâmina ou classe ANBIMA) e `mandato_inferido: bool`. Evidência: t2 marcou vários "long only" como inferidos da classe ANBIMA.
 - **Veículo de referência**, regra determinística gravada em `regra_referencia`: entre os veículos da estratégia com `papel ∈ {feeder, independente}`, abertos ao investidor comum (fora previdência, exclusivo e institucional restrito), o de início mais antigo; empate, o de maior mediana de cotistas nos últimos 12 meses. O `veiculos.json` pode fixar outro com `referencia: true` e `referencia_motivo`. O master serve para a CDA, não para o retorno do investidor.
 - **Master e feeder** da mesma estratégia contam uma vez. O vínculo vem do BLC_2 da CDA (`CNPJ_FUNDO_CLASSE_COTA`) e é conferido contra o `veiculos.json`. Evidência: t1, Porto Alísios e Porto Seguro Master.
+- **Feeder encerrado da mesma estratégia (emenda da issue #161).** Um fundo do cadastro (RCVM 175 ou `cad_fi.csv`) cujo master no BLC_2 pertence a uma estratégia de `veiculos.json` da mesma gestora entra direto nessa estratégia, com `referencia=0` e `regra_referencia='vinculado_feeder_blc2: ...'`. Feeder antigo sem CDA recente (fechado na migração CVM 175) é reconhecido pela série: para cada `<slug>/encerrado-<cnpj>`, compara-se a série diária com cada veículo vivo (`origem='veiculos.json'`, não cancelado) da mesma gestora e do mesmo CNPJ de gestor (`veiculos_gestores`; CNPJs divergentes nunca vinculam; sem registro em um dos lados vale a mesma gestora). A comparação usa só pares consecutivos de datas comuns separados por até 7 dias corridos (`max_intervalo_dias = 7`) e exige **todos** os critérios de `deduplicacao_feeder_encerrado` (`series.PARAMETROS_DEDUP_FEEDER`, versão `dedup-feeder-1`, gravado em `execucoes.parametros`): `min_dias_comuns ≥ 60` dias de retorno em comum; `correlacao_min ≥ 0,985` (Pearson); razão de volatilidade entre `razao_vol_min = 0,85` e `razao_vol_max = 1,15`; `tracking_error_anual_max ≤ 0,03` (3% a.a.); `mediana_diff_diaria_max ≤ 0,001` (0,1 p.p.); `dif_retorno_anual_max ≤ 0,05` (5 p.p. a.a.); desvio diário `≥ vol_diaria_min = 1e-6` (variância nula nunca vincula). Os critérios de escala impedem que um fundo com metade da exposição (correlação ≈ 1, vol pela metade) seja tomado por duplicata; as folgas de tracking error e de diferença média absorvem taxa diferente e caixa nos últimos dias antes do encerramento. Com mais de um par aprovado vence o menor tracking error, depois a maior correlação, depois o id da estratégia e, por fim, o id do veículo vivo. O vínculo grava `estrategia=<viva>`, `referencia=0` e `regra_referencia='vinculado_feeder_encerrado: ...'`, sem apagar a linha nem as cotas; o mandato inferido pelo cadastro não pesa. Estratégias do `veiculos.json` nunca se fundem entre si. `atualizar_cotas` aplica a regra ao final (e `atualizar_cadastro` quando já há cotas); `calcular` repete a detecção em memória com os parâmetros da execução, para banco montado à mão ou limiar alterado, e lista os feeders **encerrados** vinculados em `execucoes.resumo["feeders_encerrados_vinculados"]`.
 
 `ranking/veiculos.json` (dono: t5), semeado com as classes de [cvm-classes-selecionadas.json](../../evidencias/issue-38/cvm-classes-selecionadas.json):
 
@@ -525,6 +526,9 @@ CREATE TABLE veiculos (                  -- cache: recarregado de veiculos.json 
     situacao TEXT, inicio_cadastro TEXT, cancelado_em TEXT,
     antecessora TEXT, antecessora_fonte TEXT, emenda_em TEXT,
     origem TEXT NOT NULL CHECK (origem IN ('veiculos.json','cadastro'))
+);
+CREATE TABLE veiculos_gestores (         -- cache aditivo (issue #161): CNPJ do gestor no cadastro CVM
+    veiculo TEXT PRIMARY KEY, cnpj_gestor TEXT NOT NULL
 );
 CREATE TABLE cotas (                     -- cache reconstruível
     veiculo TEXT NOT NULL, dia TEXT NOT NULL, cota REAL NOT NULL, pl REAL, cotistas INTEGER,
@@ -595,14 +599,15 @@ Todas são funções puras em `ranking/metricas.py` sobre séries `list[tuple[da
 ### 4.7 Sobrevivência, encerrados e mudança de equipe
 
 - O universo de cada execução é toda classe cujo gestor no cadastro seja uma gestora do registro, de classe ANBIMA de ações ou multimercado, **inclusive canceladas** (`cad_fi.csv` e `registro_fundo_classe`). Entram em `veiculos` com `origem='cadastro'` e `cancelado_em`.
-- Estratégia encerrada fica nas janelas em que existiu, com `ressalvas: ["encerrado em <data>"]`. O percentil de cada janela é calculado sobre quem estava vivo no **início** da janela.
+- Estratégia encerrada fica nas janelas em que existiu, com `ressalvas: ["encerrado em <data>"]`, e conta na sobrevivência (`vivos_inicio`, `encerrados_na_janela`) de cada janela em que estava viva no início.
+- **Janela truncada (emenda da issue #161).** Janela fixa (`12m`, `36m`, `60m`, `120m`) só compõe posição, score e percentil se o veículo cobre a janela **inteira** até o corte. Encerrou antes do último dia útil (seg–sex) do mês de corte com cobertura válida e ≥ 12 meses até o encerramento: as métricas parciais da janela são gravadas, com `motivo` (ou a chave `nota` no JSON de drawdown/recuperação) e `ressalvas` marcados `encerrou na janela (N de M meses)`, e ficam fora do grupo elegível daquela coluna. O feeder vinculado à estratégia viva (seção 4.2) não conta como estratégia encerrada; o fundo encerrado distinto continua no universo, na sobrevivência e na seção de encerrados do relatório.
 - Limite declarado no relatório: o registro foi montado em 2026 com casas que existem hoje. O viés de seleção das gestoras não é corrigido; só o viés entre fundos das casas listadas. O snapshot do cadastro é o atual (t1).
 - Mudança de equipe: `eventos_equipe`, semeado com a tabela da t2. O ranking não recorta a série. Mostra o evento na linha do tempo e acrescenta a ressalva "equipe mudou em `<data>`" quando o evento cai dentro da janela. Evento só de notícia fica `confirmado=0`. A Kinea não foi pesquisada (t2): lacuna.
 - Data de disponibilidade: a cota tem `DT_COMPTC`. A CDA tem competência e pode ser republicada depois do sigilo; o ranking não usa posição, e a tese usa a CDA com defasagem explícita (seção 5.6).
 
 ### 4.8 Score de performance
 
-Só dentro do mandato, só para o veículo de referência, só com n ≥ 36 meses e grupo com ≥ 5 estratégias elegíveis. Fora disso, `score=NULL` e a tela mostra as métricas cruas.
+Só dentro do mandato, só para o veículo de referência, só com n ≥ 36 meses e grupo com ≥ 5 estratégias elegíveis. Fora disso, `score=NULL` e a tela mostra as métricas cruas. Elegível = janela fixa **completa** de 60 ou 36 meses até o corte (seção 4.7, emenda da issue #161): `n_grupo` e os percentis contam só essas estratégias; quem encerrou no meio da janela fica com `score=NULL`, `posicao=NULL` e componentes sem percentil.
 
 `score` = média simples, × 100, dos percentis no grupo de:
 
