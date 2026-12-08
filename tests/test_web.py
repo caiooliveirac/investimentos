@@ -2073,3 +2073,65 @@ def test_ficha_pesquisa_integracao_real_t1_t2_futuro_xss_e_anual(painel, home, m
     assert "<img src=x onerror=alert(1)>" not in rx.text
     assert "&lt;img src=x onerror=alert(1)&gt;" in rx.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rx.text
+
+
+def test_ficha_pesquisa_compatibilidade_pacotes_2027_fallback_e_legado(painel, home, monkeypatch):
+    """Regressão #174: /empresas/{ticker} renderiza pacotes novos (edição 2027 + fallback) e legado ('jan/2026')."""
+    from datetime import UTC, datetime
+    import fixtures_dossie as FX
+    from investir.pesquisa import artefatos, banco as pbanco, dossie, mercado as M, taxa_base
+    from investir.web import empresa_pesquisa as ep
+
+    FX.bloquear_rede(monkeypatch)
+    M._MEMO.clear()
+    taxa_base._MEMO.clear()
+    hoje_2027 = date(2027, 1, 15)
+    agora_2027 = datetime(2027, 1, 15, 12, 0, tzinfo=UTC)
+
+    class _Data2027(date):
+        @classmethod
+        def today(cls):
+            return hoje_2027
+
+    with closing_(pbanco.conectar()) as cp:
+        w = FX.mundo(cp, home, coletado_em=agora_2027)
+        # ctryprem.html sem data (fallback coleta 2026-12-01) e Betas/margin/EVA com edição 5-Jan-27
+        artefatos.registrar(cp, M.DAMO.format(f="ctryprem.html"), "damodaran",
+                            FX.paginas_damodaran(None)["ctryprem.html"],
+                            coletado_em=datetime(2026, 12, 1, 12, 0, tzinfo=UTC))
+        # Registrar novamente para o teste ter a página sem data como a mais recente (2027-01-10)
+        cp.execute("DELETE FROM artefatos WHERE url=?", (M.DAMO.format(f="ctryprem.html"),))
+        artefatos.registrar(cp, M.DAMO.format(f="ctryprem.html"), "damodaran",
+                            FX.paginas_damodaran(None)["ctryprem.html"],
+                            coletado_em=datetime(2027, 1, 10, 12, 0, tzinfo=UTC))
+        for arq_d in ("Betas.html", "margin.html", "EVA.html"):
+            artefatos.registrar(cp, M.DAMO.format(f=arq_d), "damodaran",
+                                FX.paginas_damodaran("5-Jan-27")[arq_d], coletado_em=agora_2027)
+        emp = dossie.resolver_empresa(cp, "FICT3", mercado_sqlite=w["mercado"], em=hoje_2027)
+        p_novo = dossie.montar(cp, emp, hoje_2027, w["mercado"], hoje=hoje_2027, agora=agora_2027)
+        dossie.salvar_pacote(p_novo)
+
+    monkeypatch.setattr(ep, "date", _Data2027)
+    r_novo = painel.get("/empresas/FICT3")
+    assert r_novo.status_code == 200
+    assert "Damodaran (NYU Stern), edição coletada em 2027-01-10" in r_novo.text
+    assert "Damodaran (NYU Stern), edição 2027-01-05" in r_novo.text
+    assert "jan/2026" not in r_novo.text
+
+    # Pacote congelado legado pré-#160 (data_damodaran: "2026-01", rótulo 'jan/2026', sem edicoes_damodaran)
+    legado = json.loads(json.dumps(p_novo))
+    legado["empresa"]["ticker"] = "LEGA3"
+    legado["data_base"] = "2026-12-07"
+    legado["custo_capital"].pop("edicoes_damodaran", None)
+    legado["custo_capital"]["data_damodaran"] = "2026-01"
+    for prem in legado["premissas"].values():
+        prem["fonte"] = (prem["fonte"]
+                         .replace("edição coletada em 2027-01-10", "jan/2026")
+                         .replace("edição 2027-01-05", "jan/2026"))
+    legado["hash"] = dossie.hash_pacote(legado)
+    dossie.salvar_pacote(legado)
+
+    r_leg = painel.get("/empresas/LEGA3")
+    assert r_leg.status_code == 200
+    assert "Damodaran (NYU Stern), jan/2026" in r_leg.text
+    assert "hash divergente" not in r_leg.text

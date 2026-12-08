@@ -104,7 +104,7 @@ def obter(c: sqlite3.Connection, url: str, provedor: str, max_idade: timedelta |
     `agora` é o relógio da consulta (default: agora real, UTC); testes com relógio simulado injetam
     a mesma data aqui e em `registrar`, sem monkeypatch de tipos C.
     """
-    agora = agora or datetime.now(UTC)
+    agora = (agora or datetime.now(UTC)).astimezone(UTC)
     if max_idade is not None:
         # Recortes das sementes offline não são respostas integrais da fonte
         # e jamais devem satisfazer uma consulta normal (ex.: submissions/SIC).

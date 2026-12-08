@@ -831,9 +831,20 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
         setor = M.setor(c, PADRAO, agora=agora)
         industria = PADRAO
         lac.append(f"indústria '{emp.industria_damodaran}' não está nas tabelas Damodaran: usado '{PADRAO}'")
-    # Edição real de cada artefato Damodaran usado (página ou primeira coleta); a recusa point-in-time
-    # é por artefato e as limitações entram deduplicadas no pacote.
-    edicoes = {arq: M.edicao_damodaran(c, arq, agora=agora) for arq in M.ARQUIVOS_DAMODARAN}
+    # Edição real de cada artefato Damodaran efetivamente usado em pais_d/setor (sem re-coletar na rede);
+    # a recusa point-in-time é por artefato e as limitações entram deduplicadas no pacote.
+    shas_damo: dict[str, str] = {}
+    if pais_d:
+        shas_damo["ctryprem.html"] = next(iter(pais_d.values())).artefato
+    for chave_s, dado_s in setor.items():
+        arq_s = chave_s.split(":", 1)[0]
+        if arq_s in M.ARQUIVOS_DAMODARAN and arq_s not in shas_damo:
+            shas_damo[arq_s] = dado_s.artefato
+    edicoes = {
+        arq: (M.edicao_do_artefato(c, arq, shas_damo[arq]) if arq in shas_damo
+              else M.edicao_damodaran(c, arq, agora=agora))
+        for arq in M.ARQUIVOS_DAMODARAN
+    }
     for ed in edicoes.values():
         ok_damo, nota_damo = M.damodaran_disponivel_em(em, ed, hoje=hoje)
         if not ok_damo:
@@ -877,10 +888,11 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
     w = wacc(rf, beta, erp, kd, t_marg.valor, divida_total, mcap)
     reg.calc("wacc", w["wacc"], "Ke·E/(D+E) + Kd·(1−t)·D/(D+E); Ke = rf + β·ERP; Kd = rf + spread de default do país "
              "(peso da dívida < 5% torna Kd pouco relevante)", ["c:rf", "c:erp", "c:beta"])
-    lac.append(f"ERP de Damodaran é da edição {edicoes['ctryprem.html'].data}; rf é de {rf_d.data}. Mistura de datas declarada")
-    if len({ed.data for ed in edicoes.values()}) > 1:
+    lac.append(f"ERP de Damodaran é da {edicoes['ctryprem.html'].descricao_edicao}; rf é de {rf_d.data}. Mistura de datas declarada")
+    if len({(ed.data, ed.origem) for ed in edicoes.values()}) > 1:
         lac.append("edições Damodaran distintas por arquivo ("
-                   + ", ".join(f"{a}={ed.data}" for a, ed in edicoes.items())
+                   + ", ".join(f"{a}={ed.data}" + (" (coletada)" if ed.origem == "coletado_em" else "")
+                               for a, ed in edicoes.items())
                    + "); cada premissa cita a edição da fonte que usa")
     # Mesmo cálculo com outras exposições ao risco-país (λ), para o debate ver o intervalo e não só o ponto.
     alternativas = {}
@@ -911,7 +923,14 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
             fonte_tb = "SEC frames recusados (consulta histórica sem data de arquivamento)"
             pit.append(TB.LIMITACAO_FRAMES)
         elif det["motivo"] == "config_sec":
-            fonte_tb = "SEC frames bloqueados por configuração (contato SEC não declarado); amostra vazia"
+            if amostra5:
+                fonte_tb = (f"SEC frames parciais do cache (novas coletas bloqueadas por configuração SEC), "
+                            f"receita inicial ≥ {_fmt_porte_tb(emp.porte_minimo_taxa_base, 'US$')}")
+                lac.append("taxa-base EUA incompleta: novas coletas de frames da SEC bloqueadas por configuração "
+                           "(contato SEC não declarado)")
+                pit.append("taxa-base EUA por frames da SEC: sem data de arquivamento; só aceitável em consulta do presente")
+            else:
+                fonte_tb = "SEC frames bloqueados por configuração (contato SEC não declarado); amostra vazia"
         elif em.year <= 2014:
             fonte_tb = "SEC frames: janela anual vazia (data-base em ou antes de 2014)"
         else:
@@ -1052,8 +1071,8 @@ def montar(c: sqlite3.Connection, emp: Empresa, em: date, mercado_sqlite: Path |
         "custo_capital": {"rf": rf, "erp": erp, "beta": beta, "beta_desalavancado": bu.valor, "kd": kd,
                           "imposto_marginal": t_marg.valor, **w, "wacc_por_lambda": alternativas,
                           "industria_damodaran": industria,
-                          "data_damodaran": max(edicoes.values(), key=lambda ed: date.fromisoformat(
-                              ed.data if len(ed.data) == 10 else ed.data + "-01")).data,
+                          "data_damodaran": max(edicoes.values(), key=lambda ed: (
+                              date.fromisoformat(ed.data if len(ed.data) == 10 else ed.data + "-01"), len(ed.data))).data,
                           "edicoes_damodaran": {a: ed.ref() for a, ed in edicoes.items()}},
         "setor_damodaran": {k: v.valor for k, v in setor.items()},
         "premissas": premissas,

@@ -159,52 +159,75 @@ def rf_prefixado(c: sqlite3.Connection, em: date, anos_alvo: float = 10, *, agor
 # vale a primeira coleta daquele sha256 (registrada em `artefatos.coletado_em`).
 ARQUIVOS_DAMODARAN = ("ctryprem.html", "Betas.html", "margin.html", "EVA.html")
 
-_MESES = {m: i for i, m in enumerate(
-    ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), start=1)}
+_MESES = {
+    "jan": 1, "january": 1,
+    "feb": 2, "february": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4,
+    "may": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7,
+    "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10,
+    "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+}
 _ROTULO_EDICAO = re.compile(r"\b(?:date\s+updated|data\s+updated|last\s+updated|updated|as\s+of)\b\s*[:\-–]?\s*", re.I)
+_BLOCOS_NAO_TEXTO = re.compile(
+    r"<script\b[^>]*>.*?(?:</script>|$)|<style\b[^>]*>.*?(?:</style>|$)|<!--.*?(?:-->|$)",
+    re.S | re.I,
+)
+_ANO_EDICAO_MIN = 1990
+_ANO_EDICAO_MAX = 2100
 
 
 def _normalizar_data_edicao(s: str) -> str | None:
     """Data de atualização em formato comum -> 'YYYY-MM-DD' ou 'YYYY-MM'; None se irreconhecível/inválida.
 
     Aceita '5-Jan-27', '5-Jan-2027', 'January 5, 2027', 'January 2027', 'Jan 2027', '2027-01-05', '2027-01'.
-    Validação estrita via datetime.date (mês 13, 30 de fevereiro etc. recusados). O texto vem de página
-    externa (dado não confiável): só a data normalizada sai daqui, nunca o texto cru.
+    Validação estrita via datetime.date (mês 13, 30/31 de fevereiro, meses inexistentes, anos de 3 dígitos
+    ou fora da faixa plausível recusados). O texto vem de página externa (dado não confiável): só a data
+    normalizada sai daqui, nunca o texto cru.
     """
     s = s.strip()
-    # (?![\d-]): '2027-01-5' (dia malformado) não vira mês silenciosamente; falha fechada.
-    m = re.match(r"(\d{4})-(\d{2})(?:-(\d{2}))?(?![\d-])", s)
+    # (?![\w-]): '2027-01-5' (dia malformado) e sufixos colados ('2027-01-05abc') falham fechado.
+    m = re.match(r"(\d{4})-(\d{2})(?:-(\d{2}))?(?![\w-])", s)
     if m:
         try:
             d = date(int(m[1]), int(m[2]), int(m[3]) if m[3] else 1)
         except ValueError:
             return None
+        if not (_ANO_EDICAO_MIN <= d.year <= _ANO_EDICAO_MAX):
+            return None
         return d.isoformat() if m[3] else d.isoformat()[:7]
-    m = re.match(r"(\d{1,2})[-\s]([A-Za-z]{3,9})[-,\s]+(\d{2,4})(?!\d)", s)
+    m = re.match(r"(\d{1,2})[-\s]([A-Za-z]{3,9})[-,\s]+(\d{4}|\d{2})(?![\w-])", s)
     if m:
-        mes = _MESES.get(m[2][:3].lower())
-        ano = int(m[3]) + (2000 if len(m[3]) <= 2 else 0)
-        if mes is not None:
+        mes = _MESES.get(m[2].lower())
+        ano = int(m[3]) + (2000 if len(m[3]) == 2 else 0)
+        if mes is not None and _ANO_EDICAO_MIN <= ano <= _ANO_EDICAO_MAX:
             try:
                 return date(ano, mes, int(m[1])).isoformat()
             except ValueError:
                 return None
         return None
-    m = re.match(r"([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})(?!\d)", s)
+    m = re.match(r"([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})(?![\w-])", s)
     if m:
-        mes = _MESES.get(m[1][:3].lower())
-        if mes is not None:
+        mes = _MESES.get(m[1].lower())
+        ano = int(m[3])
+        if mes is not None and _ANO_EDICAO_MIN <= ano <= _ANO_EDICAO_MAX:
             try:
-                return date(int(m[3]), mes, int(m[2])).isoformat()
+                return date(ano, mes, int(m[2])).isoformat()
             except ValueError:
                 return None
         return None
-    m = re.match(r"([A-Za-z]{3,9})\.?,?\s+(\d{4})(?!\d)", s)
+    m = re.match(r"([A-Za-z]{3,9})\.?,?\s+(\d{4})(?![\w-])", s)
     if m:
-        mes = _MESES.get(m[1][:3].lower())
-        if mes is not None:
+        mes = _MESES.get(m[1].lower())
+        ano = int(m[2])
+        if mes is not None and _ANO_EDICAO_MIN <= ano <= _ANO_EDICAO_MAX:
             try:
-                return date(int(m[2]), mes, 1).isoformat()[:7]
+                return date(ano, mes, 1).isoformat()[:7]
             except ValueError:
                 return None
     return None
@@ -213,11 +236,12 @@ def _normalizar_data_edicao(s: str) -> str | None:
 def _data_edicao_pagina(t: str, pos_cabecalho: int) -> str | None:
     """Data de atualização declarada antes do cabeçalho da tabela (título, cabeçalhos, parágrafos e linhas).
 
-    O texto limpo une com espaço o que era célula/tag (cobre '<td>Date updated:</td><td>5-Jan-27</td>').
-    Só vale com rótulo explícito de atualização/edição; sem rótulo ou sem data válida, None (o chamador
-    usa a primeira coleta do artefato, sem inventar edição).
+    Remove blocos <script>, <style> e comentários HTML antes de extrair o texto, unindo células/tags com
+    espaço (cobre '<td>Date updated:</td><td>5-Jan-27</td>'). Só vale com rótulo explícito de atualização/
+    edição; sem rótulo ou sem data válida, None (o chamador usa a primeira coleta do artefato).
     """
-    texto = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", t[:pos_cabecalho])).split())
+    cab = _BLOCOS_NAO_TEXTO.sub(" ", t[:pos_cabecalho])
+    texto = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", cab)).split())
     for m in _ROTULO_EDICAO.finditer(texto):
         d = _normalizar_data_edicao(texto[m.end():])
         if d:
@@ -234,33 +258,40 @@ class EdicaoDamodaran:
     sha256: str
 
     @property
-    def rotulo(self) -> str:
+    def descricao_edicao(self) -> str:
         if self.origem == "coletado_em":
-            return f"Damodaran (NYU Stern), edição coletada em {self.data}"
-        return f"Damodaran (NYU Stern), edição {self.data}"
+            return f"edição coletada em {self.data}"
+        return f"edição {self.data}"
+
+    @property
+    def rotulo(self) -> str:
+        return f"Damodaran (NYU Stern), {self.descricao_edicao}"
 
     def ref(self) -> dict:
         return {"arquivo": self.arquivo, "data": self.data, "origem": self.origem, "sha256": self.sha256,
                 "rotulo": self.rotulo}
 
 
-def _data_edicao_valida(edicao: str | date | Dado | EdicaoDamodaran | None) -> date | None:
+def _data_edicao_valida(edicao: str | date | Dado | EdicaoDamodaran | None) -> tuple[date, str] | None:
     if isinstance(edicao, EdicaoDamodaran):
         edicao = edicao.data
     elif isinstance(edicao, Dado):
         edicao = edicao.data
     if isinstance(edicao, datetime):
-        return edicao.date()
+        d = edicao.date()
+        return d, d.isoformat()
     if isinstance(edicao, date):
-        return edicao
+        return edicao, edicao.isoformat()
     if not isinstance(edicao, str):
         return None
     s = edicao.strip()
     try:
         if len(s) == 7:
-            return date.fromisoformat(s + "-01")
+            d = date.fromisoformat(s + "-01")
+            return d, d.isoformat()[:7]
         if len(s) == 10:
-            return date.fromisoformat(s)
+            d = date.fromisoformat(s)
+            return d, d.isoformat()
     except ValueError:
         return None
     return None
@@ -276,22 +307,21 @@ def damodaran_disponivel_em(em: date, edicao: str | date | Dado | EdicaoDamodara
     fechada (False, motivo).
     """
     hoje = hoje or date.today()
-    data = _data_edicao_valida(edicao)
-    if data is None:
+    valida = _data_edicao_valida(edicao)
+    if valida is None:
         return False, ("Damodaran sem edição identificada no artefato: disponibilidade não comprovada "
                        "(falha fechada)")
+    data, texto = valida
     if em < data:
-        return False, (f"Damodaran {data.isoformat()} é posterior à data-base {em.isoformat()}: "
+        return False, (f"Damodaran {texto} é posterior à data-base {em.isoformat()}: "
                        "dado indisponível na época (anacronismo declarado)")
     if em < hoje:
-        return False, (f"Damodaran {data.isoformat()} sem prova de disponibilidade em {em.isoformat()} "
+        return False, (f"Damodaran {texto} sem prova de disponibilidade em {em.isoformat()} "
                        "(cache guarda a edição coletada, não o histórico de edições)")
     return True, None
 
 
-def _tabela(c: sqlite3.Connection, arquivo: str, *, agora: datetime | None = None
-            ) -> tuple[str, list[str], list[list[str]], str | None]:
-    sha = artefatos.obter(c, DAMO.format(f=arquivo), "damodaran", max_idade=timedelta(days=30), agora=agora)
+def _parse_tabela_sha(c: sqlite3.Connection, sha: str) -> tuple[str, list[str], list[list[str]], str | None]:
     if ("damo", sha) in _MEMO:
         return _MEMO[("damo", sha)]
     t = artefatos.ler(c, sha).decode("latin-1")
@@ -306,6 +336,12 @@ def _tabela(c: sqlite3.Connection, arquivo: str, *, agora: datetime | None = Non
     return _MEMO[("damo", sha)]
 
 
+def _tabela(c: sqlite3.Connection, arquivo: str, *, agora: datetime | None = None
+            ) -> tuple[str, list[str], list[list[str]], str | None]:
+    sha = artefatos.obter(c, DAMO.format(f=arquivo), "damodaran", max_idade=timedelta(days=30), agora=agora)
+    return _parse_tabela_sha(c, sha)
+
+
 def _edicao_de(c: sqlite3.Connection, arquivo: str, sha: str, data_pagina: str | None) -> EdicaoDamodaran:
     if data_pagina:
         return EdicaoDamodaran(arquivo, data_pagina, "pagina", sha)
@@ -314,7 +350,14 @@ def _edicao_de(c: sqlite3.Connection, arquivo: str, sha: str, data_pagina: str |
     row = c.execute("SELECT coletado_em FROM artefatos WHERE sha256=?", (sha,)).fetchone()
     if row is None:
         raise KeyError(f"artefato {sha} de {arquivo} sem registro de coleta")
-    return EdicaoDamodaran(arquivo, row["coletado_em"][:10], "coletado_em", sha)
+    coleta = date.fromisoformat(str(row["coletado_em"])[:10]).isoformat()
+    return EdicaoDamodaran(arquivo, coleta, "coletado_em", sha)
+
+
+def edicao_do_artefato(c: sqlite3.Connection, arquivo: str, sha: str) -> EdicaoDamodaran:
+    """Edição de um artefato Damodaran já coletado (`sha`), sem nova consulta à rede."""
+    _sha, _cab, _linhas, data_pagina = _parse_tabela_sha(c, sha)
+    return _edicao_de(c, arquivo, sha, data_pagina)
 
 
 def edicao_damodaran(c: sqlite3.Connection, arquivo: str, *, agora: datetime | None = None) -> EdicaoDamodaran:
