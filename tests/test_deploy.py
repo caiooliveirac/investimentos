@@ -290,6 +290,50 @@ def test_atualizar_segue_main_por_padrao():
     assert re.search(r"^BRANCH=\$\{INVESTIR_BRANCH:-main\}", script, flags=re.M)
 
 
+def test_atualizar_e_ci_usam_mesma_chamada_pytest_paralela_com_limite_e_sem_subconjunto():
+    """Atualizador e CI rodam a suíte completa com a mesma chamada pytest-xdist limitada."""
+    import tomllib
+
+    esperado = ["pytest", "-n", "auto", "--maxprocesses=4", "-q"]
+    script = ATUALIZAR.read_text(encoding="utf-8")
+    m_script = re.search(
+        r'runuser -u nobody -- env -i (.+?)bash -c \'([^\']+)\'\s+\\\n\s+_\s+"\$TESTE/src"\s+"\$UV"\s+9>&-',
+        script,
+        flags=re.S,
+    )
+    assert m_script is not None, "bloco runuser/env -i/bash -c do teste no atualizador alterado"
+    env_bloco, cmd_teste = m_script.group(1), m_script.group(2)
+    for var in ('HOME="$TESTE/home"', 'TMPDIR="$TESTE/tmp"', 'INVESTIR_HOME="$TESTE/dados"',
+                'UV_CACHE_DIR="$TESTE/home/cache"', 'UV_PYTHON_INSTALL_DIR="$TESTE/home/python"'):
+        assert var in env_bloco, f"variável de isolamento ausente no atualizador: {var}"
+    assert '[ "$(id -u)" != 0 ]' in cmd_teste
+    assert '"$2" sync -q --frozen' in cmd_teste
+    m_pytest_script = re.search(r'"\$2" run -q --frozen --no-sync (pytest[^\n\']*)$', cmd_teste)
+    assert m_pytest_script is not None, f"chamada pytest esperada não encontrada em: {cmd_teste}"
+    args_script = shlex.split(m_pytest_script.group(1))
+    assert args_script == esperado
+
+    # Coerência exata com o workflow de PR.
+    wf = (RAIZ / ".github" / "workflows" / "pr.yml").read_text(encoding="utf-8")
+    m_wf = re.search(r"^\s*run:\s*uv run\s+(?:--frozen\s+)?(pytest.+)$", wf, flags=re.M)
+    assert m_wf is not None, "chamada uv run pytest não encontrada em .github/workflows/pr.yml"
+    args_wf = shlex.split(m_wf.group(1))
+    assert args_wf == esperado
+
+    # Limite explícito de workers e ausência de qualquer filtro de subconjunto.
+    assert "--maxprocesses=4" in args_script
+    for proibido in ("-k", "-m", "--lf", "--last-failed", "--ff", "--ignore"):
+        assert proibido not in args_script
+    assert not any(a.startswith("tests/") or a.endswith(".py") for a in args_script)
+
+    # Dependência de dev declarada e sem -n global em addopts (mantém `uv run pytest -q` serial).
+    pyproject = tomllib.loads((RAIZ / "pyproject.toml").read_text(encoding="utf-8"))
+    dev = pyproject["dependency-groups"]["dev"]
+    assert any(dep.startswith("pytest-xdist") for dep in dev)
+    addopts = pyproject.get("tool", {}).get("pytest", {}).get("ini_options", {}).get("addopts", "")
+    assert "-n" not in str(addopts)
+
+
 
 def test_investir_mercado_coleta_e_pontua_no_mesmo_servico():
     svc = _parse_unit(DEPLOY / "investir-mercado.service")["Service"]
@@ -697,7 +741,7 @@ elif args[0] == "sync":
             sys.exit(1)
 elif args[0] == "run":
     import subprocess
-    assert args[-2:] == ["pytest", "-q"]
+    assert args == ["run", "-q", "--frozen", "--no-sync", "pytest", "-n", "auto", "--maxprocesses=4", "-q"], args
     assert os.getcwd() != repo
     # Processo real sem privilégio, ambiente e permissões efetivas
     # (não tenta rodar a suíte recursivamente dentro da suíte).
