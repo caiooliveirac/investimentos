@@ -108,11 +108,16 @@ AREAS = (
     ("patrimonio", "/", "Patrimônio"),
     ("research", "/research", "Research Desk"),
 )
-AREA_DE = {"ranking_gestoras": "gestoras", "hoje": "patrimonio", "memoria": "patrimonio", "politica": "patrimonio",
-           "mercado": "empresas", "empresa": "empresas", "lista_empresas": "empresas"}
+AREA_DE = {"ranking_gestoras": "gestoras", "hoje": "patrimonio", "dados": "patrimonio", "memoria": "patrimonio",
+           "politica": "patrimonio", "mercado": "empresas", "empresa": "empresas", "lista_empresas": "empresas"}
 SUBNAV = {
     "gestoras": (("gestoras", "/gestoras", "Cobertura"), ("ranking_gestoras", "/gestoras/ranking", "Ranking")),
-    "patrimonio": (("hoje", "/", "Hoje"), ("memoria", "/memoria", "Memória"), ("politica", "/politica", "Política")),
+    "patrimonio": (
+        ("hoje", "/", "Hoje"),
+        ("dados", "/dados", "Meus dados"),
+        ("memoria", "/memoria", "Memória"),
+        ("politica", "/politica", "Política"),
+    ),
     "empresas": (("lista_empresas", "/empresas", "Empresas acompanhadas"), ("mercado", "/mercado", "Tabela de mercado")),
 }
 

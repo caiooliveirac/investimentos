@@ -78,6 +78,20 @@ AGENTE = {"interprete": "Intérprete", "scout": "Scout (triagem barata)", "funda
           "bull_bear": "Casos a favor e contra", "auditor": "Auditor", "risco": "Risco", "sintese": "Síntese"}
 CRITERIO = {"setor": "Setor", "tema": "Tema", "relacao": "Relação", "produto": "Produto", "filtro": "Filtro",
             "texto": "Texto"}
+SETOR_ROTULO = {
+    "saude": "Saúde",
+    "higiene": "Higiene e limpeza",
+    "semicondutores": "Semicondutores",
+    "software": "Software",
+    "hardware": "Hardware",
+    "bancos": "Bancos",
+    "seguradoras": "Seguradoras",
+    "energia_eletrica": "Energia elétrica",
+    "industria": "Indústria",
+    "varejo": "Varejo",
+    "commodities": "Commodities",
+    "saneamento": "Saneamento",
+}
 
 TICKER = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,11}$")
 SLUG = re.compile(r"^[a-z0-9-]{1,80}$")
@@ -163,6 +177,26 @@ def _blocos(mudou: str, importa: str, investigar: str, lacunas: str) -> str:
 def _inicial(t: str) -> str:
     """Maiúscula só na primeira letra (str.capitalize estragaria tickers como MU)."""
     return t[:1].upper() + t[1:]
+
+
+def _rotulo_setor(slug: str | None, vazio: str = "—") -> str:
+    """Converte slug de setor do vocabulário em rótulo legível, com fallback seguro."""
+    s = (slug or "").strip()
+    if not s:
+        return vazio
+    chave = s.lower()
+    if chave in SETOR_ROTULO:
+        return SETOR_ROTULO[chave]
+    texto = s.replace("_", " ")
+    return _inicial(texto) if texto == texto.lower() else texto
+
+
+def _detalhes_tecnicos(itens: list[tuple[str, str]], resumo: str = "Detalhes técnicos") -> str:
+    """Bloco <details> recolhido por padrão para caminhos, hashes, comandos e metadados técnicos."""
+    validos = [(k, v) for k, v in itens if v]
+    if not validos:
+        return ""
+    return f'<details class="tr-det tr-det-tec"><summary>{e(resumo)}</summary>{paginas_dl(validos)}</details>'
 
 
 def _lista(itens: list[str], vazio: str) -> str:
@@ -723,7 +757,7 @@ def _form_pedir(valores: dict[str, str] | None, *, feitos_hoje: int, limite_dia:
     universo = v.get("universo", "br_eua")
     profundidade = v.get("profundidade", "triagem")
     return f"""<section class="bloco"><div class="bloco-topo"><h2>Pedir investigação</h2>
-<p>Envia o pedido só para a fila (<code>terminal-fila/fila.sqlite</code>). O trabalhador executa fora do painel a cada 5 minutos.</p></div>
+<p>Envia o pedido para a fila de investigações. O trabalhador executa fora do painel a cada 5 minutos.</p></div>
 <form class="tr-busca" method="post" action="/desk/pedir">
 <label for="pedir-pergunta">Pergunta</label>
 <div><input id="pedir-pergunta" name="pergunta" minlength="3" maxlength="500" required value="{e(pergunta)}" placeholder="fornecedores de memória para data centers de IA nos EUA">
@@ -900,8 +934,12 @@ que aplicou e a triagem; não grava nada.</p></div>
 <select name="universo" aria-label="Universo"><option value="br_eua">Brasil e EUA</option><option value="br">Brasil</option><option value="eua">EUA</option></select>
 <button type="submit">Descobrir</button></div></form></section>
 <section class="bloco"><div class="bloco-topo"><h2>Investigações</h2><p>Custo de lista é o preço público equivalente; com assinatura ou sem modelo, nada é cobrado.</p></div>{tabela}
-<p class="rodape-bloco">Pedidos feitos aqui entram na fila (<code>terminal-fila/fila.sqlite</code>) e rodam pelo trabalhador a cada 5 minutos.
-Também é possível pedir pela voz (<code>iniciar_investigacao</code>) ou na CLI com <code>investir-terminal investigar "sua pergunta"</code>.</p></section>
+<p class="rodape-bloco">Pedidos feitos aqui entram na fila e são processados pelo trabalhador a cada 5 minutos. Também é possível pedir por voz ou linha de comando.</p>
+{_detalhes_tecnicos([
+    ("Fila de pedidos", "<code>terminal-fila/fila.sqlite</code>"),
+    ("Ferramenta de voz", "<code>iniciar_investigacao</code>"),
+    ("Linha de comando", '<code>investir-terminal investigar "sua pergunta"</code>'),
+])}</section>
 {AVISO}"""
     return _pagina(request, "Research Desk", "research", corpo, status=status_code)
 
@@ -957,7 +995,8 @@ async def pedir(request: Request) -> Response:
             banner=_banner(
                 "erro",
                 "A fila de pedidos não está disponível para escrita neste servidor. "
-                "Confira as permissões de <code>terminal-fila</code> ou peça pela CLI/voz.",
+                "Tente novamente mais tarde ou peça por voz ou linha de comando."
+                + _detalhes_tecnicos([("Caminho da fila", "<code>terminal-fila</code>")]),
             ),
             valores=valores,
             status_code=503,
@@ -993,7 +1032,8 @@ async def pedir(request: Request) -> Response:
             banner=_banner(
                 "erro",
                 "Não foi possível gravar o pedido na fila neste servidor. "
-                "Confira se <code>terminal-fila/fila.sqlite</code> aceita escrita ou peça pela CLI/voz.",
+                "Tente novamente mais tarde ou peça por voz ou linha de comando."
+                + _detalhes_tecnicos([("Arquivo da fila", "<code>terminal-fila/fila.sqlite</code>")]),
             ),
             valores=valores,
             status_code=503,
@@ -1027,9 +1067,15 @@ def _candidatos(cands: list[dict]) -> str:
         lac = "".join(f'<li class="tr-lac">{e(l)}</li>' for l in x.get("lacunas") or [])
         porte = x.get("porte")
         porte_rotulo = (f" · porte {porte}" + (" (descritivo; não point-in-time)" if x["pais"] == "US" else "")) if porte else ""
+        setor_bruto = x.get("setor") or ""
+        setor_det = (
+            f'<details class="tr-det tr-det-setor"><summary>Detalhes</summary>'
+            f'<span class="tr-nota">Valor gravado: <code>{e(setor_bruto)}</code></span></details>'
+            if setor_bruto else ""
+        )
         linhas.append(
             f'<tr><td><a href="/empresas/{quote(x["ticker"])}"><b>{e(x["ticker"])}</b></a><div class="tr-nota">{e(x["nome"])}{e(porte_rotulo)}</div></td>'
-            f'<td>{e(x["pais"])}</td><td>{e(x.get("setor") or "—")}</td><td class="num">{x["pontos"]}</td>'
+            f'<td>{e(x["pais"])}</td><td>{e(_rotulo_setor(setor_bruto))}{setor_det}</td><td class="num">{x["pontos"]}</td>'
             f'<td><ul class="tr-motivos">{motivos}{metricas}{lac}</ul></td></tr>')
     return (f'<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr><th>Empresa</th><th>País</th><th>Setor</th>'
             f'<th class="num">Pontos</th><th>Por que entrou (com a fonte)</th></tr></thead><tbody>{"".join(linhas)}</tbody></table></div>')
@@ -1069,19 +1115,31 @@ def descobrir(request: Request) -> Response:
                      f'<p>{"Lidera " + e(cands[0]["ticker"]) + ": " + e(cands[0]["motivos"][0]["detalhe"]) if cands else "Nenhuma empresa passou."}</p>',
                      _lista([f'<a href="/empresas/{quote(x["ticker"])}">{e(x["ticker"])}</a>' for x in cands[:4]], "Ampliar o universo ou os dados."),
                      _lista(lac[:3], "Nenhuma."))
+    aprofundar = f"""<section class="bloco tr-aprofundar"><div class="bloco-topo"><h2>Aprofundar esta triagem</h2>
+<p>Envia a mesma pergunta para a fila de investigação completa. O trabalhador executa fora do painel a cada 5 minutos.</p></div>
+<form class="tr-acao-aprofundar" method="post" action="/desk/pedir">
+<input type="hidden" name="pergunta" value="{e(q)}">
+<input type="hidden" name="universo" value="{e(universo)}">
+<input type="hidden" name="profundidade" value="completa">
+<button type="submit">Aprofundar</button>
+<span class="mudo">Universo: {e(UNIVERSO_ROTULO.get(universo, universo))} · profundidade completa</span></form></section>"""
+    detalhes_desc = _detalhes_tecnicos([
+        ("Hash do resultado", f'<code class="tr-hash">{e(r["hash"])}</code>'),
+        ("Comando equivalente", f'<code>investir-terminal investigar {e(json.dumps(q, ensure_ascii=False))}</code>'),
+    ])
     corpo = f"""<p class="tr-voltar"><a href="/desk">← Research Desk</a></p>
 <section class="cabeca"><div><p class="data">Descoberta · triagem barata, sem modelo</p><h1>{e(q)}</h1>
-<p class="sub">Dados até {_dia(r["as_of"])} · resultado <code>{e(r["hash"][:12])}</code> · nada foi gravado.</p></div></section>
+<p class="sub">Dados até {_dia(r["as_of"])} · universo {e(UNIVERSO_ROTULO.get(universo, universo))} · nada foi gravado.</p></div></section>
 {quatro}
 <section class="bloco"><div class="bloco-topo"><h2>Filtro aplicado</h2><p>A pergunta vira um filtro determinístico e visível.</p></div>
 <p class="tr-filtro"><code>{e(r["filtro_aplicado"])}</code></p>{_lista(notas, "")}</section>
 <section class="bloco"><div class="bloco-topo"><h2>Empresas para estudo</h2></div>{_candidatos(cands)}</section>
+{aprofundar}
 <div class="grade tr-duas">
 <section class="bloco"><div class="bloco-topo"><h2>Excluídas pelo filtro</h2></div>{_lista(exc, "Nenhuma.")}</section>
 <section class="bloco"><div class="bloco-topo"><h2>No grafo, fora da B3/Nasdaq/NYSE</h2></div>{_lista(fora, "Nenhuma.")}</section>
 </div>
-<section class="bloco"><div class="bloco-topo"><h2>Lacunas</h2></div>{_lista(lac, "Nenhuma.")}
-<p class="rodape-bloco">Para guardar esta triagem como investigação: <code>investir-terminal investigar {e(json.dumps(q, ensure_ascii=False))}</code>.</p></section>
+<section class="bloco"><div class="bloco-topo"><h2>Lacunas</h2></div>{_lista(lac, "Nenhuma.")}{detalhes_desc}</section>
 {AVISO}"""
     return _pagina(request, "Descobrir", "research", corpo)
 
@@ -1168,30 +1226,32 @@ def investigacao(request: Request) -> Response:
 <section class="bloco"><div class="bloco-topo"><h2>Auditoria</h2><p>{res["auditoria"].get("aprovadas", 0)} item(ns) aprovados.</p></div>{_lista(reprov, "Nenhuma reprovação.")}</section>
 </div>
 <section class="bloco"><div class="bloco-topo"><h2>Lacunas</h2></div>{_lista([f'{e(x["pergunta"])}<div class="tr-nota">{e(x["por_que_importa"])}</div>' for x in res["lacunas"]], "Nenhuma.")}</section>"""
-        rot_hash = f' · resultado <code>{e(res["hash"][:12])}</code>'
+        detalhes_inv = _detalhes_tecnicos([
+            ("Hash do resultado", f'<code class="tr-hash">{e(res["hash"])}</code>'),
+        ])
     else:
         quatro = _blocos(f"<p>{e(st['fala'])}</p>", '<p class="mudo">O resultado aparece quando a investigação terminar.</p>',
                          '<p class="mudo">—</p>', '<p class="mudo">—</p>')
         resultado_html = ""
-        rot_hash = ""
+        detalhes_inv = ""
     etapas = "".join(
         f'<tr><td>{x["ordem"]}</td><td>{e(AGENTE.get(x["agente"], x["agente"]))}</td><td>{e(x["modo"])}</td>'
         f'<td>{e(x["modelo"] or "—")}</td><td class="num">{_ms(x["latencia_ms"])}</td><td class="num">{_usd(x["custo_lista_usd"])}</td>'
-        f'<td><code class="tr-ref" title="hash das entradas">{e((x["entradas_sha"] or "")[:10])}</code> → '
-        f'<code class="tr-ref" title="hash da saída">{e((x["saida_sha"] or "")[:10])}</code></td>'
+        f'<td>{_detalhes_tecnicos([("Hash das entradas", f'<code class="tr-hash">{e(x["entradas_sha"])}</code>' if x["entradas_sha"] else ""),
+                                  ("Hash da saída", f'<code class="tr-hash">{e(x["saida_sha"])}</code>' if x["saida_sha"] else "")], "Hashes")}</td>'
         f'<td>{e(x["erro"] or "")}</td></tr>' for x in st["etapas"])
     estados = "".join(f'<li><time>{quando(x["ts"])}</time> {_estado_pil(x["estado"])} {e(x["detalhe"] or "")}</li>' for x in st["estados"])
     corpo = f"""<p class="tr-voltar"><a href="/desk">← Research Desk</a></p>
 <section class="cabeca"><div><p class="data">Investigação #{inv} · {e(st["parametros"].get("profundidade", ""))} · universo {e(st["parametros"].get("universo", ""))}</p>
 <h1>{e(st["pergunta"])}</h1>
 <p>{_estado_pil(st["estado"])} <span class="sub">{e(_modelos(st))} · {tot["chamadas_llm"]} chamada(s) de modelo · custo de lista {_usd(tot["custo_lista_usd"])} ·
-{_ms(tot["latencia_ms"])} de processamento{rot_hash}</span></p></div></section>
+{_ms(tot["latencia_ms"])} de processamento</span></p></div></section>
 {quatro}
 {resultado_html}
 <section class="bloco"><div class="bloco-topo"><h2>Etapas</h2><p>Quem fez o quê, com qual modelo, em quanto tempo e a que custo.</p></div>
 <div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr><th>#</th><th>Agente</th><th>Modo</th><th>Modelo</th>
-<th class="num">Latência</th><th class="num">Custo de lista</th><th>Entradas → saída</th><th>Erro</th></tr></thead><tbody>{etapas}</tbody></table></div>
-<ul class="linha-tempo">{estados}</ul></section>
+<th class="num">Latência</th><th class="num">Custo de lista</th><th>Hashes</th><th>Erro</th></tr></thead><tbody>{etapas}</tbody></table></div>
+<ul class="linha-tempo">{estados}</ul>{detalhes_inv}</section>
 {AVISO}"""
     return _pagina(request, f"Investigação {inv}", "research", corpo)
 
@@ -1599,15 +1659,22 @@ def empresa(request: Request) -> Response:
     nome = (nos[0]["nome"] if nos else None) or (uni or {}).get("nome") or pesq.get("nome") \
         or (getattr(mercado, "nome", None) if mercado else None) or t
     meta = []
+    det_setor: list[tuple[str, str]] = []
     if uni:
-        meta.append(f'{e(uni["pais"])} · {e(uni.get("bolsa") or "")} · setor {e(uni.get("setor") or "não classificado")}'
-                    + (f' <span class="mudo">({e(uni["setor_fonte"])})</span>' if uni.get("setor_fonte") else ""))
+        setor_bruto = uni.get("setor") or ""
+        setor_fonte = uni.get("setor_fonte") or ""
+        meta.append(f'{e(uni["pais"])} · {e(uni.get("bolsa") or "")} · setor {e(_rotulo_setor(setor_bruto, vazio="não classificado"))}')
+        if setor_bruto:
+            det_setor.append(("Setor gravado", f'<code>{e(setor_bruto)}</code>'))
+        if setor_fonte:
+            det_setor.append(("Fonte do setor", f'<code>{e(setor_fonte)}</code>'))
         if uni.get("porte"):
             meta.append(f'porte {e(uni["porte"])}' + (" (descritivo; não point-in-time)" if uni["pais"] == "US" else ""))
         if uni.get("ausente_desde"):
             meta.append(f'ausente da listagem válida desde {quando(uni["ausente_desde"], ano=True)} (histórico preservado)')
     elif nos and nos[0].get("pais"):
         meta.append(e(nos[0]["pais"]))
+    det_empresa = _detalhes_tecnicos(det_setor)
     links = []
     if mercado is not None:
         links.append(f'<a class="botao" href="/ativo/{quote(t)}">Cotações, gráfico, nota e notícias</a>')
@@ -1657,6 +1724,7 @@ def empresa(request: Request) -> Response:
         f"<p>{len(lac_txt)} lacuna(s) aberta(s): perguntas do grafo, investigações, pacote congelado e ingestão de fatos.</p>")
     corpo = f"""<p class="tr-voltar"><a href="/empresas">← Empresas</a></p>
 <section class="cabeca"><div><p class="data">{e(t)}</p><h1>{e(nome)}</h1><p class="sub">{" ".join(meta)}</p>
+{det_empresa}
 <div class="acoes-tese">{"".join(links)}</div></div></section>
 {quatro}
 {epesq.bloco_fatos(pesq)}

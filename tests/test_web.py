@@ -309,13 +309,13 @@ def terminal_demo(home, _terminal_demo_base):
     return home
 
 
-def test_navegacao_tem_as_oito_areas(painel):
+def test_navegacao_tem_as_nove_areas(painel):
     html = painel.get("/").text
     nav = html[html.index('<nav class="nav">'):html.index("</nav>")]
-    for nome in ("Radar", "Explorador", "Empresas", "Teses", "Catalisadores", "Laboratório", "Patrimônio", "Research Desk"):
+    for nome in ("Radar", "Explorador", "Empresas", "Teses", "Gestoras", "Catalisadores", "Laboratório", "Patrimônio", "Research Desk"):
         assert f">{nome}</a>" in nav
     assert 'href="/" aria-current=page>Patrimônio' in nav
-    assert 'class="subnav"' in html and 'href="/memoria"' in html  # Hoje · Memória · Política
+    assert 'class="subnav"' in html and 'href="/memoria"' in html and 'href="/dados"' in html  # Hoje · Meus dados · Memória · Política
     assert 'aria-current=page>Empresas' in painel.get("/mercado").text
 
 
@@ -1353,11 +1353,11 @@ def test_caminhos_web_fecham_conexoes_inclusive_erros(painel, home, monkeypatch)
         abertas.clear()
 
     monkeypatch.setattr(sqlite3, "connect", conectar)
-    for rota, codigo in (("/", 200), ("/memoria", 200), ("/api/resumo", 200),
+    for rota, codigo in (("/", 200), ("/dados", 200), ("/memoria", 200), ("/api/resumo", 200),
                          ("/politica", 200), ("/mercado", 200), ("/radar", 200),
                          ("/radar/ideia/999", 404), ("/teses", 200), (f"/teses/{tid}", 200),
-                         ("/teses/999", 404), ("/desk", 200), ("/explorador", 200),
-                         ("/empresas", 200), ("/empresas/WEGE3", 404),
+                         ("/teses/999", 404), ("/desk", 200), ("/desk/descobrir?q=saude", 200),
+                         ("/explorador", 200), ("/empresas", 200), ("/empresas/WEGE3", 404),
                          ("/api/saude", 200), ("/saude/pronto", 200)):
         assert painel.get(rota).status_code == codigo, rota
         conferir_fechadas()
@@ -1370,6 +1370,12 @@ def test_caminhos_web_fecham_conexoes_inclusive_erros(painel, home, monkeypatch)
         m.setattr(dados.RendaVariavel, "posicoes", falhar)
         with pytest.raises(RuntimeError, match="falha artificial"):
             dados.rv()
+        conferir_fechadas()
+    from investir.web import mercado as wmercado
+    with monkeypatch.context() as m:
+        m.setattr(wmercado, "referencias", falhar)
+        with pytest.raises(RuntimeError, match="falha artificial"):
+            painel.get("/mercado")
         conferir_fechadas()
     # Falha ao abrir uma das fontes: as conexões anteriormente abertas pelo
     # Radar também fecham, inclusive a memória.
@@ -2536,3 +2542,372 @@ def test_json_ilegivel_e_bancos_corrompidos_nao_derrubam_painel(painel, home):
     with closing_(O.abrir_leitura()) as co:
         assert len(O.listar(co)) == 1
         assert O.ultima(co, 1)["tese"].origem["tipo"] == "empresa"
+
+
+# ------------------------------------------------------------------ M6 critério 4 (issue #166)
+def _sem_details(html: str) -> str:
+    import re as _re
+    return _re.sub(r"<details\b[^>]*>.*?</details>", "", html, flags=_re.S)
+
+
+def test_menu_movel_css_sem_rolagem_escondida_e_subnav_meus_dados(painel):
+    import re as _re
+
+    css = (Path(__file__).resolve().parents[1] / "src" / "investir" / "web" / "static" / "painel.css").read_text()
+    # Nenhuma regra de .nav pode esconder rolagem lateral ou impedir quebra de linha.
+    blocos_nav = _re.findall(r"\.nav[^{]*\{[^}]*\}", css)
+    assert blocos_nav
+    for bloco in blocos_nav:
+        assert "overflow-x: auto" not in bloco
+        assert "scrollbar-width: none" not in bloco
+        assert "flex-wrap: nowrap" not in bloco
+    assert ".nav::-webkit-scrollbar" not in css
+    # Em telas estreitas, o cabeçalho deixa de ser sticky para não cobrir a leitura.
+    assert _re.search(r"@media\s*\(max-width:\s*960px\)[^{]*\{[^}]*\.topo\s*\{\s*position:\s*static;\s*\}", css, _re.S)
+
+    # Todas as 9 áreas presentes em / e em /dados, sem JavaScript novo.
+    areas_esperadas = ("Radar", "Explorador", "Empresas", "Teses", "Gestoras",
+                       "Catalisadores", "Laboratório", "Patrimônio", "Research Desk")
+    for rota in ("/", "/dados", "/memoria", "/politica"):
+        html = painel.get(rota).text
+        assert "<script" not in html.replace(PWA_JS, "")
+        nav = html[html.index('<nav class="nav">'):html.index("</nav>")]
+        assert tuple(_re.findall(r'>([^<>]+)</a>', nav)) == areas_esperadas
+        assert 'href="/" aria-current=page>Patrimônio</a>' in nav
+        sub = html.split('<nav class="subnav"', 1)[1].split("</nav>", 1)[0]
+        assert sub.count("aria-current=page") == 1
+        assert f'href="{rota}" aria-current=page>' in sub
+
+    # Em /dados: Patrimônio aceso no topo, Meus dados aceso na subnav (não Hoje).
+    dados_html = painel.get("/dados").text
+    nav_dados = dados_html[dados_html.index('<nav class="nav">'):dados_html.index("</nav>")]
+    assert 'href="/" aria-current=page>Patrimônio</a>' in nav_dados
+    sub_ini = dados_html.index('<nav class="subnav"')
+    sub_dados = dados_html[sub_ini:dados_html.index("</nav>", sub_ini)]
+    assert 'href="/dados" aria-current=page>Meus dados</a>' in sub_dados
+    assert 'href="/" aria-current=page>Hoje</a>' not in sub_dados
+    for link in ('href="/">Hoje</a>', 'href="/memoria">Memória</a>', 'href="/politica">Política</a>'):
+        assert link in sub_dados
+
+
+def test_desk_aprofundar_e_detalhes_tecnicos_recolhidos(cliente, chave, terminal_demo):
+    import re as _re
+    from investir.terminal import fila
+
+    t = h(token(chave))
+    pergunta = 'fornecedores de memória "HBM" <b>nos EUA</b>'
+    db = terminal_demo / "terminal" / "terminal.sqlite"
+    antes = db.read_bytes()
+    fila_db = terminal_demo / "terminal-fila" / "fila.sqlite"
+    fila_antes = fila_db.read_bytes()
+
+    # /desk: texto principal sem caminho de arquivo, nome de ferramenta ou comando CLI.
+    desk_html = cliente.get("/desk", headers=t).text
+    desk_principal = _sem_details(desk_html)
+    for termo in ("terminal-fila/fila.sqlite", "iniciar_investigacao", "investir-terminal investigar"):
+        assert termo not in desk_principal
+        assert termo in desk_html
+    assert '<details class="tr-det tr-det-tec"><summary>Detalhes técnicos</summary>' in desk_html
+    assert "<details class=\"tr-det tr-det-tec\" open" not in desk_html
+
+    # /desk/descobrir: formulário Aprofundar aponta para POST /desk/pedir; CLI e hash ficam recolhidos.
+    desc = cliente.get("/desk/descobrir", params={"q": pergunta, "universo": "eua"}, headers=t)
+    assert desc.status_code == 200
+    assert "<script" not in desc.text.replace(PWA_JS, "")
+    desc_principal = _sem_details(desc.text)
+    assert "investir-terminal investigar" not in desc_principal
+    assert "resultado <code>" not in desc_principal
+    assert "investir-terminal investigar" in desc.text
+    assert "Hash do resultado" in desc.text
+    assert '<details class="tr-det tr-det-tec"><summary>Detalhes técnicos</summary>' in desc.text
+    assert 'method="post" action="/desk/pedir"' in desc.text
+    assert 'name="pergunta" value="fornecedores de memória &quot;HBM&quot; &lt;b&gt;nos EUA&lt;/b&gt;"' in desc.text
+    assert 'name="universo" value="eua"' in desc.text
+    assert 'name="profundidade" value="completa"' in desc.text
+    assert ">Aprofundar</button>" in desc.text
+
+    assert "<b>nos EUA</b>" not in desc.text
+    assert db.read_bytes() == antes
+    assert fila_db.read_bytes() == fila_antes
+    normalizado = cliente.get("/desk/descobrir", params={"q": pergunta, "universo": '<b>"BR"</b>'}, headers=t)
+    assert 'name="universo" value="br_eua"' in normalizado.text
+    assert '<b>"BR"</b>' not in normalizado.text
+
+    # Envio do botão Aprofundar respeita mesma origem (405) e JWT (403).
+    dados_form = {"pergunta": pergunta, "universo": "eua", "profundidade": "completa"}
+    assert cliente.post("/desk/pedir", data=dados_form, headers=t).status_code == 405
+    assert cliente.post("/desk/pedir", data=dados_form, headers=t | {"Sec-Fetch-Site": "cross-site"}).status_code == 405
+    assert cliente.post("/desk/pedir", data=dados_form, headers=MESMA_ORIGEM).status_code == 403
+
+    assert cliente.post("/desk/pedir", data=dados_form, headers=t | {"Origin": "https://externo.invalid"}).status_code == 405
+    assert fila_db.read_bytes() == fila_antes
+    assert db.read_bytes() == antes
+
+    # Envio válido grava só em terminal-fila/fila.sqlite, sem tocar terminal.sqlite.
+    ok = cliente.post("/desk/pedir", data=dados_form, headers=t | MESMA_ORIGEM, follow_redirects=False)
+    assert ok.status_code == 303 and ok.headers["location"].startswith("/desk?pedido=")
+    pid = int(ok.headers["location"].split("=")[1])
+    assert db.read_bytes() == antes
+    with closing_(fila.abrir_leitura()) as cf:
+        ped = fila.obter(cf, pid)
+    assert ped is not None and ped["pergunta"] == pergunta
+    assert ped["parametros"] == {"universo": "eua", "profundidade": "completa", "limite": 10}
+
+    # /desk/1: hash do resultado recolhido em <details> e fora do cabeçalho principal.
+    inv_html = cliente.get("/desk/1", headers=t).text
+    assert "resultado <code>" not in _sem_details(inv_html)
+    assert "Hash do resultado" in inv_html
+    assert '<details class="tr-det tr-det-tec"><summary>Detalhes técnicos</summary>' in inv_html
+
+    assert "Hash das entradas" in inv_html
+    assert "Hash das entradas" not in _sem_details(inv_html)
+    assert "Hash da saída" not in _sem_details(inv_html)
+
+    # Nenhuma palavra vedada em /desk/descobrir.
+    limpo = _re.sub(r"<[^>]+>", " ", desc.text).lower().replace("não é recomendação de compra ou venda", "")
+    assert not _re.search(r"\b(compre|comprar|venda|vender|recomendamos)\b", limpo)
+
+
+def test_setor_rotulos_legiveis_no_desk_e_empresa(painel, terminal_demo):
+    import tomllib
+    from investir.terminal import banco, fila, investigacoes
+    from investir.web import terminal as wterm
+
+    # Cobre todos os 12 setores de vocabulario.toml + fallback seguro.
+    vocab = tomllib.loads((Path(__file__).resolve().parents[1] / "src" / "investir" / "terminal" / "vocabulario.toml").read_text())
+    assert set(vocab["setores"]) <= set(wterm.SETOR_ROTULO)
+    assert wterm._rotulo_setor("energia_eletrica") == "Energia elétrica"
+    assert wterm._rotulo_setor("saude") == "Saúde"
+    assert wterm._rotulo_setor("higiene") == "Higiene e limpeza"
+    assert wterm._rotulo_setor("setor_novo_desconhecido") == "Setor novo desconhecido"
+    assert wterm._rotulo_setor(None) == "—"
+    assert wterm._rotulo_setor("", vazio="não classificado") == "não classificado"
+
+    # Insere empresas artificiais com setores compostos/acentuados (energia_eletrica e saude).
+    with closing_(banco.conectar()) as ct:
+        ct.execute(
+            """INSERT OR REPLACE INTO universo
+               (id, ticker, nome, pais, bolsa, setor, setor_fonte, porte, fonte, carregado_em)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            ("cvm:99001", "ELTR3", "Elétrica Artificial S.A.", "BR", "B3",
+             "energia_eletrica", "CVM SETOR_ATIV: Energia Elétrica", "grande", "fixture", "2026-12-01T00:00:00+00:00"),
+        )
+        ct.execute(
+            """INSERT OR REPLACE INTO universo
+               (id, ticker, nome, pais, bolsa, setor, setor_fonte, porte, fonte, carregado_em)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            ("cvm:99002", "SAUD3", "Saúde Artificial S.A.", "BR", "B3",
+             "saude", "Fundamentus: Saúde", "media", "fixture", "2026-12-01T00:00:00+00:00"),
+        )
+        ct.commit()
+
+    # /desk/descobrir exibe rótulo legível na coluna Setor e mantém o slug nos detalhes recolhidos.
+    r_en = painel.get("/desk/descobrir", params={"q": "empresas de energia elétrica no Brasil", "universo": "br"})
+    assert r_en.status_code == 200
+    assert "<td>BR</td><td>Energia elétrica</td>" in _sem_details(r_en.text)
+    assert "<td>BR</td><td>energia_eletrica" not in r_en.text
+    assert '<details class="tr-det tr-det-setor"><summary>Detalhes</summary><span class="tr-nota">Valor gravado: <code>energia_eletrica</code></span></details>' in r_en.text
+
+    r_sa = painel.get("/desk/descobrir", params={"q": "empresas de saúde no Brasil", "universo": "br"})
+    assert r_sa.status_code == 200
+    assert "<td>BR</td><td>Saúde</td>" in _sem_details(r_sa.text)
+    assert "<td>BR</td><td>saude" not in r_sa.text
+    assert '<details class="tr-det tr-det-setor"><summary>Detalhes</summary><span class="tr-nota">Valor gravado: <code>saude</code></span></details>' in r_sa.text
+
+    # /desk/{id} também exibe rótulo legível na tabela de candidatos.
+    with closing_(fila.abrir()) as cf:
+        pid = fila.pedir(cf, "empresas de energia elétrica no Brasil",
+                         {"universo": "br", "profundidade": "triagem", "limite": 10}, "painel", "teste")
+    assert pid in investigacoes.trabalhar(limite=5)
+    inv_en = painel.get(f"/desk/{pid}").text
+    assert "<td>BR</td><td>Energia elétrica</td>" in _sem_details(inv_en)
+    assert "<td>BR</td><td>energia_eletrica" not in inv_en
+    assert "<code>energia_eletrica</code>" in inv_en
+
+    # /empresas/{ticker} exibe rótulo legível no cabeçalho e move slug + setor_fonte para <details>.
+    emp_en = painel.get("/empresas/ELTR3").text
+    cab_en = emp_en[emp_en.index('<section class="cabeca">'):emp_en.index("</section>", emp_en.index('<section class="cabeca">'))]
+    cab_en_princ = _sem_details(cab_en)
+    assert "setor Energia elétrica" in cab_en_princ
+    assert "energia_eletrica" not in cab_en_princ
+    assert "CVM SETOR_ATIV: Energia Elétrica" not in cab_en_princ
+    assert "<code>energia_eletrica</code>" in cab_en
+    assert "<code>CVM SETOR_ATIV: Energia Elétrica</code>" in cab_en
+
+    emp_sa = painel.get("/empresas/SAUD3").text
+    cab_sa = emp_sa[emp_sa.index('<section class="cabeca">'):emp_sa.index("</section>", emp_sa.index('<section class="cabeca">'))]
+    cab_sa_princ = _sem_details(cab_sa)
+    assert "setor Saúde" in cab_sa_princ
+    assert "Fundamentus: Saúde" not in cab_sa_princ
+    assert "<code>saude</code>" in cab_sa and "<code>Fundamentus: Saúde</code>" in cab_sa
+
+
+def test_mercado_referencia_passiva_presente_sem_tecnico_e_ausente(cliente, chave, mercado_demo):
+    import re as _re
+    from investir.analise import adaptador
+    from investir.mercado import base as mbase, coletor, cotahist
+    from investir.web import paginas_mercado as pm
+    from test_mercado import linha_cotahist
+
+    t = h(token(chave))
+
+    def extrair_ref_tr(html: str) -> str:
+        m = _re.search(r'<tr class="ref-passiva[^"]*">.*?</tr>', html, _re.S)
+        assert m is not None
+        return m.group(0)
+
+    # 1) Referência ausente em mercado.sqlite (mercado_demo não tem BOVA11 nem XFIX11):
+    # declara ausência sem inventar números e sem link 404.
+    r_ac_aus = cliente.get("/mercado?classe=acao", headers=t)
+    assert r_ac_aus.status_code == 200
+    tr_bova_aus = extrair_ref_tr(r_ac_aus.text)
+    assert 'class="ref-passiva ausente"' in tr_bova_aus
+    assert "BOVA11" in tr_bova_aus and "Ibovespa" in tr_bova_aus and "Ausente na base" in tr_bova_aus
+    assert 'href="/ativo/BOVA11"' not in tr_bova_aus
+    assert "R$" not in tr_bova_aus and "%" not in tr_bova_aus
+
+    r_fii_aus = cliente.get("/mercado?classe=fii", headers=t)
+    tr_xfix_aus = extrair_ref_tr(r_fii_aus.text)
+    assert 'class="ref-passiva ausente"' in tr_xfix_aus
+    assert "XFIX11" in tr_xfix_aus and "IFIX" in tr_xfix_aus and "Ausente na base" in tr_xfix_aus
+
+    # 2) Papel presente em ativos (inclusive com classe != etf), porém sem indicadores técnicos ainda:
+    with closing_(mbase.abrir()) as c:
+        c.execute("INSERT INTO ativos(ticker,classe,nome,atualizado_em) VALUES ('BOVA11','outro','ISHARES BOVA','t')")
+        c.commit()
+    r_sem_tec = cliente.get("/mercado?classe=acao", headers=t)
+    tr_sem_tec = extrair_ref_tr(r_sem_tec.text)
+    assert 'class="ref-passiva ausente"' in tr_sem_tec
+    assert 'href="/ativo/BOVA11"' in tr_sem_tec and "Sem indicadores técnicos" in tr_sem_tec
+    assert "R$" not in tr_sem_tec and "%" not in tr_sem_tec
+
+    # 3) BOVA11 e XFIX11 com histórico e indicadores técnicos (+ nota de ETF que NÃO pode vazar na linha de ações/FIIs):
+    with closing_(mbase.abrir()) as c:
+        d0 = date(2025, 6, 2)
+        dias = [d0 + timedelta(days=i) for i in range(300) if (d0 + timedelta(days=i)).weekday() < 5]
+        coletor.importar_pregoes(c, cotahist.parse(
+            [linha_cotahist(d, "BOVA11", 120 + i * 0.05, codbdi="14", especi="CI", vol=8e7) for i, d in enumerate(dias)]
+            + [linha_cotahist(d, "XFIX11", 10 + i * 0.005, codbdi="14", especi="CI", vol=5e6) for i, d in enumerate(dias)]
+        ), set())
+        coletor.calcular_tecnicos(c)
+        c.execute(adaptador.SCHEMA_PONTUACAO)
+        c.execute("INSERT INTO pontuacao VALUES (?, 'BOVA11','rv-0.1.0',NULL,0.9,NULL,0.91,'{}')", (dias[-1].isoformat(),))
+        c.execute("INSERT INTO pontuacao VALUES (?, 'XFIX11','rv-0.1.0',NULL,0.8,NULL,0.88,'{}')", (dias[-1].isoformat(),))
+        c.commit()
+        tec_bova = dict(c.execute("SELECT * FROM tecnico WHERE ticker='BOVA11' ORDER BY data DESC LIMIT 1").fetchone())
+        tec_xfix = dict(c.execute("SELECT * FROM tecnico WHERE ticker='XFIX11' ORDER BY data DESC LIMIT 1").fetchone())
+
+    r_ac = cliente.get("/mercado?classe=acao", headers=t)
+    assert r_ac.status_code == 200
+    tr_bova = extrair_ref_tr(r_ac.text)
+    assert 'class="ref-passiva"' in tr_bova and "ausente" not in tr_bova
+    assert 'href="/ativo/BOVA11"' in tr_bova and "Referência passiva · Ibovespa" in tr_bova
+    # Mesmos formatadores da lista para preço, 12m, vs MM200 e liquidez
+    vs_bova = tec_bova["fechamento"] / tec_bova["mm200"] - 1
+    assert pm.f_preco(tec_bova["fechamento"]) in tr_bova
+    assert pm.f_var(tec_bova["ret_12m"]) in tr_bova
+    assert pm.f_var(vs_bova) in tr_bova
+    assert pm.f_compacto(tec_bova["volume_fin_med_60d"]) in tr_bova
+    # 7 colunas não técnicas (nota + 6 fundamentalistas) são exatamente "—" e nota de ETF (91) não aparece
+    tds_bova = _re.findall(r"<td[^>]*>(.*?)</td>", tr_bova)
+    assert len(tds_bova) == 1 + len(pm.COLUNAS["acao"])
+    assert tds_bova[1] == "—"  # nota
+    assert all(tds_bova[i] == "—" for i in range(3, 9))  # pl, pvp, dy, roe, mg. líq., dív./pl
+    assert "91" not in tds_bova[1]
+    # Fora da contagem (só PETR4 tem liquidez >= 1 mi) e fica no topo em qualquer ordenação
+    assert "<caption>1 ações," in r_ac.text
+    tbody = r_ac.text[r_ac.text.index("<tbody>"):r_ac.text.index("</tbody>")]
+    assert tbody.startswith('<tbody><tr class="ref-passiva">')
+    r_asc = cliente.get("/mercado?classe=acao&ordem=preco&dir=asc", headers=t).text
+    assert r_asc[r_asc.index("<tbody>"):].startswith('<tbody><tr class="ref-passiva">')
+
+    # FIIs -> XFIX11
+    r_fii = cliente.get("/mercado?classe=fii", headers=t)
+    tr_xfix = extrair_ref_tr(r_fii.text)
+    assert 'class="ref-passiva"' in tr_xfix and 'href="/ativo/XFIX11"' in tr_xfix and "IFIX" in tr_xfix
+    vs_xfix = tec_xfix["fechamento"] / tec_xfix["mm200"] - 1
+    assert pm.f_preco(tec_xfix["fechamento"]) in tr_xfix
+    assert pm.f_var(tec_xfix["ret_12m"]) in tr_xfix
+    assert pm.f_var(vs_xfix) in tr_xfix
+    assert pm.f_compacto(tec_xfix["volume_fin_med_60d"]) in tr_xfix
+    tds_xfix = _re.findall(r"<td[^>]*>(.*?)</td>", tr_xfix)
+    assert len(tds_xfix) == 1 + len(pm.COLUNAS["fii"])
+    assert tds_xfix[1] == "—"  # nota
+    assert all(tds_xfix[i] == "—" for i in range(3, 8))  # pvp, dy, ffo, vacancia, imoveis
+
+    # Aba ETF não duplica linha de referência
+    r_etf = cliente.get("/mercado?classe=etf", headers=t)
+    assert r_etf.status_code == 200 and 'class="ref-passiva' not in r_etf.text
+
+
+@pytest.mark.parametrize("classe,ticker", [("acao", "BOVA11"), ("fii", "XFIX11")])
+def test_mercado_referencia_independe_da_lista_e_filtros(painel, home, classe, ticker):
+    from investir.mercado import base
+    from investir.web import paginas_mercado as pm
+    import re
+
+    rota = f"/mercado?classe={classe}&q=NAOEXISTE"
+    db = home / "mercado.sqlite"
+    for vazio in (False, True):
+        if vazio:
+            db.touch()
+        antes = db.read_bytes() if vazio else None
+        r = painel.get(rota)
+        assert r.status_code == 200
+        assert "Ausente na base" in r.text and ticker in r.text
+        assert (db.read_bytes() if db.exists() else None) == antes
+    with closing_(base.abrir()) as c:
+        c.execute("INSERT INTO ativos(ticker,classe,nome,atualizado_em) VALUES (?,?,?,?)",
+                  (ticker, classe, "Referência artificial", "t"))
+        c.execute("INSERT INTO tecnico(ticker,data,fechamento,pregoes) VALUES (?,?,?,?)",
+                  (ticker, "2026-01-02", 123.45, 1))
+        c.commit()
+    antes = db.read_bytes()
+    for url in (rota, f"/mercado?classe={classe}&liq=0", f"/mercado?classe={classe}&ordem=preco&dir=asc"):
+        r = painel.get(url)
+        assert r.status_code == 200
+        assert f"<caption>0 {pm.PLURAL[classe]}," in r.text
+        assert r.text.count(f'href="/ativo/{ticker}"') == 1
+        linha = re.search(r'<tr class="ref-passiva">.*?</tr>', r.text, re.S).group()
+        celulas = re.findall(r"<td[^>]*>(.*?)</td>", linha)
+        assert len(celulas) == len(pm.COLUNAS[classe]) + 1
+        for (chave, *resto), valor in zip(pm.COLUNAS[classe], celulas[1:]):
+            assert valor == (pm.f_preco(123.45) if chave == "preco" else "—")
+    assert db.read_bytes() == antes
+
+
+@pytest.mark.parametrize("slug,rotulo", [
+    ("saude", "Saúde"), ("higiene", "Higiene e limpeza"),
+    ("semicondutores", "Semicondutores"), ("software", "Software"),
+    ("hardware", "Hardware"), ("bancos", "Bancos"), ("seguradoras", "Seguradoras"),
+    ("energia_eletrica", "Energia elétrica"), ("industria", "Indústria"),
+    ("varejo", "Varejo"), ("commodities", "Commodities"), ("saneamento", "Saneamento"),
+    (None, "—"), ("  setor_novo  ", "Setor novo"),
+    ('<b>"setor"</b>', '<b>"setor"</b>'),
+])
+def test_setor_renderizacao_candidatos_e_empresa(painel, terminal_demo, slug, rotulo):
+    from investir.terminal import banco
+    from investir.web import terminal as wterm
+
+    # O mesmo renderizador é usado por descobrir e pela investigação persistida.
+    html = wterm._candidatos([{"ticker": "FIC3", "nome": "Fixture", "pais": "BR",
+                               "setor": slug, "pontos": 1, "motivos": []}])
+    assert f"<td>BR</td><td>{paginas.e(rotulo)}</td>" in _sem_details(html)
+    if slug:
+        assert f"<code>{paginas.e(slug)}</code>" in html
+    with closing_(banco.conectar()) as c:
+        c.execute("""INSERT INTO universo
+            (id,ticker,nome,pais,bolsa,setor,setor_fonte,fonte,carregado_em)
+            VALUES (?,?,?,?,?,?,?,?,?)""",
+            ("fixture:1", "FIC3", "Fixture", "BR", "B3", slug, 'Fonte <b>"artificial"</b>',
+             "fixture", "2026-01-01T00:00:00+00:00"))
+        c.commit()
+    r = painel.get("/empresas/FIC3")
+    assert r.status_code == 200
+    cab = r.text.split('<section class="cabeca">', 1)[1].split("</section>", 1)[0]
+    esperado = "não classificado" if slug is None else rotulo
+    assert f"setor {paginas.e(esperado)}" in _sem_details(cab)
+    assert "<b>" not in cab
+    if slug:
+        assert f"<code>{paginas.e(slug)}</code>" in cab
+    assert '<code>Fonte &lt;b&gt;&quot;artificial&quot;&lt;/b&gt;</code>' in cab

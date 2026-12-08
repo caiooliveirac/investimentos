@@ -143,13 +143,19 @@ def _selo() -> str:
 
 def tela_mercado(request: Request) -> Response:
     c = mdados.conectar()
-    todas, datas, coletas = {}, {}, []
+    todas, datas, coletas, refs = {}, {}, [], {}
     if c is not None:
         with closing(c):
             todas = {k: mdados.linhas(c, k) for k in mdados.CLASSES}
             datas = mdados.datas(c)
             coletas = mdados.ultimas_coletas(c)
-    return HTMLResponse(paginas_mercado.mercado(todas, dict(request.query_params), datas, coletas, request.state.email, _selo()))
+            refs = mdados.referencias(c)
+    return HTMLResponse(
+        paginas_mercado.mercado(
+            todas, dict(request.query_params), datas, coletas, request.state.email, _selo(),
+            referencias=refs,
+        )
+    )
 
 
 def tela_ativo(request: Request) -> Response:
