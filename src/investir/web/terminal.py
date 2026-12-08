@@ -1058,7 +1058,7 @@ def _candidatos(cands: list[dict]) -> str:
         lac = "".join(f'<li class="tr-lac">{e(l)}</li>' for l in x.get("lacunas") or [])
         porte = x.get("porte")
         porte_rotulo = (f" · porte {porte}" + (" (descritivo; não point-in-time)" if x["pais"] == "US" else "")) if porte else ""
-        setor_bruto = (x.get("setor") or "").strip()
+        setor_bruto = x.get("setor") or ""
         setor_det = (
             f'<details class="tr-det tr-det-setor"><summary>Detalhes</summary>'
             f'<span class="tr-nota">Valor gravado: <code>{e(setor_bruto)}</code></span></details>'
@@ -1228,8 +1228,8 @@ def investigacao(request: Request) -> Response:
     etapas = "".join(
         f'<tr><td>{x["ordem"]}</td><td>{e(AGENTE.get(x["agente"], x["agente"]))}</td><td>{e(x["modo"])}</td>'
         f'<td>{e(x["modelo"] or "—")}</td><td class="num">{_ms(x["latencia_ms"])}</td><td class="num">{_usd(x["custo_lista_usd"])}</td>'
-        f'<td><code class="tr-ref" title="hash das entradas">{e((x["entradas_sha"] or "")[:10])}</code> → '
-        f'<code class="tr-ref" title="hash da saída">{e((x["saida_sha"] or "")[:10])}</code></td>'
+        f'<td>{_detalhes_tecnicos([("Hash das entradas", f'<code class="tr-hash">{e(x["entradas_sha"])}</code>' if x["entradas_sha"] else ""),
+                                  ("Hash da saída", f'<code class="tr-hash">{e(x["saida_sha"])}</code>' if x["saida_sha"] else "")], "Hashes")}</td>'
         f'<td>{e(x["erro"] or "")}</td></tr>' for x in st["etapas"])
     estados = "".join(f'<li><time>{quando(x["ts"])}</time> {_estado_pil(x["estado"])} {e(x["detalhe"] or "")}</li>' for x in st["estados"])
     corpo = f"""<p class="tr-voltar"><a href="/desk">← Research Desk</a></p>
@@ -1241,7 +1241,7 @@ def investigacao(request: Request) -> Response:
 {resultado_html}
 <section class="bloco"><div class="bloco-topo"><h2>Etapas</h2><p>Quem fez o quê, com qual modelo, em quanto tempo e a que custo.</p></div>
 <div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr><th>#</th><th>Agente</th><th>Modo</th><th>Modelo</th>
-<th class="num">Latência</th><th class="num">Custo de lista</th><th>Entradas → saída</th><th>Erro</th></tr></thead><tbody>{etapas}</tbody></table></div>
+<th class="num">Latência</th><th class="num">Custo de lista</th><th>Hashes</th><th>Erro</th></tr></thead><tbody>{etapas}</tbody></table></div>
 <ul class="linha-tempo">{estados}</ul>{detalhes_inv}</section>
 {AVISO}"""
     return _pagina(request, f"Investigação {inv}", "research", corpo)
@@ -1444,8 +1444,8 @@ def empresa(request: Request) -> Response:
     meta = []
     det_setor: list[tuple[str, str]] = []
     if uni:
-        setor_bruto = (uni.get("setor") or "").strip()
-        setor_fonte = (uni.get("setor_fonte") or "").strip()
+        setor_bruto = uni.get("setor") or ""
+        setor_fonte = uni.get("setor_fonte") or ""
         meta.append(f'{e(uni["pais"])} · {e(uni.get("bolsa") or "")} · setor {e(_rotulo_setor(setor_bruto, vazio="não classificado"))}')
         if setor_bruto:
             det_setor.append(("Setor gravado", f'<code>{e(setor_bruto)}</code>'))

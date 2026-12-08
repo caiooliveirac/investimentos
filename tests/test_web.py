@@ -274,7 +274,7 @@ def terminal_demo(home):
     return home
 
 
-def test_navegacao_tem_as_oito_areas(painel):
+def test_navegacao_tem_as_nove_areas(painel):
     html = painel.get("/").text
     nav = html[html.index('<nav class="nav">'):html.index("</nav>")]
     for nome in ("Radar", "Explorador", "Empresas", "Teses", "Gestoras", "Catalisadores", "Laboratório", "Patrimônio", "Research Desk"):
@@ -1336,6 +1336,12 @@ def test_caminhos_web_fecham_conexoes_inclusive_erros(painel, home, monkeypatch)
         with pytest.raises(RuntimeError, match="falha artificial"):
             dados.rv()
         conferir_fechadas()
+    from investir.web import mercado as wmercado
+    with monkeypatch.context() as m:
+        m.setattr(wmercado, "referencias", falhar)
+        with pytest.raises(RuntimeError, match="falha artificial"):
+            painel.get("/mercado")
+        conferir_fechadas()
     # Falha ao abrir uma das fontes: as conexões anteriormente abertas pelo
     # Radar também fecham, inclusive a memória.
     with monkeypatch.context() as m:
@@ -2098,11 +2104,15 @@ def test_menu_movel_css_sem_rolagem_escondida_e_subnav_meus_dados(painel):
     # Todas as 9 áreas presentes em / e em /dados, sem JavaScript novo.
     areas_esperadas = ("Radar", "Explorador", "Empresas", "Teses", "Gestoras",
                        "Catalisadores", "Laboratório", "Patrimônio", "Research Desk")
-    for rota in ("/", "/dados"):
+    for rota in ("/", "/dados", "/memoria", "/politica"):
         html = painel.get(rota).text
         assert "<script" not in html.replace(PWA_JS, "")
         nav = html[html.index('<nav class="nav">'):html.index("</nav>")]
-        assert [nome for nome in areas_esperadas if f">{nome}</a>" in nav] == list(areas_esperadas)
+        assert tuple(_re.findall(r'>([^<>]+)</a>', nav)) == areas_esperadas
+        assert 'href="/" aria-current=page>Patrimônio</a>' in nav
+        sub = html.split('<nav class="subnav"', 1)[1].split("</nav>", 1)[0]
+        assert sub.count("aria-current=page") == 1
+        assert f'href="{rota}" aria-current=page>' in sub
 
     # Em /dados: Patrimônio aceso no topo, Meus dados aceso na subnav (não Hoje).
     dados_html = painel.get("/dados").text
@@ -2121,9 +2131,11 @@ def test_desk_aprofundar_e_detalhes_tecnicos_recolhidos(cliente, chave, terminal
     from investir.terminal import fila
 
     t = h(token(chave))
-    pergunta = 'fornecedores de memória "HBM" nos EUA'
+    pergunta = 'fornecedores de memória "HBM" <b>nos EUA</b>'
     db = terminal_demo / "terminal" / "terminal.sqlite"
     antes = db.read_bytes()
+    fila_db = terminal_demo / "terminal-fila" / "fila.sqlite"
+    fila_antes = fila_db.read_bytes()
 
     # /desk: texto principal sem caminho de arquivo, nome de ferramenta ou comando CLI.
     desk_html = cliente.get("/desk", headers=t).text
@@ -2145,16 +2157,27 @@ def test_desk_aprofundar_e_detalhes_tecnicos_recolhidos(cliente, chave, terminal
     assert "Hash do resultado" in desc.text
     assert '<details class="tr-det tr-det-tec"><summary>Detalhes técnicos</summary>' in desc.text
     assert 'method="post" action="/desk/pedir"' in desc.text
-    assert 'name="pergunta" value="fornecedores de memória &quot;HBM&quot; nos EUA"' in desc.text
+    assert 'name="pergunta" value="fornecedores de memória &quot;HBM&quot; &lt;b&gt;nos EUA&lt;/b&gt;"' in desc.text
     assert 'name="universo" value="eua"' in desc.text
     assert 'name="profundidade" value="completa"' in desc.text
     assert ">Aprofundar</button>" in desc.text
+
+    assert "<b>nos EUA</b>" not in desc.text
+    assert db.read_bytes() == antes
+    assert fila_db.read_bytes() == fila_antes
+    normalizado = cliente.get("/desk/descobrir", params={"q": pergunta, "universo": '<b>"BR"</b>'}, headers=t)
+    assert 'name="universo" value="br_eua"' in normalizado.text
+    assert '<b>"BR"</b>' not in normalizado.text
 
     # Envio do botão Aprofundar respeita mesma origem (405) e JWT (403).
     dados_form = {"pergunta": pergunta, "universo": "eua", "profundidade": "completa"}
     assert cliente.post("/desk/pedir", data=dados_form, headers=t).status_code == 405
     assert cliente.post("/desk/pedir", data=dados_form, headers=t | {"Sec-Fetch-Site": "cross-site"}).status_code == 405
     assert cliente.post("/desk/pedir", data=dados_form, headers=MESMA_ORIGEM).status_code == 403
+
+    assert cliente.post("/desk/pedir", data=dados_form, headers=t | {"Origin": "https://externo.invalid"}).status_code == 405
+    assert fila_db.read_bytes() == fila_antes
+    assert db.read_bytes() == antes
 
     # Envio válido grava só em terminal-fila/fila.sqlite, sem tocar terminal.sqlite.
     ok = cliente.post("/desk/pedir", data=dados_form, headers=t | MESMA_ORIGEM, follow_redirects=False)
@@ -2171,6 +2194,10 @@ def test_desk_aprofundar_e_detalhes_tecnicos_recolhidos(cliente, chave, terminal
     assert "resultado <code>" not in _sem_details(inv_html)
     assert "Hash do resultado" in inv_html
     assert '<details class="tr-det tr-det-tec"><summary>Detalhes técnicos</summary>' in inv_html
+
+    assert "Hash das entradas" in inv_html
+    assert "Hash das entradas" not in _sem_details(inv_html)
+    assert "Hash da saída" not in _sem_details(inv_html)
 
     # Nenhuma palavra vedada em /desk/descobrir.
     limpo = _re.sub(r"<[^>]+>", " ", desc.text).lower().replace("não é recomendação de compra ou venda", "")
@@ -2347,3 +2374,76 @@ def test_mercado_referencia_passiva_presente_sem_tecnico_e_ausente(cliente, chav
     # Aba ETF não duplica linha de referência
     r_etf = cliente.get("/mercado?classe=etf", headers=t)
     assert r_etf.status_code == 200 and 'class="ref-passiva' not in r_etf.text
+
+
+@pytest.mark.parametrize("classe,ticker", [("acao", "BOVA11"), ("fii", "XFIX11")])
+def test_mercado_referencia_independe_da_lista_e_filtros(painel, home, classe, ticker):
+    from investir.mercado import base
+    from investir.web import paginas_mercado as pm
+    import re
+
+    rota = f"/mercado?classe={classe}&q=NAOEXISTE"
+    db = home / "mercado.sqlite"
+    for vazio in (False, True):
+        if vazio:
+            db.touch()
+        antes = db.read_bytes() if vazio else None
+        r = painel.get(rota)
+        assert r.status_code == 200
+        assert "Ausente na base" in r.text and ticker in r.text
+        assert (db.read_bytes() if db.exists() else None) == antes
+    with closing_(base.abrir()) as c:
+        c.execute("INSERT INTO ativos(ticker,classe,nome,atualizado_em) VALUES (?,?,?,?)",
+                  (ticker, classe, "Referência artificial", "t"))
+        c.execute("INSERT INTO tecnico(ticker,data,fechamento,pregoes) VALUES (?,?,?,?)",
+                  (ticker, "2026-01-02", 123.45, 1))
+        c.commit()
+    antes = db.read_bytes()
+    for url in (rota, f"/mercado?classe={classe}&liq=0", f"/mercado?classe={classe}&ordem=preco&dir=asc"):
+        r = painel.get(url)
+        assert r.status_code == 200
+        assert f"<caption>0 {pm.PLURAL[classe]}," in r.text
+        assert r.text.count(f'href="/ativo/{ticker}"') == 1
+        linha = re.search(r'<tr class="ref-passiva">.*?</tr>', r.text, re.S).group()
+        celulas = re.findall(r"<td[^>]*>(.*?)</td>", linha)
+        assert len(celulas) == len(pm.COLUNAS[classe]) + 1
+        for (chave, *resto), valor in zip(pm.COLUNAS[classe], celulas[1:]):
+            assert valor == (pm.f_preco(123.45) if chave == "preco" else "—")
+    assert db.read_bytes() == antes
+
+
+@pytest.mark.parametrize("slug,rotulo", [
+    ("saude", "Saúde"), ("higiene", "Higiene e limpeza"),
+    ("semicondutores", "Semicondutores"), ("software", "Software"),
+    ("hardware", "Hardware"), ("bancos", "Bancos"), ("seguradoras", "Seguradoras"),
+    ("energia_eletrica", "Energia elétrica"), ("industria", "Indústria"),
+    ("varejo", "Varejo"), ("commodities", "Commodities"), ("saneamento", "Saneamento"),
+    (None, "—"), ("  setor_novo  ", "Setor novo"),
+    ('<b>"setor"</b>', '<b>"setor"</b>'),
+])
+def test_setor_renderizacao_candidatos_e_empresa(painel, terminal_demo, slug, rotulo):
+    from investir.terminal import banco
+    from investir.web import terminal as wterm
+
+    # O mesmo renderizador é usado por descobrir e pela investigação persistida.
+    html = wterm._candidatos([{"ticker": "FIC3", "nome": "Fixture", "pais": "BR",
+                               "setor": slug, "pontos": 1, "motivos": []}])
+    assert f"<td>BR</td><td>{paginas.e(rotulo)}</td>" in _sem_details(html)
+    if slug:
+        assert f"<code>{paginas.e(slug)}</code>" in html
+    with closing_(banco.conectar()) as c:
+        c.execute("""INSERT INTO universo
+            (id,ticker,nome,pais,bolsa,setor,setor_fonte,fonte,carregado_em)
+            VALUES (?,?,?,?,?,?,?,?,?)""",
+            ("fixture:1", "FIC3", "Fixture", "BR", "B3", slug, 'Fonte <b>"artificial"</b>',
+             "fixture", "2026-01-01T00:00:00+00:00"))
+        c.commit()
+    r = painel.get("/empresas/FIC3")
+    assert r.status_code == 200
+    cab = r.text.split('<section class="cabeca">', 1)[1].split("</section>", 1)[0]
+    esperado = "não classificado" if slug is None else rotulo
+    assert f"setor {paginas.e(esperado)}" in _sem_details(cab)
+    assert "<b>" not in cab
+    if slug:
+        assert f"<code>{paginas.e(slug)}</code>" in cab
+    assert '<code>Fonte &lt;b&gt;&quot;artificial&quot;&lt;/b&gt;</code>' in cab

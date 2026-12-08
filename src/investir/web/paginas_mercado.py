@@ -171,7 +171,7 @@ def _linha_referencia(cols: list[Col], ref_info: tuple[str, str, Linha | None] |
             f'<th scope="row" class="fixa">{e(ticker)}<small>Referência passiva · {e(indice)}</small></th>'
             f'<td class="setor">Ausente na base</td>{celulas}</tr>'
         )
-    if not ref.t:
+    if not ref.t or not any(_valor_tecnico_ref(ref, k) is not None for k in METRICAS_TECNICAS_REF):
         celulas = "".join('<td class="num mudo">—</td>' for _ in cols)
         return (
             f'<tr class="ref-passiva ausente">'
@@ -209,7 +209,8 @@ def mercado(
     referencias: dict[str, Linha | None] | None = None,
 ) -> str:
     classe = params.get("classe") if params.get("classe") in CLASSES else "acao"
-    base = todas.get(classe, [])
+    ref_ticker = REFERENCIAS_PASSIVAS.get(classe, (None, ""))[0]
+    base = [l for l in todas.get(classe, []) if l.ticker != ref_ticker]
     setor = params.get("setor") or ""
     interesse = params.get("interesse") or ""
     busca = (params.get("q") or "").strip().upper()
@@ -308,22 +309,16 @@ def mercado(
         )
     ref_info = _resolver_referencia(classe, todas, referencias)
     linha_ref = _linha_referencia(cols, ref_info)
+    vazio = ""
     if not corpo:
-        vazio = ("Nenhum ativo com esses filtros. Remova um filtro acima ou baixe a liquidez mínima."
-                 if base else "Ainda não há dados de mercado. A primeira coleta roda às 06:15 e às 21:30.")
-        nota_ref = ""
-        if ref_info is not None:
-            tk_ref, ind_ref, obj_ref = ref_info
-            if obj_ref is None:
-                nota_ref = (f'<p class="ref-passiva ausente">Referência passiva ({e(tk_ref)} · {e(ind_ref)}) '
-                            f'ausente na base de mercado.</p>')
-            elif not obj_ref.t:
-                nota_ref = (f'<p class="ref-passiva ausente">Referência passiva (<a href="/ativo/{e(tk_ref)}">'
-                            f'{e(tk_ref)}</a> · {e(ind_ref)}) sem indicadores técnicos ainda.</p>')
-        tabela = f'<p class="vazio">{vazio}</p>{nota_ref}'
-    else:
+        mensagem = ("Nenhum ativo com esses filtros. Remova um filtro acima ou baixe a liquidez mínima."
+                    if base else "Ainda não há ativos nesta lista." if ref_info and ref_info[2] is not None
+                    else "Ainda não há dados de mercado. A primeira coleta roda às 06:15 e às 21:30.")
+        vazio = f'<p class="vazio">{mensagem}</p>'
+    tabela = vazio
+    if corpo or linha_ref:
         legenda = f"{total} {PLURAL[classe]}" + (f", mostrando as {LIMITE} primeiras" if total > LIMITE else "")
-        tabela = f"""<div class="tabela-rolagem larga"><table class="triagem">
+        tabela += f"""<div class="tabela-rolagem larga"><table class="triagem">
   <caption>{legenda}, ordenadas por {e(_rotulo(classe, ordem))} ({"maior primeiro" if direcao == "desc" else "menor primeiro"})</caption>
   <thead><tr>{cab}</tr></thead>
   <tbody>{linha_ref}{"".join(corpo)}</tbody>
