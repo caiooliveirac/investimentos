@@ -1,10 +1,12 @@
-"""Pesquisa da empresa na ficha /empresas/{ticker}: fatos, premissas, DCF reverso e lacunas.
+"""Pesquisa da empresa na ficha /empresas/{ticker}: fatos, premissas, DCF reverso, lacunas
+e diff somente leitura de documentos oficiais já versionados.
 
 Módulo estritamente somente leitura: abre `pesquisa/pesquisa.sqlite` e `terminal-fila/fila.sqlite`
-com `?mode=ro`, nunca cria diretório nem arquivo, não chama IA nem rede e não recalcula nada —
+com `?mode=ro`, nunca cria diretório nem arquivo, não chama IA nem rede e não recalcula valuation —
 apresenta fatos já gravados, o pacote congelado (validando `hash_pacote` e data-base <= hoje) ou
-a linha da última triagem (data-base <= hoje). Pacote adulterado, ilegível ou de base futura vira
-lacuna, nunca número exibido.
+a linha da última triagem (data-base <= hoje). O diff de documentos reprocessa em memória os bytes
+já gravados e não grava o resultado. Pacote adulterado, ilegível ou de base futura vira
+lacuna, nunca número exibido. Artefato de documento adulterado vira recusa, sem mostrar o texto.
 
 Consome diretamente os contratos de pesquisa e ingestão SEC: `dossie.ler_pacote_ate`,
 `sec.url_documento_edgar` e `ingestao_sec.estado_cik`.
@@ -21,6 +23,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .. import config
+from ..pesquisa import consulta_documentos as cdocs
 from ..pesquisa import dossie, ingestao_sec, sec
 from ..pesquisa import fatos as F
 from ..terminal import fila as tfila
@@ -229,7 +232,8 @@ def carregar_pesquisa_empresa(ticker: str, emissor: str | None = None, *, pais: 
     ticker = ticker.upper()
     d: dict = {"ticker": ticker, "emissor": None, "nome": None, "pais": pais, "moeda": None,
                "fatos": [], "sec": None, "pacote": None, "pacote_erro": None,
-               "triagem": None, "fora": None, "lacunas": [], "tem_pesquisa": False}
+               "triagem": None, "fora": None, "lacunas": [], "tem_pesquisa": False,
+               "documentos": None}
     # Lê o pacote congelado antes de consultar fatos/SEC: se o emissor não está no grafo/universo nem em
     # emissores.tickers (ex.: CVM sem tickers gravados), o emissor do pacote libera a leitura dos fatos.
     d["pacote"], d["pacote_erro"] = _ler_pacote(ticker)
@@ -317,6 +321,12 @@ def carregar_pesquisa_empresa(ticker: str, emissor: str | None = None, *, pais: 
         finally:
             if cf is not None:
                 cf.close()
+        # Banco antigo sem documento_versoes: ausência, não erro 500. Não entra nas lacunas gerais.
+        if cp is not None and d["emissor"]:
+            try:
+                d["documentos"] = cdocs.painel_empresa(cp, d["emissor"], em=date.today())
+            except sqlite3.OperationalError:
+                d["documentos"] = None
     finally:
         if cp is not None:
             cp.close()
@@ -622,3 +632,302 @@ def bloco_premissas(d: dict) -> str:
 <p>Cada entrada com unidade, regra, fonte e data. Hash <code class="tr-ref">{e(str(p.get("hash", ""))[:12])}</code> ·
 data-base {_dia(p.get("data_base"))} · método {e(str(p.get("metodo") or "—"))}. O hash prova que o material não mudou.</p></div>
 {tabela}</section>"""
+
+
+# ------------------------------------------------------------------ documentos oficiais (somente leitura)
+_SHA_CHEIO = re.compile(r"\b[a-f0-9]{64}\b")
+_CAT_TOM = {
+    "riscos": "alerta",
+    "guidance": "pendente",
+    "receita_geografia": "feita",
+    "arrendamentos": "neutra",
+    "geral": "neutra",
+}
+_STATUS_DOC = {
+    "ok": ("compatível", "feita"),
+    "periodo_incompativel": ("período incompatível", "alerta"),
+    "artefato_invalido": ("artefato recusado", "alerta"),
+    "versao_unica": ("versão única", "neutra"),
+    "documento_diferente": ("documentos diferentes", "alerta"),
+    "emissor_incompativel": ("emissor incompatível", "alerta"),
+}
+
+
+def _sem_hash_completo(texto: str) -> str:
+    """Hashes de 64 hex ficam só nos detalhes técnicos; aqui entra o prefixo."""
+    return _SHA_CHEIO.sub(lambda m: m.group(0)[:12] + "…", texto or "")
+
+
+def _txt(item) -> str:
+    if isinstance(item, str):
+        return item
+    if isinstance(item, dict):
+        return str(item.get("motivo") or item.get("pergunta") or "")
+    return str(item or "")
+
+
+def _periodo_versao(v: dict | None) -> str:
+    if not v:
+        return "—"
+    per = v.get("periodo") or {}
+    tipo = str(per.get("tipo") or "")
+    if per.get("inicio"):
+        texto = f"{_dia(per.get('inicio'))} – {_dia(per.get('fim'))}"
+    else:
+        texto = _dia(per.get("fim"))
+    return f"{texto} ({e(tipo)})" if tipo else texto
+
+
+def _sha_curto(valor: str | None) -> str:
+    if not valor:
+        return "—"
+    return e(str(valor)[:12])
+
+
+def _secao_id_mudanca(m: dict) -> str | None:
+    for chave in ("prova_atual", "prova_anterior"):
+        prova = m.get(chave) or {}
+        if prova.get("secao_id"):
+            return str(prova["secao_id"])
+    return None
+
+
+def _pagina_secao(sec: dict) -> str:
+    for chave in ("pagina_atual", "pagina_anterior"):
+        pag = sec.get(chave) or {}
+        if isinstance(pag, dict) and pag.get("inicio") is not None:
+            return f"p. {int(pag['inicio'])}"
+    for prova in sec.get("provas") or []:
+        if prova.get("pagina") is not None:
+            return f"p. {int(prova['pagina'])}"
+    return "—"
+
+
+def _localizador_secao(sec: dict) -> str:
+    for chave in ("localizador_atual", "localizador_anterior", "titulo_atual", "titulo_anterior", "secao_id"):
+        if sec.get(chave):
+            return str(sec[chave])
+    for prova in sec.get("provas") or []:
+        if prova.get("localizador"):
+            return str(prova["localizador"])
+    return str(sec.get("secao_id") or "—")
+
+
+def _trecho_secao(sec: dict) -> str:
+    for prova in sec.get("provas") or []:
+        if prova.get("lado") == "atual" and prova.get("trecho"):
+            return str(prova["trecho"])
+    for prova in sec.get("provas") or []:
+        if prova.get("trecho"):
+            return str(prova["trecho"])
+    for hunk in sec.get("hunks") or []:
+        if hunk.get("trecho_atual"):
+            return str(hunk["trecho_atual"])
+        if hunk.get("trecho_anterior"):
+            return str(hunk["trecho_anterior"])
+    return ""
+
+
+def _resumo_hunks(sec: dict) -> str:
+    partes = []
+    for hunk in sec.get("hunks") or []:
+        op = str(hunk.get("operacao") or sec.get("status") or "")
+        ant = " ".join(str(hunk.get("trecho_anterior") or "").split())
+        atu = " ".join(str(hunk.get("trecho_atual") or "").split())
+
+        def curto(s: str) -> str:
+            return s if len(s) <= 220 else s[:217] + "…"
+
+        if ant and atu:
+            partes.append(f"{op}: “{curto(ant)}” → “{curto(atu)}”")
+        elif atu:
+            partes.append(f"{op}: “{curto(atu)}”")
+        elif ant:
+            partes.append(f"{op}: “{curto(ant)}”")
+    return " ".join(partes)
+
+
+def _periodo_secao(sec: dict, versao: dict | None) -> str:
+    for prova in sec.get("provas") or []:
+        per = prova.get("periodo")
+        if isinstance(per, dict) and (per.get("fim") or per.get("inicio")):
+            falso = {"periodo": per}
+            return _periodo_versao(falso)
+    return _periodo_versao(versao)
+
+
+def _linhas_guidance(comps: list[dict], secao_id: str | None) -> str:
+    html = []
+    for comp in comps:
+        g = comp.get("guidance") or {}
+        prova = g.get("prova") or {}
+        if secao_id and prova.get("secao_id") not in (None, secao_id):
+            continue
+        status = str(comp.get("status") or "")
+        if status == "comparado" and comp.get("realizado") is not None:
+            extra = f" Realizado no fato {e(comp.get('fato_id') or '')}."
+        elif comp.get("motivo"):
+            extra = " " + e(_sem_hash_completo(str(comp["motivo"])))
+        else:
+            extra = ""
+        trecho = str(prova.get("trecho") or "")
+        cita = f" Trecho conferido: “{e(trecho)}”." if trecho else ""
+        html.append(
+            f'<p class="mudo">Guidance {e(g.get("metrica") or "—")} '
+            f'({e(str(g.get("periodo_inicio") or "—"))} – {e(str(g.get("periodo_fim") or "—"))}, '
+            f'{e(str(g.get("unidade") or "—"))}): {e(status)}.{extra}{cita}</p>'
+        )
+    return "".join(html)
+
+
+def _tabela_versoes(versoes: list[dict]) -> str:
+    if not versoes:
+        return ""
+    trs = []
+    for v in versoes:
+        trs.append(
+            "<tr>"
+            f"<td>v{int(v.get('versao') or 0)} · {_link_externo(_url_http(v.get('url')), v.get('documento') or '—')}</td>"
+            f"<td>{e(v.get('documento_tipo') or '—')}</td>"
+            f"<td>{e(v.get('titulo') or '—')}</td>"
+            f"<td class=\"tr-nowrap\">{_dia(v.get('publicado_em'))}</td>"
+            f"<td>{_periodo_versao(v)}</td>"
+            f"<td><code class=\"tr-ref\">{_sha_curto(v.get('artefato_sha256'))}</code></td>"
+            "</tr>"
+        )
+    return (
+        '<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr>'
+        "<th>Versão</th><th>Tipo</th><th>Título</th><th>Publicado em</th><th>Período</th><th>Artefato</th>"
+        f"</tr></thead><tbody>{''.join(trs)}</tbody></table></div>"
+    )
+
+
+def _detalhes_par(par: dict) -> str:
+    itens: list[tuple[str, str]] = []
+    if par.get("diff_hash"):
+        itens.append(("diff_hash", f'<code class="tr-ref">{e(par["diff_hash"])}</code>'))
+    for rotulo, chave in (("Versão anterior", "versao_anterior"), ("Versão atual", "versao_atual")):
+        v = par.get(chave) or {}
+        if not v:
+            continue
+        if v.get("id"):
+            itens.append((f"{rotulo} id", f'<code class="tr-ref">{e(v["id"])}</code>'))
+        if v.get("artefato_sha256"):
+            itens.append((f"{rotulo} sha256", f'<code class="tr-ref">{e(v["artefato_sha256"])}</code>'))
+    for sec in par.get("secoes_alteradas") or []:
+        for prova in sec.get("provas") or []:
+            ctx = prova.get("contexto")
+            if ctx and ctx != prova.get("trecho"):
+                itens.append((
+                    f"Contexto {sec.get('secao_id')} ({prova.get('lado')})",
+                    e(_sem_hash_completo(str(ctx)[:500])),
+                ))
+    if not itens:
+        return ""
+    corpo = "".join(f"<div><dt>{e(k)}</dt><dd>{v}</dd></div>" for k, v in itens)
+    return f'<details class="tr-det tr-det-tec"><summary>Detalhes técnicos</summary><dl class="tr-dl">{corpo}</dl></details>'
+
+
+def _bloco_par(par: dict) -> str:
+    status = str(par.get("status") or "")
+    rotulo, tom = _STATUS_DOC.get(status, (status or "diff", "neutra"))
+    ant = par.get("versao_anterior") or {}
+    atu = par.get("versao_atual") or {}
+    titulo = (atu or ant).get("titulo") or par.get("documento") or "documento"
+    cab = (
+        f"<h3>{e(titulo)} {_pil(rotulo, tom)}</h3>"
+        f'<p class="mudo">{e(par.get("documento") or "")}'
+        + (f' · v{int(ant["versao"])} → v{int(atu["versao"])}' if ant and atu else
+           (f' · v{int(atu["versao"])}' if atu else ""))
+        + f" · publicado {_dia((atu or ant).get('publicado_em'))}"
+        + f" · período {_periodo_versao(atu or ant)}</p>"
+    )
+    if par.get("motivo") and not par.get("compativel"):
+        cab += f'<p class="vazio">{e(_sem_hash_completo(str(par["motivo"])))}</p>'
+    linhas = []
+    mudancas = list(par.get("mudancas_materiais") or [])
+    usadas: set[int] = set()
+    for sec in par.get("secoes_alteradas") or []:
+        cat = str(sec.get("categoria") or "geral")
+        trecho = _trecho_secao(sec)
+        resumo = _resumo_hunks(sec)
+        ids = []
+        for i, m in enumerate(mudancas):
+            if _secao_id_mudanca(m) == sec.get("secao_id"):
+                ids.append(i)
+                usadas.add(i)
+        extras = "".join(f'<p class="mudo">{e(_sem_hash_completo(str(mudancas[i].get("resumo") or "")))}</p>' for i in ids)
+        guia = _linhas_guidance(list(par.get("guidance_comparacoes") or []), str(sec.get("secao_id") or ""))
+        cita = f"<blockquote>{e(trecho)}</blockquote>" if trecho else ""
+        diff = f'<p class="mudo">{e(_sem_hash_completo(resumo))}</p>' if resumo else ""
+        linhas.append(
+            "<tr>"
+            f"<td>{e(_localizador_secao(sec))}<div class=\"tr-nota\">{e(sec.get('secao_id') or '')}</div></td>"
+            f"<td>{_pil(cat, _CAT_TOM.get(cat, 'neutra'))}</td>"
+            f"<td class=\"tr-nowrap\">{e(_pagina_secao(sec))}</td>"
+            f"<td>{_periodo_secao(sec, atu or ant)}</td>"
+            f"<td>{cita}{diff}{extras}{guia}</td>"
+            "</tr>"
+        )
+    tabela = ""
+    if linhas:
+        tabela = (
+            '<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela"><thead><tr>'
+            "<th>Seção</th><th>Categoria</th><th>Página</th><th>Período</th><th>Trecho conferido e diff</th>"
+            f"</tr></thead><tbody>{''.join(linhas)}</tbody></table></div>"
+        )
+    soltas = "".join(
+        f'<p class="mudo">{e(_sem_hash_completo(str(m.get("resumo") or "")))}</p>'
+        for i, m in enumerate(mudancas) if i not in usadas
+    )
+    guias_soltas = ""
+    if not par.get("secoes_alteradas"):
+        guias_soltas = _linhas_guidance(list(par.get("guidance_comparacoes") or []), None)
+    recusas = "".join(
+        f'<p class="vazio">Recusa ({e(r.get("codigo") or "recusa")}): '
+        f'{e(_sem_hash_completo(_txt(r)))}</p>'
+        for r in par.get("recusas") or []
+    )
+    lacunas = "".join(
+        f'<p class="vazio">{e(_sem_hash_completo(_txt(lac)))}</p>'
+        for lac in par.get("lacunas") or []
+    )
+    nao_lidas = "".join(
+        f'<p class="vazio">Seção não lida: {e(s.get("secao_id") or "—")}'
+        f'{(" · " + e(s.get("titulo"))) if s.get("titulo") else ""}.</p>'
+        for s in par.get("secoes_nao_lidas") or []
+        if isinstance(s, dict)
+    )
+    hash_curto = ""
+    if par.get("diff_hash"):
+        hash_curto = f'<p class="mudo">Diff <code class="tr-ref">{_sha_curto(par["diff_hash"])}</code></p>'
+    return cab + tabela + soltas + guias_soltas + recusas + lacunas + nao_lidas + hash_curto + _detalhes_par(par)
+
+
+def frase_mudanca_documentos(d: dict) -> str:
+    """Linha curta para o bloco «O que mudou». Vazia quando não há diferença documental."""
+    docs = d.get("documentos") or None
+    if not docs or not docs.get("tem_mudanca"):
+        return ""
+    n = int(docs.get("n_secoes_alteradas") or 0)
+    if n < 1:
+        return ""
+    nomes = ", ".join(str(x) for x in (docs.get("rotulos") or []) if x)
+    nucleo = "1 seção com diferença" if n == 1 else f"{n} seções com diferença"
+    onde = f" em {e(nomes)}" if nomes else ""
+    return f"Documentos oficiais: {nucleo}{onde} (diff determinístico, sem modelo)."
+
+
+def bloco_documentos_diff(d: dict) -> str:
+    """Bloco da ficha. Sem versão cadastrada, devolve vazio para não poluir a página."""
+    docs = d.get("documentos") or None
+    if not docs or not (docs.get("versoes") or docs.get("pares")):
+        return ""
+    pares = "".join(_bloco_par(p) for p in docs.get("pares") or [])
+    return (
+        '<section class="bloco ep-docs"><div class="bloco-topo"><h2>Mudanças em documentos oficiais</h2>'
+        "<p>Diff determinístico entre versões CVM/SEC já gravadas, com a prova literal de cada trecho. "
+        "Nada é baixado e nenhum número ausente do texto é preenchido.</p></div>"
+        f"{_tabela_versoes(list(docs.get('versoes') or []))}"
+        f"{pares}</section>"
+    )

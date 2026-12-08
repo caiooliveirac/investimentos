@@ -1,0 +1,20 @@
+Aceite (arquivos da issue #197 mais tests/test_store_server.py::test_nenhuma_ferramenta_de_ordem):
+
+  uv run pytest -q tests/test_pesquisa.py tests/test_terminal.py \
+    tests/test_terminal_descoberta.py tests/test_teses.py \
+    tests/test_documentos_diff.py tests/test_mudancas_materiais.py \
+    tests/test_web.py tests/test_store_server.py::test_nenhuma_ferramenta_de_ordem
+
+  432 passed, 1 warning in 84.47s
+  exit 0
+
+Suíte completa:
+
+  uv run pytest -q
+
+  1060 passed, 1 skipped, 1 warning in 229.64s (0:03:49)
+  exit 0
+
+Skip: tests/test_gestoras_smoke.py quando INVESTIR_SMOKE_REDE não é "1".
+Warning: StarletteDeprecationWarning do TestClient com httpx (já existia).
+Sem rede, sem modelo e sem navegador.
