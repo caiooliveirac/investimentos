@@ -611,5 +611,3 @@ def _periodo(ind: str, fatos: tuple[F.Fato, ...]) -> dict | None:
     if fatos:
         return {"inicio": fatos[0].inicio, "fim": fatos[0].fim}
     return None
-
-
