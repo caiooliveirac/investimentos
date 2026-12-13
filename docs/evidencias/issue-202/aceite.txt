@@ -1,0 +1,15 @@
+Aceite da parte (issue #202):
+
+  uv run pytest -q tests/test_pesquisa.py tests/test_terminal_descoberta.py
+
+  220 passed, 1 warning in 67.49s (0:01:07)
+  exit 0
+
+Warning: StarletteDeprecationWarning em tests/test_terminal_descoberta.py
+(TestClient com httpx). Já existia. Sem rede, sem modelo e sem navegador.
+
+Casos cobertos por esse recorte: cálculo no fluxo completo, reprodutibilidade,
+linhagem dos fatos, validade vencida, versão posterior à data-base (inclusive
+fato antedatado com versão oficial posterior), denominador inválido, unidade
+ou período incompatível, número não finito, consolidação não comprovada,
+recusa de contrato inválido e recusa de setor alheio ao piloto.
