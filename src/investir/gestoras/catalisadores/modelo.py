@@ -5,13 +5,19 @@ from __future__ import annotations
 import calendar
 import hashlib
 import re
-from datetime import date
-from typing import Literal
+from datetime import UTC, date, datetime, timedelta, timezone
+from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import Field, model_validator
 
 from ...radar.base import sem_acento
 from ...teses.modelo import Medida, Registro
+
+FUSO_PAINEL = "America/Bahia"
+TZ_PAINEL = ZoneInfo(FUSO_PAINEL)
+TipoTemporal = Literal["data_civil", "instante"]
+SinalRevisao = Literal["normal", "remarcacao", "cancelamento"]
 
 TipoCatalisador = Literal[
     "resultado",
@@ -50,7 +56,7 @@ _MESES_MAP: dict[str, int] = {
     "JUNHO": 6, "JUN": 6, "JUNE": 6,
     "JULHO": 7, "JUL": 7, "JULY": 7,
     "AGOSTO": 8, "AGO": 8, "AUGUST": 8, "AUG": 8,
-    "SETEMBRO": 9, "SET": 9, "SEPTEMBER": 9, "SEP": 9,
+    "SETEMBRO": 9, "SET": 9, "SEPTEMBER": 9, "SEPT": 9, "SEP": 9,
     "OUTUBRO": 10, "OUT": 10, "OCTOBER": 10, "OCT": 10,
     "NOVEMBRO": 11, "NOV": 11, "NOVEMBER": 11,
     "DEZEMBRO": 12, "DEZ": 12, "DECEMBER": 12, "DEC": 12,
@@ -131,8 +137,22 @@ def parse_intervalos_texto(texto: str) -> list[tuple[date, date, Precisao]]:
             usados.append((a, b))
             achados.append((a, ini, fim, prec))
 
-    # 1. Dia exato: "15 de maio de 2027", "15/05/2027", "2027-05-15"
+    # 1. Dia exato: "15 de maio de 2027", "15/05/2027", "2027-05-15", "November 19, 2026", "19 November 2026"
     for m in re.finditer(rf"(?<!\d)(\d{{1,2}})\s+DE\s+({_MESES_PAT})\s+DE\s+(\d{{4}})(?!\d)", norm):
+        try:
+            d = date(int(m.group(3)), _MESES_MAP[m.group(2)], int(m.group(1)))
+            _registrar(m.start(), m.end(), d, d, "dia")
+        except ValueError:
+            pass
+    for m in re.finditer(rf"(?<![A-Z])({_MESES_PAT})\.?\s+(\d{{1,2}})(?:ST|ND|RD|TH)?,\s*(\d{{4}})(?!\d)", norm):
+        try:
+            d = date(int(m.group(3)), _MESES_MAP[m.group(1)], int(m.group(2)))
+            _registrar(m.start(), m.end(), d, d, "dia")
+        except ValueError:
+            pass
+    for m in re.finditer(rf"(?<!\d)(\d{{1,2}})\s+({_MESES_PAT})\.?\s+(\d{{4}})(?!\d)", norm):
+        if m.group(2) == "OUT":
+            continue
         try:
             d = date(int(m.group(3)), _MESES_MAP[m.group(2)], int(m.group(1)))
             _registrar(m.start(), m.end(), d, d, "dia")
@@ -267,3 +287,327 @@ def formatar_intervalo(data_inicio: date | str, data_fim: date | str, precisao: 
         f"{ini.day:02d} {MESES_PT[ini.month - 1]} {ini.year} a "
         f"{fim.day:02d} {MESES_PT[fim.month - 1]} {fim.year}"
     )
+
+
+# ------------------------------------------------------------------ Temporalidade (datas civis vs instantes com fuso)
+_FUSOS_OFFSET: dict[str, int] = {
+    "UTC": 0,
+    "GMT": 0,
+    "BRT": -180,
+    "AMERICA/BAHIA": -180,
+    "EST": -300,
+    "EDT": -240,
+    "CST": -360,
+    "CDT": -300,
+    "MST": -420,
+    "MDT": -360,
+    "PST": -480,
+    "PDT": -420,
+}
+
+_ISO_INSTANTE_RE = re.compile(
+    r"(?<!\d)(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))(?!\d)"
+)
+_FUSO_PAT = "|".join(sorted((re.escape(k) for k in _FUSOS_OFFSET), key=len, reverse=True))
+_EN_INSTANTE_RE = re.compile(
+    rf"(?<![A-Z])({_MESES_PAT})\.?\s+(\d{{1,2}})(?:ST|ND|RD|TH)?,\s*(\d{{4}})\s*(?:AT\s+|,\s*)?"
+    rf"(\d{{1,2}})(?::(\d{{2}}))?\s*(AM|PM)?\s*({_FUSO_PAT})\b"
+)
+_PT_INSTANTE_RE = re.compile(
+    rf"(?<!\d)(\d{{2}})/(\d{{2}})/(\d{{4}})\s*(?:AS\s+|A\s+S\s+)?(\d{{1,2}})(?:H|:)(\d{{2}})\s*({_FUSO_PAT})\b"
+)
+
+
+def _fmt_offset(delta: timedelta) -> str:
+    total_min = int(delta.total_seconds() // 60)
+    sinal = "+" if total_min >= 0 else "-"
+    abs_min = abs(total_min)
+    return f"{sinal}{abs_min // 60:02d}:{abs_min % 60:02d}"
+
+
+def hoje_painel(agora_ref: datetime | date | None = None) -> date:
+    """Retorna o dia de referência do painel no fuso `America/Bahia`."""
+    if agora_ref is None:
+        return datetime.now(TZ_PAINEL).date()
+    if isinstance(agora_ref, datetime):
+        dt = agora_ref.replace(tzinfo=UTC) if agora_ref.tzinfo is None else agora_ref
+        return dt.astimezone(TZ_PAINEL).date()
+    return agora_ref
+
+
+def agora_painel(agora_ref: datetime | None = None) -> datetime:
+    """Retorna o instante de referência convertido para `America/Bahia`."""
+    if agora_ref is None:
+        return datetime.now(TZ_PAINEL)
+    dt = agora_ref.replace(tzinfo=UTC) if agora_ref.tzinfo is None else agora_ref
+    return dt.astimezone(TZ_PAINEL)
+
+
+def parse_instante_iso(valor: str | datetime) -> tuple[datetime, str, date, date, str]:
+    """Valida instante com offset explícito preservando o dia da fonte e convertendo para `America/Bahia`.
+
+    Devolve `(dt_origem, instante_origem_iso, data_fonte, data_painel, offset_origem)`.
+    """
+    if isinstance(valor, datetime):
+        dt = valor
+    elif isinstance(valor, str):
+        bruto = valor.strip()
+        if not bruto:
+            raise ValueError("instante com fuso vazio")
+        if bruto.endswith(("Z", "z")):
+            bruto = bruto[:-1] + "+00:00"
+        dt = datetime.fromisoformat(bruto)
+    else:
+        raise ValueError("instante com fuso deve ser datetime ou string ISO 8601")
+
+    off = dt.utcoffset()
+    if dt.tzinfo is None or off is None:
+        raise ValueError("instante com fuso exige offset explícito (ex.: -05:00, +00:00 ou Z)")
+    tz_fixo = timezone(off)
+    dt_orig = dt.astimezone(tz_fixo)
+    offset_str = _fmt_offset(off)
+    iso_orig = dt_orig.isoformat(timespec="seconds")
+    dt_bahia = dt_orig.astimezone(TZ_PAINEL)
+    return dt_orig, iso_orig, dt_orig.date(), dt_bahia.date(), offset_str
+
+
+def normalizar_temporalidade(
+    data_inicio: date,
+    data_fim: date,
+    *,
+    instante_origem: str | datetime | None = None,
+    instante_fim_origem: str | datetime | None = None,
+) -> dict[str, Any]:
+    """Separa datas civis de instantes com fuso preservando o dia da fonte e calculando o dia do painel."""
+    if instante_origem is None:
+        return {
+            "tipo_temporal": "data_civil",
+            "instante_origem": None,
+            "offset_origem": None,
+            "instante_painel": None,
+            "data_fonte_inicio": data_inicio,
+            "data_fonte_fim": data_fim,
+            "data_painel_inicio": data_inicio,
+            "data_painel_fim": data_fim,
+        }
+
+    dt_ini, iso_ini, dia_fonte_ini, dia_painel_ini, off_ini = parse_instante_iso(instante_origem)
+    dt_ini_bahia = dt_ini.astimezone(TZ_PAINEL)
+    if instante_fim_origem is not None:
+        _, _, _, dia_painel_fim, _ = parse_instante_iso(instante_fim_origem)
+    else:
+        delta = max(timedelta(0), data_fim - data_inicio)
+        dia_painel_fim = dia_painel_ini + delta
+    if dia_painel_fim < dia_painel_ini:
+        dia_painel_fim = dia_painel_ini
+    return {
+        "tipo_temporal": "instante",
+        "instante_origem": iso_ini,
+        "offset_origem": off_ini,
+        "instante_painel": dt_ini_bahia.isoformat(timespec="seconds"),
+        "data_fonte_inicio": dia_fonte_ini,
+        "data_fonte_fim": max(dia_fonte_ini, data_fim),
+        "data_painel_inicio": dia_painel_ini,
+        "data_painel_fim": dia_painel_fim,
+    }
+
+
+def parse_instante_texto(texto: str) -> str | None:
+    """Extrai instante com offset explícito do texto. Devolve `None` se não houver hora e fuso inequívoco."""
+    if not texto or not texto.strip():
+        return None
+
+    m_iso = _ISO_INSTANTE_RE.search(texto)
+    if m_iso:
+        try:
+            _, iso_orig, _, _, _ = parse_instante_iso(m_iso.group(1))
+            return iso_orig
+        except ValueError:
+            pass
+
+    norm = sem_acento(texto)
+    m_en = _EN_INSTANTE_RE.search(norm)
+    if m_en:
+        try:
+            mes = _MESES_MAP[m_en.group(1)]
+            dia = int(m_en.group(2))
+            ano = int(m_en.group(3))
+            hora = int(m_en.group(4))
+            minuto = int(m_en.group(5) or "0")
+            ampm = m_en.group(6)
+            if ampm == "PM" and hora < 12:
+                hora += 12
+            elif ampm == "AM" and hora == 12:
+                hora = 0
+            tz = timezone(timedelta(minutes=_FUSOS_OFFSET[m_en.group(7)]))
+            return datetime(ano, mes, dia, hora, minuto, tzinfo=tz).isoformat(timespec="seconds")
+        except ValueError:
+            pass
+
+    m_pt = _PT_INSTANTE_RE.search(norm)
+    if m_pt:
+        try:
+            dia, mes, ano = int(m_pt.group(1)), int(m_pt.group(2)), int(m_pt.group(3))
+            hora, minuto = int(m_pt.group(4)), int(m_pt.group(5))
+            tz = timezone(timedelta(minutes=_FUSOS_OFFSET[m_pt.group(6)]))
+            return datetime(ano, mes, dia, hora, minuto, tzinfo=tz).isoformat(timespec="seconds")
+        except ValueError:
+            pass
+
+    return None
+
+
+# ------------------------------------------------------------------ Identidade estável e sinais de revisão
+_CANCELAMENTO_RE = re.compile(
+    r"\b(?:cancelad[oa]s?|cancelamento|desconvoca[cç][aã]o|sem\s+efeito|revogad[oa]s?|"
+    r"suspens[oa]\s+por\s+prazo\s+indeterminado|cancel(?:led|ed|lation)|withdrawn|"
+    r"postponed\s+indefinitely)\b",
+    re.IGNORECASE,
+)
+_REMARCACAO_RE = re.compile(
+    r"\b(?:remarcad[oa]s?|remarca[cç][aã]o|reagendad[oa]s?|reagendamento|adiad[oa]s?|adiamento|"
+    r"altera[cç][aã]o\s+de\s+data|nova\s+data|retifica[cç][aã]o|reapresenta[cç][aã]o|"
+    r"rescheduled|postponed\s+to|moved\s+to|new\s+date|revised\s+date|amended\s+calendar)\b",
+    re.IGNORECASE,
+)
+_TELECONF_RE = re.compile(
+    r"\b(?:teleconfer[eê]ncia|webcast|conference\s+call|earnings\s+call|videoconfer[eê]ncia|apresenta[cç][aã]o\s+p[uú]blica)\b",
+    re.IGNORECASE,
+)
+_DIVULGACAO_RES_RE = re.compile(
+    r"\b(?:divulga[cç][aã]o|resultado|resultados|itr|dfp|earnings|release|demonstra[cç][oõ]es\s+financeiras|10-q|10-k|20-f)\b",
+    re.IGNORECASE,
+)
+_AGO_RE = re.compile(r"\b(?:ago|assembleia\s+geral\s+ordin[aá]ria|annual\s+meeting)\b", re.IGNORECASE)
+_AGE_RE = re.compile(r"\b(?:age|assembleia\s+geral\s+extraordin[aá]ria|special\s+meeting)\b", re.IGNORECASE)
+_INVESTOR_DAY_RE = re.compile(r"\b(?:investor\s+day|dia\s+do\s+investidor|encontro\s+anual\s+com\s+investidores)\b", re.IGNORECASE)
+
+_STOP_EVENTO = frozenset({
+    "calendario", "cvm", "sec", "evento", "eventos", "corporativo", "corporativos", "anual",
+    "assembleia", "geral", "extraordinaria", "special", "meeting", "age", "ago",
+    "remarcado", "remarcada", "remarcacao", "reagendado", "reagendada", "adiado", "adiada",
+    "cancelado", "cancelada", "cancelamento", "desconvocacao", "retificacao", "reapresentacao",
+    "nova", "data", "para", "pelo", "pela", "com", "dos", "das", "sobre", "aviso", "edital",
+    "convocacao", "comunicado", "mercado", "fato", "relevante", "rescheduled", "cancelled",
+    "canceled", "postponed", "withdrawn", "notice", "revised",
+})
+
+
+def detectar_sinal_revisao(texto: str) -> SinalRevisao:
+    """Identifica se o texto declara cancelamento ou remarcação explícita de evento."""
+    if not texto:
+        return "normal"
+    if _CANCELAMENTO_RE.search(texto):
+        return "cancelamento"
+    if _REMARCACAO_RE.search(texto):
+        return "remarcacao"
+    return "normal"
+
+
+def _slug_curto(texto: str, max_len: int = 64) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", sem_acento(texto or "").lower()).strip("-")
+    return s[:max_len].rstrip("-")
+
+
+def _extrair_periodo_ref(texto: str) -> str | None:
+    norm = sem_acento(texto or "")
+    m_tri = re.search(r"(?<![A-Z0-9])([1-4])\s*[TQ]\s*[-_/]?\s*(\d{4}|\d{2})(?!\d)", norm)
+    if m_tri:
+        ano = _ano4(m_tri.group(2))
+        if ano:
+            return f"{m_tri.group(1)}T{ano}"
+    m_tri2 = re.search(r"(?<![A-Z0-9])[TQ]([1-4])\s*[-_/]?\s*(\d{4}|\d{2})(?!\d)", norm)
+    if m_tri2:
+        ano = _ano4(m_tri2.group(2))
+        if ano:
+            return f"{m_tri2.group(1)}T{ano}"
+    m_tri3 = re.search(r"([1-4])[Oº°.]?\s*TRI(?:MESTRE|\.)?\s*(?:DE\s+)?(\d{4}|\d{2})(?!\d)", norm)
+    if m_tri3:
+        ano = _ano4(m_tri3.group(2))
+        if ano:
+            return f"{m_tri3.group(1)}T{ano}"
+    m_sem = re.search(r"(?<![A-Z0-9])([12])\s*[SH]\s*[-_/]?\s*(\d{4}|\d{2})(?!\d)", norm)
+    if m_sem:
+        ano = _ano4(m_sem.group(2))
+        if ano:
+            return f"{m_sem.group(1)}S{ano}"
+    m_fy = re.search(r"\b(?:FY|EXERCICIO|ANO\s+DE|DFP|ANUAL|AGO|ANNUAL\s+MEETING|INVESTOR\s+DAY)\s*[-_/]?\s*(20\d{2})\b", norm)
+    if m_fy:
+        return m_fy.group(1)
+    # Remove datas exatas antes de buscar um ano isolado de referência (evita confundir o ano da data agendada)
+    sem_datas = re.sub(r"\b\d{2}/\d{2}/\d{4}\b|\b\d{4}-\d{2}-\d{2}\b", " ", norm)
+    sem_datas = re.sub(rf"\b\d{{1,2}}\s+DE\s+(?:{_MESES_PAT})\s+DE\s+\d{{4}}\b", " ", sem_datas)
+    sem_datas = re.sub(rf"\b(?:{_MESES_PAT})\.?\s+\d{{1,2}}(?:ST|ND|RD|TH)?,\s*\d{{4}}\b", " ", sem_datas)
+    m_ano = re.search(r"\b(20\d{2})\b", sem_datas)
+    if m_ano:
+        return m_ano.group(1)
+    return None
+
+
+def chave_evento_estavel(
+    sujeito: str,
+    tipo: str,
+    descricao: str,
+    *,
+    periodo_ref: str | None = None,
+    codigo_evento: str | None = None,
+) -> str | None:
+    """Calcula identidade lógica estável para revisões do mesmo evento (nunca casa só por emissor/proximidade)."""
+    if codigo_evento and codigo_evento.strip():
+        slug_cod = _slug_curto(codigo_evento, max_len=80)
+        if slug_cod:
+            return f"ev:{sujeito}:{tipo}:{slug_cod}"
+
+    texto = (descricao or "").strip()
+    if not texto:
+        return None
+
+    per = (periodo_ref or "").strip().upper() or _extrair_periodo_ref(texto)
+
+    if tipo == "resultado":
+        if not per:
+            return None
+        if _TELECONF_RE.search(texto):
+            return f"ev:{sujeito}:resultado:teleconferencia:{per}"
+        if _DIVULGACAO_RES_RE.search(texto):
+            return f"ev:{sujeito}:resultado:divulgacao:{per}"
+        return None
+
+    if tipo == "assembleia":
+        if _AGO_RE.search(texto):
+            if not per:
+                return None
+            return f"ev:{sujeito}:assembleia:ago:{per}"
+        if _AGE_RE.search(texto):
+            # Remove datas e marcadores genéricos; exige assunto específico para evitar casar AGEs distintas.
+            limpo = re.sub(r"\b\d{2}/\d{2}/\d{4}\b|\b\d{4}-\d{2}-\d{2}\b", " ", sem_acento(texto).lower())
+            limpo = re.sub(rf"\b\d{{1,2}}\s+de\s+(?:{_MESES_PAT.lower()})\s+de\s+\d{{4}}\b", " ", limpo)
+            limpo = re.sub(rf"\b(?:{_MESES_PAT.lower()})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?,\s*\d{{4}}\b", " ", limpo)
+            toks = [t for t in re.findall(r"[a-z0-9]{3,}", limpo) if t not in _STOP_EVENTO and not t.isdigit()]
+            if len(toks) < 2:
+                return None
+            slug = "-".join(toks[:6])
+            return f"ev:{sujeito}:assembleia:age:{slug}"
+        return None
+
+    if tipo == "provento":
+        if not per:
+            return None
+        low = sem_acento(texto).lower()
+        sub = "jcp" if ("jcp" in low or "capital proprio" in low) else ("bonificacao" if "bonificacao" in low else "dividendo")
+        acao = "pagamento" if ("pagamento" in low or "payment" in low) else (
+            "data_com" if ("data com" in low or "data-com" in low or "ex-dividendo" in low or "record date" in low) else "aprovacao"
+        )
+        return f"ev:{sujeito}:provento:{sub}:{acao}:{per}"
+
+    if tipo == "guidance":
+        if not per:
+            return None
+        return f"ev:{sujeito}:guidance:{per}"
+
+    if tipo == "evento_corporativo":
+        if _INVESTOR_DAY_RE.search(texto) and per:
+            return f"ev:{sujeito}:evento_corporativo:investor-day:{per}"
+        return None
+
+    return None
