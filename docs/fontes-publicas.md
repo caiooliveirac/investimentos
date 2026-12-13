@@ -47,6 +47,17 @@ Regra prática para a arquitetura: só entra no caminho padrão o que é gratuit
 
 Fica de fora do caminho padrão: frames da SEC como se fossem vintage, consenso de calendário (Nasdaq e afins), UP2DATA, e qualquer API que peça cartão.
 
+## Piloto de indicadores de software
+
+O Research Desk calcula, só para o setor de software e só com classificação sustentada, o crescimento anual da receita e a margem bruta do exercício. A unidade é percentual em fração. O contrato está em `src/investir/pesquisa/setorial.py` (`piloto-software-1`): operações enumeradas, sem expressão avaliada.
+
+| Mercado | O que entra | Conta ou tag | Referência pública de demonstração |
+|---|---|---|---|
+| BR | DFP consolidado (`DRE_con`), moeda BRL, escala MIL ou UNIDADE já normalizada | receita `3.01`, lucro bruto `3.03` | TOTVS S.A. (TOTS3, CD_CVM 19992), zip [DFP 2025](https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/DFP/DADOS/dfp_cia_aberta_2025.zip). O SETOR_ATIV CVM é Comunicação e Informática, classificação ampla: sozinha não sustenta o piloto. No mercado, o setor é Programas e Serviços. |
+| EUA | 10-K (e formas anuais do coletor) via companyfacts, moeda USD | receita na ordem do coletor; lucro bruto `GrossProfit` | Microsoft (MSFT, CIK 0000789019, SIC 7372), [companyfacts](https://data.sec.gov/api/xbrl/companyfacts/CIK0000789019.json). |
+
+O número usa fatos consolidados já conhecidos na data de corte, dois exercícios de 12 meses comparáveis e o mesmo intervalo no numerador e no denominador da margem. Versão de documento com publicação posterior à data-base não entra. Receita recorrente e saúde de segmento não são calculadas: exigem dado próprio. Consolidação, calendário fiscal, aquisições e reconhecimento de receita ficam como limitação do indicador. Outro setor continua com cobertura pendente.
+
 ## SEC EDGAR
 
 Documentação lida em 2026-12-04:
