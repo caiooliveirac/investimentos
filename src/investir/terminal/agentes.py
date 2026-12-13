@@ -33,7 +33,8 @@ AGENTES: dict[str, Agente] = {a.nome: a for a in (
            "(não reconstruídos no tempo)", "2", "deterministico", True),
     Agente("fundamentalista", "fatos CVM/SEC publicados até a data de corte (receita, EBIT, FCO, alavancagem); "
            "pede ingestão SEC sob demanda na fila, sem rede", "2", "deterministico", True),
-    Agente("setorial", "KPIs operacionais e método de valuation do setor", "3", "deterministico", False),
+    Agente("setorial", "piloto de software: crescimento anual da receita e margem bruta do exercício; "
+           "outro setor permanece com cobertura pendente", "3", "deterministico", True),
     Agente("valuation", "cita o DCF reverso do pacote congelado ou da triagem com data-base até a data de corte; "
            "valuation por setor na entrega 3", "2", "deterministico", True),
     Agente("extrator_cadeias", "leitor isolado de 10-K/20-F/FRE que propõe arestas com trecho literal", "2",
@@ -101,6 +102,110 @@ def fundamentalista(c, cp, candidato: Candidato, em: date, sujeito: str) -> tupl
                               por_que_importa=dl["indisponivel"],
                               fonte_candidata="cvm" if emissor.startswith("cvm:") else "sec"))
     return afirmacoes, lacunas
+
+
+def setorial(c, cp, candidatos: list[Candidato], consulta, em: date, sujeito: str) -> dict:
+    """Piloto de software na investigação completa. Outro setor continua como cobertura pendente."""
+    from ..pesquisa import setorial as piloto
+
+    setores = list(getattr(consulta, "setores", []) or [])
+    if piloto.SETOR not in setores:
+        return {
+            "afirmacoes": [], "lacunas": [lacuna_de_agente("setorial", sujeito)],
+            "etapa": {"implementado": False, "cobertura": "pendente", "piloto": None,
+                      "entrega": AGENTES["setorial"].entrega, "setores": setores},
+        }
+    afirmacoes: list[Afirmacao] = []
+    lacunas: list[Lacuna] = []
+    itens = []
+    for cand in candidatos:
+        setor, fonte = _classificacao_de(c, cand)
+        ok, motivo = piloto.classificacao_sustentada(setor, fonte, piloto.SETOR)
+        if not ok:
+            lacunas.append(Lacuna(
+                sujeito=sujeito,
+                pergunta=f"Classificação de {cand.ticker} insuficiente para o piloto de software ({motivo})",
+                por_que_importa="o piloto só calcula com classificação de software sustentada "
+                                "(setor de mercado, SIC ou classificação informada); a classificação ampla da CVM não basta",
+                fonte_candidata=_fonte(cand)))
+            itens.append({"ticker": cand.ticker, "aplicado": False, "motivo": motivo,
+                          "setor": setor, "setor_fonte": fonte})
+            continue
+        if cp is None:
+            lacunas.append(Lacuna(
+                sujeito=sujeito, pergunta=f"Indicadores de software de {cand.ticker} até {em}?",
+                por_que_importa="sem pesquisa.sqlite não há fato consolidado para o piloto",
+                fonte_candidata=_fonte(cand)))
+            itens.append({"ticker": cand.ticker, "aplicado": False, "motivo": "cobertura insuficiente",
+                          "setor": setor, "setor_fonte": fonte})
+            continue
+        leitura = piloto.avaliar(cp, cand.id, em, setor=piloto.SETOR)
+        for ind in leitura["indicadores"]:
+            if ind["estado"] == "calculado":
+                fatos = sorted(_fatos_por_id(cp, ind["fato_ids"]), key=lambda f: f.id)
+                afirmacoes.append(Afirmacao(
+                    sujeito=sujeito, tipo="calculo", valor=ind["valor"], unidade=ind["unidade"],
+                    evidencias=[_ev_fato(c, cp, f) for f in fatos], metodo=ind["metodo"],
+                    entradas_sha=ind["entradas_sha"], texto=_texto_kpi(cand.ticker, ind)))
+            else:
+                lacunas.append(Lacuna(
+                    sujeito=sujeito,
+                    pergunta=f"{_NOME_KPI[ind['id']]} de {cand.ticker} até {em}: {ind['motivo']}",
+                    por_que_importa="o piloto de software não publica o indicador sem insumo comparável, vigente e finito",
+                    fonte_candidata=_fonte(cand)))
+        lacunas.append(Lacuna(
+            sujeito=sujeito,
+            pergunta=f"Limitações do piloto de software para {cand.ticker}: consolidação, calendário fiscal, "
+                     f"aquisições e reconhecimento de receita",
+            por_que_importa=" ".join(piloto.LIMITACOES),
+            fonte_candidata=_fonte(cand)))
+        lacunas.append(Lacuna(
+            sujeito=sujeito, pergunta=f"Receita recorrente de {cand.ticker}?",
+            por_que_importa="exige dado próprio; a receita da DRE consolidada e as tags de receita do companyfacts "
+                            "não separam receita recorrente",
+            fonte_candidata=_fonte(cand)))
+        lacunas.append(Lacuna(
+            sujeito=sujeito, pergunta=f"Saúde do segmento de {cand.ticker}?",
+            por_que_importa="exige dado próprio; o demonstrativo consolidado não mede a saúde de um segmento",
+            fonte_candidata=_fonte(cand)))
+        itens.append({"ticker": cand.ticker, "aplicado": True, "setor": setor, "setor_fonte": fonte,
+                      "leitura": leitura})
+    return {
+        "afirmacoes": afirmacoes, "lacunas": lacunas,
+        "etapa": {"implementado": True, "cobertura": "piloto", "piloto": piloto.SETOR, "versao": piloto.VERSAO,
+                  "entrega": AGENTES["setorial"].entrega, "setores": setores,
+                  "limitacoes": list(piloto.LIMITACOES),
+                  "referencias_publicas": [dict(r) for r in piloto.REFERENCIAS_PUBLICAS],
+                  "candidatos": itens},
+    }
+
+
+_NOME_KPI = {
+    "crescimento_anual_receita": "Crescimento anual da receita",
+    "margem_bruta_exercicio": "Margem bruta do exercício",
+}
+
+
+def _texto_kpi(ticker: str, ind: dict) -> str:
+    nome = _NOME_KPI[ind["id"]]
+    refs = [f"{f['documento']} publicado em {f['publicado_em']} (artefato {f['artefato'][:12]})" for f in ind["fatos"]]
+    return (f"{ticker}: {nome[0].lower()}{nome[1:]} = {ind['valor'] * 100:.1f}% ({ind['metodo']}). "
+            f"Referências: {'; '.join(refs)}. "
+            f"Limitações: consolidação, calendário fiscal, aquisições e reconhecimento de receita; "
+            f"não mede receita recorrente nem saúde de segmento.")
+
+
+def _classificacao_de(c, cand: Candidato) -> tuple[str | None, str | None]:
+    setor = cand.setor
+    if c is None:
+        return setor, None
+    try:
+        row = c.execute("SELECT setor, setor_fonte FROM universo WHERE id=?", (cand.id,)).fetchone()
+    except sqlite3.Error:
+        return setor, None
+    if not row:
+        return setor, None
+    return row["setor"] or setor, row["setor_fonte"]
 
 
 def _fatos_por_id(cp, ids):

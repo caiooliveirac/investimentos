@@ -14,7 +14,7 @@ import pytest
 
 from investir import sec_contato
 
-from investir.pesquisa import artefatos, banco, cvm, debate, dossie, exportar, sec, taxa_base
+from investir.pesquisa import artefatos, banco, cvm, debate, documentos, dossie, exportar, sec, setorial, taxa_base
 from investir.pesquisa import fatos as F
 from investir.pesquisa.valuation import Entradas, cagr, dcf, reverso, sensibilidade, wacc
 from investir.rv.politica import PoliticaRV, estado_tese
@@ -1707,3 +1707,201 @@ def test_banco_abrir_leitura_e_artefatos_ler_somente_leitura(tmp_path, monkeypat
             c_ro2.close()
     finally:
         os.chmod(home_sem_brutos / "pesquisa", 0o755)
+
+
+# ------------------------------------------------------------------ piloto setorial de software
+_EM_PILOTO = date(2026, 6, 30)
+
+
+def _artefato(c, url, provedor):
+    return artefatos.registrar(c, url, provedor, f"piloto {url}".encode())
+
+
+def _loc_br(ano, conta, escala="MIL"):
+    return (f"dfp_cia_aberta_DRE_con_{ano}.csv; CD_CONTA={conta}; DS_CONTA=Conta; "
+            f"ORDEM_EXERC=ULTIMO; VL_CONTA=1.0 {escala}")
+
+
+def _loc_us(tag):
+    return f"companyfacts us-gaap:{tag} accn=0000090001-26-000001 fy=2025 fp=FY frame="
+
+
+def _fato_piloto(emissor, conceito, valor, inicio, fim, pub, *, unidade, documento, sha, localizador, origem):
+    return {"emissor": emissor, "conceito": conceito, "valor": valor, "unidade": unidade, "inicio": inicio,
+            "fim": fim, "publicado_em": pub, "documento": documento, "artefato": sha, "localizador": localizador,
+            "origem": origem}
+
+
+def _par_exercicios(c, emissor, *, unidade, documento, sha, pub="2026-03-20", receita=(1000.0, 1100.0),
+                    bruto=(600.0, 660.0), anos=(2024, 2025), loc=None, origem_rec="DRE:3.01",
+                    origem_lb="DRE:3.03"):
+    linhas = []
+    for ano, rec, lb in zip(anos, receita, bruto, strict=True):
+        ini, fim = f"{ano}-01-01", f"{ano}-12-31"
+        local = loc(ano) if loc else (lambda conta: _loc_br(ano, conta))
+        linhas.append(_fato_piloto(emissor, "receita", rec, ini, fim, pub, unidade=unidade, documento=documento,
+                                   sha=sha, localizador=local("3.01"), origem=origem_rec))
+        linhas.append(_fato_piloto(emissor, "lucro_bruto", lb, ini, fim, pub, unidade=unidade, documento=documento,
+                                   sha=sha, localizador=local("3.03"), origem=origem_lb))
+    F.gravar(c, linhas)
+
+
+def _ind(leitura, nome):
+    return next(i for i in leitura["indicadores"] if i["id"] == nome)
+
+
+def test_contrato_piloto_software_recusa_invalido_e_setor_alheio(c):
+    definicao = setorial._definicao()
+    assert setorial.validar_definicao(definicao)["indicadores"] == [
+        "crescimento_anual_receita", "margem_bruta_exercicio"]
+    assert setorial.PILOTO.versao == "piloto-software-1" and setorial.PILOTO.setor == "software"
+    expressao = setorial._definicao()
+    expressao["indicadores"][0]["operacao"] = "receita / anterior - 1"
+    with pytest.raises(setorial.ContratoInvalido, match="operação não enumerada"):
+        setorial.validar_definicao(expressao)
+    com_import = setorial._definicao()
+    com_import["import"] = "os"
+    with pytest.raises(setorial.ContratoInvalido, match="código ou expressão"):
+        setorial.validar_definicao(com_import)
+    com_eval = setorial._definicao()
+    com_eval["indicadores"][0]["limitacoes"] = ["eval('1+1')"]
+    with pytest.raises(setorial.ContratoInvalido, match="expressão ou import"):
+        setorial.validar_definicao(com_eval)
+    outro = setorial._definicao()
+    outro["setor"] = "bancos"
+    with pytest.raises(setorial.ContratoInvalido, match="não admitido"):
+        setorial.validar_definicao(outro)
+    conta = setorial._definicao()
+    conta["indicadores"][0]["fontes"]["BR"]["contas"] = {"receita": "3.99", "lucro_bruto": "3.03"}
+    with pytest.raises(setorial.ContratoInvalido, match="fonte BR"):
+        setorial.validar_definicao(conta)
+    recusa = setorial.avaliar(c, "cvm:90001", _EM_PILOTO, setor="saude")
+    assert recusa["aplicado"] is False and recusa["motivo"] == "setor alheio ao piloto"
+    assert recusa["cobertura"] == "pendente" and recusa["indicadores"] == []
+
+
+def test_piloto_calcula_crescimento_e_margem_com_linhagem_e_repete(c):
+    sha_br = _artefato(c, "https://dados.cvm.gov.br/exemplo/dfp-soft-br", "cvm")
+    sha_us = _artefato(c, "https://www.sec.gov/Archives/edgar/data/90001/soft-us.json", "sec")
+    _par_exercicios(c, "cvm:90001", unidade="BRL", documento="DFP 2025-12-31 v1 id 90001", sha=sha_br)
+    _par_exercicios(
+        c, "sec:0000090001", unidade="USD", documento="10-K 0000090001-26-000001", sha=sha_us,
+        loc=lambda ano: (lambda conta: _loc_us("RevenueFromContractWithCustomerExcludingAssessedTax" if conta == "3.01"
+                                               else "GrossProfit")),
+        origem_rec="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax", origem_lb="us-gaap:GrossProfit")
+    for emissor, moeda in (("cvm:90001", "BRL"), ("sec:0000090001", "USD")):
+        primeira = setorial.avaliar(c, emissor, _EM_PILOTO)
+        assert primeira == setorial.avaliar(c, emissor, _EM_PILOTO)
+        crescimento = _ind(primeira, "crescimento_anual_receita")
+        margem = _ind(primeira, "margem_bruta_exercicio")
+        assert crescimento["estado"] == margem["estado"] == "calculado"
+        assert crescimento["valor"] == pytest.approx(0.1) and margem["valor"] == pytest.approx(0.6)
+        assert crescimento["unidade"] == "percentual" and crescimento["entradas_sha"]
+        assert "crescimento_anual_receita(1100, 1000)" in crescimento["metodo"]
+        assert "margem_bruta_exercicio(660, 1100)" in margem["metodo"]
+        for fato in crescimento["fatos"] + margem["fatos"]:
+            assert fato["documento"] and len(fato["artefato"]) == 64
+            assert fato["publicado_em"] <= "2026-06-30" and fato["unidade"] == moeda
+        assert any("Consolidação" in t for t in primeira["limitacoes"])
+        assert any("recorrente" in t.lower() for t in primeira["lacunas_estruturais"])
+        assert any("segmento" in t.lower() for t in primeira["lacunas_estruturais"])
+        assert {r["ticker"] for r in primeira["referencias_publicas"]} == {"TOTS3", "MSFT"}
+
+
+def test_piloto_validade_vencida_nao_publica_numero(c):
+    sha = _artefato(c, "https://dados.cvm.gov.br/exemplo/dfp-soft-velho", "cvm")
+    _par_exercicios(c, "cvm:90002", unidade="BRL", documento="DFP 2023-12-31 v1", sha=sha, pub="2024-03-20",
+                    anos=(2022, 2023))
+    leitura = setorial.avaliar(c, "cvm:90002", _EM_PILOTO)
+    for ind in leitura["indicadores"]:
+        assert ind["estado"] == "lacuna" and ind["motivo"] == "validade vencida" and ind["valor"] is None
+        assert ind["validade"]["vencida"] is True and ind["validade"]["valido_ate"] < "2026-06-30"
+
+
+def test_piloto_ignora_versao_posterior_a_data_base(c):
+    sha_v1 = _artefato(c, "https://dados.cvm.gov.br/exemplo/dfp-soft-v1", "cvm")
+    versao = documentos.registrar_versao(
+        c, emissor="cvm:90003", documento="DFP-2025-artificial", documento_tipo="DFP",
+        conteudo=b"DFP artificial v2\nReceita consolidada reapresentada.\n",
+        url="https://dados.cvm.gov.br/exemplo/dfp-soft-v2.txt", publicado_em="2026-08-01",
+        periodo_inicio="2025-01-01", periodo_fim="2025-12-31", periodo_tipo="anual", versao_fonte="v2",
+        coletado_em=datetime(2026, 8, 2, 12, 0, tzinfo=UTC))
+    _par_exercicios(c, "cvm:90003", unidade="BRL", documento="DFP 2025-12-31 v1", sha=sha_v1)
+    F.gravar(c, [_fato_piloto(
+        "cvm:90003", "receita", 1800.0, "2025-01-01", "2025-12-31", "2026-08-01", unidade="BRL",
+        documento="DFP 2025-12-31 v2", sha=versao.artefato_sha256, localizador=_loc_br(2025, "3.01"),
+        origem="DRE:3.01")])
+    leitura = setorial.avaliar(c, "cvm:90003", _EM_PILOTO)
+    crescimento = _ind(leitura, "crescimento_anual_receita")
+    assert crescimento["valor"] == pytest.approx(0.1)
+    assert any(i["valor"] == 1800.0 and i["motivo"] == "versão posterior à data-base" for i in leitura["ignorados"])
+    assert all(f["publicado_em"] <= "2026-06-30" for f in crescimento["fatos"])
+
+    # Fato com publicação antedatada, mas a versão oficial do artefato sai depois da data-base.
+    sha_bloqueado = documentos.registrar_versao(
+        c, emissor="cvm:90004", documento="DFP-2025-bloqueado", documento_tipo="DFP",
+        conteudo=b"DFP artificial ainda nao publicado na data-base.\n",
+        url="https://dados.cvm.gov.br/exemplo/dfp-soft-bloqueado.txt", publicado_em="2026-08-15",
+        periodo_inicio="2024-01-01", periodo_fim="2025-12-31", periodo_tipo="anual", versao_fonte="v1",
+        coletado_em=datetime(2026, 8, 16, 12, 0, tzinfo=UTC)).artefato_sha256
+    _par_exercicios(c, "cvm:90004", unidade="BRL", documento="DFP 2025-12-31 v1", sha=sha_bloqueado,
+                    pub="2026-03-01")
+    bloqueada = setorial.avaliar(c, "cvm:90004", _EM_PILOTO)
+    assert _ind(bloqueada, "crescimento_anual_receita")["motivo"] == "versão posterior à data-base"
+    assert _ind(bloqueada, "crescimento_anual_receita")["valor"] is None
+    assert _ind(bloqueada, "margem_bruta_exercicio")["motivo"] == "versão posterior à data-base"
+
+    # O fato mente a data de publicação, mas a versão do artefato é posterior: vale a versão anterior.
+    sha_ok = _artefato(c, "https://dados.cvm.gov.br/exemplo/dfp-soft-v1-ok", "cvm")
+    sha_mentira = documentos.registrar_versao(
+        c, emissor="cvm:90012", documento="DFP-2025-mentira", documento_tipo="DFP",
+        conteudo=b"DFP artificial com data de publicacao antedatada.\n",
+        url="https://dados.cvm.gov.br/exemplo/dfp-soft-mentira.txt", publicado_em="2026-09-01",
+        periodo_inicio="2025-01-01", periodo_fim="2025-12-31", periodo_tipo="anual", versao_fonte="v2",
+        coletado_em=datetime(2026, 9, 2, 12, 0, tzinfo=UTC)).artefato_sha256
+    _par_exercicios(c, "cvm:90012", unidade="BRL", documento="DFP 2025-12-31 v1", sha=sha_ok)
+    F.gravar(c, [_fato_piloto(
+        "cvm:90012", "receita", 2500.0, "2025-01-01", "2025-12-31", "2026-03-20", unidade="BRL",
+        documento="DFP 2025-12-31 v2", sha=sha_mentira, localizador=_loc_br(2025, "3.01"), origem="DRE:3.01")])
+    preservada = setorial.avaliar(c, "cvm:90012", _EM_PILOTO)
+    assert _ind(preservada, "crescimento_anual_receita")["valor"] == pytest.approx(0.1)
+    assert any(i["valor"] == 2500.0 and i["motivo"] == "versão posterior à data-base" for i in preservada["ignorados"])
+
+
+def test_piloto_recusa_denominador_unidade_periodo_e_numero_nao_finito(c):
+    sha = _artefato(c, "https://dados.cvm.gov.br/exemplo/dfp-soft-bordas", "cvm")
+    doc = "DFP 2025-12-31 v1"
+    _par_exercicios(c, "cvm:90005", unidade="BRL", documento=doc, sha=sha, receita=(0.0, 1100.0), bruto=(0.0, 100.0))
+    assert _ind(setorial.avaliar(c, "cvm:90005", _EM_PILOTO), "crescimento_anual_receita")["motivo"] == "denominador inválido"
+    _par_exercicios(c, "cvm:90006", unidade="BRL", documento=doc, sha=sha, receita=(1000.0, 0.0), bruto=(400.0, 0.0))
+    assert _ind(setorial.avaliar(c, "cvm:90006", _EM_PILOTO), "margem_bruta_exercicio")["motivo"] == "denominador inválido"
+    _par_exercicios(c, "cvm:90007", unidade="EUR", documento=doc, sha=sha)
+    assert _ind(setorial.avaliar(c, "cvm:90007", _EM_PILOTO), "crescimento_anual_receita")["motivo"] == "unidade incompatível"
+    _par_exercicios(c, "cvm:90008", unidade="BRL", documento=doc, sha=sha,
+                    loc=lambda ano: (lambda conta: _loc_br(ano, conta, "BILHAO")))
+    assert _ind(setorial.avaliar(c, "cvm:90008", _EM_PILOTO), "crescimento_anual_receita")["motivo"] == "unidade incompatível"
+    _par_exercicios(
+        c, "cvm:90013", unidade="BRL", documento=doc, sha=sha,
+        loc=lambda ano: (lambda conta: f"dfp_cia_aberta_DRE_ind_{ano}.csv; CD_CONTA={conta}; VL_CONTA=1.0 MIL"))
+    assert _ind(setorial.avaliar(c, "cvm:90013", _EM_PILOTO), "crescimento_anual_receita")["motivo"] == "consolidação não comprovada"
+    F.gravar(c, [
+        _fato_piloto("cvm:90009", "receita", 1000.0, "2024-01-01", "2024-12-31", "2026-03-20", unidade="BRL",
+                     documento=doc, sha=sha, localizador=_loc_br(2024, "3.01"), origem="DRE:3.01"),
+        _fato_piloto("cvm:90009", "receita", 1100.0, "2025-07-01", "2026-06-30", "2026-03-20", unidade="BRL",
+                     documento=doc, sha=sha, localizador=_loc_br(2026, "3.01"), origem="DRE:3.01"),
+    ])
+    assert _ind(setorial.avaliar(c, "cvm:90009", date(2026, 6, 30)), "crescimento_anual_receita")["motivo"] == "período incompatível"
+    F.gravar(c, [
+        _fato_piloto("cvm:90010", "receita", 1000.0, "2024-01-01", "2024-12-31", "2026-03-20", unidade="BRL",
+                     documento=doc, sha=sha, localizador=_loc_br(2024, "3.01"), origem="DRE:3.01"),
+        _fato_piloto("cvm:90010", "receita", 800.0, "2025-01-01", "2025-09-30", "2026-03-20", unidade="BRL",
+                     documento=doc, sha=sha, localizador=_loc_br(2025, "3.01"), origem="DRE:3.01"),
+    ])
+    assert _ind(setorial.avaliar(c, "cvm:90010", _EM_PILOTO), "crescimento_anual_receita")["motivo"] == "período incompatível"
+    F.gravar(c, [
+        _fato_piloto("cvm:90011", "receita", 1000.0, "2024-01-01", "2024-12-31", "2026-03-20", unidade="BRL",
+                     documento=doc, sha=sha, localizador=_loc_br(2024, "3.01"), origem="DRE:3.01"),
+        _fato_piloto("cvm:90011", "receita", float("inf"), "2025-01-01", "2025-12-31", "2026-03-20", unidade="BRL",
+                     documento=doc, sha=sha, localizador=_loc_br(2025, "3.01"), origem="DRE:3.01"),
+    ])
+    assert _ind(setorial.avaliar(c, "cvm:90011", _EM_PILOTO), "crescimento_anual_receita")["motivo"] == "número não finito"
