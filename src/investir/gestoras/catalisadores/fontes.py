@@ -123,6 +123,14 @@ _EVENTO_DOC_RE = re.compile(
     re.I,
 )
 _DE_PARA_RE = re.compile(r"\b(?:de|from)\b.{1,40}\b(?:para|to)\b", re.I)
+# Data citada como a antiga ("anteriormente prevista para 10/11/2026", "originally scheduled for
+# November 10, 2026") não é a data do evento revisado: sai antes de escolher o intervalo.
+_DATA_ANTERIOR_RE = re.compile(
+    r"\b(?:anteriormente|originalmente|inicialmente|previamente|antes\s+marcad[oa]|previously|originally|formerly)\b"
+    r"[^.;|]{0,40}?"
+    r"(?:\d{1,2}/\d{1,2}/\d{2,4}|\d{4}-\d{2}-\d{2}|\d{1,2}\s+de\s+[A-Za-zçÇ]+\s+de\s+\d{4}|[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?,\s*\d{4})",
+    re.I,
+)
 
 
 def _add_meses(d: date, meses: int) -> date:
@@ -472,10 +480,18 @@ def _escolher_intervalo_texto(
     intervalos = parse_intervalos_texto(texto)
     if not intervalos:
         return None
+    sem_anteriores = parse_intervalos_texto(_DATA_ANTERIOR_RE.sub(" ", texto))
+    if sem_anteriores and len(sem_anteriores) < len(intervalos):
+        intervalos = sem_anteriores
     futuros = [it for it in intervalos if it[1] >= publicado_em]
     base = futuros or intervalos
     melhor_rank = min(_ORDEM_PRECISAO.get(it[2], 9) for it in base)
     mais_precisos = [it for it in base if _ORDEM_PRECISAO.get(it[2], 9) == melhor_rank]
+    # O dia da própria publicação ("Em 05/11/2026 a Companhia informa que divulgará em 12/11/2026")
+    # não é o dia do evento quando o documento escreve outra data futura no mesmo nível de precisão.
+    depois_da_publicacao = [it for it in mais_precisos if it[0] > publicado_em]
+    if depois_da_publicacao and len(depois_da_publicacao) < len(mais_precisos):
+        mais_precisos = depois_da_publicacao
     if len(mais_precisos) >= 2 and (_DE_PARA_RE.search(texto) or sinal == "remarcacao"):
         return mais_precisos[-1]
     return mais_precisos[0]
@@ -1940,7 +1956,26 @@ def da_oficina(
                 continue
             cid_candidato = cat.calcular_id()
             ja_row = c.execute("SELECT id FROM gc_catalisadores WHERE id = ?", (cid_candidato,)).fetchone()
-            if not desatualizada and ja_row is not None and calendario._foi_retirado(c, cid_candidato, esp["chave"]):
+            # Só reativa o próprio prazo retirado quando nenhum outro prazo segue aberto no mesmo
+            # evento; havendo outro, a versão vigente entra como revisão nova e substitui o aberto.
+            outros_abertos = (
+                [
+                    m for m in calendario._carregar_membros_chave(c, esp["chave"])
+                    if m["id"] != cid_candidato
+                    and not m["substituido"]
+                    and not m["retirado"]
+                    and m["estado"] in ("confirmado", "inferido")
+                ]
+                if ja_row is not None
+                else []
+            )
+            if (
+                not desatualizada
+                and ja_row is not None
+                and not outros_abertos
+                and not calendario._foi_substituido(c, cid_candidato)
+                and calendario._foi_retirado(c, cid_candidato, esp["chave"])
+            ):
                 calendario.reativar_prazo_oficina(
                     c,
                     catalisador_id=cid_candidato,

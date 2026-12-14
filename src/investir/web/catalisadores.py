@@ -314,6 +314,15 @@ def _anexar_documento(c: sqlite3.Connection, item: dict) -> None:
     item["documento"] = doc
 
 
+def _selo_estado(item: dict) -> tuple[str, str]:
+    """Rótulo e tom do estado como o calendário o projeta (nunca "Confirmado" sem o dia comprovado)."""
+    if item.get("confirmacao_sem_prova"):
+        return "Sem prova da data", "alerta"
+    if item.get("substituido") or item.get("retirado"):
+        return item.get("status_exibicao") or ("Substituído" if item.get("substituido") else "Retirado"), "neutra"
+    return ESTADOS_ROTULO.get(item["estado"], (item["estado"], "neutra"))
+
+
 def _prova_html(item: dict) -> str:
     partes: list[str] = []
     doc = item.get("documento")
@@ -574,7 +583,10 @@ async def tela(request: Request) -> Response:
     # selo próprio, mas não conta como evento aberto, próximo ou a investigar.
     abertos = [
         x for x in itens
-        if x["estado"] in ("confirmado", "inferido") and not x.get("substituido") and not x.get("retirado")
+        if x["estado"] in ("confirmado", "inferido")
+        and not x.get("substituido")
+        and not x.get("retirado")
+        and not x.get("confirmacao_sem_prova")
     ]
     ligados_tese = [x for x in abertos if x["vinculos"]]
     importa_lista = [
@@ -599,10 +611,18 @@ async def tela(request: Request) -> Response:
     n_inf = sum(1 for x in abertos if x["estado"] == "inferido")
     n_conf = sum(1 for x in abertos if x["estado"] == "confirmado")
     n_desc = sum(1 for x in itens if x.get("substituido") or x.get("retirado"))
+    n_sem_prova = sum(
+        1 for x in itens if x.get("confirmacao_sem_prova") and not x.get("substituido") and not x.get("retirado")
+    )
     lacunas_html = (
         f"<p><strong>{len(vencidos)}</strong> vencido(s) sem confirmação oficial; "
         f"{n_inf} inferido(s) por regra declarada; {n_conf} confirmado(s) em documento oficial"
         + (f"; {n_desc} revisão(ões) substituída(s) ou retirada(s), só no histórico" if n_desc else "")
+        + (
+            f"; {n_sem_prova} registro(s) sem prova da data no documento, fora dos próximos"
+            if n_sem_prova
+            else ""
+        )
         + ".</p>"
     )
 
@@ -625,9 +645,7 @@ async def tela(request: Request) -> Response:
 
     linhas_html = []
     for x in itens:
-        rot_est, tom_est = ESTADOS_ROTULO.get(x["estado"], (x["estado"], "neutra"))
-        if x.get("substituido") or x.get("retirado"):
-            rot_est, tom_est = x.get("status_exibicao") or ("Substituído" if x.get("substituido") else "Retirado"), "neutra"
+        rot_est, tom_est = _selo_estado(x)
         selos = _pil(rot_est, tom_est)
         if x["vencido_sem_confirmacao"]:
             selos += " " + _pil("Vencido, sem confirmação", "alerta", "Prazo encerrado sem evidência oficial de ocorrência")
@@ -671,7 +689,7 @@ async def tela(request: Request) -> Response:
     if proximos_itens:
         linhas_prox = []
         for x in proximos_itens[:8]:
-            rot_est = x.get("status_exibicao") or ESTADOS_ROTULO.get(x["estado"], (x["estado"],))[0]
+            rot_est = _selo_estado(x)[0]
             origem_txt = ORIGEM_ROTULO.get(x["origem"], x["origem"])
             linhas_prox.append(
                 f'<li><b>{e(x["intervalo_fmt"])}</b> · {e(rot_est)} · {e(origem_txt)} · '
@@ -786,7 +804,7 @@ async def detalhe(request: Request) -> Response:
                 status=404,
             )
 
-    rot_est, tom_est = ESTADOS_ROTULO.get(det["estado"], (det["estado"], "neutra"))
+    rot_est, tom_est = _selo_estado(det)
     selos = _pil(rot_est, tom_est)
     if det["vencido_sem_confirmacao"]:
         selos += " " + _pil("Vencido, sem confirmação", "alerta")

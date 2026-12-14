@@ -1,0 +1,4 @@
+$ uv run pytest -q tests/test_catalisadores.py tests/test_catalisadores_macro.py tests/test_revisao_issue_38.py
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+44 passed, 1 warning in 29.14s

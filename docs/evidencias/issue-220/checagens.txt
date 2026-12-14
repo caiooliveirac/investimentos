@@ -1,0 +1,7 @@
+$ git diff --check
+(sem saída: ok)
+
+$ python3 scripts/checar_pr.py --base origin/mission/201
+git diff --check: ok
+Segredos/dados locais: 802 arquivos; 0 ocorrências.
+exit=0 (código de saída do checar_pr.py)
