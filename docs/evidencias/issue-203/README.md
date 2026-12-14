@@ -82,8 +82,9 @@ Execução determinística com fixtures artificiais e HTTP simulado (`hoje_paine
 ## Comandos e resultados de verificação
 
 - `uv run pytest -q tests/test_catalisadores.py tests/test_catalisadores_macro.py` → `22 passed, 1 warning in 16.09s` (100% offline, sem rede real).
-- `uv run pytest -q` (suíte completa) → `1066 passed, 1 skipped, 1 failed in 241.21s`.
-  - A única falha (`tests/test_gestoras_fontes.py::test_noticia_nao_vira_carta_cota_semanal_e_radar_leads`) é pré-existente em `origin/mission/201` e fora do escopo desta issue: o teste fixa `<pubDate>Thu, 03 Dec 2026 12:00:00 GMT</pubDate>` (10 dias antes de 2026-12-13) enquanto `src/investir/radar/coletor.py:198` usa janela de 7 dias (`datetime.now(UTC) - timedelta(days=7)`). Nenhum teste de catalisadores, pesquisa, teses, terminal ou web falhou.
+- `uv run pytest -q tests/test_gestoras_fontes.py tests/test_catalisadores.py tests/test_catalisadores_macro.py` → `65 passed, 1 warning in 20.35s`.
+- `uv run pytest -q` (suíte completa) → `1067 passed, 1 skipped, 1 warning in 241.86s`.
+  - Na rodada de correção, foi estabilizada a data `<pubDate>` de `tests/test_gestoras_fontes.py::test_noticia_nao_vira_carta_cota_semanal_e_radar_leads` (anteriormente fixada em `Thu, 03 Dec 2026 12:00:00 GMT`, que expirou da janela de 7 dias de `radar.feeds.de_rss` após 10/12/2026) usando `email.utils.format_datetime` relativa a `datetime.now(UTC) - timedelta(days=1)`, deixando 100% da suíte verde sem relaxar nenhuma guarda.
 - `git diff --check` → `ok` (exit 0).
 - `python3 scripts/checar_pr.py --base origin/mission/201` → `0 ocorrências` (exit 0).
 
