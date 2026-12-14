@@ -29,6 +29,7 @@ VERSAO = "piloto-software-1"
 SETOR = "software"
 DIAS_VALIDADE = 548
 UNIDADE = "percentual"
+DIAS_ANUAL_MIN, DIAS_ANUAL_MAX = 364, 371
 PERIODO_FISCAL = "exercicio_anual_12_meses"
 
 OPERACOES = frozenset({"crescimento_anual_receita", "margem_bruta_exercicio"})
@@ -339,12 +340,13 @@ def avaliar(cp, emissor: str, em: date, *, setor: str = SETOR) -> dict:
         posteriores = _artefatos_posteriores(cp, emissor, em)
         receita, ign_r = _partir(cp, emissor, "receita", em, posteriores)
         bruto, ign_b = _partir(cp, emissor, "lucro_bruto", em, posteriores)
+        nao_anuais = _artefatos_nao_anuais(cp, emissor)
     except sqlite3.Error:
         base["indicadores"] = [_lacuna(i, "cobertura insuficiente") for i in PILOTO.indicadores]
         return base
     base["ignorados"] = ign_r + ign_b
-    crescimento = _crescimento(receita, ign_r, mercado, em)
-    margem = _margem(receita, bruto, ign_r, ign_b, mercado, em)
+    crescimento = _crescimento(receita, ign_r, mercado, em, nao_anuais)
+    margem = _margem(receita, bruto, ign_r, ign_b, mercado, em, nao_anuais)
     base["indicadores"] = [crescimento, margem]
     return base
 
@@ -380,6 +382,18 @@ def _artefatos_posteriores(cp, emissor: str, em: date) -> set[str]:
     return {r[0] for r in rows}
 
 
+def _artefatos_nao_anuais(cp, emissor: str) -> frozenset:
+    try:
+        rows = cp.execute(
+            "SELECT artefato_sha256 FROM documento_versoes WHERE emissor=? AND periodo_tipo<>'anual'", (emissor,),
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return frozenset()
+        raise
+    return frozenset(r[0] for r in rows)
+
+
 def _partir(cp, emissor: str, conceito: str, em: date, posteriores: set[str]) -> tuple[list[F.Fato], list[dict]]:
     """Mesma regra de `fatos.conhecidos`, com a versão de documento posterior removida antes de colapsar o período."""
     rows = cp.execute(
@@ -405,10 +419,10 @@ def _ignorado(fato: F.Fato, motivo: str) -> dict:
             "motivo": motivo}
 
 
-def _crescimento(receita: list[F.Fato], ignorados: list[dict], mercado: str, em: date) -> dict:
-    pronto = _par_anual(receita, mercado)
+def _crescimento(receita: list[F.Fato], ignorados: list[dict], mercado: str, em: date, na: frozenset = frozenset()) -> dict:
+    pronto = _par_anual(receita, mercado, na)
     if pronto is None:
-        return _lacuna("crescimento_anual_receita", _motivo_sem_par(receita, ignorados, mercado))
+        return _lacuna("crescimento_anual_receita", _motivo_sem_par(receita, ignorados, mercado, na))
     atual, anterior = pronto
     try:
         valor = crescimento_anual_receita(atual.valor, anterior.valor)
@@ -429,10 +443,10 @@ def _crescimento(receita: list[F.Fato], ignorados: list[dict], mercado: str, em:
 
 
 def _margem(receita: list[F.Fato], bruto: list[F.Fato], ign_receita: list[dict], ignorados: list[dict],
-            mercado: str, em: date) -> dict:
-    atual = _ultimo_anual_valido(receita, mercado)
+            mercado: str, em: date, na: frozenset = frozenset()) -> dict:
+    atual = _ultimo_anual_valido(receita, mercado, na)
     if atual is None:
-        motivo = _motivo_sem_anual(receita, mercado)
+        motivo = _motivo_sem_anual(receita, mercado, na)
         if not receita and ign_receita and motivo == "cobertura insuficiente":
             motivo = "versão posterior à data-base"
         return _lacuna("margem_bruta_exercicio", motivo)
@@ -445,7 +459,7 @@ def _margem(receita: list[F.Fato], bruto: list[F.Fato], ign_receita: list[dict],
             return _lacuna("margem_bruta_exercicio", "período incompatível")
         return _lacuna("margem_bruta_exercicio", "cobertura insuficiente")
     lb = mesmo[-1]
-    problema = _problema_medida(lb, mercado)
+    problema = _problema_medida(lb, mercado, na)
     if problema:
         return _lacuna("margem_bruta_exercicio", problema, (atual, lb))
     if lb.unidade != atual.unidade:
@@ -467,20 +481,20 @@ def _margem(receita: list[F.Fato], bruto: list[F.Fato], ign_receita: list[dict],
     })
 
 
-def _par_anual(fatos: list[F.Fato], mercado: str) -> tuple[F.Fato, F.Fato] | None:
+def _par_anual(fatos: list[F.Fato], mercado: str, na: frozenset = frozenset()) -> tuple[F.Fato, F.Fato] | None:
     if not fatos:
         return None
     atual = max(fatos, key=lambda f: (f.fim, f.inicio or "", f.id))
-    if not _anual(atual) or _problema_medida(atual, mercado):
+    if not _anual(atual) or _problema_medida(atual, mercado, na):
         return None
-    anteriores = [f for f in fatos if f is not atual and _comparavel(atual, f) and _problema_medida(f, mercado) is None]
+    anteriores = [f for f in fatos if f is not atual and _comparavel(atual, f) and _problema_medida(f, mercado, na) is None]
     if not anteriores:
         return None
     return atual, max(anteriores, key=lambda f: (f.publicado_em, f.id))
 
 
-def _ultimo_anual_valido(fatos: list[F.Fato], mercado: str) -> F.Fato | None:
-    validos = [f for f in fatos if _anual(f) and _problema_medida(f, mercado) is None]
+def _ultimo_anual_valido(fatos: list[F.Fato], mercado: str, na: frozenset = frozenset()) -> F.Fato | None:
+    validos = [f for f in fatos if _anual(f) and _problema_medida(f, mercado, na) is None]
     if not validos:
         return None
     ultimo = max(fatos, key=lambda f: (f.fim, f.inicio or "", f.id))
@@ -489,40 +503,56 @@ def _ultimo_anual_valido(fatos: list[F.Fato], mercado: str) -> F.Fato | None:
     return ultimo
 
 
-def _motivo_sem_par(fatos: list[F.Fato], ignorados: list[dict], mercado: str) -> str:
+def _motivo_sem_par(fatos: list[F.Fato], ignorados: list[dict], mercado: str, na: frozenset = frozenset()) -> str:
     if not fatos:
         return "versão posterior à data-base" if ignorados else "cobertura insuficiente"
     atual = max(fatos, key=lambda f: (f.fim, f.inicio or "", f.id))
     if not _anual(atual):
         return "período incompatível"
-    problema = _problema_medida(atual, mercado)
+    problema = _problema_medida(atual, mercado, na)
     if problema:
         return problema
     anteriores = [f for f in fatos if f is not atual and _comparavel(atual, f)]
     if not anteriores:
         return "período incompatível" if len(fatos) > 1 else "cobertura insuficiente"
-    return _problema_medida(max(anteriores, key=lambda f: (f.publicado_em, f.id)), mercado) or "cobertura insuficiente"
+    return _problema_medida(max(anteriores, key=lambda f: (f.publicado_em, f.id)), mercado, na) or "cobertura insuficiente"
 
 
-def _motivo_sem_anual(fatos: list[F.Fato], mercado: str) -> str:
+def _motivo_sem_anual(fatos: list[F.Fato], mercado: str, na: frozenset = frozenset()) -> str:
     if not fatos:
         return "cobertura insuficiente"
     ultimo = max(fatos, key=lambda f: (f.fim, f.inicio or "", f.id))
     if not _anual(ultimo):
         return "período incompatível"
-    return _problema_medida(ultimo, mercado) or "cobertura insuficiente"
+    return _problema_medida(ultimo, mercado, na) or "cobertura insuficiente"
+
+
+def _dias_anuais(fato: F.Fato) -> tuple[date, date] | None:
+    """Intervalo real do fato se for exercício anual (364 a 371 dias inclusivos); senão None."""
+    try:
+        ini, fim = date.fromisoformat(fato.inicio or ""), date.fromisoformat(fato.fim or "")
+    except (TypeError, ValueError):
+        return None
+    if ini > fim or not DIAS_ANUAL_MIN <= (fim - ini).days + 1 <= DIAS_ANUAL_MAX:
+        return None
+    return ini, fim
 
 
 def _anual(fato: F.Fato) -> bool:
-    return fato.meses == 12 and bool(fato.inicio)
+    return _dias_anuais(fato) is not None
 
 
 def _comparavel(atual: F.Fato, anterior: F.Fato) -> bool:
     if not _anual(atual) or not _anual(anterior):
         return False
-    ini_a, fim_a = date.fromisoformat(atual.inicio), date.fromisoformat(atual.fim)
-    ini_b, fim_b = date.fromisoformat(anterior.inicio), date.fromisoformat(anterior.fim)
-    return ini_b == _um_ano_antes(ini_a) and fim_b == _um_ano_antes(fim_a)
+    ini_a, fim_a = _dias_anuais(atual)
+    ini_b, fim_b = _dias_anuais(anterior)
+    if fim_b >= ini_a:
+        return False
+    if ini_b == _um_ano_antes(ini_a) and fim_b == _um_ano_antes(fim_a):
+        return True
+    # calendário de 52/53 semanas: exercícios consecutivos, sem lacuna nem sobreposição
+    return (ini_a - fim_b).days == 1
 
 
 def _um_ano_antes(dia: date) -> date:
@@ -532,20 +562,22 @@ def _um_ano_antes(dia: date) -> date:
         return dia.replace(year=dia.year - 1, day=28)
 
 
-def _problema_medida(fato: F.Fato, mercado: str) -> str | None:
+def _problema_medida(fato: F.Fato, mercado: str, na: frozenset = frozenset()) -> str | None:
     if isinstance(fato.valor, bool) or not isinstance(fato.valor, (int, float)) or not math.isfinite(fato.valor):
         return "número não finito"
+    if fato.artefato in na:
+        return "período incompatível"
+    if mercado == "BR" and not (fato.documento or "").startswith("DFP"):
+        return "período incompatível"
+    if mercado == "US":
+        forma = (fato.documento or "").split(" ", 1)[0]
+        if forma not in FORMAS_ANUAIS_SEC:
+            return "período incompatível"
     if not _consolidado(fato, mercado):
         return "consolidação não comprovada"
     moeda = "BRL" if mercado == "BR" else "USD"
     if fato.unidade != moeda or _escala(fato, mercado) is None:
         return "unidade incompatível"
-    if mercado == "BR" and "DFP" not in (fato.documento or ""):
-        return "cobertura insuficiente"
-    if mercado == "US":
-        forma = (fato.documento or "").split(" ", 1)[0]
-        if forma not in FORMAS_ANUAIS_SEC:
-            return "cobertura insuficiente"
     return None
 
 
