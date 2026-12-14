@@ -975,6 +975,18 @@ def registrar_revisao(
         return {"acao": "remarcado", "id": novo_id, "anterior_id": vig["id"], "vigente_id": novo_id}
 
 
+def versao_oficina_projetada(c: sqlite3.Connection, tese_id: int) -> int:
+    """Maior versão da tese da Oficina já projetada no calendário (0 quando nenhuma)."""
+    preparar(c)
+    padrao = f"oficina:{int(tese_id)}:%"
+    rows = c.execute(
+        "SELECT versao_fonte FROM gc_metadados WHERE evento_chave LIKE ? "
+        "UNION SELECT versao_fonte FROM gc_revisoes WHERE evento_chave LIKE ?",
+        (padrao, padrao),
+    ).fetchall()
+    return max((_versao_numero(r[0]) for r in rows), default=0)
+
+
 def retirar_prazo_oficina(
     c: sqlite3.Connection,
     *,

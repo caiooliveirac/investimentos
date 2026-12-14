@@ -1445,3 +1445,181 @@ def test_web_descartados_fora_de_proximos_e_ticker_compativel(env_cat):
     assert '/empresas/WEGE3' not in linhas["loc"] and "identificador incompatível" in linhas["loc"]
     assert '/empresas/WEGX3' not in linhas["fora"] and "ticker fora do cadastro" in linhas["fora"]
     assert '/empresas/WEGE3' in linhas["zeros"]
+
+
+# ------------------------------------------------------------------ 15. Issue 215: confirmação oficial x inferência, dia expresso e cancelamento afirmado
+def test_confirmacao_oficial_vence_inferencia_e_anexo_exige_dia_e_cancelamento_afirmado(env_cat):
+    ct, cp = env_cat["ct"], env_cat["cp"]
+    doc = env_cat["tmp"] / "ri_weg_calendario.txt"
+    doc.write_text(
+        "Calendario corporativo WEG.\n"
+        "Divulgacao de Resultados 3T26 - 12/11/2026.\n"
+        "Divulgacao de Resultados 3T26 - 05/11/2026.\n"
+        "Resultados do 3T26 em novembro de 2026.\n"
+        "A divulgacao de resultados do 3T26 nao foi cancelada.\n"
+        "Divulgacao de Resultados 3T26 cancelada.\n"
+        "AGE Aumento de Capital Social - 14/11/2026.\n",
+        encoding="utf-8",
+    )
+    chave = "prazo:empresa:cvm:5410:ITR:2026-09-30"
+
+    def anexar(trecho, dia, *, sinal="normal", pub=date(2026, 10, 20), desc="Divulgacao de Resultados 3T26", chave_ev=chave):
+        return fontes.anexar_oficial(
+            ct, origem="ri", fonte_evidencia="ri", sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado",
+            descricao=desc, data_inicio=dia, data_fim=dia, precisao="dia", trecho=trecho, publicado_em=pub,
+            arquivo=doc, url="https://ri.weg.net/calendario", cp=cp, evento_chave=chave_ev, sinal_revisao=sinal,
+        )
+
+    def proximos(hoje=date(2026, 11, 1)):
+        return {e["id"] for e in calendario.proximos_eventos(ct, hoje=hoje, horizonte_dias=365)["eventos"]}
+
+    def total():
+        return ct.execute("SELECT COUNT(*) FROM gc_catalisadores").fetchone()[0]
+
+    # Janela legal inferida registrada ANTES (relógio de parede) da confirmação oficial publicada em 20/10.
+    r_inf = calendario.registrar_revisao(
+        ct,
+        modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado",
+            descricao="Janela legal de entrega ITR (período encerrado em 2026-09-30)",
+            data_inicio=date(2026, 10, 1), data_fim=date(2026, 11, 14), precisao="dia", origem="ipe",
+            regra="prazo_regulatorio:cvm_80_art31_45d", ref="prazo:ITR:2026-09-30",
+        ),
+        estado="inferido", evidencia=None, autor="teste", evento_chave=chave, nota="Resolução CVM 80/2022",
+    )
+    assert r_inf["acao"] == "novo" and r_inf["id"] in proximos()
+
+    # Sem dia expresso no trecho não há confirmação, mesmo declarando precisão "dia".
+    n0 = total()
+    with pytest.raises(ValueError, match="não escreve o dia declarado"):
+        anexar("Resultados do 3T26 em novembro de 2026", date(2026, 11, 12))
+    assert total() == n0
+
+    # Confirmação oficial publicada antes do registro da inferência substitui a janela inferida.
+    cid = anexar("Divulgacao de Resultados 3T26 - 12/11/2026", date(2026, 11, 12))
+    det = calendario.detalhe(ct, cid, hoje=date(2026, 11, 1))
+    assert det["estado"] == "confirmado" and det["status_exibicao"] == "Confirmado"
+    assert det["data_inicio"] == det["data_fim"] == "2026-11-12"
+    shas = [v.get("sha256") or v.get("conteudo_sha256") or "" for v in det["evidencias_detalhe"].values()]
+    assert any(len(s) == 64 for s in shas)
+    det_inf = calendario.detalhe(ct, r_inf["id"], hoje=date(2026, 11, 1))
+    assert det_inf["estado"] == "inferido" and det_inf["regra"] == "prazo_regulatorio:cvm_80_art31_45d"
+    assert det_inf["substituido"] is True and det_inf["status_exibicao"] == "Substituído"
+    assert cid in proximos() and r_inf["id"] not in proximos()
+
+    # Repetição: mesmo anexo não duplica nem muda a vigente.
+    n1 = total()
+    assert anexar("Divulgacao de Resultados 3T26 - 12/11/2026", date(2026, 11, 12)) == cid
+    assert total() == n1
+
+    # Fora de ordem: versão oficial anterior chega depois, fica no histórico e fora de próximos.
+    id_velho = anexar("Divulgacao de Resultados 3T26 - 05/11/2026", date(2026, 11, 5), pub=date(2026, 9, 1))
+    det_velho = calendario.detalhe(ct, id_velho, hoje=date(2026, 11, 1))
+    assert det_velho["substituido"] is True and det_velho["substituido_por"][0]["id"] == cid
+    assert id_velho not in proximos() and cid in proximos()
+
+    # Cancelamento negado não retira a data, nem pelo anexo nem pelo banco.
+    with pytest.raises(ValueError, match="cancelamento"):
+        anexar("A divulgacao de resultados do 3T26 nao foi cancelada", date(2026, 11, 12), sinal="cancelamento",
+               pub=date(2026, 11, 2))
+    ev_negado = _ev_oficial(ct, cp, trecho="A divulgacao de resultados do 3T26 nao foi cancelada", dt=date(2026, 11, 2))
+    with pytest.raises(ValueError, match="nega o cancelamento"):
+        calendario.registrar_revisao(ct, None, estado="invalidado", evidencia=ev_negado, autor="teste",
+                                     evento_chave=chave, publicado_em=date(2026, 11, 2), sinal_revisao="cancelamento")
+    assert calendario.detalhe(ct, cid, hoje=date(2026, 11, 3))["estado"] == "confirmado"
+    # Trecho que afirma cancelamento não serve para confirmar data.
+    with pytest.raises(ValueError, match="afirma cancelamento"):
+        anexar("Divulgacao de Resultados 3T26 cancelada", date(2026, 11, 12))
+
+    # Isolamento: AGE do mesmo emissor (outra chave) não é afetada pelo cancelamento documentado.
+    id_age = fontes.anexar_oficial(
+        ct, origem="ri", fonte_evidencia="ri", sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="assembleia",
+        descricao="AGE Aumento de Capital Social", data_inicio=date(2026, 11, 14), data_fim=date(2026, 11, 14),
+        precisao="dia", trecho="AGE Aumento de Capital Social - 14/11/2026", publicado_em=date(2026, 10, 20),
+        arquivo=doc, url="https://ri.weg.net/calendario", cp=cp,
+    )
+    anexar("Divulgacao de Resultados 3T26 cancelada", date(2026, 11, 12), sinal="cancelamento", pub=date(2026, 11, 5))
+    det_canc = calendario.detalhe(ct, cid, hoje=date(2026, 11, 6))
+    assert det_canc["estado"] == "invalidado" and det_canc["status_exibicao"] == "Invalidado"
+    assert any(r["tipo_transicao"] == "cancelamento" for r in det_canc["historico_revisoes"])
+    prox_pos = proximos(date(2026, 11, 6))
+    assert cid not in prox_pos and r_inf["id"] not in prox_pos and id_velho not in prox_pos
+    assert id_age in prox_pos and calendario.detalhe(ct, id_age, hoje=date(2026, 11, 6))["estado"] == "confirmado"
+
+
+def test_trecho_expressa_dia_e_cancelamento_negado_com_virada_de_fuso():
+    # 23h30 em Nova York (-05:00) de 12/11 já é 13/11 em America/Bahia: os dois dias são lidos como expressos.
+    trecho = "Earnings call on 2026-11-12T23:30:00-05:00"
+    assert modelo.trecho_expressa_dia(trecho, date(2026, 11, 12), date(2026, 11, 12))
+    assert modelo.trecho_expressa_dia(trecho, date(2026, 11, 13), date(2026, 11, 13))
+    assert not modelo.trecho_expressa_dia(trecho, date(2026, 11, 14), date(2026, 11, 14))
+    assert not modelo.trecho_expressa_dia("Resultados do 3T26 em novembro de 2026", date(2026, 11, 12), date(2026, 11, 12))
+    assert modelo.trecho_expressa_dia("Divulgacao de Resultados 3T26 - 12/11/2026", date(2026, 11, 12), date(2026, 11, 12))
+    assert modelo.cancelamento_negado("A AGE nao foi cancelada")
+    assert modelo.cancelamento_negado("The meeting has not been cancelled")
+    assert not modelo.cancelamento_negado("AGE cancelada")
+    assert not modelo.cancelamento_negado("Divulgacao de Resultados 3T26 - 12/11/2026")
+
+
+def test_oficina_versao_desatualizada_nao_retira_nem_reativa_prazo(env_cat):
+    from investir.teses import oficina
+    from investir.teses.modelo import Premissa, TeseGuiada
+
+    ct, cp, cm, tmp = env_cat["ct"], env_cat["cp"], env_cat["cm"], env_cat["tmp"]
+    co = oficina.abrir()
+    copias: list[sqlite3.Connection] = []
+
+    def copia(nome: str) -> sqlite3.Connection:
+        dst = oficina.abrir(tmp / nome)
+        co.backup(dst)
+        copias.append(dst)
+        return dst
+
+    def prox(tid):
+        ev = calendario.proximos_eventos(ct, hoje=date(2026, 12, 1), alvos=[f"oficina:{tid}"])["eventos"]
+        return sorted(e["data_inicio"] for e in ev)
+
+    try:
+        p1 = Premissa(
+            id="p1", texto="Receita segue crescendo acima de 12%",
+            medida=Medida(metrica="fato:receita_ttm", operador=">", limiar=3.5e10), checar_ate=date(2027, 2, 15),
+        )
+        t1 = TeseGuiada(
+            ticker="WEGE3", emissor="cvm:5410", titulo="Expansão global de motores", gestora="propria",
+            resumo="Crescimento com ROIC elevado.", premissas=[p1], revisar_em=date(2027, 1, 20),
+        )
+        tid = oficina.criar(co, t1, "caio")
+        assert fontes.da_oficina(ct, co, cp=cp, cm=cm)["novos"] == 2
+        co_v1 = copia("teses_v1.sqlite")
+
+        oficina.salvar(co, tid, t1.model_copy(update={"premissas": [p1.model_copy(update={"checar_ate": None})]}),
+                       "caio", nota="retira prazo p1")
+        co_v2 = copia("teses_v2.sqlite")
+        assert fontes.da_oficina(ct, co, cp=cp, cm=cm)["retirados"] == 1
+        assert prox(tid) == ["2027-01-20"]
+
+        oficina.salvar(co, tid, t1.model_copy(update={"premissas": [p1.model_copy(update={"checar_ate": date(2027, 3, 10)})]}),
+                       "caio", nota="restaura p1 em nova data")
+        fontes.da_oficina(ct, co, cp=cp, cm=cm)
+        assert prox(tid) == ["2027-01-20", "2027-03-10"]
+        assert calendario.versao_oficina_projetada(ct, tid) == 3
+
+        # Cópia defasada v2 (sem p1) não retira o prazo vigente.
+        r_v2 = fontes.da_oficina(ct, co_v2, cp=cp, cm=cm)
+        assert (r_v2["retirados"], r_v2["reativados"], r_v2["novos"], r_v2["remarcados"]) == (0, 0, 0, 0)
+        assert r_v2["desatualizados"] >= 1
+        assert prox(tid) == ["2027-01-20", "2027-03-10"]
+
+        # Cópia defasada v1 (p1 em 2027-02-15, já retirado) não reativa nem remarca.
+        r_v1 = fontes.da_oficina(ct, co_v1, cp=cp, cm=cm)
+        assert (r_v1["retirados"], r_v1["reativados"], r_v1["novos"], r_v1["remarcados"]) == (0, 0, 0, 0)
+        assert prox(tid) == ["2027-01-20", "2027-03-10"]
+
+        # A versão vigente relida segue idempotente.
+        r_rep = fontes.da_oficina(ct, co, cp=cp, cm=cm)
+        assert (r_rep["retirados"], r_rep["reativados"], r_rep["novos"], r_rep["remarcados"]) == (0, 0, 0, 0)
+        assert prox(tid) == ["2027-01-20", "2027-03-10"]
+    finally:
+        for cc in copias:
+            cc.close()
+        co.close()
