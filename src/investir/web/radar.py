@@ -493,11 +493,10 @@ def _historico(gestoras: list[dict]) -> str:
 
 def _ponte() -> str:
     """Liga o radar ao resto do estudo: próximos eventos das teses e onde ver o placar delas."""
-    from datetime import date as _date
-
     from .. import estudo
+    from ..gestoras.catalisadores.modelo import hoje_painel
     try:
-        hoje = _date.today().isoformat()
+        hoje = hoje_painel().isoformat()
         prox = []
         for t in estudo.todas():
             if not t["viva"]:

@@ -17,6 +17,7 @@ from .modelo import (
     Catalisador,
     SinalRevisao,
     agora_painel,
+    cancelamento_negado,
     formatar_intervalo,
     hoje_painel,
     normalizar_temporalidade,
@@ -609,6 +610,9 @@ def registrar_revisao(
         _validar_estado_evidencia(c, estado="invalidado", evidencia=evidencia, regra="")
         if not chave:
             raise ValueError("cancelamento por revisão exige evento_chave estável")
+        ev_canc_obj = tev.obter(c, evidencia) if evidencia else None
+        if ev_canc_obj is not None and cancelamento_negado(ev_canc_obj.trecho or ""):
+            raise ValueError("o trecho oficial nega o cancelamento; a data vigente não é retirada")
         ord_canc = _chave_ordem(pub_iso, versao_fonte)
         with gravar(c):
             membros = _carregar_membros_chave(c, chave)
@@ -617,7 +621,9 @@ def registrar_revisao(
                 if m["estado"] in ("ocorrido", "invalidado") or m["substituido"] or m["retirado"]:
                     continue
                 ord_m = _chave_ordem(m.get("publicado_em") or m["registrado_em"][:10], m.get("versao_fonte") or "")
-                if ord_canc >= ord_m:
+                # Inferência sem publicação oficial não tem data própria para "vencer" o cancelamento documentado.
+                inferido_sem_pub = m["estado"] == "inferido" and not m.get("publicado_em")
+                if inferido_sem_pub or ord_canc >= ord_m:
                     nota_c = nota or f"Evento cancelado oficialmente ({pub_iso or 'sem data de publicação'})"
                     mudar_estado(c, m["id"], "invalidado", evidencia, autor, nota=nota_c)
                     _inserir_revisao(
@@ -742,7 +748,11 @@ def registrar_revisao(
         def _ord_membro(m: dict[str, Any]) -> tuple[str, int, str, str]:
             return _chave_ordem(m.get("publicado_em") or m["registrado_em"][:10], m.get("versao_fonte") or "", m["id"])
 
-        recente = max(membros, key=_ord_membro) if membros else None
+        # Confirmação oficial só cede a outro documento oficial: inferências (janela, prazo
+        # regulatório, checagem) não têm publicação oficial e não podem fazê-la parecer antiga.
+        confirma_oficial = estado == "confirmado" and bool(evidencia) and not chave.startswith("oficina:")
+        membros_ordem = [m for m in membros if m["estado"] != "inferido"] if confirma_oficial else membros
+        recente = max(membros_ordem, key=_ord_membro) if membros_ordem else None
         ord_recente = _ord_membro(recente) if recente is not None else None
 
         def _preservar_anterior(alvo: dict[str, Any], motivo: str) -> dict[str, Any]:
@@ -826,12 +836,14 @@ def registrar_revisao(
             _aplicar_vinculos(c, cid, vinculos_novos, autor)
             return {"acao": "novo", "id": cid, "vigente_id": cid}
 
-        # Seleciona o ativo de maior precedência
+        # Seleciona o ativo de maior precedência (para confirmação oficial, um confirmado vence inferidos)
+        ativos_conf = [m for m in ativos if m["estado"] == "confirmado"]
         vig = max(
-            ativos,
+            (ativos_conf or ativos) if confirma_oficial else ativos,
             key=lambda m: _chave_ordem(m.get("publicado_em") or m["registrado_em"][:10], m.get("versao_fonte") or "", m["id"]),
         )
         ord_vig = _chave_ordem(vig.get("publicado_em") or vig["registrado_em"][:10], vig.get("versao_fonte") or "")
+        oficial_sobre_inferido = confirma_oficial and vig["estado"] == "inferido"
 
         mesma_janela = (
             vig["data_inicio"] == cat.data_inicio.isoformat()
@@ -870,7 +882,15 @@ def registrar_revisao(
         # 5. Janela diferente -> compara precedência cronológica/versão
         # Se a entrada nova é MAIS ANTIGA que a vigente, ou que qualquer membro já conhecido
         # (inclusive ocorrido, invalidado, substituído ou retirado) -> chegada fora de ordem!
-        if ord_novo[:2] < ord_vig[:2] or (ord_recente is not None and ord_novo[:2] < ord_recente[:2]):
+        if oficial_sobre_inferido:
+            # Inferência vigente não rejeita confirmação oficial publicada antes do registro dela;
+            # só um documento oficial mais recente (ocorrido, cancelado ou remarcado) a supera.
+            if ord_recente is not None and ord_novo[:2] < ord_recente[:2]:
+                return _preservar_anterior(
+                    recente,
+                    f"Versão anterior ({cat.data_inicio.isoformat()}) recebida após documento oficial mais recente {recente['id']}",
+                )
+        elif ord_novo[:2] < ord_vig[:2] or (ord_recente is not None and ord_novo[:2] < ord_recente[:2]):
             return _preservar_anterior(vig, f"Versão anterior ({cat.data_inicio.isoformat()}) recebida após revisão mais recente {vig['id']}")
 
         # 6. Entrada nova é mais recente ou versão superior -> remarcação comprovada!
@@ -880,7 +900,13 @@ def registrar_revisao(
             return _preservar_anterior(
                 vig, "Inferência posterior descartada: a data vigente é confirmada em documento oficial",
             )
-        if not (permitir_remarcacao_implicita or sinal_revisao == "remarcacao" or eh_oficina or ord_novo[:2] > ord_vig[:2]):
+        if not (
+            permitir_remarcacao_implicita
+            or sinal_revisao == "remarcacao"
+            or eh_oficina
+            or oficial_sobre_inferido
+            or ord_novo[:2] > ord_vig[:2]
+        ):
             # Sem prova de continuidade/versão superior: preserva ambos sem sobrescrever silenciosamente
             cid = registrar(
                 c,
@@ -924,6 +950,11 @@ def registrar_revisao(
             nota_ant = f"Prazo revisado para {nova_fmt}" + (f" ({nota})" if nota else "")
             mudar_estado(c, vig["id"], "inferido", None, autor, nota=f"{nota_ant} · substituído por {novo_id}")
             tipo_tr = "remarcacao_oficina" if eh_oficina else "remarcacao"
+        elif vig["estado"] == "inferido":
+            # A janela estimada segue inferida (com a regra dela) e sai de próximos: a data oficial a substitui.
+            nota_ant = f"Janela inferida substituída por data oficial {nova_fmt}" + (f" ({nota})" if nota else "")
+            mudar_estado(c, vig["id"], "inferido", None, autor, nota=f"{nota_ant} · substituído por {novo_id}")
+            tipo_tr = "remarcacao"
         else:
             nota_ant = f"Remarcado oficialmente para {nova_fmt}" + (f" ({nota})" if nota else "")
             mudar_estado(c, vig["id"], "confirmado", evidencia, autor, nota=f"{nota_ant} · substituído por {novo_id}")

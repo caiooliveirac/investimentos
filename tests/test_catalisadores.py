@@ -356,7 +356,7 @@ def test_da_tese_falsificadores_ri_setorial_e_reconciliacao(env_cat):
         fontes.anexar_oficial(
             ct, origem="ri", fonte_evidencia="ri", sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado",
             descricao="Falso", data_inicio=date(2027, 2, 24), data_fim=date(2027, 2, 24), precisao="dia",
-            trecho="Trecho que nao existe na pagina de RI", publicado_em=date(2026, 11, 15),
+            trecho="Trecho que nao existe na pagina de RI - 24/02/2027", publicado_em=date(2026, 11, 15),
             arquivo=FIX / "ri_calendario_weg.html", cp=cp,
         )
 

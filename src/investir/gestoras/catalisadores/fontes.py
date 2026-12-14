@@ -43,6 +43,7 @@ from .modelo import (
     parse_instante_texto,
     parse_intervalo_texto,
     parse_intervalos_texto,
+    trecho_expressa_dia,
 )
 
 PRAZOS_REGULATORIOS: dict[str, dict[str, Any]] = {
@@ -2039,11 +2040,29 @@ def anexar_oficial(
 ) -> str:
     """Anexa documento oficial (RI, setorial, SEC ou CVM IPE) conferindo o trecho literal e o SHA-256."""
     calendario.preparar(c)
-    if sinal_revisao != "cancelamento" and precisao != "dia":
-        raise ValueError(
-            "confirmação exige data expressa (precisão dia) no documento oficial; "
-            "mês, trimestre ou competência é janela e entra como inferido, com regra"
-        )
+    sinal_trecho = detectar_sinal_revisao(trecho)
+    if sinal_revisao == "cancelamento":
+        if sinal_trecho != "cancelamento":
+            raise ValueError(
+                "cancelamento exige trecho oficial que afirme o cancelamento; "
+                "cancelamento negado ou ausente no trecho não retira a data vigente"
+            )
+    else:
+        if precisao != "dia":
+            raise ValueError(
+                "confirmação exige data expressa (precisão dia) no documento oficial; "
+                "mês, trimestre ou competência é janela e entra como inferido, com regra"
+            )
+        if sinal_trecho == "cancelamento":
+            raise ValueError(
+                "o trecho oficial afirma cancelamento; anexe com sinal de cancelamento em vez de confirmar a data"
+            )
+        if not trecho_expressa_dia(trecho, data_inicio, data_fim):
+            raise ValueError(
+                f"o trecho oficial não escreve o dia declarado ({data_inicio.isoformat()}"
+                + (f" a {data_fim.isoformat()}" if data_fim != data_inicio else "")
+                + "); sem dia expresso no documento não há confirmação"
+            )
     if documento_sec is not None:
         ev = tev.registrar(
             c,
