@@ -20,6 +20,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -39,12 +40,51 @@ from .modelo import (
     chave_evento_estavel,
     detectar_sinal_revisao,
     hoje_painel,
+    normalizar_publicado_em,
     parse_instante_iso,
     parse_instante_texto,
     parse_intervalo_texto,
     parse_intervalos_texto,
+    segmentar_clausulas_evento,
     trecho_expressa_dia,
+    trecho_sustenta_evento,
 )
+
+_TZ_CVM = ZoneInfo("America/Sao_Paulo")
+
+
+def _parse_data_entrega_ipe(bruto: str | None) -> tuple[date, str | None] | None:
+    """Interpreta `Data_Entrega` da CVM IPE preservando hora/fuso quando presente.
+
+    - Só data `YYYY-MM-DD`: devolve `(date, None)`.
+    - Data-hora com offset explícito: preserva o offset via `parse_instante_iso`.
+    - Data-hora sem offset no CSV da CVM (horário oficial de Brasília): atribui `America/Sao_Paulo`.
+    """
+    s = (bruto or "").strip()
+    if not s:
+        return None
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        try:
+            return date.fromisoformat(s), None
+        except ValueError:
+            return None
+    if len(s) > 10:
+        try:
+            _, iso_orig, dia_fonte, _, _ = parse_instante_iso(s)
+            return dia_fonte, iso_orig
+        except ValueError:
+            pass
+        try:
+            dt_naive = datetime.fromisoformat(s.replace(" ", "T"))
+            if dt_naive.tzinfo is None:
+                dt_cvm = dt_naive.replace(tzinfo=_TZ_CVM)
+                return dt_cvm.date(), dt_cvm.isoformat(timespec="seconds")
+        except ValueError:
+            pass
+    try:
+        return date.fromisoformat(s[:10]), None
+    except ValueError:
+        return None
 
 PRAZOS_REGULATORIOS: dict[str, dict[str, Any]] = {
     "cvm_itr": {
@@ -516,21 +556,14 @@ def _extrair_eventos_documento(
     tipo_padrao: str,
     publicado_em: date,
 ) -> list[dict[str, Any]]:
-    """Extrai eventos futuros datados, remarcações ou cancelamentos comprovados em documento oficial."""
+    """Extrai eventos futuros datados, remarcações ou cancelamentos comprovados em documento oficial.
+
+    Segmenta documentos com múltiplos eventos em cláusulas individuais para que cada evento receba
+    exatamente o trecho que sustenta o seu próprio dia.
+    """
     if not texto or not texto.strip():
         return []
-    candidatos_texto: list[str] = []
-    for linha in texto.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        limpa = " ".join(linha.split()).strip()
-        if len(limpa) < 12:
-            continue
-        if len(limpa) <= 500:
-            candidatos_texto.append(limpa)
-        else:
-            for sent in re.split(r"(?<=[.!?])\s+", limpa):
-                s = sent.strip()
-                if len(s) >= 12:
-                    candidatos_texto.append(s[:500])
+    candidatos_texto = [c[:500] for c in segmentar_clausulas_evento(texto) if len(c.strip()) >= 10]
 
     eventos: list[dict[str, Any]] = []
     vistos: set[tuple[str, str, str, str]] = set()
@@ -663,8 +696,17 @@ def coletar_documentos_m7(
         tk = mapa_tk.get(em)
         vincs = _vinculos_para(mapa_vinc, suj, tk)
         sha = row["artefato_sha256"]
-        pub_dt = date.fromisoformat(row["publicado_em"])
-        per_fim = date.fromisoformat(row["periodo_fim"])
+        pub_raw = str(row["publicado_em"] or "").strip()
+        pub_ts: str | None = None
+        if len(pub_raw) > 10:
+            try:
+                pub_d_iso, pub_ts = normalizar_publicado_em(pub_raw)
+                pub_dt = date.fromisoformat(pub_d_iso or pub_raw[:10])
+            except ValueError:
+                pub_dt = date.fromisoformat(pub_raw[:10])
+        else:
+            pub_dt = date.fromisoformat(pub_raw[:10])
+        per_fim = date.fromisoformat(str(row["periodo_fim"])[:10])
         as_of_ev = min(per_fim, pub_dt)
         doc_rotulo = f"{row['documento_tipo']} {row['documento']} v{row['versao']}"
         v_fonte = row["versao_fonte"] or f"v{row['versao']}"
@@ -713,7 +755,7 @@ def coletar_documentos_m7(
                 EvidenciaEntrada(
                     fonte=row["provedor"],
                     sha256=sha,
-                    localizador=f"{doc_rotulo} · {row['id']} · trecho #{idx + 1}",
+                    localizador=f"{doc_rotulo} · {em} · {row['id']} · trecho #{idx + 1}",
                     publicado_em=pub_dt,
                     as_of=as_of_ev,
                     trecho=item["trecho"],
@@ -741,6 +783,7 @@ def coletar_documentos_m7(
                     autor=autor,
                     evento_chave=item["evento_chave"],
                     publicado_em=pub_dt,
+                    publicado_em_ts=pub_ts,
                     versao_fonte=v_fonte,
                     nota=f"Cancelamento comprovado em {doc_rotulo} (SHA-256 {sha[:12]})",
                     documento_versao_id=row["id"],
@@ -771,6 +814,7 @@ def coletar_documentos_m7(
                 autor=autor,
                 evento_chave=item["evento_chave"],
                 publicado_em=pub_dt,
+                publicado_em_ts=pub_ts,
                 versao_fonte=v_fonte,
                 nota=f"Comprovado em {doc_rotulo} (SHA-256 {sha[:12]})",
                 instante_origem=item["instante_origem"],
@@ -1003,18 +1047,26 @@ def coletar_ipe(
     if not linhas_filtradas:
         return vazio
 
-    # Constrói extrato textual canônico das linhas IPE filtradas e guarda como artefato CVM conferível
+    # Constrói extrato textual canônico das linhas IPE filtradas e guarda como artefato CVM conferível.
+    # O trecho de evento (`prefixo_evento`) omite `Data_Referencia` e `Data_Entrega` (metadados de
+    # protocolo) para nunca contaminar a conferência documental do dia do evento, mantendo-se substring
+    # literal do artefato completo.
     blocos_txt = []
-    trechos_por_idx: list[str] = []
+    trechos_entrega_por_idx: list[str] = []
+    trechos_evento_por_idx: list[str] = []
     for l, _, _, _, _ in linhas_filtradas:
-        linha_txt = (
+        prefixo_evento = (
             f"CVM IPE | Companhia={l.get('Nome_Companhia', '').strip()} | CNPJ={l.get('CNPJ_Companhia', '').strip()} | "
             f"Categoria={l.get('Categoria', '').strip()} | Tipo={l.get('Tipo', '').strip()} | "
-            f"Assunto={l.get('Assunto', '').strip()} | Data_Referencia={l.get('Data_Referencia', '').strip()} | "
+            f"Assunto={l.get('Assunto', '').strip()}"
+        )
+        linha_txt = (
+            f"{prefixo_evento} | Data_Referencia={l.get('Data_Referencia', '').strip()} | "
             f"Data_Entrega={l.get('Data_Entrega', '').strip()} | Versao={l.get('Versao', '').strip()} | "
             f"Protocolo={l.get('Protocolo_Entrega', '').strip()}"
         )
-        trechos_por_idx.append(linha_txt[:1200])
+        trechos_evento_por_idx.append(prefixo_evento[:1200])
+        trechos_entrega_por_idx.append(linha_txt[:1200])
         blocos_txt.append(linha_txt)
     extrato_bytes = "\n".join(blocos_txt).encode("utf-8")
 
@@ -1029,12 +1081,11 @@ def coletar_ipe(
     ult_periodico: dict[tuple[str, str | None], date] = {}
 
     for idx, (l, suj, tk, modo, tipo_cat) in enumerate(linhas_filtradas):
-        trecho = trechos_por_idx[idx]
-        entrega_s = (l.get("Data_Entrega") or "").strip()[:10]
+        trecho_entrega = trechos_entrega_por_idx[idx]
+        trecho_evento = trechos_evento_por_idx[idx]
+        parsed_entrega = _parse_data_entrega_ipe(l.get("Data_Entrega"))
         ref_s = (l.get("Data_Referencia") or "").strip()[:10]
-        try:
-            dt_entrega = date.fromisoformat(entrega_s)
-        except ValueError:
+        if parsed_entrega is None:
             ignorados_sem_data += 1
             lacunas.append({
                 "fonte": "cvm",
@@ -1045,6 +1096,7 @@ def coletar_ipe(
                 "mensagem": f"Registro CVM IPE de {tk or suj} sem Data_Entrega válida.",
             })
             continue
+        dt_entrega, dt_entrega_ts = parsed_entrega
         dt_ref: date | None = None
         try:
             dt_ref = date.fromisoformat(ref_s)
@@ -1055,7 +1107,8 @@ def coletar_ipe(
         protocolo = (l.get("Protocolo_Entrega") or f"{idx}").strip()
         versao_ipe = (l.get("Versao") or "1").strip()
         link = (l.get("Link_Download") or "").strip()
-        loc = f"ipe_cia_aberta_{ano}.csv · protocolo {protocolo}"
+        em_loc = suj.removeprefix("empresa:")
+        loc = f"ipe_cia_aberta_{ano}.csv · {em_loc} · protocolo {protocolo}"
         as_of_ev = min(dt_ref, dt_entrega) if dt_ref else dt_entrega
         vincs = _vinculos_para(mapa_vinc, suj, tk)
 
@@ -1067,7 +1120,7 @@ def coletar_ipe(
                 localizador=loc,
                 publicado_em=dt_entrega,
                 as_of=as_of_ev,
-                trecho=trecho,
+                trecho=trecho_evento if modo == "calendario" else trecho_entrega,
             ),
             c_pesq=cp,
             offline=False,
@@ -1088,6 +1141,7 @@ def coletar_ipe(
                     autor="gestoras.catalisadores.ipe",
                     evento_chave=chave_ev,
                     publicado_em=dt_entrega,
+                    publicado_em_ts=dt_entrega_ts,
                     versao_fonte=versao_ipe,
                     nota=f"Cancelado via CVM IPE protocolo {protocolo}: {assunto[:200]}",
                     sinal_revisao="cancelamento",
@@ -1120,6 +1174,7 @@ def coletar_ipe(
                     autor="gestoras.catalisadores.ipe",
                     evento_chave=chave_ev or "",
                     publicado_em=dt_entrega,
+                    publicado_em_ts=dt_entrega_ts,
                     versao_fonte=versao_ipe,
                     nota=f"CVM IPE protocolo {protocolo} (v{versao_ipe})",
                     instante_origem=instante,
@@ -1205,7 +1260,7 @@ def coletar_ipe(
                             EvidenciaEntrada(
                                 fonte="cvm",
                                 sha256=sha_doc,
-                                localizador=f"IPE doc {protocolo} · trecho #{e_idx + 1}",
+                                localizador=f"IPE doc {protocolo} · {em_loc} · trecho #{e_idx + 1}",
                                 publicado_em=dt_entrega,
                                 as_of=as_of_ev,
                                 trecho=ed["trecho"],
@@ -1224,6 +1279,7 @@ def coletar_ipe(
                                 autor="gestoras.catalisadores.ipe",
                                 evento_chave=ed["evento_chave"],
                                 publicado_em=dt_entrega,
+                                publicado_em_ts=dt_entrega_ts,
                                 versao_fonte=versao_ipe,
                                 nota=f"Cancelamento comprovado em documento CVM IPE {protocolo} (SHA-256 {sha_doc[:12]})",
                                 documento_versao_id=doc_vid,
@@ -1254,6 +1310,7 @@ def coletar_ipe(
                             autor="gestoras.catalisadores.ipe",
                             evento_chave=ed["evento_chave"],
                             publicado_em=dt_entrega,
+                            publicado_em_ts=dt_entrega_ts,
                             versao_fonte=versao_ipe,
                             nota=f"Documento oficial CVM IPE {protocolo} (SHA-256 {sha_doc[:12]})",
                             instante_origem=ed["instante_origem"],
@@ -1319,6 +1376,7 @@ def coletar_ipe(
                 ev.id,
                 "gestoras.catalisadores.ipe",
                 publicado_em=dt_entrega,
+                publicado_em_ts=dt_entrega_ts,
                 versao_fonte=versao_ipe,
                 origem_detalhe="ipe_entrega",
             )
@@ -1342,6 +1400,7 @@ def coletar_ipe(
                         autor="gestoras.catalisadores.ipe",
                         evento_chave=chave_canc,
                         publicado_em=dt_entrega,
+                        publicado_em_ts=dt_entrega_ts,
                         versao_fonte=versao_ipe,
                         nota=f"Cancelamento oficial ({protocolo}): {assunto[:200]}",
                         sinal_revisao="cancelamento",
@@ -1354,6 +1413,19 @@ def coletar_ipe(
                 inst_rem = parse_instante_texto(assunto)
                 nova_dt = _escolher_intervalo_texto(assunto, publicado_em=dt_entrega, sinal="remarcacao", instante=inst_rem)
                 if chave_rem and nova_dt is not None and nova_dt[2] == "dia" and nova_dt[1] >= dt_entrega:
+                    ev_rem_limpa = tev.registrar(
+                        c,
+                        EvidenciaEntrada(
+                            fonte="cvm",
+                            sha256=sha_extrato,
+                            localizador=f"{loc} · remarcacao",
+                            publicado_em=dt_entrega,
+                            as_of=as_of_ev,
+                            trecho=trecho_evento,
+                        ),
+                        c_pesq=cp,
+                        offline=False,
+                    )
                     cat_rem = Catalisador(
                         sujeito=suj,
                         ticker=tk,
@@ -1370,10 +1442,11 @@ def coletar_ipe(
                         c,
                         cat_rem,
                         estado="confirmado",
-                        evidencia=ev.id,
+                        evidencia=ev_rem_limpa.id,
                         autor="gestoras.catalisadores.ipe",
                         evento_chave=chave_rem,
                         publicado_em=dt_entrega,
+                        publicado_em_ts=dt_entrega_ts,
                         versao_fonte=versao_ipe,
                         nota=f"Remarcação oficial CVM IPE {protocolo}",
                         instante_origem=inst_rem,
@@ -1613,6 +1686,7 @@ def coletar_sec(
                 "gestoras.catalisadores.sec",
                 instante_origem=instante_acc,
                 publicado_em=fdt,
+                publicado_em_ts=instante_acc,
                 origem_detalhe="sec_submissions",
             )
             for alvo, papel in vincs:
@@ -2068,7 +2142,8 @@ def anexar_oficial(
     data_fim: date,
     precisao: Precisao,
     trecho: str,
-    publicado_em: date,
+    publicado_em: date | datetime | str,
+    publicado_em_ts: datetime | str | None = None,
     url: str | None = None,
     arquivo: Path | None = None,
     documento_sec: DocumentoSEC | None = None,
@@ -2086,7 +2161,10 @@ def anexar_oficial(
 ) -> str:
     """Anexa documento oficial (RI, setorial, SEC ou CVM IPE) conferindo o trecho literal e o SHA-256."""
     calendario.preparar(c)
+    pub_data_iso, pub_ts_iso = normalizar_publicado_em(publicado_em, publicado_em_ts)
+    pub_dt_norm = date.fromisoformat(pub_data_iso) if pub_data_iso else date.today()
     sinal_trecho = detectar_sinal_revisao(trecho)
+    chave_previa = (evento_chave or "").strip() or (chave_evento_estavel(sujeito, tipo, descricao) or "")
     if sinal_revisao == "cancelamento":
         if sinal_trecho != "cancelamento":
             raise ValueError(
@@ -2103,11 +2181,23 @@ def anexar_oficial(
             raise ValueError(
                 "o trecho oficial afirma cancelamento; anexe com sinal de cancelamento em vez de confirmar a data"
             )
-        if not trecho_expressa_dia(trecho, data_inicio, data_fim):
+        if not trecho_expressa_dia(trecho, data_inicio, data_fim) or not trecho_sustenta_evento(
+            trecho,
+            data_inicio,
+            data_fim,
+            publicado_em=pub_dt_norm,
+            sujeito=sujeito,
+            ticker=ticker,
+            tipo=tipo,
+            descricao=descricao,
+            evento_chave=chave_previa,
+            url=url or "",
+            emissores_conhecidos=calendario._emissores_conhecidos_terminal(c),
+        ):
             raise ValueError(
                 f"o trecho oficial não escreve o dia declarado ({data_inicio.isoformat()}"
                 + (f" a {data_fim.isoformat()}" if data_fim != data_inicio else "")
-                + "); sem dia expresso no documento não há confirmação"
+                + ") para este evento; sem dia expresso no documento não há confirmação"
             )
     if documento_sec is not None:
         ev = tev.registrar(
@@ -2144,20 +2234,20 @@ def anexar_oficial(
                 fonte=fonte_evidencia,
                 sha256=meta["sha256"],
                 localizador=localizador,
-                publicado_em=publicado_em,
-                as_of=publicado_em,
+                publicado_em=pub_dt_norm,
+                as_of=pub_dt_norm,
                 trecho=trecho,
             ),
             c_pesq=cp,
             offline=False,
         )
         sha_ref = meta["sha256"]
-        pub_ef = publicado_em
+        pub_ef = pub_dt_norm
 
     if not ev.trecho_conferido:
         raise ValueError("trecho não conferido literalmente no documento anexado; catalisador não confirmado")
 
-    chave = (evento_chave or "").strip() or (chave_evento_estavel(sujeito, tipo, descricao) or "")
+    chave = chave_previa
     if sinal_revisao == "cancelamento":
         if not chave:
             raise ValueError("cancelamento oficial exige evento_chave identificável")
@@ -2169,6 +2259,7 @@ def anexar_oficial(
             autor=autor,
             evento_chave=chave,
             publicado_em=pub_ef,
+            publicado_em_ts=pub_ts_iso,
             versao_fonte=versao_fonte,
             nota=f"Cancelamento oficial anexado ({origem})",
             documento_versao_id=documento_versao_id,
@@ -2199,6 +2290,7 @@ def anexar_oficial(
             autor=autor,
             evento_chave=chave,
             publicado_em=pub_ef,
+            publicado_em_ts=pub_ts_iso,
             versao_fonte=versao_fonte,
             nota=f"Anexado oficialmente ({origem})",
             instante_origem=instante_origem,
@@ -2219,6 +2311,7 @@ def anexar_oficial(
         nota=f"Anexado oficialmente ({origem})",
         instante_origem=instante_origem,
         publicado_em=pub_ef,
+        publicado_em_ts=pub_ts_iso,
         versao_fonte=versao_fonte,
         documento_versao_id=documento_versao_id,
         origem_detalhe=f"anexo_{origem}",

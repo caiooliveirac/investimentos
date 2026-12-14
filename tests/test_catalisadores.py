@@ -1400,9 +1400,9 @@ def test_web_descartados_fora_de_proximos_e_ticker_compativel(env_cat):
     cli = TestClient(_test_app())
     chave = "ev:empresa:cvm:5410:resultado:divulgacao:3T2026"
 
-    def cat(ref, dia, *, sujeito="empresa:cvm:5410", ticker="WEGE3", desc="Divulgacao de Resultados 3T26"):
+    def cat(ref, dia, *, sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado", desc="Divulgacao de Resultados 3T26"):
         return modelo.Catalisador(
-            sujeito=sujeito, ticker=ticker, tipo="resultado", descricao=f"{desc} ({ref})",
+            sujeito=sujeito, ticker=ticker, tipo=tipo, descricao=f"{desc} ({ref})",
             data_inicio=dia, data_fim=dia, precisao="dia", origem="ipe", ref=ref,
         )
 
@@ -1426,11 +1426,11 @@ def test_web_descartados_fora_de_proximos_e_ticker_compativel(env_cat):
     ev_fora = _ev_oficial(ct, cp, trecho="Teleconferencia WEG - 21/11/2026", dt=date(2026, 9, 1))
     ev_zeros = _ev_oficial(ct, cp, trecho="Investor day WEG - 22/11/2026", dt=date(2026, 9, 1))
     calendario.registrar(ct, cat("loc", date(2026, 11, 20), sujeito="empresa:cvm:19739", ticker="WEGE3",
-                                 desc="AGO Localiza"), "confirmado", ev_loc, "teste")
+                                 tipo="assembleia", desc="AGE Localiza"), "confirmado", ev_loc, "teste")
     calendario.registrar(ct, cat("fora", date(2026, 11, 21), ticker="WEGX3", desc="Teleconferencia WEG"),
                          "confirmado", ev_fora, "teste")
     calendario.registrar(ct, cat("zeros", date(2026, 11, 22), sujeito="empresa:cvm:005410", ticker=None,
-                                 desc="Investor day WEG"), "confirmado", ev_zeros, "teste")
+                                 tipo="evento_corporativo", desc="Investor day WEG"), "confirmado", ev_zeros, "teste")
 
     html = cli.get("/catalisadores", params={"hoje": "2026-11-01", "janela": "todos"}).text
     proximos = _secao(html, "Próximos")
@@ -1680,9 +1680,9 @@ def test_armazenamento_recusa_confirmacao_sem_dia_no_trecho_e_remarcacao_mantem_
 
     # Remarcação explícita via `remarcar` também não carimba o documento novo na data antiga.
     ev_x = _ev_oficial(ct, cp, trecho="AGE convocada para 10/12/2026", dt=date(2026, 9, 1))
-    cid_x = calendario.registrar(ct, cat("age1", date(2026, 12, 10)), "confirmado", ev_x, "teste")
+    cid_x = calendario.registrar(ct, cat("age1", date(2026, 12, 10)).model_copy(update={"descricao": "AGE 2026 (age1)"}), "confirmado", ev_x, "teste")
     ev_y = _ev_oficial(ct, cp, trecho="AGE remarcada para 17/12/2026", dt=date(2026, 9, 20))
-    calendario.remarcar(ct, cid_x, cat("age2", date(2026, 12, 17)), ev_y, "teste")
+    calendario.remarcar(ct, cid_x, cat("age2", date(2026, 12, 17)).model_copy(update={"descricao": "AGE 2026 (age2)"}), ev_y, "teste")
     hist_x = calendario.detalhe(ct, cid_x, hoje=date(2026, 11, 1))["historico_estados"]
     assert {h["evidencia"] for h in hist_x if h["estado"] == "confirmado"} == {ev_x}
 
@@ -1863,3 +1863,465 @@ def test_confirmacao_legada_sem_prova_do_dia_sai_dos_proximos_da_web_e_da_voz(en
     voz = investigacoes._catalisadores_voz(ct, ["empresa:cvm:5410"])
     assert cid_leg not in {e["id"] for e in voz["eventos"]}
     assert all(e["estado"] != "Sem prova da data" for e in voz["eventos"])
+
+
+# ------------------------------------------------------------------ Issue 232 (REQ-2): prova por evento e reconvocação por data/hora
+def test_prova_do_dia_recusa_outro_evento_mesmo_emissor_metadado_ipe_data_anterior_e_outro_emissor(env_cat):
+    ct, cp = env_cat["ct"], env_cat["cp"]
+    # Cadastra os dois emissores em `nos` para conferência de emissor no banco
+    ct.execute("INSERT INTO nos VALUES ('empresa:cvm:5410','empresa','WEG','BR','cvm:5410','[\"WEGE3\"]',0,'','2026-10-01T00:00:00+00:00')")
+    ct.execute("INSERT INTO nos VALUES ('empresa:cvm:19739','empresa','Localiza','BR','cvm:19739','[\"RENT3\"]',0,'','2026-10-01T00:00:00+00:00')")
+    ct.commit()
+
+    def _ev(trecho: str, *, fonte: str = "cvm", dt: date = date(2026, 10, 1), loc: str = "p. 1", url: str | None = None) -> str:
+        u = url or f"https://dados.cvm.gov.br/doc/{fonte}_{abs(hash((trecho, loc)))}.txt"
+        sha = partefatos.registrar(cp, u, fonte, trecho.encode("utf-8"), tipo="text/plain")
+        return tev.registrar(
+            ct,
+            EvidenciaEntrada(fonte=fonte, sha256=sha, localizador=loc, publicado_em=dt, as_of=dt, trecho=trecho),
+            c_pesq=cp,
+        ).id
+
+    cat_res_3t26 = modelo.Catalisador(
+        sujeito="empresa:cvm:5410",
+        ticker="WEGE3",
+        tipo="resultado",
+        descricao="Divulgacao de Resultados 3T26",
+        data_inicio=date(2026, 11, 10),
+        data_fim=date(2026, 11, 10),
+        precisao="dia",
+        origem="ipe",
+        ref="req2a-res-3t26",
+    )
+
+    # 1. Dia escrito pertence a OUTRO evento do mesmo emissor (tipo, subtipo ou período diferente) -> RECUSA!
+    ev_ago = _ev("Assembleia Geral Ordinaria (AGO) 2026 marcada para 10/11/2026")
+    ev_age = _ev("AGE Aumento de Capital Social convocada para 10/11/2026")
+    ev_div = _ev("Aviso aos Acionistas: pagamento de dividendos em 10/11/2026")
+    ev_call = _ev("Teleconferencia de Resultados 3T26 agendada para 10/11/2026")
+    ev_outro_tri = _ev("Divulgacao de Resultados 2T26 marcada para 10/11/2026")
+    # 2. Documento com dois eventos distintos do mesmo emissor trocando datas -> RECUSA!
+    ev_multi_ponto = _ev("AGO 2026 em 10/11/2026. Divulgacao de Resultados 3T26 em 18/11/2026.")
+    ev_multi_coord = _ev("Teleconferencia de Resultados 3T26 em 10/11/2026 e Divulgacao de Resultados 3T26 em 18/11/2026")
+    # 3. Data só em metadados de protocolo IPE (Data_Referencia / Data_Entrega) -> RECUSA!
+    ev_ipe_meta = _ev(
+        "CVM IPE | Companhia=WEG S.A. | CNPJ=84.429.695/0001-11 | Categoria=Calendário de Eventos Corporativos | "
+        "Tipo=Calendário Anual | Assunto=Calendario Anual 2026 | Data_Referencia=2026-11-10 | Data_Entrega=2026-10-05 | Versao=1 | Protocolo=P1"
+    )
+    # 4. Data anterior/substituída ("de X para Y", "anteriormente prevista para X") ou data de publicação -> RECUSA!
+    ev_de_para = _ev("Divulgacao de Resultados 3T26 remarcada de 10/11/2026 para 17/11/2026")
+    ev_anterior = _ev("Divulgacao de Resultados 3T26 adiada para 17/11/2026, anteriormente prevista para 10/11/2026")
+    ev_pub = _ev(
+        "Em 10/11/2026 a Companhia informa que divulgara os resultados 3T26 em 17/11/2026",
+        dt=date(2026, 11, 10),
+    )
+    # 5. Evidência referencia OUTRO emissor (ticker, código CVM no localizador, ou nome cadastrado em `nos`) -> RECUSA!
+    ev_outro_tk = _ev("RENT3 - Divulgacao de Resultados 3T26 em 10/11/2026")
+    ev_outro_cvm = _ev("Divulgacao de Resultados 3T26 em 10/11/2026", loc="ipe_cia_aberta_2026.csv · cvm:19739 · protocolo P9")
+    ev_outro_nome = _ev("LOCALIZA RENT A CAR S.A. - Divulgacao de Resultados 3T26 em 10/11/2026")
+
+    for ev_invalida in (
+        ev_ago, ev_age, ev_div, ev_call, ev_outro_tri,
+        ev_multi_ponto, ev_multi_coord,
+        ev_ipe_meta, ev_de_para, ev_anterior, ev_pub,
+        ev_outro_tk, ev_outro_cvm, ev_outro_nome,
+    ):
+        with pytest.raises(ValueError, match="não sustenta"):
+            calendario.registrar(ct, cat_res_3t26, "confirmado", ev_invalida, "teste")
+        with pytest.raises(ValueError, match="não sustenta"):
+            calendario.registrar_revisao(
+                ct,
+                cat_res_3t26,
+                estado="confirmado",
+                evidencia=ev_invalida,
+                autor="teste",
+                evento_chave="ev:empresa:cvm:5410:resultado:divulgacao:3T2026",
+            )
+
+    # Outro CIK da SEC também é recusado para emissor SEC distinto
+    ev_sec_msft = _ev(
+        "Q3 2026 earnings release scheduled for November 10, 2026.",
+        fonte="sec",
+        loc="8-K · sec:0000789019 · trecho #1",
+        url="https://www.sec.gov/Archives/edgar/data/789019/000078901926000010/msft-8k.htm",
+    )
+    cat_nvda = modelo.Catalisador(
+        sujeito="empresa:sec:0001045810",
+        ticker="NVDA",
+        tipo="resultado",
+        descricao="Q3 2026 earnings release",
+        data_inicio=date(2026, 11, 10),
+        data_fim=date(2026, 11, 10),
+        precisao="dia",
+        origem="sec",
+        ref="req2a-nvda",
+    )
+    with pytest.raises(ValueError, match="não sustenta"):
+        calendario.registrar(ct, cat_nvda, "confirmado", ev_sec_msft, "teste")
+
+    # Controles positivos: a data CORRETA (18/11 no multi-evento e 17/11 na remarcação) É aceita!
+    cat_res_18 = cat_res_3t26.model_copy(update={"data_inicio": date(2026, 11, 18), "data_fim": date(2026, 11, 18), "ref": "req2a-ok-18"})
+    cid_ok_18 = calendario.registrar(ct, cat_res_18, "confirmado", ev_multi_ponto, "teste")
+    assert calendario.detalhe(ct, cid_ok_18, hoje=date(2026, 10, 15))["confirmacao_sem_prova"] is False
+
+    cat_res_17 = cat_res_3t26.model_copy(update={"data_inicio": date(2026, 11, 17), "data_fim": date(2026, 11, 17), "ref": "req2a-ok-17"})
+    cid_ok_17 = calendario.registrar(ct, cat_res_17, "confirmado", ev_de_para, "teste")
+    assert calendario.detalhe(ct, cid_ok_17, hoje=date(2026, 10, 15))["confirmacao_sem_prova"] is False
+
+    # Bloqueio em leitura, `vencido_sem_confirmacao` e `proximos_eventos` para registro legado com prova de outro evento
+    cid_leg_inf = calendario.registrar(
+        ct,
+        cat_res_3t26.model_copy(update={"regra": "prazo_regulatorio:cvm_80_art31_45d", "ref": "req2a-legado-ago"}),
+        "inferido",
+        None,
+        "teste",
+    )
+    ct.execute(
+        "INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor) VALUES (?,?,?,?,?,?)",
+        (cid_leg_inf, "2026-10-02T12:00:00+00:00", "confirmado", ev_ago, "legado com evidencia de AGO", "legado"),
+    )
+    ct.commit()
+
+    # Tanto antes quanto DEPOIS da data do evento, não entra em próximos nem em vencidos_sem_confirmacao!
+    for dia_corte in (date(2026, 10, 15), date(2026, 12, 1)):
+        det_leg = calendario.detalhe(ct, cid_leg_inf, hoje=dia_corte)
+        assert det_leg["confirmacao_sem_prova"] is True
+        assert det_leg["status_exibicao"] == "Sem prova da data"
+        assert det_leg["vencido_sem_confirmacao"] is False
+        prox = calendario.proximos_eventos(ct, hoje=dia_corte)
+        assert cid_leg_inf not in {e["id"] for e in prox["eventos"]}
+        assert cid_leg_inf not in {e["id"] for e in prox["vencidos_sem_confirmacao"]}
+        assert prox["contadores"]["confirmacoes_sem_prova"] == 1
+        assert any(l.get("codigo") == "confirmacao_sem_prova" and l.get("catalisador") == cid_leg_inf for l in prox["lacunas"])
+
+
+def test_extracao_multi_evento_m7_e_extrato_ipe_limpo(env_cat):
+    from investir.pesquisa import documentos as pdocs
+
+    ct, cp, cm = env_cat["ct"], env_cat["cp"], env_cat["cm"]
+
+    # Documento M7 com dois eventos na mesma linha (ponto) e dois coordenados ("e"):
+    # cada evento extraído deve receber apenas o trecho específico que sustenta seu próprio dia.
+    pdocs.registrar_versao(
+        cp,
+        emissor="cvm:5410",
+        documento="IPE-MULTI-1",
+        documento_tipo="IPE",
+        conteudo=(
+            "<html><body>"
+            "<p>AGO 2026 marcada para 10/11/2026. Divulgacao de Resultados 3T26 marcada para 18/11/2026.</p>"
+            "<p>Divulgacao de Resultados 4T26 em 24/02/2027 e Teleconferencia de Resultados 4T26 em 25/02/2027.</p>"
+            "</body></html>"
+        ).encode("utf-8"),
+        url="https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?NumeroProtocoloEntrega=8801",
+        publicado_em=date(2026, 9, 1),
+        periodo_fim=date(2026, 9, 1),
+        periodo_tipo="eventual",
+    )
+
+    r_m7 = fontes.coletar_documentos_m7(ct, cp, sujeitos={"empresa:cvm:5410"}, provedores=("cvm",))
+    assert r_m7["confirmados"] == 4
+    dets = [calendario.detalhe(ct, cid, hoje=date(2026, 10, 1)) for cid in r_m7["ids"]]
+    por_data = {d["data_inicio"]: d for d in dets}
+    assert set(por_data) == {"2026-11-10", "2026-11-18", "2027-02-24", "2027-02-25"}
+    # Cada evidência tem trecho específico, sem carregar a data do outro evento!
+    assert "10/11/2026" in por_data["2026-11-10"]["evidencia_resumo"]["trecho"]
+    assert "18/11/2026" not in por_data["2026-11-10"]["evidencia_resumo"]["trecho"]
+    assert "18/11/2026" in por_data["2026-11-18"]["evidencia_resumo"]["trecho"]
+    assert "10/11/2026" not in por_data["2026-11-18"]["evidencia_resumo"]["trecho"]
+    assert "24/02/2027" in por_data["2027-02-24"]["evidencia_resumo"]["trecho"]
+    assert "25/02/2027" not in por_data["2027-02-24"]["evidencia_resumo"]["trecho"]
+    assert "25/02/2027" in por_data["2027-02-25"]["evidencia_resumo"]["trecho"]
+    assert "24/02/2027" not in por_data["2027-02-25"]["evidencia_resumo"]["trecho"]
+    assert all(d["comprovado"] is True and d["evidencia_resumo"]["trecho_conferido"] is True for d in dets)
+
+    # Coletor IPE não contamina o trecho da evidência de calendário com Data_Referencia / Data_Entrega
+    zip_ipe = _zip_ipe_csv([
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Divulgacao de Resultados 1T27 - 05/05/2027;2026-10-01;AP;IPE-LIMPO-1;1;",
+    ])
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=zip_ipe))) as cli:
+        r_ipe = fontes.coletar_ipe(ct, cli, ano=2026, emissores={"cvm:5410"}, cp=cp, cm=cm, hoje=date(2026, 10, 5))
+    assert r_ipe["confirmados"] == 1
+    det_ipe = calendario.detalhe(ct, r_ipe["ids"][0], hoje=date(2026, 10, 5))
+    tr_ipe = det_ipe["evidencia_resumo"]["trecho"]
+    assert "Data_Referencia=" not in tr_ipe and "Data_Entrega=" not in tr_ipe
+    assert det_ipe["evidencia_resumo"]["trecho_conferido"] is True
+    assert det_ipe["comprovado"] is True
+
+
+def test_reconvocacao_oficial_mesma_data_dia_posterior_mesmo_dia_fusos_e_historico(env_cat):
+    from datetime import datetime, timedelta, timezone
+
+    ct, cp, cm = env_cat["ct"], env_cat["cp"], env_cat["cm"]
+    chave_a = "ev:empresa:cvm:5410:assembleia:age:aumento-capital-social"
+
+    def cat_a(ref: str = "ipe-cal:AGE-1"):
+        return modelo.Catalisador(
+            sujeito="empresa:cvm:5410",
+            ticker="WEGE3",
+            tipo="assembleia",
+            descricao="AGE Aumento de Capital Social",
+            data_inicio=date(2026, 12, 10),
+            data_fim=date(2026, 12, 10),
+            precisao="dia",
+            origem="ipe",
+            ref=ref,
+        )
+
+    # --- Caso A: Reconvocação em dia posterior para a MESMA data (mesmo `ref`) ---
+    ev_conv = _ev_oficial(ct, cp, trecho="AGE Aumento de Capital Social convocada para 10/12/2026", dt=date(2026, 10, 1))
+    r1 = calendario.registrar_revisao(
+        ct, cat_a(), estado="confirmado", evidencia=ev_conv, autor="teste",
+        evento_chave=chave_a, publicado_em=date(2026, 10, 1), versao_fonte="1",
+        vinculos_novos=[("oficina:1", "gatilho")],
+    )
+    assert r1["acao"] == "novo"
+    id_orig = r1["id"]
+
+    ev_canc = _ev_oficial(ct, cp, trecho="Cancelamento da AGE Aumento de Capital Social", dt=date(2026, 10, 10))
+    rc = calendario.registrar_revisao(
+        ct, None, estado="invalidado", evidencia=ev_canc, autor="teste",
+        evento_chave=chave_a, publicado_em=date(2026, 10, 10), versao_fonte="2",
+        sinal_revisao="cancelamento",
+    )
+    assert rc["acao"] == "cancelado" and rc["cancelados"] == [id_orig]
+    assert calendario.proximos_eventos(ct, hoje=date(2026, 10, 12))["eventos"] == []
+
+    # Versão oficial MAIS ANTIGA que o cancelamento (05/10 < 10/10) nunca reabre o evento
+    ev_ant = _ev_oficial(ct, cp, trecho="AGE Aumento de Capital Social confirmada para 10/12/2026", dt=date(2026, 10, 5))
+    r_ant = calendario.registrar_revisao(
+        ct, cat_a(), estado="confirmado", evidencia=ev_ant, autor="teste",
+        evento_chave=chave_a, publicado_em=date(2026, 10, 5), versao_fonte="1",
+    )
+    assert r_ant["acao"] == "versao_anterior_cancelada" and r_ant["vigente_id"] is None
+    assert calendario.proximos_eventos(ct, hoje=date(2026, 10, 12))["eventos"] == []
+
+    # Reconvocação oficial MAIS RECENTE (20/10 > 10/10) para a MESMA data (10/12) e MESMO `ref` -> PREVALECE!
+    ev_rec = _ev_oficial(ct, cp, trecho="AGE Aumento de Capital Social reconvocada para 10/12/2026", dt=date(2026, 10, 20))
+    r_rec = calendario.registrar_revisao(
+        ct, cat_a(), estado="confirmado", evidencia=ev_rec, autor="teste",
+        evento_chave=chave_a, publicado_em=date(2026, 10, 20), versao_fonte="3",
+    )
+    assert r_rec["acao"] == "novo" and r_rec["id"] != id_orig and r_rec["vigente_id"] == r_rec["id"]
+    id_rec = r_rec["id"]
+
+    prox_a = calendario.proximos_eventos(ct, hoje=date(2026, 10, 25))
+    assert [e["id"] for e in prox_a["eventos"]] == [id_rec]
+    assert prox_a["contadores"]["invalidados_total"] == 2  # id_orig + r_ant
+    det_rec = calendario.detalhe(ct, id_rec, hoje=date(2026, 10, 25))
+    assert det_rec["estado"] == "confirmado" and det_rec["data_inicio"] == "2026-12-10"
+    assert any(v["alvo"] == "oficina:1" for v in det_rec["vinculos"])  # vínculos copiados
+    assert any(r["tipo_transicao"] == "cancelamento" for r in det_rec["historico_revisoes"])
+    det_orig = calendario.detalhe(ct, id_orig, hoje=date(2026, 10, 25))
+    assert det_orig["estado"] == "invalidado" and det_orig["status_exibicao"] == "Invalidado"
+
+    # Repetição da reconvocação é 100% idempotente (dedupe)
+    n_antes = ct.execute("SELECT COUNT(*) FROM gc_catalisadores").fetchone()[0]
+    r_rec_rep = calendario.registrar_revisao(
+        ct, cat_a(), estado="confirmado", evidencia=ev_rec, autor="teste",
+        evento_chave=chave_a, publicado_em=date(2026, 10, 20), versao_fonte="3",
+    )
+    assert r_rec_rep["acao"] == "existente" and r_rec_rep["id"] == id_rec and r_rec_rep["vigente_id"] == id_rec
+    assert ct.execute("SELECT COUNT(*) FROM gc_catalisadores").fetchone()[0] == n_antes
+
+    # --- Caso B: Mesmo dia em horários diferentes + fusos distintos + conversão America/Bahia ---
+    chave_b = "ev:empresa:sec:0001045810:resultado:teleconferencia:3T2026"
+
+    def cat_b():
+        return modelo.Catalisador(
+            sujeito="empresa:sec:0001045810",
+            ticker="NVDA",
+            tipo="resultado",
+            descricao="NVIDIA Q3 2026 earnings call",
+            data_inicio=date(2026, 12, 15),
+            data_fim=date(2026, 12, 15),
+            precisao="dia",
+            origem="sec",
+            ref="sec:8k-call",
+        )
+
+    ev_b1 = _ev_oficial(ct, cp, fonte="sec", trecho="NVIDIA Q3 2026 earnings call on 2026-12-15T22:30:00-05:00", dt=date(2026, 11, 10))
+    rb1 = calendario.registrar_revisao(
+        ct, cat_b(), estado="confirmado", evidencia=ev_b1, autor="teste",
+        evento_chave=chave_b,
+        publicado_em=datetime(2026, 11, 10, 8, 0, tzinfo=timezone(timedelta(hours=-5))),  # 13:00Z
+        instante_origem="2026-12-15T22:30:00-05:00",
+        vinculos_novos=[("oficina:2", "gatilho")],
+    )
+    assert rb1["acao"] == "novo"
+
+    # Cancelamento no MESMO dia às 11:00-03:00 (14:00Z > 13:00Z) -> cancela rb1!
+    ev_bc = _ev_oficial(ct, cp, fonte="sec", trecho="NVIDIA Q3 2026 earnings call has been cancelled", dt=date(2026, 11, 10))
+    rbc = calendario.registrar_revisao(
+        ct, None, estado="invalidado", evidencia=ev_bc, autor="teste",
+        evento_chave=chave_b,
+        publicado_em="2026-11-10T11:00:00-03:00",  # 14:00Z
+        sinal_revisao="cancelamento",
+    )
+    assert rbc["acao"] == "cancelado" and rbc["cancelados"] == [rb1["id"]]
+
+    # Versão mais antiga no mesmo dia (08:30-05:00 = 13:30Z < 14:00Z) -> gravada como versao_anterior_cancelada!
+    ev_b_old = _ev_oficial(ct, cp, fonte="sec", trecho="NVIDIA Q3 2026 earnings call scheduled for 2026-12-15T22:30:00-05:00", dt=date(2026, 11, 10))
+    rb_old = calendario.registrar_revisao(
+        ct, cat_b(), estado="confirmado", evidencia=ev_b_old, autor="teste",
+        evento_chave=chave_b,
+        publicado_em="2026-11-10T08:30:00-05:00",  # 13:30Z < 14:00Z
+        instante_origem="2026-12-15T22:30:00-05:00",
+    )
+    assert rb_old["acao"] == "versao_anterior_cancelada" and rb_old["vigente_id"] is None
+
+    # Reconvocação no mesmo dia às 09:30-05:00 (14:30Z > 14:00Z, apesar de 09:30 < 11:00 local!) -> PREVALECE!
+    ev_b_rec = _ev_oficial(ct, cp, fonte="sec", trecho="NVIDIA Q3 2026 earnings call reinstated on 2026-12-15T22:30:00-05:00", dt=date(2026, 11, 10))
+    rb_rec = calendario.registrar_revisao(
+        ct, cat_b(), estado="confirmado", evidencia=ev_b_rec, autor="teste",
+        evento_chave=chave_b,
+        publicado_em="2026-11-10T09:30:00-05:00",  # 14:30Z > 14:00Z
+        instante_origem="2026-12-15T22:30:00-05:00",
+    )
+    assert rb_rec["acao"] == "novo" and rb_rec["id"] != rb1["id"] and rb_rec["vigente_id"] == rb_rec["id"]
+
+    det_b = calendario.detalhe(ct, rb_rec["id"], hoje=date(2026, 11, 12))
+    assert det_b["publicado_em"] == "2026-11-10"
+    assert det_b["publicado_em_ts"] == "2026-11-10T09:30:00-05:00"
+    assert det_b["data_fonte_inicio"] == "2026-12-15"
+    assert det_b["offset_origem"] == "-05:00"
+    assert det_b["data_painel_inicio"] == "2026-12-16"  # 22:30 EST -> 00:30 America/Bahia do dia seguinte!
+    assert any(v["alvo"] == "oficina:2" for v in det_b["vinculos"])
+
+    # Dedupe em repetição da reconvocação (mesmo instante em UTC equivalente "+00:00" = 14:30Z)
+    rb_rep = calendario.registrar_revisao(
+        ct, cat_b(), estado="confirmado", evidencia=ev_b_rec, autor="teste",
+        evento_chave=chave_b,
+        publicado_em="2026-11-10T14:30:00Z",
+        instante_origem="2026-12-15T22:30:00-05:00",
+    )
+    assert rb_rep["acao"] == "existente" and rb_rep["vigente_id"] == rb_rec["id"]
+
+    # Atraso após a data convertida em America/Bahia (2026-12-17): entra em vencidos_sem_confirmacao
+    prox_venc = calendario.proximos_eventos(ct, sujeitos=["NVDA"], hoje=date(2026, 12, 17))
+    assert [e["id"] for e in prox_venc["vencidos_sem_confirmacao"]] == [rb_rec["id"]]
+    assert prox_venc["vencidos_sem_confirmacao"][0]["status_exibicao"] == "Vencido, sem confirmação"
+
+    # --- Caso C: Coletor IPE com `Data_Entrega` contendo hora no mesmo dia ---
+    zip_mesmo_dia = _zip_ipe_csv([
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Divulgacao de Resultados 4T26 - 25/02/2027;2026-11-20 09:00:00;AP;IPE-H-1;1;",
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Fato Relevante;;;Cancelamento da Divulgacao de Resultados 4T26;2026-11-20 11:00:00;AP;IPE-H-2;1;",
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Divulgacao de Resultados 4T26 - 25/02/2027;2026-11-20 15:00:00;RE;IPE-H-1;1;",
+    ])
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=zip_mesmo_dia))) as cli:
+        r_ipe_h = fontes.coletar_ipe(ct, cli, ano=2026, emissores={"cvm:5410"}, cp=cp, cm=cm, hoje=date(2026, 11, 21), inferir_proximo=False)
+    assert r_ipe_h["cancelados"] == 1 and r_ipe_h["confirmados"] == 2
+    prox_4t = [
+        e for e in calendario.proximos_eventos(ct, sujeitos=["WEGE3"], hoje=date(2026, 11, 21))["eventos"]
+        if e.get("evento_chave") == "ev:empresa:cvm:5410:resultado:divulgacao:4T2026"
+    ]
+    assert len(prox_4t) == 1 and prox_4t[0]["data_inicio"] == "2027-02-25"
+    assert prox_4t[0]["publicado_em_ts"] == "2026-11-20T15:00:00-03:00"
+
+
+def test_compatibilidade_banco_antigo_sem_coluna_publicado_em_ts_ro_e_migracao_aditiva(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    banco_antigo = tmp_path / "terminal_sem_pub_ts.sqlite"
+    c_old = tbanco.conectar(banco_antigo)
+    try:
+        # Schema exato de t2 (com gc_metadados e gc_revisoes, SEM a coluna aditiva `publicado_em_ts`)
+        c_old.executescript(
+            """
+            CREATE TABLE gc_catalisadores (
+                id TEXT PRIMARY KEY, sujeito TEXT NOT NULL, ticker TEXT, tipo TEXT NOT NULL,
+                descricao TEXT NOT NULL, data_inicio TEXT NOT NULL, data_fim TEXT NOT NULL,
+                precisao TEXT NOT NULL, origem TEXT NOT NULL, regra TEXT NOT NULL DEFAULT '',
+                evidencia TEXT, impacto TEXT NOT NULL DEFAULT '', medida TEXT,
+                substitui TEXT, autor TEXT NOT NULL, registrado_em TEXT NOT NULL
+            );
+            CREATE TABLE gc_estados (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, catalisador TEXT NOT NULL, ts TEXT NOT NULL,
+                estado TEXT NOT NULL, evidencia TEXT, nota TEXT NOT NULL DEFAULT '', autor TEXT NOT NULL
+            );
+            CREATE TABLE gc_vinculos (
+                catalisador TEXT NOT NULL, alvo TEXT NOT NULL, papel TEXT NOT NULL,
+                ts TEXT NOT NULL, autor TEXT NOT NULL, PRIMARY KEY (catalisador, alvo, papel)
+            );
+            CREATE TABLE gc_metadados (
+                catalisador TEXT PRIMARY KEY REFERENCES gc_catalisadores(id),
+                evento_chave TEXT NOT NULL DEFAULT '',
+                tipo_temporal TEXT NOT NULL DEFAULT 'data_civil',
+                instante_origem TEXT, offset_origem TEXT,
+                data_painel_inicio TEXT NOT NULL, data_painel_fim TEXT NOT NULL,
+                publicado_em TEXT, versao_fonte TEXT NOT NULL DEFAULT '',
+                documento_versao_id TEXT, origem_detalhe TEXT NOT NULL DEFAULT '',
+                registrado_em TEXT NOT NULL
+            );
+            CREATE TABLE gc_revisoes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, evento_chave TEXT NOT NULL,
+                catalisador_anterior TEXT, catalisador_novo TEXT, tipo_transicao TEXT NOT NULL,
+                publicado_em TEXT, versao_fonte TEXT NOT NULL DEFAULT '',
+                evidencia TEXT, nota TEXT NOT NULL DEFAULT '', autor TEXT NOT NULL, ts TEXT NOT NULL
+            );
+            CREATE TABLE gc_rodadas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, tipo TEXT NOT NULL,
+                fonte TEXT NOT NULL, status TEXT NOT NULL, resumo TEXT NOT NULL DEFAULT '{}',
+                lacunas TEXT NOT NULL DEFAULT '[]', autor TEXT NOT NULL
+            );
+            CREATE TRIGGER gc_metadados_update BEFORE UPDATE ON gc_metadados BEGIN SELECT RAISE(ABORT, 'só acréscimo'); END;
+            CREATE TRIGGER gc_metadados_delete BEFORE DELETE ON gc_metadados BEGIN SELECT RAISE(ABORT, 'só acréscimo'); END;
+            CREATE TRIGGER gc_revisoes_update BEFORE UPDATE ON gc_revisoes BEGIN SELECT RAISE(ABORT, 'só acréscimo'); END;
+            CREATE TRIGGER gc_revisoes_delete BEFORE DELETE ON gc_revisoes BEGIN SELECT RAISE(ABORT, 'só acréscimo'); END;
+            """
+        )
+        c_old.execute(
+            """INSERT INTO gc_catalisadores VALUES
+               ('k222222222222222','empresa:cvm:5410','WEGE3','resultado','Janela ITR 3T26',
+                '2026-10-01','2026-11-14','dia','ipe','prazo_regulatorio:cvm_80_art31_45d',
+                NULL,'Prazo legal',NULL,NULL,'legado','2026-09-01T00:00:00+00:00')"""
+        )
+        c_old.execute(
+            """INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor)
+               VALUES ('k222222222222222','2026-09-01T00:00:00+00:00','inferido',NULL,'legado','legado')"""
+        )
+        c_old.execute(
+            """INSERT INTO gc_metadados VALUES
+               ('k222222222222222','prazo:empresa:cvm:5410:ITR:2026-09-30','data_civil',NULL,NULL,
+                '2026-10-01','2026-11-14','2026-09-01','1',NULL,'prazo_regulatorio_cvm','2026-09-01T00:00:00+00:00')"""
+        )
+        c_old.execute(
+            """INSERT INTO gc_revisoes (evento_chave, catalisador_anterior, catalisador_novo, tipo_transicao,
+                publicado_em, versao_fonte, evidencia, nota, autor, ts)
+               VALUES ('ev:empresa:cvm:5410:assembleia:ago:2026', NULL, NULL, 'cancelamento',
+                       '2026-08-10', '1', NULL, 'cancelamento antigo', 'legado', '2026-08-10T00:00:00+00:00')"""
+        )
+        c_old.commit()
+    finally:
+        c_old.close()
+
+    # 1. Leitura em modo `?mode=ro` sem a coluna `publicado_em_ts` funciona sem erro
+    c_ro = tbanco._abrir_ro(banco_antigo)
+    assert c_ro is not None
+    try:
+        itens = calendario.calendario(c_ro, de=date(2026, 1, 1), ate=date(2026, 12, 31), hoje=date(2026, 10, 15))
+        assert len(itens) == 1 and itens[0]["publicado_em_ts"] is None
+        det = calendario.detalhe(c_ro, "k222222222222222", hoje=date(2026, 10, 15))
+        assert det is not None and det["publicado_em_ts"] is None
+        prox = calendario.proximos_eventos(c_ro, hoje=date(2026, 10, 15))
+        assert prox["situacao"] == "ok" and len(prox["eventos"]) == 1
+        assert calendario._ultimo_cancelamento_chave(c_ro, "ev:empresa:cvm:5410:assembleia:ago:2026")["publicado_em_ts"] is None
+    finally:
+        c_ro.close()
+
+    # 2. Migração aditiva em escrita (`preparar`) é idempotente, preserva dados e mantém triggers só-acréscimo
+    c_rw = tbanco.conectar(banco_antigo)
+    try:
+        calendario.preparar(c_rw)
+        calendario.preparar(c_rw)  # idempotente
+        cols_meta = {r[1] for r in c_rw.execute("PRAGMA table_info(gc_metadados)").fetchall()}
+        cols_rev = {r[1] for r in c_rw.execute("PRAGMA table_info(gc_revisoes)").fetchall()}
+        assert "publicado_em_ts" in cols_meta and "publicado_em_ts" in cols_rev
+        # Registro legado preservado
+        assert calendario.detalhe(c_rw, "k222222222222222", hoje=date(2026, 10, 15)) is not None
+        # Guardas só-acréscimo intactas
+        with pytest.raises(sqlite3.IntegrityError, match="só acréscimo"):
+            c_rw.execute("UPDATE gc_metadados SET publicado_em_ts='x' WHERE catalisador='k222222222222222'")
+        with pytest.raises(sqlite3.IntegrityError, match="só acréscimo"):
+            c_rw.execute("DELETE FROM gc_revisoes")
+    finally:
+        c_rw.close()
