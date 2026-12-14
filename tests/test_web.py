@@ -3592,3 +3592,90 @@ def test_rota_catalisadores_usa_dia_do_painel_na_virada_utc(painel, home, monkey
     seguinte = painel.get("/catalisadores", params={"hoje": "2026-11-13"})
     assert "Vencido, sem confirmação" in seguinte.text
     assert "Vencido, sem confirmação" in painel.get(f"/catalisadores/{cid}", params={"hoje": "2026-11-13"}).text
+
+
+# ------------------------------------------------------------------ issue 235 (REQ-3): /catalisadores com o calendário corrigido
+def test_catalisadores_reconvocado_confirmado_legado_sem_prova_fora_e_inferido_distinto(painel, home):
+    import re as _re
+    from datetime import timedelta
+
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.gestoras.catalisadores import modelo
+    from investir.pesquisa import artefatos, banco as pbanco
+    from investir.terminal import banco as tbanco
+    from investir.terminal import evidencia as tev
+    from investir.terminal.modelo import EvidenciaEntrada
+
+    hoje = date(2026, 10, 25)
+    dia = date(2026, 12, 10)
+    dia_inf = date(2027, 1, 20)
+    ct, cp = tbanco.conectar(), pbanco.conectar()
+    try:
+        gcal.preparar(ct)
+
+        def prova(trecho, publicado):
+            url = f"https://dados.cvm.gov.br/doc/r235-{abs(hash(trecho))}.txt"
+            sha = artefatos.registrar(cp, url, "cvm", trecho.encode(), tipo="text/plain")
+            return tev.registrar(ct, EvidenciaEntrada(
+                fonte="cvm", sha256=sha, localizador="p. 1", publicado_em=publicado, as_of=publicado,
+                trecho=trecho), c_pesq=cp).id
+
+        chave = "ev:empresa:cvm:5410:assembleia:age:aumento-capital-social"
+        age = modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="assembleia",
+            descricao="AGE Aumento de Capital Social", data_inicio=dia, data_fim=dia,
+            precisao="dia", origem="ipe", ref="ipe-cal:AGE-235")
+        r0 = gcal.registrar_revisao(
+            ct, age, estado="confirmado", evidencia=prova("AGE Aumento de Capital Social convocada para 10/12/2026", date(2026, 10, 1)),
+            autor="teste", evento_chave=chave, publicado_em=date(2026, 10, 1), versao_fonte="1")
+        gcal.registrar_revisao(
+            ct, None, estado="invalidado", evidencia=prova("Cancelamento da AGE Aumento de Capital Social", date(2026, 10, 10)),
+            autor="teste", evento_chave=chave, publicado_em=date(2026, 10, 10), versao_fonte="2", sinal_revisao="cancelamento")
+        r2 = gcal.registrar_revisao(
+            ct, age, estado="confirmado", evidencia=prova("AGE Aumento de Capital Social reconvocada para 10/12/2026", date(2026, 10, 20)),
+            autor="teste", evento_chave=chave, publicado_em=date(2026, 10, 20), versao_fonte="3")
+        id_rec, id_orig = r2["id"], r0["id"]
+        ev_ago = prova("AGO 2026 marcada para 10/12/2026", date(2026, 10, 20))
+        ct.execute(
+            """INSERT INTO gc_catalisadores (id, sujeito, ticker, tipo, descricao, data_inicio, data_fim,
+               precisao, origem, regra, evidencia, impacto, medida, substitui, autor, registrado_em)
+               VALUES ('k235235235235235','empresa:cvm:5410','WEGE3','resultado','Resultados 3T26 importado',
+               ?,?,'dia','ipe','',?, '', NULL, NULL,'teste','2026-01-01T00:00:00+00:00')""",
+            (dia.isoformat(), dia.isoformat(), ev_ago))
+        ct.execute("INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor) VALUES (?,?,?,?,?,?)",
+                   ("k235235235235235", "2026-01-01T00:00:00+00:00", "confirmado", ev_ago, "", "teste"))
+        id_inf = gcal.registrar(ct, modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="checagem", descricao="Prazo do falsificador de margem",
+            data_inicio=dia_inf, data_fim=dia_inf, precisao="dia", origem="falsificador",
+            regra="checar_ate:oficina:1:revisao"), "inferido", None, "teste")
+        ct.commit()
+    finally:
+        ct.close()
+        cp.close()
+
+    html = painel.get("/catalisadores", params={"hoje": hoje.isoformat(), "janela": "todos"}).text
+    assert "AGE Aumento de Capital Social" in html and "10 dez 2026" in html
+    assert f'href="/catalisadores/{id_rec}"' in html
+    # A convocação cancelada fica no histórico (janela "todos") como Invalidado, nunca como Confirmado.
+    linha_orig = _re.search(rf'href="/catalisadores/{id_orig}">.*?</tr>', html, _re.S).group(0)
+    assert "Invalidado" in linha_orig and "Confirmado" not in linha_orig
+    # Confirmação com prova de OUTRO evento: fora de Confirmado e dos próximos abertos.
+    m_leg = _re.search(r'href="/catalisadores/k235235235235235">.*?</tr>', html, _re.S)
+    assert m_leg is not None and "Sem prova da data" in m_leg.group(0) and "Confirmado" not in m_leg.group(0)
+    # Inferido aparece distinto de Confirmado.
+    assert "Prazo do falsificador de margem" in html and "Inferido" in html and "Confirmado" in html
+    assert "20 jan 2027" in html and f'href="/catalisadores/{id_inf}"' in html
+    # Menu condicional intacto: sem tese adotada o piloto continua fora do menu.
+    assert _nomes_nav(painel.get("/").text) == AREAS_SEM_CAT
+    _sem_ordem(html)
+
+    det = painel.get(f"/catalisadores/{id_rec}", params={"hoje": hoje.isoformat()})
+    assert det.status_code == 200 and "Confirmado" in det.text and "10 dez 2026" in det.text
+    assert "Histórico de revisões" in det.text and "cancelamento" in det.text.lower()
+    assert "Inferido" not in det.text.split("Histórico de revisões")[0]
+
+    leg = painel.get("/catalisadores/k235235235235235", params={"hoje": hoje.isoformat()})
+    assert leg.status_code == 200
+    assert "Confirmado" not in leg.text.split("Histórico")[0].replace("registrado como confirmado", "")
+    inf = painel.get(f"/catalisadores/{id_inf}", params={"hoje": hoje.isoformat()})
+    assert inf.status_code == 200 and "Inferido" in inf.text and "Confirmado" not in inf.text.split("Histórico")[0]

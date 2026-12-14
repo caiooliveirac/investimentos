@@ -1045,3 +1045,108 @@ def test_resumo_para_voz_corte_de_400_preserva_lacuna_de_fonte_e_aviso(base, ent
     assert any("sem confirmação" in lac["mensagem"] for lac in voz["catalisadores"]["lacunas"])
     assert {e["estado"] for e in voz["catalisadores"]["eventos"]} >= {"Confirmado", "Inferido"}
     _sem_ordem_voz(voz)
+
+
+# ------------------------------------------------------------------ issue 235 (REQ-3): CLI, voz e MCP sobre o calendário corrigido
+def test_cli_e_voz_herdam_reconvocacao_prova_por_evento_e_inferido(base, capsys, monkeypatch):
+    """Mesmo cenário nas duas superfícies: reconvocado = Confirmado; dia de outro evento não confirma."""
+    from datetime import timedelta
+
+    from investir.gestoras import cli as gcli
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.gestoras.catalisadores import modelo
+    from investir.terminal import investigacoes
+
+    ct, cp = base
+    hoje = date.today()
+    dia = hoje + timedelta(days=30)
+    dia_inf = hoje + timedelta(days=50)
+    br = f"{dia:%d/%m/%Y}"
+
+    def prova(trecho, publicado):
+        url = f"https://dados.cvm.gov.br/doc/r235-{abs(hash(trecho))}.txt"
+        sha = artefatos.registrar(cp, url, "cvm", trecho.encode(), "text/plain")
+        return evidencia.registrar(ct, entrada_cvm(sha, trecho, publicado), cp).id
+
+    def entrada_cvm(sha, trecho, publicado):
+        return EvidenciaEntrada(fonte="cvm", sha256=sha, localizador="p. 1",
+                                publicado_em=publicado, as_of=publicado, trecho=trecho)
+
+    chave = "ev:empresa:cvm:5410:assembleia:age:aumento-capital-social"
+    age = modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="assembleia",
+        descricao="AGE Aumento de Capital Social", data_inicio=dia, data_fim=dia,
+        precisao="dia", origem="ipe", ref="ipe-cal:AGE-235",
+    )
+    p0, p1, p2 = hoje - timedelta(days=30), hoje - timedelta(days=20), hoje - timedelta(days=10)
+    r0 = gcal.registrar_revisao(
+        ct, age, estado="confirmado", evidencia=prova(f"AGE Aumento de Capital Social convocada para {br}", p0),
+        autor="teste", evento_chave=chave, publicado_em=p0, versao_fonte="1")
+    gcal.registrar_revisao(
+        ct, None, estado="invalidado", evidencia=prova("Cancelamento da AGE Aumento de Capital Social", p1),
+        autor="teste", evento_chave=chave, publicado_em=p1, versao_fonte="2", sinal_revisao="cancelamento")
+    r2 = gcal.registrar_revisao(
+        ct, age, estado="confirmado", evidencia=prova(f"AGE Aumento de Capital Social reconvocada para {br}", p2),
+        autor="teste", evento_chave=chave, publicado_em=p2, versao_fonte="3")
+    id_rec, id_orig = r2["id"], r0["id"]
+    assert id_rec != id_orig
+
+    # Legado/importado: "Confirmado" cuja evidência escreve o dia de OUTRO evento do mesmo emissor.
+    ev_ago = prova(f"AGO 2026 marcada para {br}", p2)
+    ct.execute(
+        """INSERT INTO gc_catalisadores (id, sujeito, ticker, tipo, descricao, data_inicio, data_fim,
+           precisao, origem, regra, evidencia, impacto, medida, substitui, autor, registrado_em)
+           VALUES ('k235235235235235','empresa:cvm:5410','WEGE3','resultado','Divulgação de Resultados 3T26 legada',
+           ?,?,'dia','ipe','',?, '', NULL, NULL,'teste','2026-01-01T00:00:00+00:00')""",
+        (dia.isoformat(), dia.isoformat(), ev_ago))
+    ct.execute("INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor) VALUES (?,?,?,?,?,?)",
+               ("k235235235235235", "2026-01-01T00:00:00+00:00", "confirmado", ev_ago, "", "teste"))
+    gcal.registrar(ct, modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="checagem", descricao="Prazo do falsificador de margem",
+        data_inicio=dia_inf, data_fim=dia_inf, precisao="dia", origem="falsificador",
+        regra="checar_ate:oficina:1:revisao"), "inferido", None, "teste")
+    ct.commit()
+
+    # --- CLI: proximos ---
+    assert gcli.main(["catalisadores", "proximos", "--hoje", hoje.isoformat()]) == 0
+    prox = json.loads(capsys.readouterr().out)
+    ids = [e["id"] for e in prox["eventos"]]
+    assert id_rec in ids and id_orig not in ids and "k235235235235235" not in ids
+    por_id = {e["id"]: e for e in prox["eventos"]}
+    assert por_id[id_rec]["estado"] == "confirmado"
+    inferidos = [e for e in prox["eventos"] if e["estado"] == "inferido"]
+    assert len(inferidos) == 1 and inferidos[0]["id"] != id_rec
+    assert "Divulgação de Resultados 3T26 legada" not in json.dumps(prox, ensure_ascii=False)
+
+    # --- CLI: ver (histórico preserva o cancelamento; legado sem prova não é Confirmado) ---
+    assert gcli.main(["catalisadores", "ver", id_rec]) == 0
+    det = json.loads(capsys.readouterr().out)
+    assert det["estado"] == "confirmado"
+    assert any(r["tipo_transicao"] == "cancelamento" for r in det["historico_revisoes"])
+    assert gcli.main(["catalisadores", "ver", "k235235235235235"]) == 0
+    leg = json.loads(capsys.readouterr().out)
+    assert leg.get("status_exibicao") != "Confirmado" and leg.get("confirmacao_sem_prova") is True
+
+    # --- voz: mesmo cenário, mesmo recorte ---
+    voz = investigacoes.resumo_para_voz(ct, None, "2000-01-01")
+    ev_voz = voz["catalisadores"]["eventos"]
+    assert len(voz["fala"]) <= 400 and voz["fala"].endswith("Não é recomendação.")
+    # Com lacuna de fonte na fala, o corte de 400 sacrifica o 2º evento (ver `_montar_fala`): o 1º é o reconvocado.
+    assert f"Confirmado {modelo.formatar_intervalo(dia, dia, 'dia')}" in voz["fala"]
+    assert "Lacuna do calendário" in voz["fala"]
+    assert "legada" not in json.dumps(voz, ensure_ascii=False)
+    assert [e["estado"] for e in ev_voz].count("Confirmado") == 1
+    assert [e["estado"] for e in ev_voz].count("Inferido") == 1
+    assert len(ev_voz) == len(prox["eventos"])  # paridade CLI/voz: nada a mais, nada a menos
+    assert any("não escreve esse dia" in lac["mensagem"] for lac in voz["catalisadores"]["lacunas"])
+    _sem_ordem_voz(voz)
+
+    # --- MCP: mesmo payload da CLI/voz ---
+    async def _mcp():
+        r = await server.mcp.call_tool("resumo_para_voz", {"desde": "2000-01-01"})
+        bruto = r[0][0].text if isinstance(r, tuple) else r[0].text
+        return json.loads(bruto)
+
+    via_mcp = asyncio.run(_mcp())
+    assert via_mcp["catalisadores"]["eventos"] == ev_voz
+    assert via_mcp["fala"] == voz["fala"]
