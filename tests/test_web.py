@@ -3525,3 +3525,70 @@ def test_catalisadores_rota_access_dados_vinculos_escape_e_legado(painel, client
     aut = cliente.get("/catalisadores", headers=h(token(chave)), params={"hoje": "2026-12-13", "janela": "todos"})
     assert aut.status_code == 200 and "AGO 2027" in aut.text and "SEC EDGAR" in aut.text
     assert _nomes_nav(aut.text) == AREAS_COM_CAT
+
+
+# ------------------------------------------------------------------ dia de referência da rota = dia do calendário (issue 215)
+def test_rota_catalisadores_usa_dia_do_painel_na_virada_utc(painel, home, monkeypatch):
+    """Às 23h30 em America/Bahia o servidor em UTC já está no dia seguinte.
+
+    A rota autenticada precisa usar o mesmo dia do calendário compartilhado (`hoje_painel`) e não
+    antecipar o vencimento de um prazo que termina hoje no fuso do painel.
+    """
+    from datetime import UTC, datetime
+
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.gestoras.catalisadores import modelo
+    from investir.terminal import banco as tbanco
+    from investir.web import catalisadores as web_cat
+
+    instante = datetime(2026, 11, 13, 2, 30, tzinfo=UTC)  # 23h30 de 12/11/2026 em America/Bahia
+
+    class _DiaDoServidorUTC(date):
+        @classmethod
+        def today(cls):
+            return instante.date()
+
+    def _hoje_painel(agora_ref=None):
+        return modelo.hoje_painel(agora_ref if agora_ref is not None else instante)
+
+    monkeypatch.setattr(web_cat, "date", _DiaDoServidorUTC)
+    monkeypatch.setattr(web_cat, "hoje_painel", _hoje_painel, raising=False)
+    def _agora_painel(agora_ref=None):
+        return modelo.agora_painel(agora_ref if agora_ref is not None else instante)
+
+    monkeypatch.setattr(gcal, "hoje_painel", _hoje_painel)
+    monkeypatch.setattr(gcal, "agora_painel", _agora_painel)
+
+    ct = tbanco.conectar()
+    try:
+        gcal.preparar(ct)
+        cid = gcal.registrar(ct, modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado",
+            descricao="Janela legal de entrega ITR (período encerrado em 2026-09-30)",
+            data_inicio=date(2026, 10, 1), data_fim=date(2026, 11, 12), precisao="dia",
+            origem="ipe", regra="prazo_regulatorio:cvm_80_art31_45d",
+        ), "inferido", None, "teste")
+        compartilhado = gcal.proximos_eventos(ct, horizonte_dias=365)
+        det_comp = gcal.detalhe(ct, cid)
+    finally:
+        ct.close()
+    assert compartilhado["referencia"]["hoje_painel"] == "2026-11-12"
+    assert cid in {e["id"] for e in compartilhado["eventos"]}
+    assert det_comp["status_exibicao"] == "Inferido"
+
+    tela = painel.get("/catalisadores")
+    assert tela.status_code == 200
+    proximos = tela.text[tela.text.index("<h2>Próximos</h2>"):]
+    proximos = proximos[:proximos.index("</section>")]
+    assert f"/catalisadores/{cid}" in proximos
+    assert "Vencido, sem confirmação" not in tela.text
+    assert "Inferido" in tela.text
+
+    detalhe = painel.get(f"/catalisadores/{cid}")
+    assert detalhe.status_code == 200
+    assert "Vencido, sem confirmação" not in detalhe.text and "Inferido" in detalhe.text
+
+    # O parâmetro explícito continua valendo: no dia seguinte do painel o prazo vence sem confirmação.
+    seguinte = painel.get("/catalisadores", params={"hoje": "2026-11-13"})
+    assert "Vencido, sem confirmação" in seguinte.text
+    assert "Vencido, sem confirmação" in painel.get(f"/catalisadores/{cid}", params={"hoje": "2026-11-13"}).text

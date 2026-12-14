@@ -43,6 +43,7 @@ from .modelo import (
     parse_instante_texto,
     parse_intervalo_texto,
     parse_intervalos_texto,
+    trecho_expressa_dia,
 )
 
 PRAZOS_REGULATORIOS: dict[str, dict[str, Any]] = {
@@ -1842,6 +1843,7 @@ def da_oficina(
         "retirados": 0,
         "reativados": 0,
         "existentes": 0,
+        "desatualizados": 0,
         "ids": [],
     }
     if c_oficina is None:
@@ -1862,6 +1864,9 @@ def da_oficina(
         suj = _sujeito_oficina(t.ticker, t.emissor, cp, cm)
         alvo_of = f"oficina:{tid}"
         v_fonte = f"v{versao}:{tese_hash[:12]}"
+        # Versão mais antiga que a já projetada (cópia defasada da Oficina): não retira, não
+        # reativa e não cria prazo; só entra no histórico como revisão anterior de chave conhecida.
+        desatualizada = versao < calendario.versao_oficina_projetada(c, tid)
 
         especificacoes: list[dict[str, Any]] = []
         if t.revisar_em is not None:
@@ -1930,9 +1935,12 @@ def da_oficina(
                 ref=esp["ref"],
             )
             # Se existia um catalisador retirado para exatamente o mesmo ID (versão posterior restaurou o prazo)
+            if desatualizada and not calendario._carregar_membros_chave(c, esp["chave"]):
+                res["desatualizados"] += 1
+                continue
             cid_candidato = cat.calcular_id()
             ja_row = c.execute("SELECT id FROM gc_catalisadores WHERE id = ?", (cid_candidato,)).fetchone()
-            if ja_row is not None and calendario._foi_retirado(c, cid_candidato, esp["chave"]):
+            if not desatualizada and ja_row is not None and calendario._foi_retirado(c, cid_candidato, esp["chave"]):
                 calendario.reativar_prazo_oficina(
                     c,
                     catalisador_id=cid_candidato,
@@ -1962,7 +1970,9 @@ def da_oficina(
                 vinculos_novos=[(alvo_of, esp["papel"])],
             )
             acao = r_rev["acao"]
-            if acao == "novo":
+            if desatualizada:
+                res["desatualizados"] += 1
+            elif acao == "novo":
                 res["novos"] += 1
                 res["ids"].append(r_rev["id"])
             elif acao == "remarcado":
@@ -1971,6 +1981,8 @@ def da_oficina(
             else:
                 res["existentes"] += 1
 
+        if desatualizada:
+            continue
         # Retira prazos que existiam em versão anterior desta tese e foram removidos na versão vigente
         anteriores_rows = c.execute(
             """SELECT m.catalisador, m.evento_chave
@@ -2039,11 +2051,29 @@ def anexar_oficial(
 ) -> str:
     """Anexa documento oficial (RI, setorial, SEC ou CVM IPE) conferindo o trecho literal e o SHA-256."""
     calendario.preparar(c)
-    if sinal_revisao != "cancelamento" and precisao != "dia":
-        raise ValueError(
-            "confirmação exige data expressa (precisão dia) no documento oficial; "
-            "mês, trimestre ou competência é janela e entra como inferido, com regra"
-        )
+    sinal_trecho = detectar_sinal_revisao(trecho)
+    if sinal_revisao == "cancelamento":
+        if sinal_trecho != "cancelamento":
+            raise ValueError(
+                "cancelamento exige trecho oficial que afirme o cancelamento; "
+                "cancelamento negado ou ausente no trecho não retira a data vigente"
+            )
+    else:
+        if precisao != "dia":
+            raise ValueError(
+                "confirmação exige data expressa (precisão dia) no documento oficial; "
+                "mês, trimestre ou competência é janela e entra como inferido, com regra"
+            )
+        if sinal_trecho == "cancelamento":
+            raise ValueError(
+                "o trecho oficial afirma cancelamento; anexe com sinal de cancelamento em vez de confirmar a data"
+            )
+        if not trecho_expressa_dia(trecho, data_inicio, data_fim):
+            raise ValueError(
+                f"o trecho oficial não escreve o dia declarado ({data_inicio.isoformat()}"
+                + (f" a {data_fim.isoformat()}" if data_fim != data_inicio else "")
+                + "); sem dia expresso no documento não há confirmação"
+            )
     if documento_sec is not None:
         ev = tev.registrar(
             c,

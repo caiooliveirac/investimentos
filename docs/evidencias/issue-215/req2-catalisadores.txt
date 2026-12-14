@@ -1,0 +1,5 @@
+$ uv run pytest -q tests/test_catalisadores.py
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+24 passed, 1 warning in 18.83s

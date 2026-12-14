@@ -19,7 +19,7 @@ from starlette.responses import HTMLResponse, PlainTextResponse, Response
 
 from .. import config, estudo
 from ..gestoras.catalisadores import banco as gcal
-from ..gestoras.catalisadores.modelo import formatar_intervalo
+from ..gestoras.catalisadores.modelo import formatar_intervalo, hoje_painel
 from ..gestoras.teses import banco as gtbanco
 from ..pesquisa import banco as pbanco
 from ..terminal import banco as tbanco
@@ -516,7 +516,7 @@ async def tela(request: Request) -> Response:
     if estado_q and estado_q not in ESTADOS_ROTULO:
         return PlainTextResponse("Estado inválido.", status_code=400)
     try:
-        hoje = date.fromisoformat(hoje_q) if hoje_q else date.today()
+        hoje = date.fromisoformat(hoje_q) if hoje_q else hoje_painel()
         de, ate = _janela_datas(janela_q, de_q, ate_q, hoje)
     except ValueError:
         return PlainTextResponse("Data inválida: use AAAA-MM-DD.", status_code=400)
@@ -754,7 +754,7 @@ async def detalhe(request: Request) -> Response:
         return PlainTextResponse("Catalisador inválido.", status_code=400)
     hoje_q = (request.query_params.get("hoje") or "").strip() or None
     try:
-        hoje = date.fromisoformat(hoje_q) if hoje_q else date.today()
+        hoje = date.fromisoformat(hoje_q) if hoje_q else hoje_painel()
     except ValueError:
         return PlainTextResponse("Data inválida: use AAAA-MM-DD.", status_code=400)
 

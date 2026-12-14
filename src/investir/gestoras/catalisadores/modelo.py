@@ -551,6 +551,37 @@ def detectar_sinal_revisao(texto: str) -> SinalRevisao:
     return "normal"
 
 
+def cancelamento_negado(texto: str) -> bool:
+    """Diz se o texto cita cancelamento só em forma negada ("não foi cancelada", "has not been cancelled")."""
+    if not texto or not _CANCELAMENTO_RE.search(texto):
+        return False
+    return not _afirma(_CANCELAMENTO_RE, texto)
+
+
+def trecho_expressa_dia(trecho: str, data_inicio: date, data_fim: date) -> bool:
+    """Diz se o trecho oficial escreve o dia declarado (início e fim), e não só mês, trimestre ou competência.
+
+    Aceita a data civil escrita no trecho ou, quando o trecho traz hora com fuso, também o dia
+    correspondente em `America/Bahia` (virada de data entre fusos).
+    """
+    dias: set[date] = set()
+    for ini, fim, prec in parse_intervalos_texto(trecho or ""):
+        if prec != "dia":
+            continue
+        if (ini, fim) == (data_inicio, data_fim):
+            return True
+        dias.update((ini, fim))
+    inst = parse_instante_texto(trecho or "")
+    if inst:
+        try:
+            dt_inst, _, d_local, _, _ = parse_instante_iso(inst)
+        except ValueError:
+            dt_inst = None
+        if dt_inst is not None:
+            dias.update((d_local, hoje_painel(dt_inst)))
+    return data_inicio in dias and data_fim in dias
+
+
 def _slug_curto(texto: str, max_len: int = 64) -> str:
     s = re.sub(r"[^a-z0-9]+", "-", sem_acento(texto or "").lower()).strip("-")
     return s[:max_len].rstrip("-")
