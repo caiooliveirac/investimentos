@@ -840,3 +840,150 @@ def test_mcp_documentos_somente_leitura_sem_verbo_de_execucao(tmp_path, monkeypa
     assert _SENTINELA_DOC not in json.dumps(inc, ensure_ascii=False)
     assert (home / "pesquisa" / "pesquisa.sqlite").read_bytes() == antes
     assert _arquivos(home / "pesquisa") == arvore
+
+
+def _sem_ordem_voz(payload: dict) -> None:
+    import re as _re
+    texto = json.dumps(payload, ensure_ascii=False).lower()
+    texto = texto.replace("não é recomendação", "")
+    assert not _re.search(r"\b(compre|comprar|venda|vender|recomendamos|ordem de compra)\b", texto)
+
+
+def _gravar_investigacao(ct, inv: int, conteudo: dict) -> None:
+    ct.execute(
+        "INSERT INTO investigacoes VALUES (?,?,?,?,?,?)",
+        (inv, f"h{inv}", "Recorte de teste", "{}", "2026-12-01T00:00:00+00:00", "v1"),
+    )
+    ct.execute(
+        "INSERT INTO resultados VALUES (?,?,?,?)",
+        (inv, "2026-12-01T00:00:00+00:00", json.dumps(conteudo, ensure_ascii=False), f"r{inv}"),
+    )
+    ct.commit()
+
+
+def test_resumo_para_voz_catalisadores_confirmado_inferido_lacuna_e_escopo(base, entrada):
+    """Briefing compartilhado: estado, data, fonte e lacuna, no escopo da investigação."""
+    from datetime import timedelta
+
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.gestoras.catalisadores import modelo
+    from investir.terminal import investigacoes
+
+    ct, cp = base
+    hoje = date.today()
+    blocos = {"o_que_mudou", "por_que_importa", "o_que_investigar", "lacunas"}
+
+    vazio = investigacoes.resumo_para_voz(ct, None, "2000-01-01")
+    assert set(vazio["blocos"]) == blocos
+    assert vazio["catalisadores"]["situacao"] == "tabelas_ausentes"
+    assert vazio["catalisadores"]["eventos"] == []
+    assert len(vazio["fala"]) <= 400 and vazio["fala"].endswith("Não é recomendação.")
+    assert "calendário ainda não preparado" in vazio["fala"]
+    _sem_ordem_voz(vazio)
+
+    ausente = investigacoes.resumo_para_voz(ct, 99)
+    assert ausente == {"id": 99, "fala": ausente["fala"]} and "99" in ausente["fala"]
+
+    def prova(fonte, trecho, url):
+        sha = artefatos.registrar(cp, url, fonte, trecho.encode(), "text/plain")
+        ev = evidencia.registrar(ct, entrada.model_copy(update={
+            "fonte": fonte, "sha256": sha, "trecho": trecho, "ancora": None,
+            "publicado_em": date(2026, 11, 1), "as_of": date(2026, 11, 1),
+        }), cp)
+        assert ev.trecho_conferido
+        return ev.id
+
+    ev_cvm = prova("cvm", "AGO em trinta dias.", "https://dados.cvm.gov.br/doc/voz-cvm.txt")
+    ev_sec = prova("sec", "Form 10-K in ninety days.", "https://www.sec.gov/Archives/edgar/data/789019/voz-sec.txt")
+    dia_conf = hoje + timedelta(days=30)
+    dia_inf = hoje + timedelta(days=50)
+    dia_sec = hoje + timedelta(days=80)
+    dia_macro = hoje + timedelta(days=110)
+    dia_venc = hoje - timedelta(days=40)
+    gcal.registrar(ct, modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="assembleia", descricao="AGO da tese",
+        data_inicio=dia_conf, data_fim=dia_conf, precisao="dia", origem="ipe",
+    ), "confirmado", ev_cvm, "teste")
+    gcal.registrar(ct, modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="checagem", descricao="Prazo do falsificador",
+        data_inicio=dia_inf, data_fim=dia_inf, precisao="dia", origem="falsificador",
+        regra="checar_ate:oficina:1:revisao",
+    ), "inferido", None, "teste")
+    gcal.registrar(ct, modelo.Catalisador(
+        sujeito="empresa:sec:0000789019", ticker="MSFT", tipo="resultado", descricao="10-K da SEC",
+        data_inicio=dia_sec, data_fim=dia_sec, precisao="dia", origem="sec",
+    ), "confirmado", ev_sec, "teste")
+    gcal.registrar(ct, modelo.Catalisador(
+        sujeito="macro:copom", tipo="macro", descricao="Decisão isolada do Copom",
+        data_inicio=dia_macro, data_fim=dia_macro, precisao="dia", origem="setorial",
+        regra="prazo_regulatorio:copom",
+    ), "inferido", None, "teste")
+    gcal.registrar(ct, modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado", descricao="ITR vencido sem prova",
+        data_inicio=dia_venc, data_fim=dia_venc, precisao="dia", origem="ipe",
+        regra="prazo_regulatorio:cvm_80",
+    ), "inferido", None, "teste")
+    ct.commit()
+
+    voz = investigacoes.resumo_para_voz(ct, None, "2000-01-01")
+    assert set(voz["blocos"]) == blocos
+    assert len(voz["fala"]) <= 400 and voz["fala"].endswith("Não é recomendação.")
+    cat = voz["catalisadores"]
+    assert cat["situacao"] in ("ok", "parcial")
+    fontes = {ev["fonte"] for ev in cat["eventos"]}
+    estados = {ev["estado"] for ev in cat["eventos"]}
+    sujeitos = {ev["sujeito"] for ev in cat["eventos"]}
+    assert "CVM IPE" in fontes and "SEC EDGAR" in fontes and "prazo de falsificador" in fontes
+    assert "Confirmado" in estados and "Inferido" in estados
+    assert "WEGE3" in sujeitos and "MSFT" in sujeitos and "macro:copom" in sujeitos
+    assert "ITR vencido sem prova" not in json.dumps(cat["eventos"], ensure_ascii=False)
+    assert any("sem confirmação" in lac["mensagem"] for lac in cat["lacunas"])
+    assert "Confirmado" in voz["fala"] and "Inferido" in voz["fala"] and "CVM IPE" in voz["fala"]
+    assert modelo.formatar_intervalo(dia_conf, dia_conf, "dia") in voz["fala"]
+    _sem_ordem_voz(voz)
+
+    _gravar_investigacao(ct, 7, {
+        "conclusao": "triagem_fechada",
+        "candidatos": [{"ticker": "WEGE3", "id": "cvm:5410", "motivos": [{"detalhe": "receita do piloto"}]}],
+        "lacunas": [{"pergunta": "Falta o prazo do falsificador de margem."}],
+    })
+    recorte = investigacoes.resumo_para_voz(ct, 7)
+    assert set(recorte["blocos"]) == blocos and recorte["id"] == 7
+    assert len(recorte["fala"]) <= 400 and recorte["fala"].endswith("Não é recomendação.")
+    sujeitos_inv = {ev["sujeito"] for ev in recorte["catalisadores"]["eventos"]}
+    assert "WEGE3" in sujeitos_inv and "MSFT" not in sujeitos_inv and "macro:copom" not in sujeitos_inv
+    assert "10-K da SEC" not in recorte["fala"] and "Decisão isolada do Copom" not in recorte["fala"]
+    _sem_ordem_voz(recorte)
+
+    _gravar_investigacao(ct, 8, {
+        "conclusao": "sem_candidatos",
+        "candidatos": [],
+        "lacunas": [{"pergunta": "Nenhum emissor no recorte."}],
+    })
+    fora = investigacoes.resumo_para_voz(ct, 8)
+    assert fora["catalisadores"]["situacao"] == "sem_escopo"
+    assert fora["catalisadores"]["eventos"] == []
+    assert "AGO da tese" not in fora["fala"] and "MSFT" not in fora["fala"] and "WEGE3" not in fora["fala"]
+    assert "nada fora desse escopo" in fora["fala"]
+    _sem_ordem_voz(fora)
+
+    async def _mcp():
+        r = await server.mcp.call_tool("resumo_para_voz", {"desde": "2000-01-01"})
+        bruto = r[0][0].text if isinstance(r, tuple) else r[0].text
+        return json.loads(bruto)
+
+    via_mcp = asyncio.run(_mcp())
+    assert set(via_mcp["blocos"]) == blocos
+    assert via_mcp["catalisadores"]["situacao"] == voz["catalisadores"]["situacao"]
+    assert any(ev["fonte"] == "SEC EDGAR" and ev["estado"] == "Confirmado" for ev in via_mcp["catalisadores"]["eventos"])
+    assert len(via_mcp["fala"]) <= 400
+
+    ct.execute("DROP TABLE gc_estados")
+    ct.commit()
+    quebrado = investigacoes.resumo_para_voz(ct, None, "2000-01-01")
+    assert set(quebrado["blocos"]) == blocos
+    assert quebrado["catalisadores"]["situacao"] == "ilegivel"
+    assert quebrado["catalisadores"]["eventos"] == []
+    assert "ilegível" in quebrado["fala"] and len(quebrado["fala"]) <= 400
+    assert quebrado["blocos"]["o_que_mudou"]
+    _sem_ordem_voz(quebrado)

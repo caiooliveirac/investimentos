@@ -8,6 +8,7 @@ Cada etapa é gravada uma vez, ao terminar, com início, fim, latência, modo, m
 """
 
 import json
+import sqlite3
 import time
 from contextlib import ExitStack
 from datetime import date, datetime
@@ -465,8 +466,134 @@ def _curto(s: str, n: int) -> str:
     return s if len(s) <= n else s[: n - 1].rstrip() + "…"
 
 
+_ORIGEM_VOZ = {
+    "ipe": "CVM IPE",
+    "sec": "SEC EDGAR",
+    "ri": "RI oficial",
+    "gestora": "carta de gestora",
+    "falsificador": "prazo de falsificador",
+    "setorial": "calendário oficial",
+}
+
+_SITUACAO_VOZ = {
+    "banco_ausente": "Catalisadores: calendário ausente neste terminal",
+    "tabelas_ausentes": "Catalisadores: calendário ainda não preparado",
+    "sem_dados": "Catalisadores: nenhum evento registrado",
+    "sem_prova": "Catalisadores: falta prova na última leitura",
+    "sem_eventos_futuros": "Catalisadores: nenhum evento futuro",
+    "sem_escopo": "Catalisadores: a investigação não lista emissor; nada fora desse escopo entra no briefing",
+    "ilegivel": "Catalisadores: calendário ilegível",
+}
+
+
+def _sujeitos_investigacao(res: dict) -> list[str]:
+    """Emissores e tickers da investigação. Lista vazia significa escopo vazio, não o calendário inteiro."""
+    vistos: list[str] = []
+
+    def add(valor) -> None:
+        if not isinstance(valor, str):
+            return
+        texto = valor.strip()
+        if texto and texto not in vistos:
+            vistos.append(texto)
+
+    for cand in res.get("candidatos") or []:
+        if not isinstance(cand, dict):
+            continue
+        add(cand.get("ticker"))
+        ident = cand.get("id") or cand.get("emissor") or ""
+        add(ident)
+        if isinstance(ident, str) and ident.startswith(("cvm:", "sec:")):
+            add("empresa:" + ident)
+        elif isinstance(ident, str) and ident.startswith("empresa:"):
+            add(ident)
+    return vistos
+
+
+def _linha_evento_voz(ev: dict) -> dict:
+    estado = ev.get("status_exibicao") or ev.get("estado") or ""
+    data = ev.get("intervalo_fmt") or ev.get("data_inicio") or ""
+    origem = _ORIGEM_VOZ.get(ev.get("origem") or "", ev.get("origem") or "fonte não declarada")
+    sujeito = ev.get("ticker") or ev.get("sujeito") or ""
+    return {
+        "id": ev.get("id"),
+        "estado": estado,
+        "data": data,
+        "fonte": origem,
+        "sujeito": sujeito,
+        "descricao": _curto(ev.get("descricao") or "", 80),
+    }
+
+
+def _catalisadores_voz(c, sujeitos: list[str] | None) -> dict:
+    """Próximos eventos em linguagem de acompanhamento. `sujeitos=[]` não alarga para o calendário inteiro."""
+    from ..gestoras.catalisadores import banco as gcal
+
+    if sujeitos is not None and not sujeitos:
+        return {
+            "situacao": "sem_escopo",
+            "eventos": [],
+            "lacunas": [{"mensagem": "A investigação não tem emissor no escopo.", "fonte": None}],
+            "fala": _SITUACAO_VOZ["sem_escopo"],
+        }
+    try:
+        prox = gcal.proximos_eventos(c, sujeitos=sujeitos, horizonte_dias=180, limite=5, incluir_macro=sujeitos is None)
+    except sqlite3.Error:
+        return {
+            "situacao": "ilegivel",
+            "eventos": [],
+            "lacunas": [{"mensagem": "Não foi possível ler o calendário.", "fonte": None}],
+            "fala": _SITUACAO_VOZ["ilegivel"],
+        }
+    eventos = [_linha_evento_voz(ev) for ev in prox.get("eventos") or []]
+    lacunas = []
+    for lac in prox.get("lacunas") or []:
+        if not isinstance(lac, dict):
+            continue
+        msg = lac.get("mensagem") or lac.get("tipo")
+        if msg:
+            lacunas.append({"mensagem": _curto(str(msg), 160), "fonte": lac.get("fonte")})
+    vencidos = prox.get("vencidos_sem_confirmacao") or []
+    if vencidos:
+        lacunas.append({
+            "mensagem": f"{len(vencidos)} prazo(s) vencido(s), sem confirmação",
+            "fonte": None,
+        })
+    situacao = prox.get("situacao") or "sem_dados"
+    if eventos:
+        partes = [f"{ev['estado']} {ev['data']} ({ev['fonte']}, {ev['sujeito']})" for ev in eventos[:2]]
+        fala = "Catalisadores: " + "; ".join(partes)
+    else:
+        fala = _SITUACAO_VOZ.get(situacao, "Catalisadores: nenhum próximo evento")
+    if lacunas:
+        fala += ". Lacuna: " + _curto(lacunas[0]["mensagem"], 70)
+    return {"situacao": situacao, "eventos": eventos, "lacunas": lacunas, "fala": fala}
+
+
+def _montar_fala(blocos: dict, extra: str) -> str:
+    nucleo = (
+        f"{_curto(blocos['o_que_mudou'], 90)}. Importa: {_curto(blocos['por_que_importa'], 80)}. "
+        f"Investigar: {_curto(blocos['o_que_investigar'], 48)}. Lacuna: {_curto(blocos['lacunas'], 60)}."
+    )
+    extra = " ".join((extra or "").split())
+    if extra:
+        if not extra.endswith("."):
+            extra += "."
+        nucleo = f"{nucleo} {extra}"
+    sufixo = " Não é recomendação."
+    if len(nucleo) + len(sufixo) <= 400:
+        return nucleo + sufixo
+    limite = 400 - len(sufixo)
+    return nucleo[: limite - 1].rstrip() + "…" + sufixo
+
+
 def resumo_para_voz(c, inv: int | None = None, desde: str | None = None) -> dict:
-    """Texto curto: o que mudou, por que importa, o que investigar, lacunas. Sem verbo de execução."""
+    """Texto curto: o que mudou, por que importa, o que investigar, lacunas e próximos catalisadores.
+
+    As chaves `id`, `blocos` e `fala` permanecem. `catalisadores` acrescenta estado, data, fonte e lacunas.
+    Com investigação, o calendário fica no escopo dos emissores dela. Sem verbo de ordem.
+    """
+    sujeitos: list[str] | None
     if inv is not None:
         res = resultado(c, inv)
         if res is None:
@@ -478,13 +605,27 @@ def resumo_para_voz(c, inv: int | None = None, desde: str | None = None) -> dict
         investigar = ", ".join(x["ticker"] for x in cands[:3]) or "ampliar o universo ou os dados"
         lacuna = res["lacunas"][0]["pergunta"] if res["lacunas"] else "nenhuma"
         blocos = {"o_que_mudou": mudou, "por_que_importa": importa, "o_que_investigar": investigar, "lacunas": lacuna}
+        sujeitos = _sujeitos_investigacao(res)
     else:
         b = briefing(c, desde)
         blocos = b["blocos"]
-    fala = (f"{_curto(blocos['o_que_mudou'], 90)}. Importa: {_curto(blocos['por_que_importa'], 100)}. "
-            f"Investigar: {_curto(blocos['o_que_investigar'], 60)}. Lacuna: {_curto(blocos['lacunas'], 80)}. "
-            "Não é recomendação.")
-    return {"id": inv, "blocos": blocos, "fala": fala[:400]}
+        sujeitos = None
+    try:
+        pacote = _catalisadores_voz(c, sujeitos)
+    except (sqlite3.Error, OSError, ValueError, TypeError):
+        pacote = {
+            "situacao": "ilegivel",
+            "eventos": [],
+            "lacunas": [{"mensagem": "Não foi possível ler o calendário.", "fonte": None}],
+            "fala": _SITUACAO_VOZ["ilegivel"],
+        }
+    fala = _montar_fala(blocos, pacote["fala"])
+    return {
+        "id": inv,
+        "blocos": blocos,
+        "fala": fala,
+        "catalisadores": {"situacao": pacote["situacao"], "eventos": pacote["eventos"], "lacunas": pacote["lacunas"]},
+    }
 
 
 def briefing(c, desde: str | None = None) -> dict:

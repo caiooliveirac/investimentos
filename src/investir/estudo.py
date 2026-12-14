@@ -111,3 +111,241 @@ def todas(home: Path | None = None) -> list[dict]:
         for c in (mem, ofi):
             if c is not None:
                 c.close()
+
+
+def _emissao_valida(emissor: str | None) -> bool:
+    if not emissor:
+        return False
+    if emissor.startswith("cvm:"):
+        return emissor.removeprefix("cvm:").isdigit() and len(emissor) > 4
+    if emissor.startswith("sec:"):
+        return len(emissor.removeprefix("sec:")) == 10 and emissor.removeprefix("sec:").isdigit()
+    return False
+
+
+def _prazo_verificavel(tese) -> bool:
+    if tese.revisar_em is not None:
+        return True
+    if any(p.checar_ate is not None for p in tese.premissas):
+        return True
+    return any(i.checar_ate is not None for i in tese.invalidacoes)
+
+
+def _empresas_conhecidas(home: Path) -> tuple[set[str], set[str]]:
+    """Tickers e ids `cvm:`/`sec:` que existem em emissor ou nó de empresa.
+
+    Falha de leitura não inventa resolução: a fonte que falhou não entra no conjunto.
+    """
+    import json
+
+    tickers: set[str] = set()
+    ids: set[str] = set()
+
+    def _somar_tickers(bruto) -> None:
+        try:
+            lista = json.loads(bruto or "[]")
+        except (TypeError, ValueError):
+            return
+        for tk in lista:
+            if isinstance(tk, str) and tk.strip():
+                tickers.add(tk.strip().upper())
+
+    def _somar_id(valor) -> None:
+        if isinstance(valor, str) and _emissao_valida(valor):
+            ids.add(valor)
+
+    cp = None
+    try:
+        from .pesquisa import banco as pbanco
+        cp = pbanco.abrir_leitura(home / "pesquisa" / "pesquisa.sqlite")
+        if cp is not None:
+            for r in cp.execute("SELECT id, tickers FROM emissores"):
+                _somar_id(r["id"])
+                _somar_tickers(r["tickers"])
+    except (sqlite3.Error, OSError, TypeError):
+        pass
+    finally:
+        if cp is not None:
+            cp.close()
+
+    ct = None
+    try:
+        from .terminal import banco as tbanco
+        ct = tbanco.abrir_leitura(home / "terminal" / "terminal.sqlite")
+        if ct is not None:
+            for r in ct.execute("SELECT id, emissor, tickers FROM nos WHERE tipo='empresa'"):
+                _somar_id(r["emissor"])
+                _somar_tickers(r["tickers"])
+                ident = str(r["id"] or "")
+                if ident.startswith("empresa:"):
+                    _somar_id(ident.removeprefix("empresa:"))
+    except (sqlite3.Error, OSError, TypeError):
+        pass
+    finally:
+        if ct is not None:
+            ct.close()
+    return tickers, ids
+
+
+def _vinculos_oficina(home: Path) -> set[str]:
+    """Alvos `oficina:<id>` já gravados no calendário. Erro de leitura devolve conjunto vazio."""
+    ct = None
+    try:
+        from .terminal import banco as tbanco
+        ct = tbanco.abrir_leitura(home / "terminal" / "terminal.sqlite")
+        if ct is None:
+            return set()
+        rows = ct.execute(
+            "SELECT DISTINCT alvo FROM gc_vinculos WHERE alvo LIKE 'oficina:%'"
+        ).fetchall()
+    except (sqlite3.Error, OSError, TypeError):
+        return set()
+    finally:
+        if ct is not None:
+            ct.close()
+    return {str(r["alvo"]) for r in rows}
+
+
+def adocao_catalisadores(home: Path | None = None) -> dict:
+    """Sinal de tese real em acompanhamento para o menu de Catalisadores.
+
+    Positivo só com registro efetivado (`registrado` e evento na memória) da versão
+    vigente da Oficina, e com prazo verificável ou vínculo sustentado: ticker resolvido,
+    emissor `cvm:`/`sec:` que existe no cadastro, ou alvo `oficina:<id>` no calendário.
+    Código de emissor escrito na tese sem essa resolução não conta. Rascunho, pedido,
+    registro de versão antiga, semente do grafo e evento macro não entram. Erro de leitura não adota.
+    """
+    home = home or config.home(criar=False)
+    oculto = (
+        "O menu de Catalisadores fica oculto até a versão vigente de uma tese da Oficina "
+        "ter registro efetivado, com vínculo de emissor ou prazo verificável. "
+        "Rascunho, semente do grafo, evento macro isolado e artefato de demonstração "
+        "em outro ambiente não comprovam acompanhamento."
+    )
+    base = {"adotado": False, "leitura": "ausente", "motivo": oculto, "teses": []}
+    p = home / "teses" / "teses.sqlite"
+    if not p.is_file():
+        return base
+    c = None
+    try:
+        c = _ro(p)
+        if c is None:
+            return base | {
+                "leitura": "erro",
+                "motivo": "Não foi possível ler a oficina de teses. O menu de Catalisadores permanece oculto.",
+            }
+        from .teses import oficina
+        itens = oficina.listar(c)
+    except (sqlite3.Error, OSError, ValueError, TypeError, RecursionError):
+        return base | {
+            "leitura": "erro",
+            "motivo": "A leitura do acompanhamento falhou. O menu de Catalisadores permanece oculto.",
+        }
+    finally:
+        if c is not None:
+            c.close()
+
+    try:
+        resolvidos, emissores = _empresas_conhecidas(home)
+        ligados = _vinculos_oficina(home)
+    except (sqlite3.Error, OSError, ValueError, TypeError, RecursionError):
+        return base | {
+            "leitura": "erro",
+            "motivo": "A leitura do vínculo da tese falhou. O menu de Catalisadores permanece oculto.",
+        }
+
+    adotadas = []
+    for item in itens:
+        reg = item.get("registro") or {}
+        if reg.get("tipo") != "registrado" or not reg.get("evento_id"):
+            continue
+        if reg.get("versao_hash") != item.get("hash"):
+            continue
+        tese = item["tese"]
+        ticker = (tese.ticker or "").upper()
+        emissor = tese.emissor if _emissao_valida(tese.emissor) else None
+        vinculo = (ticker in resolvidos) or (emissor in emissores) or (f"oficina:{item['id']}" in ligados)
+        if not (_prazo_verificavel(tese) or vinculo):
+            continue
+        adotadas.append({
+            "id": item["id"],
+            "ticker": ticker,
+            "titulo": tese.titulo,
+            "versao": item["versao"],
+            "hash": item["hash"],
+            "prazo": _prazo_verificavel(tese),
+            "vinculo": vinculo,
+        })
+    if not adotadas:
+        return base | {
+            "leitura": "ok",
+            "motivo": (
+                "A oficina não tem versão vigente com registro efetivado e vínculo ou prazo verificável. "
+                "Rascunho não conta como acompanhamento."
+            ),
+        }
+    n = len(adotadas)
+    return {
+        "adotado": True,
+        "leitura": "ok",
+        "motivo": f"{n} tese(s) da Oficina na versão vigente com registro efetivado.",
+        "teses": adotadas,
+    }
+
+
+def leitura_calendario(home: Path | None = None) -> dict:
+    """Diz se o calendário de catalisadores abre em leitura. Não grava e não cria arquivo."""
+    home = home or config.home(criar=False)
+    p = home / "terminal" / "terminal.sqlite"
+    if not p.is_file():
+        return {
+            "ok": False,
+            "situacao": "banco_ausente",
+            "motivo": "O banco do terminal ainda não existe neste servidor; nenhum catalisador foi coletado.",
+        }
+    c = None
+    try:
+        from .gestoras.catalisadores import banco as gcal
+        from .terminal import banco as tbanco
+        c = tbanco.abrir_leitura(p)
+        if c is None:
+            return {
+                "ok": False,
+                "situacao": "ilegivel",
+                "motivo": "O arquivo do terminal existe, mas está ilegível. Nenhum evento foi inventado.",
+            }
+        if not gcal.tabelas_existem(c):
+            return {
+                "ok": False,
+                "situacao": "tabelas_ausentes",
+                "motivo": "As tabelas de catalisadores ainda não foram preparadas neste servidor.",
+            }
+        gcal.proximos_eventos(c, limite=1)
+    except (sqlite3.Error, OSError, ValueError, TypeError, RecursionError):
+        return {
+            "ok": False,
+            "situacao": "ilegivel",
+            "motivo": "A leitura do calendário falhou. Nenhum evento foi inventado.",
+        }
+    finally:
+        if c is not None:
+            c.close()
+    return {"ok": True, "situacao": "ok", "motivo": "Leitura do calendário disponível."}
+
+
+def menu_catalisadores_visivel(home: Path | None = None) -> bool:
+    """Entrada do menu só com leitura do calendário e tese vigente registrada.
+
+    Ausência ou erro de qualquer uma das duas leituras mantém a entrada oculta.
+    """
+    try:
+        home = home or config.home(criar=False)
+        if not (home / "teses" / "teses.sqlite").is_file():
+            return False
+        if not (home / "terminal" / "terminal.sqlite").is_file():
+            return False
+        if not adocao_catalisadores(home).get("adotado"):
+            return False
+        return bool(leitura_calendario(home).get("ok"))
+    except (sqlite3.Error, OSError, ValueError, TypeError, RecursionError):
+        return False

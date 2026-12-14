@@ -312,8 +312,10 @@ def terminal_demo(home, _terminal_demo_base):
 def test_navegacao_tem_as_nove_areas(painel):
     html = painel.get("/").text
     nav = html[html.index('<nav class="nav">'):html.index("</nav>")]
-    for nome in ("Radar", "Explorador", "Empresas", "Teses", "Gestoras", "Catalisadores", "Laboratório", "Patrimônio", "Research Desk"):
+    # Sem tese vigente registrada, Catalisadores fica fora do menu. As outras áreas permanecem.
+    for nome in ("Radar", "Explorador", "Empresas", "Teses", "Gestoras", "Laboratório", "Patrimônio", "Research Desk"):
         assert f">{nome}</a>" in nav
+    assert ">Catalisadores</a>" not in nav
     assert 'href="/" aria-current=page>Patrimônio' in nav
     assert 'class="subnav"' in html and 'href="/memoria"' in html and 'href="/dados"' in html  # Hoje · Meus dados · Memória · Política
     assert 'aria-current=page>Empresas' in painel.get("/mercado").text
@@ -2565,9 +2567,9 @@ def test_menu_movel_css_sem_rolagem_escondida_e_subnav_meus_dados(painel):
     # Em telas estreitas, o cabeçalho deixa de ser sticky para não cobrir a leitura.
     assert _re.search(r"@media\s*\(max-width:\s*960px\)[^{]*\{[^}]*\.topo\s*\{\s*position:\s*static;\s*\}", css, _re.S)
 
-    # Todas as 9 áreas presentes em / e em /dados, sem JavaScript novo.
+    # Sem adoção, Catalisadores sai do menu; as outras áreas e o layout móvel permanecem.
     areas_esperadas = ("Radar", "Explorador", "Empresas", "Teses", "Gestoras",
-                       "Catalisadores", "Laboratório", "Patrimônio", "Research Desk")
+                       "Laboratório", "Patrimônio", "Research Desk")
     for rota in ("/", "/dados", "/memoria", "/politica"):
         html = painel.get(rota).text
         assert "<script" not in html.replace(PWA_JS, "")
@@ -3103,3 +3105,350 @@ def test_ficha_operationalerror_em_versoes_nao_vira_500(painel, home, monkeypatc
     assert "Mudanças em documentos oficiais" not in r.text
     assert "schema antigo" not in r.text
     assert _arvore(home / "pesquisa") == antes
+
+
+# ------------------------------------------------------------------ catalisadores no menu, na rota e no detalhe (issue 206)
+AREAS_SEM_CAT = (
+    "Radar", "Explorador", "Empresas", "Teses", "Gestoras",
+    "Laboratório", "Patrimônio", "Research Desk",
+)
+AREAS_COM_CAT = AREAS_SEM_CAT[:5] + ("Catalisadores",) + AREAS_SEM_CAT[5:]
+
+
+def _nomes_nav(html: str) -> tuple[str, ...]:
+    import re as _re
+    nav = html[html.index('<nav class="nav">'):html.index("</nav>")]
+    return tuple(_re.findall(r">([^<>]+)</a>", nav))
+
+
+def _tese_oficina(ticker="WEGE3", *, emissor=None, prazo=True, registrar=True, resumo="Versão vigente com prazo."):
+    from investir.teses import oficina as O
+    from investir.teses.modelo import TeseGuiada
+
+    tese = TeseGuiada(
+        ticker=ticker,
+        emissor=emissor,
+        titulo="Tese de acompanhamento",
+        gestora="Casa",
+        resumo=resumo,
+        revisar_em=date(2027, 6, 30) if prazo else None,
+    )
+    c = O.abrir()
+    try:
+        tid = O.criar(c, tese, "teste")
+        if registrar:
+            atual = O.ultima(c, tid)
+            O.anotar_registro(c, tid, atual["hash"], "registrado", 1, "efetivado")
+        return tid, tese
+    finally:
+        c.close()
+
+
+def _sem_ordem(html: str) -> None:
+    import re as _re
+    texto = _re.sub(r"<[^>]+>", " ", html).lower()
+    texto = texto.replace("não é recomendação de compra ou venda", "")
+    assert not _re.search(r"\b(compre|comprar|venda|vender|recomendamos)\b", texto)
+
+
+def test_menu_catalisadores_oculto_sem_adocao(painel, home):
+    """Rascunho, semente, macro, versão antiga e outro ambiente não abrem o menu."""
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.gestoras.catalisadores import modelo
+    from investir.terminal import banco as tbanco
+    from investir.teses import oficina as O
+
+    assert _nomes_nav(painel.get("/").text) == AREAS_SEM_CAT
+    vazio = painel.get("/catalisadores")
+    assert vazio.status_code == 200
+    assert "Nenhum catalisador registrado ainda" in vazio.text
+    assert "confirmadas" in vazio.text and "inferidas" in vazio.text
+    assert "menu" in vazio.text.lower()
+    _sem_ordem(vazio.text)
+
+    ct = tbanco.conectar()
+    gcal.preparar(ct)
+    gcal.registrar(ct, modelo.Catalisador(
+        sujeito="macro:copom", tipo="macro", descricao="Decisão isolada do Copom",
+        data_inicio=date(2027, 3, 18), data_fim=date(2027, 3, 18), precisao="dia",
+        origem="setorial", regra="prazo_regulatorio:copom",
+    ), "inferido", None, "teste")
+    ct.execute(
+        "INSERT INTO nos (id, tipo, nome, tickers, criado_em) VALUES (?,?,?,?,?)",
+        ("tema:semente-grafo", "tema", "Semente do grafo", "[]", "2026-01-01T00:00:00+00:00"),
+    )
+    ct.commit()
+    ct.close()
+    assert _nomes_nav(painel.get("/dados").text) == AREAS_SEM_CAT
+    macro = painel.get("/catalisadores", params={"hoje": "2026-12-13", "janela": "todos"})
+    assert macro.status_code == 200 and "Decisão isolada do Copom" in macro.text
+    assert "Inferido" in macro.text and "Catalisadores" not in _nomes_nav(macro.text)
+
+    _tese_oficina(registrar=False, prazo=True)
+    assert _nomes_nav(painel.get("/").text) == AREAS_SEM_CAT
+
+    c = O.abrir()
+    try:
+        from investir.teses.modelo import TeseGuiada
+        tid = O.criar(c, TeseGuiada(
+            ticker="RENT3", titulo="Rascunho que virou versão nova", gestora="Casa",
+            resumo="Versão um registrada.", revisar_em=date(2027, 1, 15),
+        ), "teste")
+        v1 = O.ultima(c, tid)
+        O.anotar_registro(c, tid, v1["hash"], "registrado", 4, "efetivado")
+        O.salvar(c, tid, TeseGuiada(
+            ticker="RENT3", titulo="Rascunho que virou versão nova", gestora="Casa",
+            resumo="Versão dois ainda é rascunho.", revisar_em=date(2027, 8, 1),
+        ), "teste")
+    finally:
+        c.close()
+    assert _nomes_nav(painel.get("/").text) == AREAS_SEM_CAT
+
+    outro = home / "ambiente-separado"
+    outro.mkdir()
+    fora = O.abrir(outro / "teses.sqlite")
+    try:
+        from investir.teses.modelo import TeseGuiada
+        tid = O.criar(fora, TeseGuiada(
+            ticker="TOTS3", emissor="cvm:19992", titulo="Demonstração fora do home",
+            gestora="Casa", resumo="Não é a oficina deste servidor.", revisar_em=date(2027, 5, 1),
+        ), "teste")
+        v = O.ultima(fora, tid)
+        O.anotar_registro(fora, tid, v["hash"], "registrado", 9, "efetivado")
+    finally:
+        fora.close()
+    assert _nomes_nav(painel.get("/").text) == AREAS_SEM_CAT
+
+    ped = O.abrir()
+    try:
+        from investir.teses.modelo import TeseGuiada
+        tid = O.criar(ped, TeseGuiada(
+            ticker="PETR4", titulo="Só pedido", gestora="Casa", resumo="Pedido ainda não efetivado.",
+            revisar_em=date(2027, 4, 1),
+        ), "teste")
+        O.pedir_registro(ped, tid, "teste")
+    finally:
+        ped.close()
+    assert _nomes_nav(painel.get("/").text) == AREAS_SEM_CAT
+
+
+def test_menu_volta_so_com_leitura_e_registro_vigente(painel, home):
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.terminal import banco as tbanco
+
+    _tese_oficina(emissor="cvm:5410", prazo=False, registrar=True, resumo="Sem prazo e sem ticker resolvido.")
+    # Ticker WEGE3 ainda não está em emissor nenhum: o registro sozinho não adota.
+    ct = tbanco.conectar()
+    gcal.preparar(ct)
+    ct.close()
+    assert _nomes_nav(painel.get("/").text) == AREAS_SEM_CAT
+
+    # Prazo verificável na versão vigente registrada, com calendário legível.
+    from investir.teses import oficina as O
+    from investir.teses.modelo import TeseGuiada
+    c = O.abrir()
+    try:
+        itens = O.listar(c)
+        alvo = next(i for i in itens if i["tese"].ticker == "WEGE3")
+        O.salvar(c, alvo["id"], TeseGuiada(
+            ticker="WEGE3", emissor="cvm:5410", titulo="Tese de acompanhamento", gestora="Casa",
+            resumo="Agora com prazo verificável.", revisar_em=date(2027, 6, 30),
+        ), "teste", base_n=alvo["versao"])
+        atual = O.ultima(c, alvo["id"])
+        O.anotar_registro(c, alvo["id"], atual["hash"], "registrado", 2, "efetivado")
+    finally:
+        c.close()
+    assert _nomes_nav(painel.get("/").text) == AREAS_COM_CAT
+    assert _nomes_nav(painel.get("/dados").text) == AREAS_COM_CAT
+
+    # Calendário ilegível esconde de novo, e a rota direta explica.
+    banco = home / "terminal" / "terminal.sqlite"
+    banco.write_bytes(b"nao e sqlite")
+    for suf in ("-wal", "-shm"):
+        extra = Path(str(banco) + suf)
+        if extra.exists():
+            extra.unlink()
+    assert ">Catalisadores</a>" not in painel.get("/").text
+    ruim = painel.get("/catalisadores")
+    assert ruim.status_code == 200
+    assert "ilegível" in ruim.text and "Nenhum catalisador registrado ainda" in ruim.text
+    _sem_ordem(ruim.text)
+
+
+def test_catalisadores_rota_access_dados_vinculos_escape_e_legado(painel, cliente, chave, home):
+    import hashlib
+    import re as _re
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.gestoras.catalisadores import modelo
+    from investir.gestoras.teses import banco as gtbanco
+    from investir.pesquisa import artefatos, banco as pbanco
+    from investir.terminal import banco as tbanco
+    from investir.terminal import evidencia as tev
+    from investir.terminal.modelo import EvidenciaEntrada
+
+    assert cliente.get("/catalisadores").status_code == 403
+    assert cliente.get("/catalisadores", headers=h(token(chave))).status_code == 200
+
+    # Legado: as três tabelas originais, sem as aditivas.
+    ct = tbanco.conectar()
+    ct.executescript(
+        """
+        CREATE TABLE gc_catalisadores (
+            id TEXT PRIMARY KEY, sujeito TEXT NOT NULL, ticker TEXT, tipo TEXT NOT NULL,
+            descricao TEXT NOT NULL, data_inicio TEXT NOT NULL, data_fim TEXT NOT NULL,
+            precisao TEXT NOT NULL, origem TEXT NOT NULL, regra TEXT NOT NULL DEFAULT '',
+            evidencia TEXT, impacto TEXT NOT NULL DEFAULT '', medida TEXT, substitui TEXT,
+            autor TEXT NOT NULL, registrado_em TEXT NOT NULL
+        );
+        CREATE TABLE gc_estados (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, catalisador TEXT NOT NULL, ts TEXT NOT NULL,
+            estado TEXT NOT NULL, evidencia TEXT, nota TEXT NOT NULL DEFAULT '', autor TEXT NOT NULL
+        );
+        CREATE TABLE gc_vinculos (
+            catalisador TEXT NOT NULL, alvo TEXT NOT NULL, papel TEXT NOT NULL,
+            ts TEXT NOT NULL, autor TEXT NOT NULL, PRIMARY KEY (catalisador, alvo, papel)
+        );
+        """
+    )
+    ct.execute(
+        """INSERT INTO gc_catalisadores
+           (id, sujeito, ticker, tipo, descricao, data_inicio, data_fim, precisao, origem, regra,
+            evidencia, impacto, medida, substitui, autor, registrado_em)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        ("k0123456789abcde", "empresa:ext:legado", "LEGA3", "resultado", "Evento legado sem metadados",
+         "2027-03-01", "2027-03-01", "dia", "ipe", "prazo_regulatorio:legado",
+         None, "", None, None, "teste", "2026-01-01T00:00:00+00:00"),
+    )
+    ct.execute(
+        "INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor) VALUES (?,?,?,?,?,?)",
+        ("k0123456789abcde", "2026-01-01T00:00:00+00:00", "inferido", None, "", "teste"),
+    )
+    ct.commit()
+    nomes = {r[0] for r in ct.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "gc_metadados" not in nomes and "gc_revisoes" not in nomes and "gc_rodadas" not in nomes
+    ct.close()
+    legado = painel.get("/catalisadores", params={"hoje": "2026-12-13", "janela": "todos"})
+    assert legado.status_code == 200
+    assert "Evento legado sem metadados" in legado.text and "01 mar 2027" in legado.text and "Inferido" in legado.text
+    det_leg = painel.get("/catalisadores/k0123456789abcde", params={"hoje": "2026-12-13"})
+    assert det_leg.status_code == 200 and "Histórico de estados" in det_leg.text and "prazo_regulatorio:legado" in det_leg.text
+
+    # Calendário cheio, com tese vigente, para o menu e os vínculos.
+    tid, _ = _tese_oficina(emissor="cvm:5410", prazo=True)
+    ct = tbanco.conectar()
+    cp = pbanco.conectar()
+    try:
+        gcal.preparar(ct)
+        gtbanco.preparar(ct)
+        cp.execute(
+            "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+            ("cvm:5410", "WEG S.A.", "BR", "BRL", "84429695000111", None, '["WEGE3"]', "Bens Industriais"),
+        )
+        cp.execute(
+            "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+            ("sec:0000789019", "Microsoft", "US", "USD", None, "0000789019", '["MSFT"]', "Software"),
+        )
+        cp.commit()
+        ct.execute(
+            "INSERT INTO nos (id, tipo, nome, emissor, tickers, criado_em) VALUES (?,?,?,?,?,?)",
+            ("empresa:cvm:5410", "empresa", "WEG", "cvm:5410", '["WEGE3"]', "2026-01-01T00:00:00+00:00"),
+        )
+        ct.execute(
+            "INSERT INTO nos (id, tipo, nome, tickers, criado_em) VALUES (?,?,?,?,?)",
+            ("tema:software-teste", "tema", "Software", "[]", "2026-01-01T00:00:00+00:00"),
+        )
+        ct.execute(
+            "INSERT INTO temas_versoes (tema, n, ts, autor, conteudo, hash) VALUES (?,?,?,?,?,?)",
+            ("tema:software-teste", 1, "2026-01-01T00:00:00+00:00", "teste", "{}", "ab" * 32),
+        )
+        ct.execute(
+            "INSERT INTO gt_teses (id, gestora, empresa, ticker, lado, criada_em) VALUES (?,?,?,?,?,?)",
+            ("tsoftdemo0000001", "casa", "empresa:cvm:5410", "WEGE3", "estudo", "2026-01-01T00:00:00+00:00"),
+        )
+        ct.commit()
+
+        def prova(fonte, trecho):
+            url = f"https://dados.cvm.gov.br/doc/{fonte}-{hashlib.sha256(trecho.encode()).hexdigest()[:8]}.txt"
+            if fonte == "sec":
+                url = "https://www.sec.gov/Archives/edgar/data/789019/nota.txt"
+            sha = artefatos.registrar(cp, url, fonte, trecho.encode(), tipo="text/plain")
+            ev = tev.registrar(ct, EvidenciaEntrada(
+                fonte=fonte, sha256=sha, localizador="p. 1", publicado_em=date(2026, 11, 1),
+                as_of=date(2026, 11, 1), trecho=trecho,
+            ), c_pesq=cp)
+            return ev
+
+        ev_cvm = prova("cvm", "AGO marcada para 28 de abril de 2027.")
+        ev_sec = prova("sec", "Form 10-K expected on August 15, 2027.")
+        cid_conf = gcal.registrar(ct, modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="assembleia", descricao="AGO 2027",
+            data_inicio=date(2027, 4, 28), data_fim=date(2027, 4, 28), precisao="dia", origem="ipe",
+        ), "confirmado", ev_cvm.id, "teste")
+        gcal.vincular(ct, cid_conf, f"oficina:{tid}", "gatilho", "teste")
+        gcal.vincular(ct, cid_conf, "tema:software-teste", "confirma", "teste")
+        gcal.vincular(ct, cid_conf, "gt:tsoftdemo0000001", "gatilho", "teste")
+        cid_inf = gcal.registrar(ct, modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="checagem",
+            descricao="Revisão da tese acompanhada",
+            data_inicio=date(2027, 6, 30), data_fim=date(2027, 6, 30), precisao="dia",
+            origem="falsificador", regra=f"checar_ate:oficina:{tid}:revisao",
+        ), "inferido", None, "teste")
+        cid_sec = gcal.registrar(ct, modelo.Catalisador(
+            sujeito="empresa:sec:0000789019", ticker="MSFT", tipo="resultado", descricao="10-K 2027",
+            data_inicio=date(2027, 8, 15), data_fim=date(2027, 8, 15), precisao="dia", origem="sec",
+        ), "confirmado", ev_sec.id, "teste")
+        cid_xss = gcal.registrar(ct, modelo.Catalisador(
+            sujeito="empresa:ext:fant3", ticker="FANT3", tipo="outro",
+            descricao='<script>alert(1)</script> & "aspas"',
+            data_inicio=date(2027, 9, 1), data_fim=date(2027, 9, 1), precisao="dia",
+            origem="ri", regra="prazo_regulatorio:fantasia",
+        ), "inferido", None, "teste")
+        gcal.vincular(ct, cid_xss, "oficina:99999", "gatilho", "teste")
+        gcal.vincular(ct, cid_xss, "tema:fantasma", "gatilho", "teste")
+        gcal.vincular(ct, cid_xss, "gt:tnaoexiste000001", "gatilho", "teste")
+        gcal.registrar(ct, modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado", descricao="ITR vencido sem prova nova",
+            data_inicio=date(2026, 1, 10), data_fim=date(2026, 1, 15), precisao="dia", origem="ipe",
+            regra="prazo_regulatorio:cvm_80",
+        ), "inferido", None, "teste")
+    finally:
+        ct.close()
+        cp.close()
+
+    assert _nomes_nav(painel.get("/").text) == AREAS_COM_CAT
+    html = painel.get("/catalisadores", params={"hoje": "2026-12-13", "janela": "todos"}).text
+    assert "AGO 2027" in html and "10-K 2027" in html and "Revisão da tese acompanhada" in html
+    assert "Confirmado" in html and "Inferido" in html and "Vencido, sem confirmação" in html
+    assert "CVM IPE" in html and "SEC EDGAR" in html
+    assert "28 abr 2027" in html and "15 ago 2027" in html
+    assert f'href="/empresas/WEGE3"' in html and "cvm:5410" in html
+    assert f'href="/empresas/MSFT"' in html and "sec:0000789019" in html
+    assert 'href="/empresas/FANT3"' not in html and "identificador não resolvido" in html
+    assert f'href="/teses/{tid}"' in html and 'href="/teses/99999"' not in html
+    assert "vínculo não sustentado" in html
+    assert 'href="/explorador/tema/software-teste"' in html and 'href="/explorador/tema/fantasma"' not in html
+    assert 'href="/gestoras/teses/tsoftdemo0000001"' in html
+    assert 'href="/gestoras/teses/tnaoexiste000001"' not in html
+    assert f'href="/catalisadores/{cid_conf}"' in html and "histórico" in html
+    assert f'href="/evidencia/{ev_cvm.id}"' in html
+    assert "<script>alert" not in html and "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert _re.search(r"SHA-256 [0-9a-f]{16}", html)
+    _sem_ordem(html)
+
+    det = painel.get(f"/catalisadores/{cid_conf}", params={"hoje": "2026-12-13"})
+    assert det.status_code == 200
+    assert "Histórico de estados" in det.text and "Histórico de revisões" in det.text
+    assert "Confirmado" in det.text and "CVM IPE" in det.text and "28 abr 2027" in det.text
+    assert f'href="/teses/{tid}"' in det.text and 'href="/explorador/tema/software-teste"' in det.text
+    assert f'href="/empresas/WEGE3"' in det.text
+    _sem_ordem(det.text)
+
+    inf = painel.get(f"/catalisadores/{cid_inf}", params={"hoje": "2026-12-13"})
+    assert inf.status_code == 200 and "Inferido" in inf.text and f"checar_ate:oficina:{tid}:revisao" in inf.text
+
+    sec = painel.get(f"/catalisadores/{cid_sec}", params={"hoje": "2026-12-13"})
+    assert sec.status_code == 200 and "SEC EDGAR" in sec.text and 'href="/empresas/MSFT"' in sec.text
+
+    aut = cliente.get("/catalisadores", headers=h(token(chave)), params={"hoje": "2026-12-13", "janela": "todos"})
+    assert aut.status_code == 200 and "AGO 2027" in aut.text and "SEC EDGAR" in aut.text
+    assert _nomes_nav(aut.text) == AREAS_COM_CAT
