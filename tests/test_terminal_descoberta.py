@@ -457,6 +457,29 @@ def test_piloto_software_na_investigacao_completa_sem_modelo(mundo):
     assert {a["texto"].split(":", 1)[0] for a in kpis} == {"SOFT3", "SFTW"}
     assert sorted(round(a["valor"], 6) for a in kpis) == [0.1, 0.1, 0.6, 0.6]
     assert all(a["unidade"] == "percentual" and a["metodo"] and len(a["entradas_sha"]) == 64 for a in kpis)
+    # Fórmula, unidade, período fiscal, fonte, documento, validade e limitações no texto que o Desk mostra.
+    for a in kpis:
+        t = a["texto"]
+        assert "Fórmula: " in t and a["metodo"] in t
+        assert "Unidade: percentual" in t
+        assert "Período fiscal: exercício de 12 meses de 2025-01-01 a 2025-12-31" in t
+        assert "Documentos: " in t and "publicado em 2026-03-20" in t
+        assert "Validade: válido até 2027-09-19, 548 dias após a publicação mais recente (2026-03-20); vigente" in t
+        assert "Limitações: consolidação" in t
+        fonte = "Fonte: CVM DFP" if t.startswith("SOFT3") else "Fonte: SEC EDGAR companyfacts"
+        assert fonte in t
+    cresc = [a for a in kpis if "crescimento anual" in a["texto"]]
+    assert cresc and all("comparado a 2024-01-01 a 2024-12-31" in a["texto"] for a in cresc)
+    # Depois da validade, o indicador vira lacuna explícita com a validade vencida visível.
+    tarde = date(2027, 12, 1)
+    ped_tarde = investigacoes.iniciar(cf, c, cp, "empresas de software", profundidade="completa", em=tarde)
+    investigacoes.trabalhar(cf=cf, c=c, cp=cp, em=tarde)
+    vencido = investigacoes.resultado(c, ped_tarde["id"])
+    lac = [l for l in vencido["lacunas"] if l["pergunta"].startswith("Crescimento anual da receita de SOFT3")]
+    assert lac and "validade vencida" in lac[0]["pergunta"]
+    assert "Validade: válido até 2027-09-19" in lac[0]["por_que_importa"] and "; vencida" in lac[0]["por_que_importa"]
+    assert "Período fiscal: exercício de 12 meses de 2025-01-01 a 2025-12-31" in lac[0]["por_que_importa"]
+    assert not any(a["texto"].startswith("SOFT3: crescimento") for a in vencido["afirmacoes"])
     assert c.execute("SELECT COUNT(*) FROM chamadas_modelo").fetchone()[0] == 0
     assert res["auditoria"]["reprovadas"] == []
     for a in kpis:
