@@ -1,0 +1,3 @@
+git diff --check: exit 0
+python3 scripts/checar_pr.py --base origin/main: git diff --check ok; 807 arquivos; 0 ocorrências
+python3 scripts/checar_pr.py --base origin/mission/201: git diff --check ok; 807 arquivos; 0 ocorrências
