@@ -1,0 +1,8 @@
+$ uv run pytest -v tests/test_catalisadores.py -k "vence_inferencia or expressa_dia or desatualizada or da_tese_falsificadores" tests/test_web.py::test_rota_catalisadores_usa_dia_do_painel_na_virada_utc
+tests/test_catalisadores.py::test_da_tese_falsificadores_ri_setorial_e_reconciliacao PASSED [ 25%]
+tests/test_catalisadores.py::test_confirmacao_oficial_vence_inferencia_e_anexo_exige_dia_e_cancelamento_afirmado PASSED [ 50%]
+tests/test_catalisadores.py::test_trecho_expressa_dia_e_cancelamento_negado_com_virada_de_fuso PASSED [ 75%]
+tests/test_catalisadores.py::test_oficina_versao_desatualizada_nao_retira_nem_reativa_prazo PASSED [100%]
+================= 4 passed, 20 deselected, 1 warning in 3.27s ==================
+tests/test_web.py::test_rota_catalisadores_usa_dia_do_painel_na_virada_utc PASSED [100%]
+========================= 1 passed, 1 warning in 1.63s =========================
