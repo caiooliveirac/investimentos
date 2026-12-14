@@ -1,7 +1,7 @@
 # Evidências · Issue #203 (Missão #201 · t2) — Evolução do calendário de catalisadores com prova e histórico
 
 - **Branch:** `agente/203-evolua-o-calendario-existente-com-prova`
-- **Base de integração:** `origin/mission/201` (`cf13d27`)
+- **Base de integração:** `mission/201` (`06ef70c`, incluindo t1/#204)
 - **Escopo:** evolução determinística (sem modelo pago, sem alterar units/permissões, somente leitura na consulta) de `src/investir/gestoras/catalisadores/` (`modelo.py`, `banco.py`, `fontes.py`, `comandos.py`, `__init__.py`) e cobertura de testes em `tests/test_catalisadores.py`.
 
 ## Contrato compartilhável entregue para t3 (`/catalisadores` e `resumo_para_voz`)
@@ -82,11 +82,11 @@ Execução determinística com fixtures artificiais e HTTP simulado (`hoje_paine
 ## Comandos e resultados de verificação
 
 - `uv run pytest -q tests/test_catalisadores.py tests/test_catalisadores_macro.py` → `22 passed, 1 warning in 16.09s` (100% offline, sem rede real).
-- `uv run pytest -q tests/test_gestoras_fontes.py tests/test_catalisadores.py tests/test_catalisadores_macro.py` → `65 passed, 1 warning in 20.35s`.
-- `uv run pytest -q` (suíte completa) → `1067 passed, 1 skipped, 1 warning in 241.86s`.
-  - Na rodada de correção, foi estabilizada a data `<pubDate>` de `tests/test_gestoras_fontes.py::test_noticia_nao_vira_carta_cota_semanal_e_radar_leads` (anteriormente fixada em `Thu, 03 Dec 2026 12:00:00 GMT`, que expirou da janela de 7 dias de `radar.feeds.de_rss` após 10/12/2026) usando `email.utils.format_datetime` relativa a `datetime.now(UTC) - timedelta(days=1)`, deixando 100% da suíte verde sem relaxar nenhuma guarda.
-- `git diff --check` → `ok` (exit 0).
-- `python3 scripts/checar_pr.py --base origin/mission/201` → `0 ocorrências` (exit 0).
+- `uv run pytest -q tests/test_gestoras_fontes.py tests/test_catalisadores.py tests/test_catalisadores_macro.py` → `65 passed, 1 warning in 23.63s` (pós-merge com `mission/201`).
+- `uv run pytest -q` (suíte completa pós-merge com `mission/201` / #204) → `1073 passed, 1 skipped, 1 warning in 251.80s`.
+  - Na resolução de conflito com `mission/201` (`06ef70c`), foi consolidado o ajuste da data `<pubDate>` em `tests/test_gestoras_fontes.py::test_noticia_nao_vira_carta_cota_semanal_e_radar_leads` (preservando o comentário explicativo da t1/#204 e a geração determinística com `format_datetime(..., usegmt=True)` relativa a `datetime.now(UTC) - timedelta(days=1)`), deixando 100% da suíte verde sem relaxar nenhuma guarda.
+- `git diff --check` e `git diff --check missao/base...HEAD` → `ok` (exit 0).
+- `python3 scripts/checar_pr.py --base missao/base` → `781 arquivos; 0 ocorrências` (exit 0).
 
 ## Limitações e aceite operacional
 
