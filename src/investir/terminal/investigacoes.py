@@ -537,7 +537,7 @@ def _catalisadores_voz(c, sujeitos: list[str] | None) -> dict:
             "fala": _SITUACAO_VOZ["sem_escopo"],
         }
     try:
-        prox = gcal.proximos_eventos(c, sujeitos=sujeitos, horizonte_dias=180, limite=5, incluir_macro=sujeitos is None)
+        prox = gcal.proximos_eventos(c, sujeitos=sujeitos, horizonte_dias=365, limite=5, incluir_macro=sujeitos is None)
     except sqlite3.Error:
         return {
             "situacao": "ilegivel",
