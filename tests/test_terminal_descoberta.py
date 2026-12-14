@@ -394,7 +394,88 @@ def test_agente_planejado_vira_lacuna(mundo):
     investigacoes.trabalhar(cf=cf, c=c, cp=cp, em=EM)
     res = investigacoes.resultado(c, r["id"])
     assert any(l["pergunta"] == "Análise setorial: disponível na entrega 3" for l in res["lacunas"])
-    assert not agentes.AGENTES["setorial"].implementado
+    saida = json.loads(c.execute("SELECT saida FROM etapas WHERE investigacao=? AND agente='setorial'",
+                                 (r["id"],)).fetchone()[0])
+    assert saida["cobertura"] == "pendente" and saida["piloto"] is None
+    assert not any("crescimento anual da receita" in a["texto"] for a in res["afirmacoes"])
+    assert agentes.AGENTES["setorial"].implementado
+
+
+def _fatos_software(cp, emissor, unidade, documento, localizador, origem_rec, origem_lb):
+    sha = artefatos.registrar(cp, f"https://exemplo.invalid/piloto/{emissor}", "cvm" if emissor.startswith("cvm:") else "sec",
+                              f"fatos {emissor}".encode())
+    pub = "2026-03-20"
+    linhas = []
+    for ano, receita, bruto in ((2024, 1000.0, 600.0), (2025, 1100.0, 660.0)):
+        base = {"emissor": emissor, "unidade": unidade, "publicado_em": pub, "documento": documento, "artefato": sha,
+                "inicio": f"{ano}-01-01", "fim": f"{ano}-12-31"}
+        linhas.append(base | {"conceito": "receita", "valor": receita, "localizador": localizador("3.01", ano),
+                              "origem": origem_rec})
+        linhas.append(base | {"conceito": "lucro_bruto", "valor": bruto, "localizador": localizador("3.03", ano),
+                              "origem": origem_lb})
+    fatos.gravar(cp, linhas)
+
+
+def test_piloto_software_na_investigacao_completa_sem_modelo(mundo):
+    c, cp, cf, _ = mundo
+    br = [l for l in UNIVERSO if l["pais"] == "BR"] + [
+        {"pais": "BR", "id": "cvm:90001", "ticker": "SOFT3", "nome": "Software Artificial S.A.",
+         "mercado_setor": "Programas e Serviços", "receita": 1.1e9, "moeda": "BRL", "liquidez_brl": 5e6},
+        {"pais": "BR", "id": "cvm:90002", "ticker": "AMPL3", "nome": "Comunicacao Ampla S.A.",
+         "cvm_setor": "Comunicação e Informática", "receita": 8e8, "moeda": "BRL", "liquidez_brl": 3e6},
+    ]
+    us = [l for l in UNIVERSO if l["pais"] == "US"] + [
+        {"pais": "US", "id": "sec:0000090001", "ticker": "SFTW", "nome": "Software Artificial Inc",
+         "sic": "7372", "receita": 5.5e8, "moeda": "USD"},
+    ]
+    universo.carregar(c, "BR", br, "fixture software")
+    universo.carregar(c, "US", us, "fixture software")
+
+    def loc_br(conta, ano):
+        return (f"dfp_cia_aberta_DRE_con_{ano}.csv; CD_CONTA={conta}; DS_CONTA=Conta; "
+                f"ORDEM_EXERC=ULTIMO; VL_CONTA=1.0 MIL")
+
+    def loc_us(conta, ano):
+        tag = "RevenueFromContractWithCustomerExcludingAssessedTax" if conta == "3.01" else "GrossProfit"
+        return f"companyfacts us-gaap:{tag} accn=0000090001-26-000001 fy={ano} fp=FY frame="
+
+    _fatos_software(cp, "cvm:90001", "BRL", "DFP 2025-12-31 v1 id 90001", loc_br, "DRE:3.01", "DRE:3.03")
+    _fatos_software(cp, "sec:0000090001", "USD", "10-K 0000090001-26-000001", loc_us,
+                    "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax", "us-gaap:GrossProfit")
+
+    def rodar(pergunta="empresas de software"):
+        pedido = investigacoes.iniciar(cf, c, cp, pergunta, profundidade="completa", em=EM)
+        investigacoes.trabalhar(cf=cf, c=c, cp=cp, em=EM)
+        return investigacoes.resultado(c, pedido["id"]), pedido["id"]
+
+    res, inv = rodar()
+    res2, _ = rodar()
+    kpis = [a for a in res["afirmacoes"] if a["tipo"] == "calculo" and "Limitações: consolidação" in a["texto"]]
+    kpis2 = [a for a in res2["afirmacoes"] if a["tipo"] == "calculo" and "Limitações: consolidação" in a["texto"]]
+    assert [(a["texto"].split(":", 1)[0], a["valor"], a["entradas_sha"]) for a in kpis] == [
+        (a["texto"].split(":", 1)[0], a["valor"], a["entradas_sha"]) for a in kpis2]
+    assert {a["texto"].split(":", 1)[0] for a in kpis} == {"SOFT3", "SFTW"}
+    assert sorted(round(a["valor"], 6) for a in kpis) == [0.1, 0.1, 0.6, 0.6]
+    assert all(a["unidade"] == "percentual" and a["metodo"] and len(a["entradas_sha"]) == 64 for a in kpis)
+    assert c.execute("SELECT COUNT(*) FROM chamadas_modelo").fetchone()[0] == 0
+    assert res["auditoria"]["reprovadas"] == []
+    for a in kpis:
+        for eid in a["evidencias"]:
+            ev = c.execute("SELECT armazem, fato_id FROM evidencias WHERE id=?", (eid,)).fetchone()
+            fato = cp.execute("SELECT documento, artefato, publicado_em FROM fatos WHERE id=?", (ev["fato_id"],)).fetchone()
+            assert ev["armazem"] == "fato" and fato["documento"] and len(fato["artefato"]) == 64
+            assert fato["publicado_em"] <= EM.isoformat()
+    perguntas = [l["pergunta"] for l in res["lacunas"]]
+    assert any("AMPL3" in p and "classificação não sustentada" in p for p in perguntas)
+    assert any("Receita recorrente de SOFT3" in p for p in perguntas)
+    assert any("Saúde do segmento de SFTW" in p for p in perguntas)
+    assert any("Limitações do piloto de software para SOFT3" in p for p in perguntas)
+    assert not any("crescimento anual da receita" in a["texto"] and a["texto"].startswith("AMPL3") for a in res["afirmacoes"])
+    saida = json.loads(c.execute("SELECT saida FROM etapas WHERE investigacao=? AND agente='setorial'", (inv,)).fetchone()[0])
+    assert saida["cobertura"] == "piloto" and saida["versao"] == "piloto-software-1"
+    assert {r["ticker"] for r in saida["referencias_publicas"]} == {"TOTS3", "MSFT"}
+    assert any("dados.cvm.gov.br" in r["url"] and "dfp_cia_aberta_2025" in r["url"] for r in saida["referencias_publicas"])
+    assert any("data.sec.gov" in r["url"] and "CIK0000789019" in r["url"] for r in saida["referencias_publicas"])
 
 
 def test_resultado_tem_nao_e_recomendacao_e_fala_curta(mundo):

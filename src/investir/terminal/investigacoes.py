@@ -202,10 +202,12 @@ def rodar(c, cf, cp, pedido: dict, *, dados=None, exe=None, em: date | None = No
             ex.etapa("fundamentalista", [x.id for x in profundos], _fund)
 
             def _setorial():
-                lacunas.append(agentes.lacuna_de_agente("setorial", sujeito))
-                return {"implementado": False, "entrega": agentes.AGENTES["setorial"].entrega}
+                pacote = agentes.setorial(c, cp, profundos, cons, em, sujeito)
+                afirmacoes.extend(pacote["afirmacoes"])
+                lacunas.extend(pacote["lacunas"])
+                return pacote["etapa"]
 
-            ex.etapa("setorial", [x.setor for x in profundos], _setorial)
+            ex.etapa("setorial", {"setores": list(cons.setores), "candidatos": [x.id for x in profundos]}, _setorial)
 
             def _valuation():
                 out = []

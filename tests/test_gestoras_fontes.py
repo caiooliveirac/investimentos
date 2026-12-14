@@ -817,7 +817,9 @@ def test_pendentes_de_leitura_em_rodizio_e_teto_25_por_cento(home):
 
 
 def test_noticia_nao_vira_carta_cota_semanal_e_radar_leads(home):
-    # 1. No motor de fontes: classe='noticia' vira lead no radar e respeita cota de 5/semana
+    # 1. No motor de fontes: classe='noticia' vira lead no radar e respeita cota de 5/semana.
+    # A data fica dentro da janela de 7 dias do coletor de feeds; uma data fixa de dezembro
+    # saía da janela e o radar passava a gravar zero itens.
     pub_date = format_datetime(
         (datetime.now(UTC) - timedelta(days=1)).replace(hour=12, minute=0, second=0, microsecond=0),
         usegmt=True,
