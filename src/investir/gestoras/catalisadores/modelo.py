@@ -582,6 +582,28 @@ def trecho_expressa_dia(trecho: str, data_inicio: date, data_fim: date) -> bool:
     return data_inicio in dias and data_fim in dias
 
 
+_MESES_NOMES_DIA: dict[int, tuple[str, ...]] = {}
+for _nome, _num in _MESES_MAP.items():
+    _MESES_NOMES_DIA.setdefault(_num, ())
+    _MESES_NOMES_DIA[_num] = _MESES_NOMES_DIA[_num] + (_nome,)
+
+
+def trecho_escreve_dia_e_mes(trecho: str, dia: date) -> bool:
+    """Diz se o trecho escreve literalmente o dia e o mês ("8 e 9 de dezembro", "December 9").
+
+    Usado só quando o ano vem do próprio documento oficial (calendário anual): o dia continua
+    precisando estar escrito no trecho, não é deduzido de mês, trimestre ou competência.
+    """
+    norm = sem_acento(trecho or "").upper()
+    nomes = "|".join(sorted(_MESES_NOMES_DIA.get(dia.month, ()), key=len, reverse=True))
+    if not nomes:
+        return False
+    d = dia.day
+    pt = rf"(?<!\d)0?{d}(?:º|O)?\s+(?:DE\s+)?(?:{nomes})\b"
+    en = rf"\b(?:{nomes})\.?\s+0?{d}(?:ST|ND|RD|TH)?(?!\d)"
+    return bool(re.search(pt, norm) or re.search(en, norm))
+
+
 def _slug_curto(texto: str, max_len: int = 64) -> str:
     s = re.sub(r"[^a-z0-9]+", "-", sem_acento(texto or "").lower()).strip("-")
     return s[:max_len].rstrip("-")

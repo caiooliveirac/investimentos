@@ -23,6 +23,7 @@ from .modelo import (
     normalizar_temporalidade,
     parse_instante_iso,
     regra_inferido_valida,
+    trecho_escreve_dia_e_mes,
     trecho_expressa_dia,
 )
 
@@ -222,7 +223,7 @@ def _validar_estado_evidencia(
     if estado == "confirmado" and data_inicio is not None:
         ini = date.fromisoformat(str(data_inicio)[:10])
         fim = date.fromisoformat(str(data_fim or data_inicio)[:10])
-        if not ev.trecho_conferido or not trecho_expressa_dia(ev.trecho, ini, fim):
+        if not ev.trecho_conferido or not _trecho_sustenta(ev, ini, fim):
             raise ValueError(
                 f"estado 'confirmado' exige que o trecho conferido da evidência {evidencia} escreva o dia "
                 f"{ini.isoformat()}" + (f"–{fim.isoformat()}" if fim != ini else "")
@@ -1244,7 +1245,19 @@ def _data_sustentada(c: sqlite3.Connection, ev_id: str | None, data_inicio: str,
         fim = date.fromisoformat(str(data_fim)[:10])
     except ValueError:
         return False
-    return trecho_expressa_dia(ev.trecho, ini, fim)
+    return _trecho_sustenta(ev, ini, fim)
+
+
+def _trecho_sustenta(ev: Any, ini: date, fim: date) -> bool:
+    """O trecho escreve o dia: data completa, ou dia e mês num calendário oficial do ano publicado/seguinte."""
+    if trecho_expressa_dia(ev.trecho, ini, fim):
+        return True
+    ano_pub = ev.publicado_em.year
+    return (
+        ini == fim
+        and ini.year in (ano_pub, ano_pub + 1)
+        and trecho_escreve_dia_e_mes(ev.trecho, ini)
+    )
 
 
 def _evidencia_resumo(c: sqlite3.Connection, ev_id: str | None, doc_versao_id: str | None = None) -> dict[str, Any] | None:

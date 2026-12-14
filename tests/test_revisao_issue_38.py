@@ -436,6 +436,16 @@ def test_catalisadores_parse_reconciliar_dfp_nao_fecha_itr_e_remarcado(tmp_path,
             ),
             offline=False,
         )
+        meta_ri_ant = tevid.guardar(b"AGO convocada para 15/04/2026", "txt", "https://ri.weg.test/ago-ant.txt")
+        ev_ri_ant = tev.registrar(
+            ct,
+            EvidenciaEntrada(
+                fonte="ri", sha256=meta_ri_ant["sha256"], localizador="ri",
+                publicado_em=date(2026, 3, 20), as_of=date(2026, 3, 20),
+                trecho="AGO convocada para 15/04/2026",
+            ),
+            offline=False,
+        )
         cid_ant = gcal.registrar(
             ct,
             cmod.Catalisador(
@@ -443,7 +453,7 @@ def test_catalisadores_parse_reconciliar_dfp_nao_fecha_itr_e_remarcado(tmp_path,
                 descricao="AGO 2026", data_inicio=date(2026, 4, 15), data_fim=date(2026, 4, 15),
                 precisao="dia", origem="ri", ref="ago-ant",
             ),
-            "confirmado", ev_ri.id, "teste",
+            "confirmado", ev_ri_ant.id, "teste",
         )
         gcal.remarcar(
             ct,
