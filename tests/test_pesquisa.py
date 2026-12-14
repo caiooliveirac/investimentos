@@ -1905,3 +1905,137 @@ def test_piloto_recusa_denominador_unidade_periodo_e_numero_nao_finito(c):
                      documento=doc, sha=sha, localizador=_loc_br(2025, "3.01"), origem="DRE:3.01"),
     ])
     assert _ind(setorial.avaliar(c, "cvm:90011", _EM_PILOTO), "crescimento_anual_receita")["motivo"] == "número não finito"
+
+
+# --- REQ-1: período fiscal anual por datas reais e forma do documento ---
+
+def _par_datas(c, emissor, ini_a, fim_a, ini_b, fim_b, *, documento="DFP 2025-12-31 v1", sha=None,
+               lb_ini=None, lb_fim=None, unidade_lb="BRL"):
+    sha = sha or _artefato(c, f"https://dados.cvm.gov.br/exemplo/{emissor}", "cvm")
+    linhas = [
+        _fato_piloto(emissor, "receita", 1000.0, ini_a, fim_a, "2026-03-20", unidade="BRL", documento=documento,
+                     sha=sha, localizador=_loc_br(2024, "3.01"), origem="DRE:3.01"),
+        _fato_piloto(emissor, "receita", 1100.0, ini_b, fim_b, "2026-03-20", unidade="BRL", documento=documento,
+                     sha=sha, localizador=_loc_br(2025, "3.01"), origem="DRE:3.01"),
+        _fato_piloto(emissor, "lucro_bruto", 660.0, lb_ini or ini_b, lb_fim or fim_b, "2026-03-20", unidade=unidade_lb,
+                     documento=documento, sha=sha, localizador=_loc_br(2025, "3.03"), origem="DRE:3.03"),
+    ]
+    F.gravar(c, linhas)
+    return sha
+
+
+def _gap(leitura, motivo="período incompatível"):
+    for nome in ("crescimento_anual_receita", "margem_bruta_exercicio"):
+        ind = _ind(leitura, nome)
+        assert ind["estado"] == "lacuna" and ind["valor"] is None and ind["motivo"] == motivo, (nome, ind["motivo"])
+
+
+@pytest.mark.parametrize("fim_atual", ["2025-12-17", "2025-12-21", "2026-01-15"])
+def test_piloto_recusa_periodo_parcial_ou_estendido_com_meses_12(c, fim_atual):
+    # 351, 355 e 380 dias arredondam para 12 meses, mas não são exercício anual
+    emissor = "cvm:9100" + str(len(fim_atual) + int(fim_atual[-2:]))
+    _par_datas(c, emissor, "2024-01-01", "2024-12-31", "2025-01-01", fim_atual)
+    atual = F.conhecidos(c, emissor, "receita", date(2026, 6, 30))[-1]
+    assert atual.meses == 12
+    leitura = setorial.avaliar(c, emissor, _EM_PILOTO)
+    assert _ind(leitura, "crescimento_anual_receita")["estado"] == "lacuna"
+    assert _ind(leitura, "crescimento_anual_receita")["valor"] is None
+    assert _ind(leitura, "margem_bruta_exercicio")["estado"] == "lacuna"
+    assert _ind(leitura, "margem_bruta_exercicio")["valor"] is None
+
+
+@pytest.mark.parametrize("ini,fim", [("2025-01-01", "2025-09-30"), ("2025-01-01", "2025-06-30"),
+                                     ("2025-01-01", "2025-01-10")])
+def test_piloto_recusa_trimestre_semestre_e_curto(c, ini, fim):
+    emissor = "cvm:91" + ini[-2:] + fim[5:7] + fim[-2:]
+    _par_datas(c, emissor, "2024-01-01", "2024-12-31", ini, fim)
+    _gap(setorial.avaliar(c, emissor, _EM_PILOTO))
+
+
+def test_piloto_recusa_datas_invalidas_e_invertidas(c):
+    emissor = "cvm:91201"
+    _par_datas(c, emissor, "2024-01-01", "2024-12-31", "2025-12-31", "2025-01-01")
+    _gap(setorial.avaliar(c, emissor, _EM_PILOTO))
+
+
+def test_piloto_recusa_forma_itr_e_10q(c):
+    sha = _artefato(c, "https://dados.cvm.gov.br/exemplo/itr", "cvm")
+    _par_datas(c, "cvm:91301", "2024-01-01", "2024-12-31", "2025-01-01", "2025-12-31",
+               documento="ITR 2025-09-30 v1", sha=sha)
+    _gap(setorial.avaliar(c, "cvm:91301", _EM_PILOTO))
+    sha_us = _artefato(c, "https://www.sec.gov/Archives/edgar/data/91302/q.json", "sec")
+    loc = lambda ano, conta: _loc_us("RevenueFromContractWithCustomerExcludingAssessedTax" if conta == "3.01" else "GrossProfit")
+    _par_exercicios(c, "sec:0000091302", unidade="USD", documento="10-Q 0000091302-26-000001", sha=sha_us,
+                    loc=lambda ano: (lambda conta: loc(ano, conta)),
+                    origem_rec="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+                    origem_lb="us-gaap:GrossProfit")
+    _gap(setorial.avaliar(c, "sec:0000091302", _EM_PILOTO))
+
+
+@pytest.mark.parametrize("tipo", ["trimestral", "semestral", "eventual"])
+def test_piloto_recusa_artefato_versionado_nao_anual(c, tipo):
+    emissor = "cvm:9140" + str(len(tipo))
+    sha = _par_datas(c, emissor, "2024-01-01", "2024-12-31", "2025-01-01", "2025-12-31")
+    c.execute(
+        "INSERT INTO documento_versoes (id, emissor, provedor, documento, documento_tipo, versao, versao_fonte,"
+        " artefato_sha256, url, formato, titulo, publicado_em, periodo_inicio, periodo_fim, periodo_tipo,"
+        " secoes_sha256, secoes_count, registrado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("v-" + tipo, emissor, "cvm", "DFP 2025-12-31 v1", "DFP", 1, "", sha, "https://dados.cvm.gov.br/x", "html", "",
+         "2026-03-20", "2025-01-01", "2025-12-31", tipo, "0" * 64, 0, "2026-03-20T00:00:00+00:00"))
+    c.commit()
+    _gap(setorial.avaliar(c, emissor, _EM_PILOTO))
+
+
+def test_piloto_recusa_escala_e_unidade_incompativel_entre_receita_e_lucro_bruto(c):
+    _par_datas(c, "cvm:91501", "2024-01-01", "2024-12-31", "2025-01-01", "2025-12-31", unidade_lb="EUR")
+    leitura = setorial.avaliar(c, "cvm:91501", _EM_PILOTO)
+    margem = _ind(leitura, "margem_bruta_exercicio")
+    assert margem["estado"] == "lacuna" and margem["valor"] is None and margem["motivo"] == "unidade incompatível"
+    sha = _artefato(c, "https://dados.cvm.gov.br/exemplo/escala", "cvm")
+    F.gravar(c, [
+        _fato_piloto("cvm:91502", "receita", 1100.0, "2025-01-01", "2025-12-31", "2026-03-20", unidade="BRL",
+                     documento="DFP 2025-12-31 v1", sha=sha, localizador=_loc_br(2025, "3.01", "MIL"), origem="DRE:3.01"),
+        _fato_piloto("cvm:91502", "lucro_bruto", 660.0, "2025-01-01", "2025-12-31", "2026-03-20", unidade="BRL",
+                     documento="DFP 2025-12-31 v1", sha=sha, localizador=_loc_br(2025, "3.03", "BILHAO"), origem="DRE:3.03"),
+    ])
+    margem = _ind(setorial.avaliar(c, "cvm:91502", _EM_PILOTO), "margem_bruta_exercicio")
+    assert margem["estado"] == "lacuna" and margem["valor"] is None
+
+
+def test_piloto_recusa_unidade_incompativel_entre_exercicios(c):
+    sha = _artefato(c, "https://dados.cvm.gov.br/exemplo/unid-exerc", "cvm")
+    F.gravar(c, [
+        _fato_piloto("cvm:91503", "receita", 1000.0, "2024-01-01", "2024-12-31", "2026-03-20", unidade="EUR",
+                     documento="DFP 2024-12-31 v1", sha=sha, localizador=_loc_br(2024, "3.01"), origem="DRE:3.01"),
+        _fato_piloto("cvm:91503", "receita", 1100.0, "2025-01-01", "2025-12-31", "2026-03-20", unidade="BRL",
+                     documento="DFP 2025-12-31 v1", sha=sha, localizador=_loc_br(2025, "3.01"), origem="DRE:3.01"),
+    ])
+    cres = _ind(setorial.avaliar(c, "cvm:91503", _EM_PILOTO), "crescimento_anual_receita")
+    assert cres["estado"] == "lacuna" and cres["valor"] is None
+
+
+@pytest.mark.parametrize("ini_a,fim_a,ini_b,fim_b", [
+    ("2024-01-01", "2024-12-31", "2025-01-01", "2025-12-31"),      # 366 e 365 dias
+    ("2023-01-01", "2023-12-31", "2024-01-01", "2024-12-31"),
+    ("2023-01-01", "2023-12-31", "2023-12-31", "2024-12-29"),      # sobreposição: recusa
+])
+def test_piloto_aceita_anuais_normais_e_recusa_sobreposicao(c, ini_a, fim_a, ini_b, fim_b):
+    emissor = "cvm:9160" + ini_a[3] + fim_b[-2:]
+    _par_datas(c, emissor, ini_a, fim_a, ini_b, fim_b)
+    cres = _ind(setorial.avaliar(c, emissor, _EM_PILOTO), "crescimento_anual_receita")
+    if ini_b == fim_a:
+        assert cres["estado"] == "lacuna" and cres["valor"] is None
+    else:
+        assert cres["estado"] == "calculado" and cres["valor"] == pytest.approx(0.1)
+
+
+def test_piloto_aceita_calendario_52_53_semanas(c):
+    # 364 dias (52 semanas) e 371 dias (53 semanas), consecutivos
+    _par_datas(c, "cvm:91701", "2024-01-01", "2024-12-29", "2024-12-30", "2026-01-04")
+    leitura = setorial.avaliar(c, "cvm:91701", date(2026, 6, 30))
+    cres = _ind(leitura, "crescimento_anual_receita")
+    assert cres["estado"] == "calculado" and cres["valor"] == pytest.approx(0.1)
+    assert _ind(leitura, "margem_bruta_exercicio")["estado"] == "calculado"
+    # lacuna entre os exercícios: recusa
+    _par_datas(c, "cvm:91702", "2024-01-01", "2024-12-29", "2025-01-10", "2026-01-04")
+    assert _ind(setorial.avaliar(c, "cvm:91702", date(2026, 6, 30)), "crescimento_anual_receita")["estado"] == "lacuna"
