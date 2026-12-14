@@ -1,0 +1,2 @@
+$ uv run pytest -q tests/test_pesquisa.py tests/test_terminal_descoberta.py
+220 passed, 1 warning in 46.65s
