@@ -1385,3 +1385,63 @@ def test_negacao_nao_invalida_e_revisao_antiga_nao_reabre(env_cat):
     prox_age = calendario.proximos_eventos(ct, hoje=date(2026, 9, 2))
     assert id_age in {e["id"] for e in prox_age["eventos"]}
     assert r5["id"] not in {e["id"] for e in prox_age["eventos"]}
+
+
+def _secao(html: str, titulo: str) -> str:
+    ini = html.index(f"<h2>{titulo}</h2>")
+    fim_div = html.find("</div>", ini)
+    if titulo == "Próximos":
+        fim_div = html.index("</section>", ini)
+    return html[ini:fim_div]
+
+
+def test_web_descartados_fora_de_proximos_e_ticker_compativel(env_cat):
+    ct, cp = env_cat["ct"], env_cat["cp"]
+    cli = TestClient(_test_app())
+    chave = "ev:empresa:cvm:5410:resultado:divulgacao:3T2026"
+
+    def cat(ref, dia, *, sujeito="empresa:cvm:5410", ticker="WEGE3", desc="Divulgacao de Resultados 3T26"):
+        return modelo.Catalisador(
+            sujeito=sujeito, ticker=ticker, tipo="resultado", descricao=f"{desc} ({ref})",
+            data_inicio=dia, data_fim=dia, precisao="dia", origem="ipe", ref=ref,
+        )
+
+    ev1 = _ev_oficial(ct, cp, trecho="Divulgacao de Resultados 3T26 - 12/11/2026", dt=date(2026, 7, 1))
+    r1 = calendario.registrar_revisao(ct, cat("v1", date(2026, 11, 12)), estado="confirmado", evidencia=ev1,
+                                      autor="teste", evento_chave=chave, publicado_em=date(2026, 7, 1))
+    ev2 = _ev_oficial(ct, cp, trecho="Divulgacao de Resultados 3T26 remarcada para 19/11/2026", dt=date(2026, 9, 15))
+    r2 = calendario.registrar_revisao(ct, cat("v2", date(2026, 11, 19)), estado="confirmado", evidencia=ev2,
+                                      autor="teste", evento_chave=chave, publicado_em=date(2026, 9, 15),
+                                      sinal_revisao="remarcacao")
+    assert r2["acao"] == "remarcado"
+    # Revisão antiga chegando depois: preservada, nunca próxima.
+    ev0 = _ev_oficial(ct, cp, trecho="Divulgacao de Resultados 3T26 - 05/11/2026", dt=date(2026, 6, 15))
+    r0 = calendario.registrar_revisao(ct, cat("v0", date(2026, 11, 5)), estado="confirmado", evidencia=ev0,
+                                      autor="teste", evento_chave=chave, publicado_em=date(2026, 6, 15))
+    assert r0["acao"] == "versao_anterior_preservada"
+
+    # Identificadores: ticker de outro emissor, ticker fora do cadastro e sujeito com zeros à esquerda.
+    ev_x = _ev_oficial(ct, cp, trecho="AGO 2027 - 29/04/2027", dt=date(2026, 9, 1))
+    calendario.registrar(ct, cat("loc", date(2026, 11, 20), sujeito="empresa:cvm:19739", ticker="WEGE3",
+                                 desc="AGO Localiza"), "confirmado", ev_x, "teste")
+    calendario.registrar(ct, cat("fora", date(2026, 11, 21), ticker="WEGX3", desc="Teleconferencia WEG"),
+                         "confirmado", ev_x, "teste")
+    calendario.registrar(ct, cat("zeros", date(2026, 11, 22), sujeito="empresa:cvm:005410", ticker=None,
+                                 desc="Investor day WEG"), "confirmado", ev_x, "teste")
+
+    html = cli.get("/catalisadores", params={"hoje": "2026-11-01", "janela": "todos"}).text
+    proximos = _secao(html, "Próximos")
+    investigar = _secao(html, "O que investigar")
+    assert f'/catalisadores/{r2["id"]}' in proximos and f'/catalisadores/{r2["id"]}' in investigar
+    for velho in (r1["id"], r0["id"]):
+        assert f"/catalisadores/{velho}" not in proximos
+        assert f"/catalisadores/{velho}" not in investigar
+        assert f"/catalisadores/{velho}" in html  # segue na agenda, com selo próprio
+    assert "Substituído" in html
+    assert "revisão(ões) substituída(s) ou retirada(s), só no histórico" in html
+
+    agenda = html[html.index("<tbody>"):html.index("</tbody>")].split("<tr>")
+    linhas = {m: next(t for t in agenda if f"({m})" in t) for m in ("loc", "fora", "zeros")}
+    assert '/empresas/WEGE3' not in linhas["loc"] and "identificador incompatível" in linhas["loc"]
+    assert '/empresas/WEGX3' not in linhas["fora"] and "ticker fora do cadastro" in linhas["fora"]
+    assert '/empresas/WEGE3' in linhas["zeros"]
