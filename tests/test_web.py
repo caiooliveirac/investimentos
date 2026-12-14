@@ -3121,6 +3121,19 @@ def _nomes_nav(html: str) -> tuple[str, ...]:
     return tuple(_re.findall(r">([^<>]+)</a>", nav))
 
 
+def _evento_memoria(tid, versao_hash) -> int:
+    """Grava na memória do home o evento `tese` que o registro efetivado produz."""
+    from investir import config
+    from investir.store import Store
+
+    with Store(config.home() / "investir.sqlite") as s:
+        return s.append(
+            "tese",
+            {"origem": {"oficina_tese_id": tid}, "versao_hash": versao_hash},
+            author="teste/oficina",
+        )
+
+
 def _tese_oficina(ticker="WEGE3", *, emissor=None, prazo=True, registrar=True, resumo="Versão vigente com prazo."):
     from investir.teses import oficina as O
     from investir.teses.modelo import TeseGuiada
@@ -3138,7 +3151,7 @@ def _tese_oficina(ticker="WEGE3", *, emissor=None, prazo=True, registrar=True, r
         tid = O.criar(c, tese, "teste")
         if registrar:
             atual = O.ultima(c, tid)
-            O.anotar_registro(c, tid, atual["hash"], "registrado", 1, "efetivado")
+            O.anotar_registro(c, tid, atual["hash"], "registrado", _evento_memoria(tid, atual["hash"]), "efetivado")
         return tid, tese
     finally:
         c.close()
@@ -3255,7 +3268,8 @@ def test_menu_volta_so_com_leitura_e_registro_vigente(painel, home):
             resumo="Agora com prazo verificável.", revisar_em=date(2027, 6, 30),
         ), "teste", base_n=alvo["versao"])
         atual = O.ultima(c, alvo["id"])
-        O.anotar_registro(c, alvo["id"], atual["hash"], "registrado", 2, "efetivado")
+        O.anotar_registro(c, alvo["id"], atual["hash"], "registrado",
+                          _evento_memoria(alvo["id"], atual["hash"]), "efetivado")
     finally:
         c.close()
     assert _nomes_nav(painel.get("/").text) == AREAS_COM_CAT
@@ -3273,6 +3287,65 @@ def test_menu_volta_so_com_leitura_e_registro_vigente(painel, home):
     assert ruim.status_code == 200
     assert "ilegível" in ruim.text and "Nenhum catalisador registrado ainda" in ruim.text
     _sem_ordem(ruim.text)
+
+
+def test_menu_exige_evento_tese_na_memoria_integra(painel, home):
+    """O número de evento anotado na Oficina não basta: o evento `tese` precisa existir."""
+    import sqlite3 as _sql
+    from investir import estudo
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.terminal import banco as tbanco
+    from investir.teses import oficina as O
+    from investir.teses.modelo import TeseGuiada
+
+    ct = tbanco.conectar()
+    gcal.preparar(ct)
+    ct.close()
+    c = O.abrir()
+    try:
+        tid = O.criar(c, TeseGuiada(
+            ticker="WEGE3", titulo="Tese com prazo", gestora="Casa",
+            resumo="Prazo verificável.", revisar_em=date(2027, 6, 30),
+        ), "teste")
+        atual = O.ultima(c, tid)
+        O.anotar_registro(c, tid, atual["hash"], "registrado", 77, "efetivado")
+    finally:
+        c.close()
+    a = estudo.adocao_catalisadores(home)
+    assert a["adotado"] is False and "não existe na memória" in a["motivo"]
+    assert _nomes_nav(painel.get("/").text) == AREAS_SEM_CAT
+
+    # Evento de outra tese e evento de outra versão não provam o registro.
+    outra_tese = _evento_memoria(tid + 100, atual["hash"])
+    outra_versao = _evento_memoria(tid, "f" * 64)
+    for eid in (outra_tese, outra_versao):
+        c = O.abrir()
+        try:
+            O.anotar_registro(c, tid, atual["hash"], "registrado", eid, "efetivado")
+        finally:
+            c.close()
+        assert estudo.adocao_catalisadores(home)["adotado"] is False
+        assert _nomes_nav(painel.get("/").text) == AREAS_SEM_CAT
+
+    # O evento certo abre o menu.
+    certo = _evento_memoria(tid, atual["hash"])
+    c = O.abrir()
+    try:
+        O.anotar_registro(c, tid, atual["hash"], "registrado", certo, "efetivado")
+    finally:
+        c.close()
+    assert estudo.adocao_catalisadores(home)["adotado"] is True
+    assert _nomes_nav(painel.get("/").text) == AREAS_COM_CAT
+
+    # Memória adulterada fecha de novo, com motivo explícito.
+    m = _sql.connect(home / "investir.sqlite")
+    m.execute("DROP TRIGGER events_no_update")
+    m.execute("UPDATE events SET payload = replace(payload, 'versao_hash', 'versao_hash ') WHERE id = ?", (outra_tese,))
+    m.commit()
+    m.close()
+    a = estudo.adocao_catalisadores(home)
+    assert a["adotado"] is False and a["leitura"] == "erro" and "cadeia de hashes" in a["motivo"]
+    assert _nomes_nav(painel.get("/").text) == AREAS_SEM_CAT
 
 
 def test_catalisadores_rota_access_dados_vinculos_escape_e_legado(painel, cliente, chave, home):

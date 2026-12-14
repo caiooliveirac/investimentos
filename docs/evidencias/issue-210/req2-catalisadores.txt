@@ -1,0 +1,2 @@
+$ uv run pytest -q tests/test_catalisadores.py
+21 passed, 1 warning in 16.92s

@@ -146,12 +146,13 @@ def setorial(c, cp, candidatos: list[Candidato], consulta, em: date, sujeito: st
                 afirmacoes.append(Afirmacao(
                     sujeito=sujeito, tipo="calculo", valor=ind["valor"], unidade=ind["unidade"],
                     evidencias=[_ev_fato(c, cp, f) for f in fatos], metodo=ind["metodo"],
-                    entradas_sha=ind["entradas_sha"], texto=_texto_kpi(cand.ticker, ind)))
+                    entradas_sha=ind["entradas_sha"], texto=_texto_kpi(cand.ticker, ind, _fonte(cand))))
             else:
                 lacunas.append(Lacuna(
                     sujeito=sujeito,
                     pergunta=f"{_NOME_KPI[ind['id']]} de {cand.ticker} até {em}: {ind['motivo']}",
-                    por_que_importa="o piloto de software não publica o indicador sem insumo comparável, vigente e finito",
+                    por_que_importa="o piloto de software não publica o indicador sem insumo comparável, vigente e finito. "
+                                    + _contexto_kpi(ind, _fonte(cand)),
                     fonte_candidata=_fonte(cand)))
         lacunas.append(Lacuna(
             sujeito=sujeito,
@@ -186,11 +187,46 @@ _NOME_KPI = {
 }
 
 
-def _texto_kpi(ticker: str, ind: dict) -> str:
+_FONTE_KPI = {
+    "cvm": "CVM DFP, demonstração consolidada anual",
+    "sec": "SEC EDGAR companyfacts, formulário anual (10-K/20-F/40-F)",
+}
+
+
+def _periodo_kpi(per: dict | None) -> str:
+    if not per:
+        return "período fiscal não identificado nos fatos"
+    txt = f"exercício de 12 meses de {per.get('inicio') or 'início não informado'} a {per.get('fim')}"
+    ant = per.get("anterior")
+    if ant:
+        txt += f", comparado a {ant.get('inicio') or 'início não informado'} a {ant.get('fim')}"
+    return txt
+
+
+def _validade_kpi(val: dict | None) -> str:
+    if not val or not val.get("valido_ate"):
+        return "validade não determinada (sem publicação comparável)"
+    estado = "vencida" if val.get("vencida") else "vigente"
+    return (f"válido até {val['valido_ate']}, {val.get('dias')} dias após a publicação mais recente "
+            f"({val.get('publicado_em')}); {estado} na data da investigação")
+
+
+def _contexto_kpi(ind: dict, fonte: str) -> str:
+    """Unidade, período, fonte, documentos e validade, em texto visível no Desk e na voz."""
+    docs = [f"{f['documento']} publicado em {f['publicado_em']} (artefato {str(f['artefato'])[:12]})"
+            for f in ind.get("fatos") or []]
+    return (f"Unidade: {ind.get('unidade') or 'percentual'} (fração multiplicada por 100). "
+            f"Período fiscal: {_periodo_kpi(ind.get('periodo'))}. "
+            f"Fonte: {_FONTE_KPI.get(fonte, fonte)}. "
+            f"Documentos: {'; '.join(docs) if docs else 'nenhum documento comparável'}. "
+            f"Validade: {_validade_kpi(ind.get('validade'))}.")
+
+
+def _texto_kpi(ticker: str, ind: dict, fonte: str) -> str:
     nome = _NOME_KPI[ind["id"]]
-    refs = [f"{f['documento']} publicado em {f['publicado_em']} (artefato {f['artefato'][:12]})" for f in ind["fatos"]]
-    return (f"{ticker}: {nome[0].lower()}{nome[1:]} = {ind['valor'] * 100:.1f}% ({ind['metodo']}). "
-            f"Referências: {'; '.join(refs)}. "
+    return (f"{ticker}: {nome[0].lower()}{nome[1:]} = {ind['valor'] * 100:.1f}%. "
+            f"Fórmula: {ind['metodo']}. "
+            f"{_contexto_kpi(ind, fonte)} "
             f"Limitações: consolidação, calendário fiscal, aquisições e reconhecimento de receita; "
             f"não mede receita recorrente nem saúde de segmento.")
 

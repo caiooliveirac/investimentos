@@ -206,11 +206,56 @@ def _vinculos_oficina(home: Path) -> set[str]:
     return {str(r["alvo"]) for r in rows}
 
 
+def _teses_na_memoria(home: Path) -> tuple[str, dict[int, dict]]:
+    """Eventos `tese` da memória ligados à Oficina, só se a cadeia de hashes estiver íntegra.
+
+    Devolve (situação, {evento_id: payload}). Situação: `ok`, `ausente`, `erro` ou
+    `adulterada`. Nada é gravado: a memória abre em modo leitura.
+    """
+    import hashlib
+    import json
+
+    p = home / "investir.sqlite"
+    if not p.is_file():
+        return "ausente", {}
+    c = None
+    try:
+        c = _ro(p)
+        if c is None:
+            return "ausente", {}
+        tem = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone()
+        if tem is None:
+            return "ausente", {}
+        prev = "genesis"
+        achados: dict[int, dict] = {}
+        for r in c.execute("SELECT id, ts, type, author, ref, payload, prev_hash, hash FROM events ORDER BY id"):
+            digest = hashlib.sha256(
+                f"{prev}|{r['ts']}|{r['type']}|{r['author']}|{r['ref']}|{r['payload']}".encode()
+            ).hexdigest()
+            if r["prev_hash"] != prev or r["hash"] != digest:
+                return "adulterada", {}
+            prev = r["hash"]
+            if r["type"] != "tese":
+                continue
+            try:
+                payload = json.loads(r["payload"])
+            except ValueError:
+                continue
+            if isinstance(payload, dict) and isinstance(payload.get("origem"), dict):
+                achados[int(r["id"])] = payload
+        return "ok", achados
+    except (sqlite3.Error, OSError, ValueError, TypeError, RecursionError):
+        return "erro", {}
+    finally:
+        if c is not None:
+            c.close()
+
+
 def adocao_catalisadores(home: Path | None = None) -> dict:
     """Sinal de tese real em acompanhamento para o menu de Catalisadores.
 
-    Positivo só com registro efetivado (`registrado` e evento na memória) da versão
-    vigente da Oficina, e com prazo verificável ou vínculo sustentado: ticker resolvido,
+    Positivo só com registro efetivado (`registrado` e evento `tese` na memória, com
+    cadeia de hashes íntegra, mesma tese de origem e mesmo hash) da versão vigente da Oficina, e com prazo verificável ou vínculo sustentado: ticker resolvido,
     emissor `cvm:`/`sec:` que existe no cadastro, ou alvo `oficina:<id>` no calendário.
     Código de emissor escrito na tese sem essa resolução não conta. Rascunho, pedido,
     registro de versão antiga, semente do grafo e evento macro não entram. Erro de leitura não adota.
@@ -254,12 +299,35 @@ def adocao_catalisadores(home: Path | None = None) -> dict:
             "motivo": "A leitura do vínculo da tese falhou. O menu de Catalisadores permanece oculto.",
         }
 
+    situacao_memoria, na_memoria = _teses_na_memoria(home)
+    if situacao_memoria in {"erro", "adulterada"}:
+        return base | {
+            "leitura": "erro",
+            "memoria": situacao_memoria,
+            "motivo": (
+                "A memória de teses não passou na verificação da cadeia de hashes"
+                if situacao_memoria == "adulterada"
+                else "A leitura da memória de teses falhou"
+            ) + ". Sem prova do registro, o menu de Catalisadores permanece oculto.",
+        }
+
     adotadas = []
+    sem_prova = 0
     for item in itens:
         reg = item.get("registro") or {}
         if reg.get("tipo") != "registrado" or not reg.get("evento_id"):
             continue
         if reg.get("versao_hash") != item.get("hash"):
+            continue
+        # A Oficina só anota o número do evento. A prova é o próprio evento `tese`
+        # na memória, com a mesma tese de origem e o mesmo hash de versão.
+        evento = na_memoria.get(int(reg["evento_id"])) if str(reg["evento_id"]).isdigit() else None
+        if (
+            evento is None
+            or str(evento["origem"].get("oficina_tese_id")) != str(item["id"])
+            or evento.get("versao_hash") != item.get("hash")
+        ):
+            sem_prova += 1
             continue
         tese = item["tese"]
         ticker = (tese.ticker or "").upper()
@@ -277,13 +345,17 @@ def adocao_catalisadores(home: Path | None = None) -> dict:
             "vinculo": vinculo,
         })
     if not adotadas:
-        return base | {
-            "leitura": "ok",
-            "motivo": (
-                "A oficina não tem versão vigente com registro efetivado e vínculo ou prazo verificável. "
-                "Rascunho não conta como acompanhamento."
-            ),
-        }
+        motivo = (
+            "A oficina não tem versão vigente com registro efetivado e vínculo ou prazo verificável. "
+            "Rascunho não conta como acompanhamento."
+        )
+        if sem_prova:
+            motivo = (
+                f"{sem_prova} registro(s) da Oficina apontam para evento que não existe na memória "
+                "desta instalação, ou que é de outra tese ou versão. Sem essa prova o menu de "
+                "Catalisadores permanece oculto."
+            )
+        return base | {"leitura": "ok", "memoria": situacao_memoria, "motivo": motivo}
     n = len(adotadas)
     return {
         "adotado": True,

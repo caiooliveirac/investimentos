@@ -217,29 +217,54 @@ def _impacto(item: dict) -> str:
     return item.get("impacto") or ""
 
 
+def _norm_sujeito(suj: str | None) -> str:
+    """`empresa:cvm:005410` e `empresa:cvm:5410` são o mesmo emissor; idem para CIK da SEC."""
+    s = (suj or "").strip()
+    m = re.fullmatch(r"(empresa:)?(cvm|sec):0*(\d+)", s, re.IGNORECASE)
+    if m:
+        return f"empresa:{m.group(2).lower()}:{m.group(3) or '0'}"
+    return s
+
+
 def _sujeito_html(item: dict, indice: dict | None = None) -> str:
-    """Empresa pelo identificador resolvido. Sem resolução, o código aparece sem link."""
+    """Empresa pelo identificador resolvido. Sem resolução, o código aparece sem link.
+
+    O ticker do evento só vira link se estiver no cadastro e pertencer ao mesmo
+    emissor do sujeito. Ticker de outra empresa ou fora do cadastro fica em texto.
+    """
     indice = indice or {}
     suj = item.get("sujeito") or ""
+    suj_n = _norm_sujeito(suj)
     tk = (item.get("ticker") or "").strip().upper()
-    info = indice.get("por_ticker", {}).get(tk) if tk else None
-    if info is None and suj:
-        info = indice.get("por_sujeito", {}).get(suj)
-        if info and not tk:
-            tk = info.get("ticker") or ""
-    if info and tk and TICKER.match(tk):
-        ident = info.get("emissor") or suj or tk
+    info_tk = indice.get("por_ticker", {}).get(tk) if tk else None
+    info_suj = indice.get("por_sujeito", {}).get(suj_n) if suj else None
+    empresa = suj_n.startswith("empresa:")
+
+    def _link(tk_ok: str, info: dict) -> str:
+        ident = info.get("emissor") or suj or tk_ok
         nome = info.get("nome")
         nota = ident if not nome else f"{nome} · {ident}"
         return (
-            f'<a href="/empresas/{quote(tk)}"><b>{e(tk)}</b></a>'
+            f'<a href="/empresas/{quote(tk_ok)}"><b>{e(tk_ok)}</b></a>'
             f'<div class="tr-nota">{e(nota)}</div>'
         )
-    if tk:
+
+    if tk and TICKER.match(tk) and info_tk is not None:
+        if not empresa or suj_n in info_tk.get("sujeitos", set()):
+            return _link(tk, info_tk)
         return (
             f'<span><b>{e(tk)}</b></span>'
-            f'<div class="tr-nota">{e(_rotulo_sujeito(suj))} · identificador não resolvido</div>'
+            f'<div class="tr-nota">{e(_rotulo_sujeito(suj))} · ticker de outro emissor no cadastro; '
+            f'identificador incompatível, sem link</div>'
         )
+    if tk:
+        nota = "ticker fora do cadastro" if info_suj is not None else "identificador não resolvido"
+        return (
+            f'<span><b>{e(tk)}</b></span>'
+            f'<div class="tr-nota">{e(_rotulo_sujeito(suj))} · {nota}</div>'
+        )
+    if info_suj is not None and TICKER.match(info_suj.get("ticker") or ""):
+        return _link(info_suj["ticker"], info_suj)
     return f'<span title="{e(suj)}">{e(_rotulo_sujeito(suj))}</span>'
 
 
@@ -323,20 +348,17 @@ def _indice_empresas(c: sqlite3.Connection) -> dict:
         if not tk or not TICKER.match(tk):
             return
         em = emissor if isinstance(emissor, str) and emissor.startswith(("cvm:", "sec:")) else None
-        info = por_ticker.setdefault(tk, {"ticker": tk, "emissor": em, "nome": (nome or "").strip() or None, "sujeito": sujeito})
+        info = por_ticker.setdefault(
+            tk, {"ticker": tk, "emissor": em, "nome": (nome or "").strip() or None, "sujeito": sujeito, "sujeitos": set()},
+        )
         if em and not info.get("emissor"):
             info["emissor"] = em
         if nome and not info.get("nome"):
             info["nome"] = nome.strip()
-        if sujeito:
-            por_sujeito.setdefault(sujeito, info)
-        if em:
-            por_sujeito.setdefault(f"empresa:{em}", info)
-            if em.startswith("cvm:"):
-                cd = em.removeprefix("cvm:").lstrip("0") or "0"
-                por_sujeito.setdefault(f"empresa:cvm:{cd}", info)
-            elif em.startswith("sec:"):
-                por_sujeito.setdefault(f"empresa:sec:{em.removeprefix('sec:')}", info)
+        for alias in (sujeito, f"empresa:{em}" if em else None):
+            if alias:
+                info["sujeitos"].add(_norm_sujeito(alias))
+                por_sujeito.setdefault(_norm_sujeito(alias), info)
 
     try:
         for r in c.execute("SELECT id, nome, emissor, tickers FROM nos WHERE tipo='empresa' AND anonimo=0"):
@@ -548,7 +570,13 @@ async def tela(request: Request) -> Response:
         for x in reversed(recentes_oc)
     ]
 
-    ligados_tese = [x for x in itens if x["vinculos"] and x["estado"] in ("confirmado", "inferido")]
+    # Revisão substituída ou prazo retirado continua no histórico e na agenda com o
+    # selo próprio, mas não conta como evento aberto, próximo ou a investigar.
+    abertos = [
+        x for x in itens
+        if x["estado"] in ("confirmado", "inferido") and not x.get("substituido") and not x.get("retirado")
+    ]
+    ligados_tese = [x for x in abertos if x["vinculos"]]
     importa_lista = [
         f'<a href="/catalisadores/{e(x["id"])}">{e(_nome(x))}</a> '
         f'({e(x["intervalo_fmt"])}): {e((_impacto(x) or _desc(x))[:95])}'
@@ -557,9 +585,8 @@ async def tela(request: Request) -> Response:
 
     proximos_30 = [
         x
-        for x in itens
-        if x["estado"] in ("confirmado", "inferido")
-        and not x["vencido_sem_confirmacao"]
+        for x in abertos
+        if not x["vencido_sem_confirmacao"]
         and date.fromisoformat(x["data_inicio"]) <= hoje + timedelta(days=30)
     ]
     investigar_lista = [
@@ -569,11 +596,14 @@ async def tela(request: Request) -> Response:
     ]
 
     vencidos = [x for x in itens if x["vencido_sem_confirmacao"]]
-    n_inf = sum(1 for x in itens if x["estado"] == "inferido")
-    n_conf = sum(1 for x in itens if x["estado"] == "confirmado")
+    n_inf = sum(1 for x in abertos if x["estado"] == "inferido")
+    n_conf = sum(1 for x in abertos if x["estado"] == "confirmado")
+    n_desc = sum(1 for x in itens if x.get("substituido") or x.get("retirado"))
     lacunas_html = (
         f"<p><strong>{len(vencidos)}</strong> vencido(s) sem confirmação oficial; "
-        f"{n_inf} inferido(s) por regra declarada; {n_conf} confirmado(s) em documento oficial.</p>"
+        f"{n_inf} inferido(s) por regra declarada; {n_conf} confirmado(s) em documento oficial"
+        + (f"; {n_desc} revisão(ões) substituída(s) ou retirada(s), só no histórico" if n_desc else "")
+        + ".</p>"
     )
 
     quatro = _blocos(
@@ -596,6 +626,8 @@ async def tela(request: Request) -> Response:
     linhas_html = []
     for x in itens:
         rot_est, tom_est = ESTADOS_ROTULO.get(x["estado"], (x["estado"], "neutra"))
+        if x.get("substituido") or x.get("retirado"):
+            rot_est, tom_est = x.get("status_exibicao") or ("Substituído" if x.get("substituido") else "Retirado"), "neutra"
         selos = _pil(rot_est, tom_est)
         if x["vencido_sem_confirmacao"]:
             selos += " " + _pil("Vencido, sem confirmação", "alerta", "Prazo encerrado sem evidência oficial de ocorrência")
@@ -632,9 +664,8 @@ async def tela(request: Request) -> Response:
     )
 
     proximos_itens = [
-        x for x in itens
-        if x["estado"] in ("confirmado", "inferido")
-        and not x["vencido_sem_confirmacao"]
+        x for x in abertos
+        if not x["vencido_sem_confirmacao"]
         and _data_fim_painel(x) >= hoje
     ]
     if proximos_itens:

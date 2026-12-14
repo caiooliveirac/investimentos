@@ -1,0 +1,9 @@
+$ uv run pytest -v (testes criados ou reforçados na issue 210)
+tests/test_terminal_descoberta.py::test_piloto_software_na_investigacao_completa_sem_modelo PASSED
+tests/test_catalisadores.py::test_sinal_de_revisao_ignora_negacao PASSED
+tests/test_catalisadores.py::test_competencia_nao_confirma_e_confirmado_exige_dia PASSED
+tests/test_catalisadores.py::test_negacao_nao_invalida_e_revisao_antiga_nao_reabre PASSED
+tests/test_catalisadores.py::test_web_descartados_fora_de_proximos_e_ticker_compativel PASSED
+tests/test_web.py::test_menu_exige_evento_tese_na_memoria_integra PASSED
+tests/test_terminal.py::test_resumo_para_voz_corte_de_400_preserva_lacuna_de_fonte_e_aviso PASSED
+========================= 7 passed, 1 warning in 6.32s =========================

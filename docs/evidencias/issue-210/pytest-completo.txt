@@ -1,0 +1,2 @@
+$ uv run pytest -q
+1083 passed, 1 skipped, 1 warning in 263.82s (0:04:23)
