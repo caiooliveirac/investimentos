@@ -23,6 +23,7 @@ from .modelo import (
     normalizar_temporalidade,
     parse_instante_iso,
     regra_inferido_valida,
+    trecho_expressa_dia,
 )
 
 SCHEMA_GC = """
@@ -184,6 +185,8 @@ def _validar_estado_evidencia(
     evidencia: str | None,
     regra: str = "",
     precisao: str | None = None,
+    data_inicio: date | str | None = None,
+    data_fim: date | str | None = None,
 ) -> None:
     if estado not in ("confirmado", "inferido", "ocorrido", "invalidado"):
         raise ValueError(f"estado inválido: {estado!r}")
@@ -216,6 +219,15 @@ def _validar_estado_evidencia(
             f"estado 'confirmado' exige evidência de fonte oficial ({sorted(FONTES_OFICIAIS_CONFIRMACAO)}), "
             f"não '{ev.fonte}'"
         )
+    if estado == "confirmado" and data_inicio is not None:
+        ini = date.fromisoformat(str(data_inicio)[:10])
+        fim = date.fromisoformat(str(data_fim or data_inicio)[:10])
+        if not ev.trecho_conferido or not trecho_expressa_dia(ev.trecho, ini, fim):
+            raise ValueError(
+                f"estado 'confirmado' exige que o trecho conferido da evidência {evidencia} escreva o dia "
+                f"{ini.isoformat()}" + (f"–{fim.isoformat()}" if fim != ini else "")
+                + "; data que o documento não sustenta não vira confirmação"
+            )
 
 
 def _versao_numero(versao_fonte: str) -> int:
@@ -226,8 +238,21 @@ def _versao_numero(versao_fonte: str) -> int:
     return int(m.group(1)) if m else 0
 
 
-def _chave_ordem(publicado_em: str | date | None, versao_fonte: str = "", ref: str = "") -> tuple[str, int, str, str]:
+def _chave_ordem(
+    publicado_em: str | date | None,
+    versao_fonte: str = "",
+    ref: str = "",
+    *,
+    por_versao: bool = False,
+) -> tuple[str, int, str, str]:
+    """Ordem de revisões de um mesmo evento.
+
+    Documento oficial ordena pela publicação (depois versão). Prazo da Oficina ordena pela versão
+    da tese: uma versão defasada nunca fica "mais nova" só porque foi salva ou importada depois.
+    """
     pub = publicado_em.isoformat() if isinstance(publicado_em, date) else str(publicado_em or "")[:10]
+    if por_versao:
+        return (f"{_versao_numero(versao_fonte):09d}", 0, pub, (ref or "").strip())
     return (pub, _versao_numero(versao_fonte), (versao_fonte or "").strip(), (ref or "").strip())
 
 
@@ -259,7 +284,15 @@ def registrar(
 ) -> str:
     """Registra catalisador, seu estado inicial e metadados temporais/identidade na mesma transação."""
     preparar(c)
-    _validar_estado_evidencia(c, estado=estado, evidencia=evidencia, regra=cat.regra, precisao=cat.precisao)
+    _validar_estado_evidencia(
+        c,
+        estado=estado,
+        evidencia=evidencia,
+        regra=cat.regra,
+        precisao=cat.precisao,
+        data_inicio=cat.data_inicio,
+        data_fim=cat.data_fim,
+    )
 
     temp = normalizar_temporalidade(
         cat.data_inicio,
@@ -363,10 +396,20 @@ def mudar_estado(
 ) -> None:
     """Acrescenta nova transição em `gc_estados` validando exigência de evidência (ADR 004 §6.2 e §6.3)."""
     preparar(c)
-    row = c.execute("SELECT id, regra, precisao FROM gc_catalisadores WHERE id = ?", (catalisador,)).fetchone()
+    row = c.execute(
+        "SELECT id, regra, precisao, data_inicio, data_fim FROM gc_catalisadores WHERE id = ?", (catalisador,)
+    ).fetchone()
     if row is None:
         raise KeyError(f"catalisador inexistente: {catalisador}")
-    _validar_estado_evidencia(c, estado=estado, evidencia=evidencia, regra=row["regra"], precisao=row["precisao"])
+    _validar_estado_evidencia(
+        c,
+        estado=estado,
+        evidencia=evidencia,
+        regra=row["regra"],
+        precisao=row["precisao"],
+        data_inicio=row["data_inicio"],
+        data_fim=row["data_fim"],
+    )
     with gravar(c):
         c.execute(
             """INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor)
@@ -437,6 +480,29 @@ def _inserir_revisao(
     )
 
 
+def _anotar_substituicao(c: sqlite3.Connection, catalisador: str, autor: str, nota: str) -> None:
+    """Anota no histórico que o membro foi substituído, mantendo o estado e a prova próprios dele.
+
+    A evidência da revisão nova nunca é carimbada na entrada antiga: o documento novo não
+    sustenta a data antiga e a confirmação dela continua sendo o documento que a escreveu.
+    """
+    row = c.execute(
+        "SELECT estado, evidencia FROM gc_estados WHERE catalisador = ? ORDER BY id DESC LIMIT 1",
+        (catalisador,),
+    ).fetchone()
+    if row is None:
+        return
+    if row["estado"] == "inferido":
+        mudar_estado(c, catalisador, "inferido", None, autor, nota=nota)
+        return
+    if row["estado"] == "confirmado" and row["evidencia"]:
+        try:
+            mudar_estado(c, catalisador, "confirmado", row["evidencia"], autor, nota=nota)
+        except ValueError:
+            # Registro legado sem prova do dia: a substituição fica só em `gc_revisoes`.
+            return
+
+
 def remarcar(
     c: sqlite3.Connection,
     catalisador_anterior: str,
@@ -484,14 +550,7 @@ def remarcar(
             origem_detalhe=origem_detalhe,
         )
         _copiar_vinculos(c, catalisador_anterior, novo_id, autor)
-        mudar_estado(
-            c,
-            catalisador_anterior,
-            "confirmado",
-            evidencia,
-            autor,
-            nota=f"{nota_ant} · substituído por {novo_id}",
-        )
+        _anotar_substituicao(c, catalisador_anterior, autor, f"{nota_ant} · substituído por {novo_id}")
         _inserir_revisao(
             c,
             evento_chave=chave or f"substitui:{catalisador_anterior}",
@@ -604,6 +663,7 @@ def registrar_revisao(
     """
     preparar(c)
     chave = (evento_chave or "").strip()
+    por_versao = chave.startswith("oficina:")
     pub_iso = _inferir_publicado_em(c, evidencia, publicado_em)
 
     if sinal_revisao == "cancelamento":
@@ -613,14 +673,14 @@ def registrar_revisao(
         ev_canc_obj = tev.obter(c, evidencia) if evidencia else None
         if ev_canc_obj is not None and cancelamento_negado(ev_canc_obj.trecho or ""):
             raise ValueError("o trecho oficial nega o cancelamento; a data vigente não é retirada")
-        ord_canc = _chave_ordem(pub_iso, versao_fonte)
+        ord_canc = _chave_ordem(pub_iso, versao_fonte, por_versao=por_versao)
         with gravar(c):
             membros = _carregar_membros_chave(c, chave)
             cancelados: list[str] = []
             for m in membros:
                 if m["estado"] in ("ocorrido", "invalidado") or m["substituido"] or m["retirado"]:
                     continue
-                ord_m = _chave_ordem(m.get("publicado_em") or m["registrado_em"][:10], m.get("versao_fonte") or "")
+                ord_m = _chave_ordem(m.get("publicado_em") or m["registrado_em"][:10], m.get("versao_fonte") or "", por_versao=por_versao)
                 # Inferência sem publicação oficial não tem data própria para "vencer" o cancelamento documentado.
                 inferido_sem_pub = m["estado"] == "inferido" and not m.get("publicado_em")
                 if inferido_sem_pub or ord_canc >= ord_m:
@@ -657,7 +717,15 @@ def registrar_revisao(
     if cat is None:
         raise ValueError("cat é obrigatório quando sinal_revisao != 'cancelamento'")
 
-    _validar_estado_evidencia(c, estado=estado, evidencia=evidencia, regra=cat.regra, precisao=cat.precisao)
+    _validar_estado_evidencia(
+        c,
+        estado=estado,
+        evidencia=evidencia,
+        regra=cat.regra,
+        precisao=cat.precisao,
+        data_inicio=cat.data_inicio,
+        data_fim=cat.data_fim,
+    )
 
     if not chave:
         with gravar(c):
@@ -685,12 +753,36 @@ def registrar_revisao(
         instante_origem=instante_origem,
         instante_fim_origem=instante_fim_origem,
     )
-    ord_novo = _chave_ordem(pub_iso, versao_fonte, cat.ref)
+    ord_novo = _chave_ordem(pub_iso, versao_fonte, cat.ref, por_versao=por_versao)
 
     with gravar(c):
         # 1. Idempotência exata pelo ID do catalisador
         cid_exato = cat.calcular_id()
         ja = c.execute("SELECT id FROM gc_catalisadores WHERE id = ?", (cid_exato,)).fetchone()
+        if ja is not None:
+            # Revisão mais nova que volta a uma data já descartada (substituída ou retirada) não é
+            # repetição: vira membro próprio e segue o fluxo de remarcação. Repetição ou revisão
+            # defasada continuam idempotentes e nunca reabrem o descarte.
+            membros_ja = _carregar_membros_chave(c, chave)
+            exato = next((m for m in membros_ja if m["id"] == cid_exato), None)
+
+            def _ord_ja(m: dict[str, Any]) -> tuple[str, int]:
+                return _chave_ordem(
+                    m.get("publicado_em") or m["registrado_em"][:10],
+                    m.get("versao_fonte") or "",
+                    por_versao=por_versao,
+                )[:2]
+
+            if (
+                exato is not None
+                and (exato["substituido"] or exato["retirado"])
+                and all(ord_novo[:2] > _ord_ja(m) for m in membros_ja)
+            ):
+                rotulo_rev = (versao_fonte or "").strip() or (pub_iso or "")
+                cat = cat.model_copy(update={"ref": f"{cat.ref or cat.descricao[:40]}#rev:{rotulo_rev}"})
+                cid_exato = cat.calcular_id()
+                ord_novo = _chave_ordem(pub_iso, versao_fonte, cat.ref, por_versao=por_versao)
+                ja = c.execute("SELECT id FROM gc_catalisadores WHERE id = ?", (cid_exato,)).fetchone()
         if ja is not None:
             _aplicar_vinculos(c, cid_exato, vinculos_novos, autor)
             membros = _carregar_membros_chave(c, chave)
@@ -703,7 +795,7 @@ def registrar_revisao(
         # 2. Verifica cancelamento posterior já registrado (chegada fora de ordem após cancelamento)
         canc = _ultimo_cancelamento_chave(c, chave)
         if canc is not None:
-            ord_canc = _chave_ordem(canc.get("publicado_em"), canc.get("versao_fonte") or "")
+            ord_canc = _chave_ordem(canc.get("publicado_em"), canc.get("versao_fonte") or "", por_versao=por_versao)
             if ord_canc >= ord_novo:
                 cid_ant = registrar(
                     c,
@@ -746,7 +838,7 @@ def registrar_revisao(
                 return {"acao": "versao_anterior_cancelada", "id": cid_ant, "vigente_id": None}
 
         def _ord_membro(m: dict[str, Any]) -> tuple[str, int, str, str]:
-            return _chave_ordem(m.get("publicado_em") or m["registrado_em"][:10], m.get("versao_fonte") or "", m["id"])
+            return _chave_ordem(m.get("publicado_em") or m["registrado_em"][:10], m.get("versao_fonte") or "", m["id"], por_versao=por_versao)
 
         # Confirmação oficial só cede a outro documento oficial: inferências (janela, prazo
         # regulatório, checagem) não têm publicação oficial e não podem fazê-la parecer antiga.
@@ -776,9 +868,9 @@ def registrar_revisao(
             _copiar_vinculos(c, cid_ant, alvo["id"], autor)
             ev_alvo = alvo.get("estado_evidencia") or alvo.get("evidencia")
             fmt_alvo = formatar_intervalo(alvo["data_inicio"], alvo["data_fim"], alvo["precisao"])
-            if estado == "confirmado" and ev_alvo:
+            if estado == "confirmado" and evidencia:
                 mudar_estado(
-                    c, cid_ant, "confirmado", ev_alvo, autor,
+                    c, cid_ant, "confirmado", evidencia, autor,
                     nota=f"Versão anterior recebida depois · já substituído por {alvo['id']} ({fmt_alvo})",
                 )
             elif estado == "inferido":
@@ -840,9 +932,9 @@ def registrar_revisao(
         ativos_conf = [m for m in ativos if m["estado"] == "confirmado"]
         vig = max(
             (ativos_conf or ativos) if confirma_oficial else ativos,
-            key=lambda m: _chave_ordem(m.get("publicado_em") or m["registrado_em"][:10], m.get("versao_fonte") or "", m["id"]),
+            key=lambda m: _chave_ordem(m.get("publicado_em") or m["registrado_em"][:10], m.get("versao_fonte") or "", m["id"], por_versao=por_versao),
         )
-        ord_vig = _chave_ordem(vig.get("publicado_em") or vig["registrado_em"][:10], vig.get("versao_fonte") or "")
+        ord_vig = _chave_ordem(vig.get("publicado_em") or vig["registrado_em"][:10], vig.get("versao_fonte") or "", por_versao=por_versao)
         oficial_sobre_inferido = confirma_oficial and vig["estado"] == "inferido"
 
         mesma_janela = (
@@ -957,7 +1049,7 @@ def registrar_revisao(
             tipo_tr = "remarcacao"
         else:
             nota_ant = f"Remarcado oficialmente para {nova_fmt}" + (f" ({nota})" if nota else "")
-            mudar_estado(c, vig["id"], "confirmado", evidencia, autor, nota=f"{nota_ant} · substituído por {novo_id}")
+            _anotar_substituicao(c, vig["id"], autor, f"{nota_ant} · substituído por {novo_id}")
             tipo_tr = "remarcacao"
 
         _inserir_revisao(
@@ -1138,6 +1230,23 @@ def _foi_retirado(c: sqlite3.Connection, catalisador_id: str, evento_chave: str 
     return r["tipo_transicao"] == "retirado_oficina"
 
 
+def _data_sustentada(c: sqlite3.Connection, ev_id: str | None, data_inicio: str, data_fim: str) -> bool:
+    """Diz se a evidência é documento oficial conferido, com SHA-256, que escreve o dia do evento."""
+    if not ev_id:
+        return False
+    ev = tev.obter(c, ev_id)
+    if ev is None or ev.fonte not in FONTES_OFICIAIS_CONFIRMACAO or not ev.trecho_conferido:
+        return False
+    if not ev.conteudo_sha256:
+        return False
+    try:
+        ini = date.fromisoformat(str(data_inicio)[:10])
+        fim = date.fromisoformat(str(data_fim)[:10])
+    except ValueError:
+        return False
+    return trecho_expressa_dia(ev.trecho, ini, fim)
+
+
 def _evidencia_resumo(c: sqlite3.Connection, ev_id: str | None, doc_versao_id: str | None = None) -> dict[str, Any] | None:
     if not ev_id:
         return None
@@ -1218,6 +1327,12 @@ def _enriquecer(
     d["substituido"] = foi_substituido
     d["retirado"] = foi_retirado
 
+    # Confirmação só vale com o dia escrito no trecho conferido de documento oficial (com SHA-256).
+    # Registro legado ou importado sem essa prova não aparece como "Confirmado" nem como próximo.
+    d["confirmacao_sem_prova"] = False
+    if estado_atual == "confirmado":
+        d["confirmacao_sem_prova"] = not _data_sustentada(c, d["evidencia_vigente"], d["data_inicio"], d["data_fim"])
+
     data_fim_corte = date.fromisoformat(data_painel_fim)
     d["vencido_sem_confirmacao"] = bool(
         estado_atual in ("confirmado", "inferido")
@@ -1233,6 +1348,8 @@ def _enriquecer(
         d["status_exibicao"] = "Ocorrido"
     elif estado_atual == "invalidado":
         d["status_exibicao"] = "Invalidado"
+    elif d["confirmacao_sem_prova"]:
+        d["status_exibicao"] = "Sem prova da data"
     elif d["vencido_sem_confirmacao"]:
         d["status_exibicao"] = "Vencido, sem confirmação"
     elif estado_atual == "confirmado":
@@ -1256,7 +1373,7 @@ def _enriquecer(
             estado_atual == "confirmado"
             and ev_res is not None
             and ev_res["fonte"] in FONTES_OFICIAIS_CONFIRMACAO
-            and (ev_res["trecho_conferido"] or ev_res["fato_id"])
+            and not d["confirmacao_sem_prova"]
         )
     return d
 
@@ -1452,6 +1569,7 @@ def proximos_eventos(
                 "invalidados_total": 0,
                 "substituidos_total": 0,
                 "retirados_total": 0,
+                "confirmacoes_sem_prova": 0,
                 "lacunas": len(lacs),
             },
         }
@@ -1521,6 +1639,7 @@ def proximos_eventos(
     invalidados_total = 0
     substituidos_total = 0
     retirados_total = 0
+    sem_prova: list[dict[str, Any]] = []
 
     for item in enriquecidos:
         if item["retirado"]:
@@ -1534,6 +1653,10 @@ def proximos_eventos(
             continue
         if item["estado"] == "invalidado":
             invalidados_total += 1
+            continue
+        if item.get("confirmacao_sem_prova"):
+            # Gravado como confirmado, mas o documento não escreve o dia: não é próximo comprovado.
+            sem_prova.append(item)
             continue
         # Agora temos apenas eventos abertos (`confirmado` ou `inferido`), não substituídos nem retirados
         if item["vencido_sem_confirmacao"]:
@@ -1550,6 +1673,19 @@ def proximos_eventos(
 
     if limite is not None and limite >= 0:
         futuros = futuros[:limite]
+
+    for item in sem_prova:
+        lacunas_rodadas.append({
+            "fonte": item.get("origem") or "",
+            "tipo": "falta_de_prova",
+            "codigo": "confirmacao_sem_prova",
+            "sujeito": item.get("sujeito") or "",
+            "catalisador": item["id"],
+            "mensagem": (
+                f"{item.get('ticker') or item.get('sujeito')}: {item['intervalo_fmt']} registrado como confirmado, "
+                "mas o documento oficial não escreve esse dia; fica fora dos próximos até nova prova."
+            ),
+        })
 
     n_total_registros = len(enriquecidos)
     rodadas_com_erro_ou_lacuna = bool(lacunas_rodadas) or any(
@@ -1594,6 +1730,7 @@ def proximos_eventos(
             "invalidados_total": invalidados_total,
             "substituidos_total": substituidos_total,
             "retirados_total": retirados_total,
+            "confirmacoes_sem_prova": len(sem_prova),
             "lacunas": len(lacunas_rodadas),
         },
     }

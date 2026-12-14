@@ -1421,13 +1421,16 @@ def test_web_descartados_fora_de_proximos_e_ticker_compativel(env_cat):
     assert r0["acao"] == "versao_anterior_preservada"
 
     # Identificadores: ticker de outro emissor, ticker fora do cadastro e sujeito com zeros à esquerda.
-    ev_x = _ev_oficial(ct, cp, trecho="AGO 2027 - 29/04/2027", dt=date(2026, 9, 1))
+    # Cada confirmação tem o próprio trecho oficial com o dia escrito (o armazenamento recusa data não sustentada).
+    ev_loc = _ev_oficial(ct, cp, trecho="AGE Localiza - 20/11/2026", dt=date(2026, 9, 1))
+    ev_fora = _ev_oficial(ct, cp, trecho="Teleconferencia WEG - 21/11/2026", dt=date(2026, 9, 1))
+    ev_zeros = _ev_oficial(ct, cp, trecho="Investor day WEG - 22/11/2026", dt=date(2026, 9, 1))
     calendario.registrar(ct, cat("loc", date(2026, 11, 20), sujeito="empresa:cvm:19739", ticker="WEGE3",
-                                 desc="AGO Localiza"), "confirmado", ev_x, "teste")
+                                 desc="AGO Localiza"), "confirmado", ev_loc, "teste")
     calendario.registrar(ct, cat("fora", date(2026, 11, 21), ticker="WEGX3", desc="Teleconferencia WEG"),
-                         "confirmado", ev_x, "teste")
+                         "confirmado", ev_fora, "teste")
     calendario.registrar(ct, cat("zeros", date(2026, 11, 22), sujeito="empresa:cvm:005410", ticker=None,
-                                 desc="Investor day WEG"), "confirmado", ev_x, "teste")
+                                 desc="Investor day WEG"), "confirmado", ev_zeros, "teste")
 
     html = cli.get("/catalisadores", params={"hoje": "2026-11-01", "janela": "todos"}).text
     proximos = _secao(html, "Próximos")
@@ -1623,3 +1626,240 @@ def test_oficina_versao_desatualizada_nao_retira_nem_reativa_prazo(env_cat):
         for cc in copias:
             cc.close()
         co.close()
+
+
+# ---------------------------------------------------------------- Gate de aceite, tentativa 3 (issue 220)
+
+
+def test_armazenamento_recusa_confirmacao_sem_dia_no_trecho_e_remarcacao_mantem_prova_propria(env_cat):
+    ct, cp = env_cat["ct"], env_cat["cp"]
+
+    def cat(ref, dia, **extra):
+        return modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="assembleia", descricao=f"AGO 2027 ({ref})",
+            data_inicio=dia, data_fim=dia, precisao="dia", origem="ipe", ref=ref, **extra,
+        )
+
+    ev_sem_dia = _ev_oficial(ct, cp, trecho="Assembleia geral ordinaria em trinta dias", dt=date(2026, 10, 2))
+    ev_outro_dia = _ev_oficial(ct, cp, trecho="Assembleia geral marcada para 2027-04-29", dt=date(2026, 10, 3))
+    for ev in (ev_sem_dia, ev_outro_dia):
+        with pytest.raises(ValueError, match="não sustenta"):
+            calendario.registrar(ct, cat("a", date(2027, 4, 28)), "confirmado", ev, "teste")
+        with pytest.raises(ValueError, match="não sustenta"):
+            calendario.registrar_revisao(ct, cat("b", date(2027, 4, 28)), estado="confirmado", evidencia=ev,
+                                         autor="teste", evento_chave="ev:empresa:cvm:5410:assembleia:ago:2027")
+    # Janela estimada entra explicitamente como inferida, com a regra; não vira confirmação sem o dia.
+    cid_inf = calendario.registrar(ct, cat("inf", date(2027, 4, 28), regra="prazo_regulatorio:cvm_ago_4_meses"),
+                                   "inferido", None, "teste")
+    with pytest.raises(ValueError, match="não sustenta"):
+        calendario.mudar_estado(ct, cid_inf, "confirmado", ev_sem_dia, "teste")
+    item_inf = calendario.detalhe(ct, cid_inf, hoje=date(2026, 11, 1))
+    assert item_inf["status_exibicao"] == "Inferido" and item_inf["regra"].startswith("prazo_regulatorio:")
+
+    # Remarcação: a data antiga continua provada pelo documento dela, nunca pelo documento novo.
+    chave = "ev:empresa:cvm:5410:resultado:divulgacao:3T2026"
+    res = modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado", descricao="Resultados 3T26",
+        data_inicio=date(2026, 11, 12), data_fim=date(2026, 11, 12), precisao="dia", origem="ipe", ref="v1",
+    )
+    ev1 = _ev_oficial(ct, cp, trecho="Divulgacao de Resultados 3T26 - 12/11/2026", dt=date(2026, 7, 1))
+    r1 = calendario.registrar_revisao(ct, res, estado="confirmado", evidencia=ev1, autor="teste",
+                                      evento_chave=chave, publicado_em=date(2026, 7, 1))
+    ev2 = _ev_oficial(ct, cp, trecho="Divulgacao de Resultados 3T26 remarcada para 19/11/2026", dt=date(2026, 9, 15))
+    r2 = calendario.registrar_revisao(
+        ct, res.model_copy(update={"ref": "v2", "data_inicio": date(2026, 11, 19), "data_fim": date(2026, 11, 19)}),
+        estado="confirmado", evidencia=ev2, autor="teste", evento_chave=chave,
+        publicado_em=date(2026, 9, 15), sinal_revisao="remarcacao",
+    )
+    assert r2["acao"] == "remarcado"
+    hist_antigo = calendario.detalhe(ct, r1["id"], hoje=date(2026, 11, 1))["historico_estados"]
+    assert {h["evidencia"] for h in hist_antigo if h["estado"] == "confirmado"} == {ev1}
+    det_novo = calendario.detalhe(ct, r2["id"], hoje=date(2026, 11, 1))
+    assert det_novo["status_exibicao"] == "Confirmado" and det_novo["comprovado"] is True
+    assert det_novo["evidencia_resumo"]["conteudo_sha256"]
+
+    # Remarcação explícita via `remarcar` também não carimba o documento novo na data antiga.
+    ev_x = _ev_oficial(ct, cp, trecho="AGE convocada para 10/12/2026", dt=date(2026, 9, 1))
+    cid_x = calendario.registrar(ct, cat("age1", date(2026, 12, 10)), "confirmado", ev_x, "teste")
+    ev_y = _ev_oficial(ct, cp, trecho="AGE remarcada para 17/12/2026", dt=date(2026, 9, 20))
+    calendario.remarcar(ct, cid_x, cat("age2", date(2026, 12, 17)), ev_y, "teste")
+    hist_x = calendario.detalhe(ct, cid_x, hoje=date(2026, 11, 1))["historico_estados"]
+    assert {h["evidencia"] for h in hist_x if h["estado"] == "confirmado"} == {ev_x}
+
+
+def test_seletor_de_data_ignora_publicacao_e_data_anterior_da_remarcacao():
+    escolher = fontes._escolher_intervalo_texto
+    adiada = escolher(
+        "Divulgacao de resultados adiada para 17/11/2026, anteriormente prevista para 10/11/2026",
+        publicado_em=date(2026, 10, 1), sinal="remarcacao",
+    )
+    assert adiada == (date(2026, 11, 17), date(2026, 11, 17), "dia")
+    en = escolher(
+        "Earnings call postponed to November 17, 2026, originally scheduled for November 10, 2026",
+        publicado_em=date(2026, 10, 1), sinal="remarcacao",
+    )
+    assert en == (date(2026, 11, 17), date(2026, 11, 17), "dia")
+    aviso = escolher(
+        "Em 05/11/2026 a Companhia informa que divulgara seus resultados em 12/11/2026",
+        publicado_em=date(2026, 11, 5), sinal="normal",
+    )
+    assert aviso == (date(2026, 11, 12), date(2026, 11, 12), "dia")
+    # Evento no próprio dia da publicação, sem outra data, segue valendo.
+    assert escolher("AGE realizada hoje, 05/11/2026", publicado_em=date(2026, 11, 5), sinal="normal") == (
+        date(2026, 11, 5), date(2026, 11, 5), "dia",
+    )
+    de_para = escolher("Resultados remarcados de 10/11/2026 para 17/11/2026",
+                       publicado_em=date(2026, 10, 1), sinal="remarcacao")
+    assert de_para == (date(2026, 11, 17), date(2026, 11, 17), "dia")
+
+
+def test_revisao_mais_nova_volta_a_data_descartada_e_republicacao_defasada_nao_reabre(env_cat):
+    ct, cp = env_cat["ct"], env_cat["cp"]
+    chave = "ev:empresa:cvm:5410:resultado:divulgacao:4T2026"
+
+    def cat(dia):
+        # Mesmo protocolo republicado: mesmo `ref`, versões diferentes.
+        return modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado", descricao="Resultados 4T26",
+            data_inicio=dia, data_fim=dia, precisao="dia", origem="ipe", ref="ipe-cal:P900",
+        )
+
+    def prox():
+        return [e["data_inicio"] for e in calendario.proximos_eventos(ct, hoje=date(2027, 1, 2))["eventos"]
+                if e.get("evento_chave") == chave]
+
+    ev_a = _ev_oficial(ct, cp, trecho="Resultados 4T26 em 25/02/2027", dt=date(2026, 12, 1))
+    calendario.registrar_revisao(ct, cat(date(2027, 2, 25)), estado="confirmado", evidencia=ev_a, autor="t",
+                                 evento_chave=chave, publicado_em=date(2026, 12, 1), versao_fonte="1")
+    ev_b = _ev_oficial(ct, cp, trecho="Resultados 4T26 adiados para 04/03/2027", dt=date(2026, 12, 10))
+    r_b = calendario.registrar_revisao(ct, cat(date(2027, 3, 4)), estado="confirmado", evidencia=ev_b, autor="t",
+                                       evento_chave=chave, publicado_em=date(2026, 12, 10), versao_fonte="2",
+                                       sinal_revisao="remarcacao")
+    assert r_b["acao"] == "remarcado" and prox() == ["2027-03-04"]
+
+    # Versão 3 do mesmo protocolo volta para 25/02: é a revisão mais nova e vira o único próximo.
+    ev_a3 = _ev_oficial(ct, cp, trecho="Resultados 4T26 remarcados de volta para 25/02/2027", dt=date(2026, 12, 20))
+    r_a3 = calendario.registrar_revisao(ct, cat(date(2027, 2, 25)), estado="confirmado", evidencia=ev_a3, autor="t",
+                                        evento_chave=chave, publicado_em=date(2026, 12, 20), versao_fonte="3",
+                                        sinal_revisao="remarcacao")
+    assert r_a3["acao"] == "remarcado"
+    assert prox() == ["2027-02-25"]
+
+    # Repetição da v3 é idempotente; a v2 republicada atrasada não reabre 04/03.
+    rep = calendario.registrar_revisao(ct, cat(date(2027, 2, 25)), estado="confirmado", evidencia=ev_a3, autor="t",
+                                       evento_chave=chave, publicado_em=date(2026, 12, 20), versao_fonte="3")
+    assert rep["acao"] == "existente" and rep["vigente_id"] == r_a3["id"]
+    atrasada = calendario.registrar_revisao(ct, cat(date(2027, 3, 4)), estado="confirmado", evidencia=ev_b, autor="t",
+                                            evento_chave=chave, publicado_em=date(2026, 12, 10), versao_fonte="2")
+    assert atrasada["acao"] == "existente" and atrasada["vigente_id"] == r_a3["id"]
+    assert prox() == ["2027-02-25"]
+    # Descartes seguem no histórico com selo próprio, fora dos próximos.
+    descartados = [x for x in calendario.calendario(ct, de=date(2027, 1, 1), ate=date(2027, 12, 31), hoje=date(2027, 1, 2))
+                   if x.get("evento_chave") == chave and x["substituido"]]
+    assert len(descartados) == 2 and {x["status_exibicao"] for x in descartados} == {"Substituído"}
+
+
+def test_oficina_volta_a_data_anterior_e_retirada_nao_recria_prazo_duplicado(env_cat):
+    from investir.teses import oficina
+    from investir.teses.modelo import Premissa, TeseGuiada
+
+    ct, cp, cm, tmp = env_cat["ct"], env_cat["cp"], env_cat["cm"], env_cat["tmp"]
+    co = oficina.abrir()
+    copias: list[sqlite3.Connection] = []
+
+    def copia(nome: str) -> sqlite3.Connection:
+        dst = oficina.abrir(tmp / nome)
+        co.backup(dst)
+        copias.append(dst)
+        return dst
+
+    def prox(tid):
+        ev = calendario.proximos_eventos(ct, hoje=date(2026, 12, 1), alvos=[f"oficina:{tid}"])["eventos"]
+        return sorted(e["data_inicio"] for e in ev)
+
+    try:
+        p1 = Premissa(
+            id="p1", texto="Margem bruta acima de 30%",
+            medida=Medida(metrica="fato:receita_ttm", operador=">", limiar=3.5e10), checar_ate=date(2027, 2, 15),
+        )
+        t1 = TeseGuiada(
+            ticker="WEGE3", emissor="cvm:5410", titulo="Margem resiliente", gestora="propria",
+            resumo="Margem defendida por preço.", premissas=[p1], revisar_em=date(2027, 1, 20),
+        )
+        tid = oficina.criar(co, t1, "caio")
+        fontes.da_oficina(ct, co, cp=cp, cm=cm)
+
+        def salvar(data_p1, nota):
+            oficina.salvar(co, tid, t1.model_copy(update={"premissas": [p1.model_copy(update={"checar_ate": data_p1})]}),
+                           "caio", nota=nota)
+            return fontes.da_oficina(ct, co, cp=cp, cm=cm)
+
+        salvar(date(2027, 3, 10), "adia p1")                     # v2: 15/02 substituído por 10/03
+        co_v2 = copia("teses_v2_volta.sqlite")
+        assert prox(tid) == ["2027-01-20", "2027-03-10"]
+        salvar(date(2027, 2, 15), "volta p1 para a data original")  # v3: volta a 15/02
+        assert prox(tid) == ["2027-01-20", "2027-02-15"]
+
+        # Cópia defasada v2 (10/03) não recria o prazo descartado.
+        r_v2 = fontes.da_oficina(ct, co_v2, cp=cp, cm=cm)
+        assert (r_v2["novos"], r_v2["remarcados"], r_v2["reativados"]) == (0, 0, 0)
+        assert prox(tid) == ["2027-01-20", "2027-02-15"]
+
+        salvar(None, "retira p1")                                 # v4: retira
+        assert prox(tid) == ["2027-01-20"]
+        salvar(date(2027, 4, 1), "novo prazo p1")                 # v5: 01/04
+        assert prox(tid) == ["2027-01-20", "2027-04-01"]
+        r6 = salvar(date(2027, 2, 15), "p1 de volta a 15/02")     # v6: 15/02 com 01/04 ainda aberto
+        assert prox(tid) == ["2027-01-20", "2027-02-15"], r6
+        rep = fontes.da_oficina(ct, co, cp=cp, cm=cm)
+        assert (rep["novos"], rep["remarcados"], rep["reativados"], rep["retirados"]) == (0, 0, 0, 0)
+        assert prox(tid) == ["2027-01-20", "2027-02-15"]
+    finally:
+        for cc in copias:
+            cc.close()
+        co.close()
+
+
+def test_confirmacao_legada_sem_prova_do_dia_sai_dos_proximos_da_web_e_da_voz(env_cat):
+    from investir.terminal import investigacoes
+
+    ct, cp = env_cat["ct"], env_cat["cp"]
+    cli = TestClient(_test_app())
+    ev_sem_dia = _ev_oficial(ct, cp, trecho="AGO no primeiro semestre de 2027", dt=date(2026, 10, 5))
+    ev_ok = _ev_oficial(ct, cp, trecho="Assembleia geral marcada para 2027-04-28", dt=date(2026, 10, 6))
+    legado = modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="assembleia", descricao="AGO legado sem dia no documento",
+        data_inicio=date(2027, 4, 20), data_fim=date(2027, 4, 20), precisao="dia", origem="ipe",
+        regra="prazo_regulatorio:cvm_ago_4_meses", ref="legado",
+    )
+    cid_leg = calendario.registrar(ct, legado, "inferido", None, "teste")
+    # Banco gravado antes da regra: estado confirmado apontando para trecho que não escreve o dia.
+    ct.execute(
+        "INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor) VALUES (?,?,?,?,?,?)",
+        (cid_leg, "2026-10-05T12:00:00+00:00", "confirmado", ev_sem_dia, "importado de versão antiga", "legado"),
+    )
+    ct.commit()
+    cid_ok = calendario.registrar(ct, modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="assembleia", descricao="AGO 2027 comprovada",
+        data_inicio=date(2027, 4, 28), data_fim=date(2027, 4, 28), precisao="dia", origem="ipe", ref="ok",
+    ), "confirmado", ev_ok, "teste")
+
+    item = calendario.detalhe(ct, cid_leg, hoje=date(2026, 11, 1))
+    assert item["confirmacao_sem_prova"] is True and item["status_exibicao"] == "Sem prova da data"
+    leitura = calendario.proximos_eventos(ct, hoje=date(2026, 11, 1))
+    ids = [e["id"] for e in leitura["eventos"]]
+    assert cid_ok in ids and cid_leg not in ids
+    assert leitura["contadores"]["confirmados"] == 1 and leitura["contadores"]["confirmacoes_sem_prova"] == 1
+    assert any(lac.get("codigo") == "confirmacao_sem_prova" and lac.get("catalisador") == cid_leg
+               for lac in leitura["lacunas"])
+
+    html = cli.get("/catalisadores", params={"hoje": "2026-11-01", "janela": "todos"}).text
+    proximos = _secao(html, "Próximos")
+    assert f"/catalisadores/{cid_ok}" in proximos and f"/catalisadores/{cid_leg}" not in proximos
+    assert "Sem prova da data" in html and "1 confirmado(s) em documento oficial" in html
+    det_html = cli.get(f"/catalisadores/{cid_leg}", params={"hoje": "2026-11-01"}).text
+    assert "Sem prova da data" in det_html
+
+    voz = investigacoes._catalisadores_voz(ct, ["empresa:cvm:5410"])
+    assert cid_leg not in {e["id"] for e in voz["eventos"]}
+    assert all(e["estado"] != "Sem prova da data" for e in voz["eventos"])

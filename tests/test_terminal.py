@@ -893,11 +893,13 @@ def test_resumo_para_voz_catalisadores_confirmado_inferido_lacuna_e_escopo(base,
         assert ev.trecho_conferido
         return ev.id
 
-    ev_cvm = prova("cvm", "AGO em trinta dias.", "https://dados.cvm.gov.br/doc/voz-cvm.txt")
-    ev_sec = prova("sec", "Form 10-K in ninety days.", "https://www.sec.gov/Archives/edgar/data/789019/voz-sec.txt")
     dia_conf = hoje + timedelta(days=30)
     dia_inf = hoje + timedelta(days=50)
     dia_sec = hoje + timedelta(days=80)
+    # Confirmação exige o dia escrito no trecho oficial ("em trinta dias" não sustenta data).
+    ev_cvm = prova("cvm", f"AGO em {dia_conf:%d/%m/%Y}.", "https://dados.cvm.gov.br/doc/voz-cvm.txt")
+    ev_sec = prova("sec", f"Form 10-K on {dia_sec.isoformat()}.",
+                   "https://www.sec.gov/Archives/edgar/data/789019/voz-sec.txt")
     dia_macro = hoje + timedelta(days=110)
     dia_venc = hoje - timedelta(days=40)
     gcal.registrar(ct, modelo.Catalisador(
@@ -999,13 +1001,14 @@ def test_resumo_para_voz_corte_de_400_preserva_lacuna_de_fonte_e_aviso(base, ent
 
     ct, cp = base
     hoje = date.today()
+    dia_conf = hoje + timedelta(days=30)
+    trecho_ago = f"AGO em {dia_conf:%d/%m/%Y}."
     sha = artefatos.registrar(cp, "https://dados.cvm.gov.br/doc/voz-longa.txt", "cvm",
-                              b"AGO em trinta dias.", "text/plain")
+                              trecho_ago.encode(), "text/plain")
     ev = evidencia.registrar(ct, entrada.model_copy(update={
-        "fonte": "cvm", "sha256": sha, "trecho": "AGO em trinta dias.", "ancora": None,
+        "fonte": "cvm", "sha256": sha, "trecho": trecho_ago, "ancora": None,
         "publicado_em": date(2026, 11, 1), "as_of": date(2026, 11, 1),
     }), cp)
-    dia_conf = hoje + timedelta(days=30)
     dia_inf = hoje + timedelta(days=45)
     dia_venc = hoje - timedelta(days=20)
     gcal.registrar(ct, modelo.Catalisador(
