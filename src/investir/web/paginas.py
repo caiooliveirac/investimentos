@@ -121,11 +121,23 @@ SUBNAV = {
     "empresas": (("lista_empresas", "/empresas", "Empresas acompanhadas"), ("mercado", "/mercado", "Tabela de mercado")),
 }
 
+def _areas_nav() -> tuple:
+    """Catalisadores só entra no menu com calendário legível e tese vigente registrada."""
+    try:
+        from ..estudo import menu_catalisadores_visivel
+        if menu_catalisadores_visivel():
+            return AREAS
+    except Exception:
+        # Falha ao ler o sinal não pode derrubar as outras áreas: a entrada fica oculta.
+        pass
+    return tuple(a for a in AREAS if a[0] != "catalisadores")
+
+
 def _layout(titulo: str, ativo: str, email: str, corpo: str, selo: str = "", scripts: str = "") -> str:
     area = AREA_DE.get(ativo, ativo)
     nav = "".join(
         f'<a href="{href}"{" aria-current=page" if area == key else ""}>{nome}</a>'
-        for key, href, nome in AREAS
+        for key, href, nome in _areas_nav()
     )
     sub = ""
     if area in SUBNAV:

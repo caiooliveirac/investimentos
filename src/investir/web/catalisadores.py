@@ -7,6 +7,7 @@ e a marca derivada "vencido, sem confirmação" quando o prazo passa sem evidên
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from contextlib import contextmanager
@@ -16,10 +17,13 @@ from urllib.parse import quote, urlsplit
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, Response
 
+from .. import config, estudo
 from ..gestoras.catalisadores import banco as gcal
 from ..gestoras.catalisadores.modelo import formatar_intervalo
 from ..gestoras.teses import banco as gtbanco
+from ..pesquisa import banco as pbanco
 from ..terminal import banco as tbanco
+from ..terminal import evidencia as tev
 from ..teses.modelo import Medida
 from . import dados, paginas
 from .paginas import e, quando
@@ -76,6 +80,30 @@ JANELAS: tuple[tuple[str, str], ...] = (
     ("passados", "Últimos 180 dias"),
     ("todos", "Todas as datas"),
 )
+
+TICKER = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,11}$")
+SLUG = re.compile(r"^[a-z0-9-]{1,80}$")
+
+SITUACAO_TEXTO = {
+    "banco_ausente": "O banco do terminal ainda não existe neste servidor; nenhum catalisador foi coletado.",
+    "tabelas_ausentes": "As tabelas de catalisadores ainda não foram preparadas neste servidor.",
+    "sem_dados": "A leitura do calendário funcionou e não há eventos registrados.",
+    "sem_prova": "A leitura achou lacuna de prova: falta documento ou data oficial para fechar um evento.",
+    "sem_eventos_futuros": "Não há próximos eventos nesta leitura. Prazo vencido sem documento novo fica marcado como vencido, sem confirmação.",
+    "ok": "Leitura do calendário disponível para acompanhamento.",
+    "parcial": "Leitura parcial: há eventos e também lacunas de fonte.",
+    "ilegivel": "O calendário está ilegível. Nenhum evento foi inventado.",
+}
+
+REV_ROTULO = {
+    "remarcacao": "Remarcação",
+    "revisao_anterior": "Versão anterior recebida depois",
+    "cancelamento": "Cancelamento",
+    "comprovacao_adicional": "Comprovação adicional",
+    "remarcacao_oficina": "Remarcação da Oficina",
+    "retirado_oficina": "Prazo retirado",
+    "reativado_oficina": "Prazo reativado",
+}
 
 FONTE_EV: dict[str, str] = {
     "sec": "SEC (EDGAR)",
@@ -189,27 +217,226 @@ def _impacto(item: dict) -> str:
     return item.get("impacto") or ""
 
 
-def _sujeito_html(item: dict) -> str:
-    tk = item.get("ticker")
+def _sujeito_html(item: dict, indice: dict | None = None) -> str:
+    """Empresa pelo identificador resolvido. Sem resolução, o código aparece sem link."""
+    indice = indice or {}
     suj = item.get("sujeito") or ""
+    tk = (item.get("ticker") or "").strip().upper()
+    info = indice.get("por_ticker", {}).get(tk) if tk else None
+    if info is None and suj:
+        info = indice.get("por_sujeito", {}).get(suj)
+        if info and not tk:
+            tk = info.get("ticker") or ""
+    if info and tk and TICKER.match(tk):
+        ident = info.get("emissor") or suj or tk
+        nome = info.get("nome")
+        nota = ident if not nome else f"{nome} · {ident}"
+        return (
+            f'<a href="/empresas/{quote(tk)}"><b>{e(tk)}</b></a>'
+            f'<div class="tr-nota">{e(nota)}</div>'
+        )
     if tk:
-        return f'<a href="/empresas/{quote(tk)}"><b>{e(tk)}</b></a><div class="tr-nota">{e(_rotulo_sujeito(suj))}</div>'
+        return (
+            f'<span><b>{e(tk)}</b></span>'
+            f'<div class="tr-nota">{e(_rotulo_sujeito(suj))} · identificador não resolvido</div>'
+        )
     return f'<span title="{e(suj)}">{e(_rotulo_sujeito(suj))}</span>'
 
 
-def _alvo_html(v: dict, teses_nomes: dict[str, str]) -> str:
+def _alvo_html(v: dict, teses_nomes: dict[str, str], sustentados: dict | None = None) -> str:
+    """Tema ou tese só viram link quando o alvo existe. Vínculo solto fica em texto."""
+    sustentados = sustentados or {"oficina": set(), "temas": set(), "gt": set()}
     alvo = v["alvo"]
     papel = PAPEL_ROTULO.get(v["papel"], v["papel"])
+    papel_html = f' <span class="mudo">({e(papel)})</span>'
     if alvo.startswith("oficina:"):
         oid = alvo[8:]
-        return f'<a class="tr-ev" href="/teses/{e(oid)}">oficina #{e(oid)}</a> <span class="mudo">({e(papel)})</span>'
+        if oid.isdigit() and oid in sustentados["oficina"]:
+            return f'<a class="tr-ev" href="/teses/{e(oid)}">oficina #{e(oid)}</a>{papel_html}'
+        return f'<span class="tr-ev" title="{e(alvo)}">oficina #{e(oid)} · vínculo não sustentado</span>{papel_html}'
     if alvo.startswith("tema:"):
         slug = alvo[5:]
-        return f'<a class="tr-ev" href="/explorador/tema/{e(slug)}">{e(alvo)}</a> <span class="mudo">({e(papel)})</span>'
+        if slug in sustentados["temas"] and SLUG.fullmatch(slug):
+            return f'<a class="tr-ev" href="/explorador/tema/{e(slug)}">{e(alvo)}</a>{papel_html}'
+        return f'<span class="tr-ev" title="{e(alvo)}">{e(alvo)} · vínculo não sustentado</span>{papel_html}'
     rot = teses_nomes.get(alvo, alvo)
     if alvo.startswith("gt:"):
-        return f'<a class="tr-ev" href="/gestoras/teses/{quote(alvo[3:])}">{e(rot)}</a> <span class="mudo">({e(papel)})</span>'
-    return f'<span class="tr-ev" title="{e(alvo)}">{e(rot)}</span> <span class="mudo">({e(papel)})</span>'
+        gid = alvo[3:]
+        if gid in sustentados["gt"]:
+            return f'<a class="tr-ev" href="/gestoras/teses/{quote(gid)}">{e(rot)}</a>{papel_html}'
+        return f'<span class="tr-ev" title="{e(alvo)}">{e(rot)} · vínculo não sustentado</span>{papel_html}'
+    return f'<span class="tr-ev" title="{e(alvo)}">{e(rot)}</span>{papel_html}'
+
+
+def _anexar_documento(c: sqlite3.Connection, item: dict) -> None:
+    ev_id = item.get("evidencia_vigente") or item.get("evidencia")
+    doc = None
+    if ev_id:
+        try:
+            ev = tev.obter(c, ev_id)
+        except sqlite3.Error:
+            ev = None
+        if ev is not None:
+            publicado = getattr(ev, "publicado_em", None)
+            doc = {
+                "id": ev.id,
+                "fonte": ev.fonte,
+                "url": ev.url,
+                "sha": ev.conteudo_sha256,
+                "localizador": ev.localizador,
+                "publicado_em": publicado.isoformat() if hasattr(publicado, "isoformat") else (publicado or None),
+            }
+    item["documento"] = doc
+
+
+def _prova_html(item: dict) -> str:
+    partes: list[str] = []
+    doc = item.get("documento")
+    if doc:
+        partes.append(
+            f'<a class="tr-ev" href="/evidencia/{e(doc["id"])}" title="Ver evidência literal">{e(doc["id"][:8])}</a>'
+        )
+        if doc.get("sha"):
+            partes.append(f'<div class="tr-nota">SHA-256 {e(str(doc["sha"])[:16])}</div>')
+        if doc.get("localizador"):
+            partes.append(f'<div class="tr-nota">{e(doc["localizador"])}</div>')
+    elif item.get("evidencia_vigente"):
+        ev_id = item["evidencia_vigente"]
+        partes.append(f'<a class="tr-ev" href="/evidencia/{e(ev_id)}">{e(str(ev_id)[:8])}</a>')
+    versao = item.get("documento_versao_id")
+    if versao:
+        partes.append(f'<div class="tr-nota">documento {e(versao)}</div>')
+    if item.get("regra"):
+        partes.append(f'<div class="tr-nota">regra: <code>{e(item["regra"])}</code></div>')
+    if not partes:
+        return '<span class="mudo">sem documento nem regra</span>'
+    return "".join(partes)
+
+
+def _indice_empresas(c: sqlite3.Connection) -> dict:
+    """Ticker e sujeito canônico resolvidos em `nos` ou em `pesquisa.sqlite`. Somente leitura."""
+    por_ticker: dict[str, dict] = {}
+    por_sujeito: dict[str, dict] = {}
+
+    def _guardar(ticker: str | None, emissor: str | None, nome: str | None, sujeito: str | None) -> None:
+        tk = (ticker or "").strip().upper()
+        if not tk or not TICKER.match(tk):
+            return
+        em = emissor if isinstance(emissor, str) and emissor.startswith(("cvm:", "sec:")) else None
+        info = por_ticker.setdefault(tk, {"ticker": tk, "emissor": em, "nome": (nome or "").strip() or None, "sujeito": sujeito})
+        if em and not info.get("emissor"):
+            info["emissor"] = em
+        if nome and not info.get("nome"):
+            info["nome"] = nome.strip()
+        if sujeito:
+            por_sujeito.setdefault(sujeito, info)
+        if em:
+            por_sujeito.setdefault(f"empresa:{em}", info)
+            if em.startswith("cvm:"):
+                cd = em.removeprefix("cvm:").lstrip("0") or "0"
+                por_sujeito.setdefault(f"empresa:cvm:{cd}", info)
+            elif em.startswith("sec:"):
+                por_sujeito.setdefault(f"empresa:sec:{em.removeprefix('sec:')}", info)
+
+    try:
+        for r in c.execute("SELECT id, nome, emissor, tickers FROM nos WHERE tipo='empresa' AND anonimo=0"):
+            try:
+                tickers = json.loads(r["tickers"] or "[]")
+            except (TypeError, ValueError):
+                tickers = []
+            for tk in tickers:
+                if isinstance(tk, str):
+                    _guardar(tk, r["emissor"], r["nome"], r["id"])
+    except sqlite3.Error:
+        pass
+
+    cp = None
+    try:
+        cp = pbanco.abrir_leitura(config.home(criar=False) / "pesquisa" / "pesquisa.sqlite")
+        if cp is not None:
+            for r in cp.execute("SELECT id, nome, tickers FROM emissores"):
+                try:
+                    tickers = json.loads(r["tickers"] or "[]")
+                except (TypeError, ValueError):
+                    continue
+                for tk in tickers:
+                    if isinstance(tk, str):
+                        _guardar(tk, r["id"], r["nome"], f"empresa:{r['id']}")
+    except (sqlite3.Error, OSError, TypeError):
+        pass
+    finally:
+        if cp is not None:
+            cp.close()
+    return {"por_ticker": por_ticker, "por_sujeito": por_sujeito}
+
+
+def _sustentados(c: sqlite3.Connection) -> dict[str, set[str]]:
+    """Alvos que existem de fato: tese da Oficina, tema versionado ou tese de gestora."""
+    gt: set[str] = set()
+    temas: set[str] = set()
+    oficina_ids: set[str] = set()
+    try:
+        if gtbanco.tabelas_existem(c):
+            for r in c.execute("SELECT id FROM gt_teses"):
+                gt.add(str(r["id"]))
+    except sqlite3.Error:
+        pass
+    try:
+        for r in c.execute("SELECT DISTINCT tema FROM temas_versoes"):
+            tema = str(r["tema"] or "")
+            slug = tema[5:] if tema.startswith("tema:") else tema
+            if slug:
+                temas.add(slug)
+    except sqlite3.Error:
+        pass
+    ofi = None
+    try:
+        from ..teses import oficina
+        ofi = oficina.abrir_leitura()
+        if ofi is not None:
+            for item in oficina.listar(ofi):
+                oficina_ids.add(str(item["id"]))
+    except (sqlite3.Error, OSError, ValueError, TypeError):
+        pass
+    finally:
+        if ofi is not None:
+            ofi.close()
+    return {"gt": gt, "temas": temas, "oficina": oficina_ids}
+
+
+def _nota_sinal() -> str:
+    try:
+        sinal = estudo.adocao_catalisadores()
+    except (sqlite3.Error, OSError, ValueError, TypeError, RecursionError):
+        sinal = {
+            "adotado": False,
+            "motivo": "A leitura do acompanhamento falhou. O menu de Catalisadores permanece oculto.",
+        }
+    try:
+        leitura = estudo.leitura_calendario()
+    except (sqlite3.Error, OSError, ValueError, TypeError, RecursionError):
+        leitura = {"ok": False, "motivo": "A leitura do calendário falhou."}
+    partes = []
+    if not sinal.get("adotado"):
+        partes.append(sinal.get("motivo") or "")
+    if not leitura.get("ok"):
+        extra = leitura.get("motivo") or ""
+        if sinal.get("adotado"):
+            partes.append(
+                "Há tese acompanhada, mas o calendário ainda não está legível. "
+                "O menu volta quando essa leitura funcionar. " + extra
+            )
+        elif extra and extra not in (partes[0] if partes else ""):
+            partes.append(extra)
+    texto = " ".join(p.strip() for p in partes if p and p.strip())
+    if not texto:
+        return ""
+    return f'<p class="aviso-parcial" role="note">{e(texto)}</p>'
+
+
+def _data_fim_painel(item: dict) -> date:
+    bruto = item.get("data_painel_fim") or item.get("data_fim")
+    return date.fromisoformat(str(bruto)[:10])
 
 
 def _nomes_teses_gt(c: sqlite3.Connection) -> dict[str, str]:
@@ -248,8 +475,10 @@ def _janela_datas(janela: str, de_q: str | None, ate_q: str | None, hoje: date) 
 def _vazio(request: Request, motivo: str) -> HTMLResponse:
     corpo = f"""<section class="cabeca"><div><h1>Calendário de catalisadores</h1>
 <p class="sub">{e(motivo)}</p></div></section>
+{_nota_sinal()}
 <section class="bloco"><p class="vazio">Nenhum catalisador registrado ainda. Para popular a partir das fontes oficiais
-e teses coletadas, rode <code>investir-gestoras catalisadores coletar</code>.</p></section>
+e teses coletadas, rode <code>investir-gestoras catalisadores coletar</code>.</p>
+<p class="mudo">A rota continua em leitura. O menu só mostra Catalisadores quando o calendário abre e há tese acompanhada.</p></section>
 {AVISO}"""
     return _pagina(request, "Catalisadores", corpo)
 
@@ -274,16 +503,13 @@ async def tela(request: Request) -> Response:
 
     with _terminal() as c:
         if c is None:
-            return _vazio(
-                request,
-                "O banco do terminal ainda não existe neste servidor; nenhum catalisador foi coletado.",
-            )
-        if not gcal.tabelas_existem(c):
-            return _vazio(
-                request,
-                "As tabelas de catalisadores ainda não foram preparadas neste servidor.",
-            )
+            caminho = config.home(criar=False) / "terminal" / "terminal.sqlite"
+            if caminho.is_file():
+                return _vazio(request, SITUACAO_TEXTO["ilegivel"])
+            return _vazio(request, SITUACAO_TEXTO["banco_ausente"])
         try:
+            if not gcal.tabelas_existem(c):
+                return _vazio(request, SITUACAO_TEXTO["tabelas_ausentes"])
             todos = gcal.calendario(
                 c,
                 de=de,
@@ -291,9 +517,16 @@ async def tela(request: Request) -> Response:
                 estados=[estado_q] if estado_q else None,
                 hoje=hoje,
             )
+            leitura = gcal.proximos_eventos(c, hoje=hoje, horizonte_dias=365)
             teses_nomes = _nomes_teses_gt(c)
+            indice = _indice_empresas(c)
+            sustentados = _sustentados(c)
+            for item in todos:
+                _anexar_documento(c, item)
         except sqlite3.OperationalError:
             return _vazio(request, "As tabelas de catalisadores não estão disponíveis para leitura.")
+        except sqlite3.Error:
+            return _vazio(request, SITUACAO_TEXTO["ilegivel"])
 
     if sujeito_q:
         alvo = sujeito_q.lower()
@@ -371,26 +604,21 @@ async def tela(request: Request) -> Response:
             prec_nota = f'<div class="tr-nota">intervalo · precisão {e(x["precisao"])}</div>'
 
         origem_txt = ORIGEM_ROTULO.get(x["origem"], x["origem"])
-        regra_html = f'<div class="tr-nota">regra: <code>{e(x["regra"])}</code></div>' if x.get("regra") else ""
-        ev_id = x.get("evidencia_vigente")
-        ev_html = (
-            f'<a class="tr-ev" href="/evidencia/{e(ev_id)}" title="Ver evidência literal">{e(ev_id[:8])}</a>'
-            if ev_id
-            else '<span class="mudo">por regra</span>'
-        )
-        vinc_html = " ".join(_alvo_html(v, teses_nomes) for v in x["vinculos"]) or '<span class="mudo">—</span>'
+        prova_html = _prova_html(x)
+        vinc_html = " ".join(_alvo_html(v, teses_nomes, sustentados) for v in x["vinculos"]) or '<span class="mudo">sem vínculo sustentado</span>'
         impacto_txt = _impacto(x)
         impacto_html = f'<div class="tr-nota">{e(impacto_txt)}</div>' if impacto_txt else ""
         tipo_txt = TIPO_ROTULO.get(x["tipo"], x["tipo"])
+        hist = f'<div class="tr-nota"><a href="/catalisadores/{e(x["id"])}">histórico</a></div>'
 
         linhas_html.append(
             f'<tr>'
             f'<td class="tr-nowrap"><b>{e(x["intervalo_fmt"])}</b>{prec_nota}</td>'
-            f'<td>{_sujeito_html(x)}</td>'
+            f'<td>{_sujeito_html(x, indice)}</td>'
             f'<td><a href="/catalisadores/{e(x["id"])}">{e(_desc(x))}</a> '
             f'<span class="tr-tk">{e(tipo_txt)}</span>{impacto_html}</td>'
-            f'<td>{selos}<div class="tr-nota">{e(origem_txt)}</div>{regra_html}</td>'
-            f'<td>{ev_html}<div class="tr-nota">{vinc_html}</div></td>'
+            f'<td>{selos}<div class="tr-nota">{e(origem_txt)}</div></td>'
+            f'<td>{prova_html}<div class="tr-nota">{vinc_html}</div>{hist}</td>'
             f'</tr>'
         )
 
@@ -403,11 +631,62 @@ async def tela(request: Request) -> Response:
         else '<p class="vazio">Nenhum catalisador encontrado com esses filtros.</p>'
     )
 
+    proximos_itens = [
+        x for x in itens
+        if x["estado"] in ("confirmado", "inferido")
+        and not x["vencido_sem_confirmacao"]
+        and _data_fim_painel(x) >= hoje
+    ]
+    if proximos_itens:
+        linhas_prox = []
+        for x in proximos_itens[:8]:
+            rot_est = x.get("status_exibicao") or ESTADOS_ROTULO.get(x["estado"], (x["estado"],))[0]
+            origem_txt = ORIGEM_ROTULO.get(x["origem"], x["origem"])
+            linhas_prox.append(
+                f'<li><b>{e(x["intervalo_fmt"])}</b> · {e(rot_est)} · {e(origem_txt)} · '
+                f'{_sujeito_html(x, indice)} · <a href="/catalisadores/{e(x["id"])}">{e(_desc(x)[:120])}</a> '
+                f'· {_prova_html(x)}</li>'
+            )
+        bloco_prox = (
+            '<section class="bloco"><div class="bloco-topo"><h2>Próximos</h2>'
+            '<p>Mesma leitura do calendário, já com o filtro desta página. Estado, data e fonte ficam explícitos.</p></div>'
+            f'<ul>{"".join(linhas_prox)}</ul></section>'
+        )
+    else:
+        bloco_prox = (
+            '<section class="bloco"><div class="bloco-topo"><h2>Próximos</h2></div>'
+            '<p class="vazio">Nenhum próximo evento ou prazo nesta leitura. '
+            'Se a tese acompanhada ainda não tem data, o calendário diz a lacuna em vez de inventar uma.</p></section>'
+        )
+    situacao = (leitura or {}).get("situacao") or ""
+    texto_sit = SITUACAO_TEXTO.get(situacao, "")
+    lacunas_vis = []
+    for lac in (leitura or {}).get("lacunas") or []:
+        if not isinstance(lac, dict):
+            continue
+        if sujeito_q:
+            dono = str(lac.get("sujeito") or "")
+            if dono and sujeito_q.lower() not in dono.lower():
+                continue
+        msg = lac.get("mensagem") or lac.get("tipo")
+        if msg:
+            lacunas_vis.append(str(msg))
+    lac_html = ""
+    if lacunas_vis:
+        lac_html = "<ul>" + "".join(f"<li>{e(m)}</li>" for m in lacunas_vis[:6]) + "</ul>"
+    bloco_sit = (
+        f'<p class="aviso-parcial" role="status">{e(texto_sit)}</p>{lac_html}'
+        if texto_sit or lac_html else ""
+    )
+
     corpo = f"""<section class="cabeca"><div><p class="data">Calendário verificável · referência {_dia(hoje)}</p>
 <h1>Catalisadores</h1>
 <p class="sub">Eventos de IPE/CVM, SEC EDGAR, RI oficial, agenda macro (Copom, IPCA, PIB), teses de gestoras e prazos de falsificadores.
 Intervalos preservam a precisão da fonte; prazos vencidos sem documento oficial ficam marcados sem alterar o estado.</p></div></section>
+{_nota_sinal()}
+{bloco_sit}
 {quatro}
+{bloco_prox}
 <form class="tr-busca" method="get" action="/catalisadores" role="search">
 <label for="cat-sujeito">Filtrar por empresa, estado ou janela</label>
 <div><input id="cat-sujeito" name="sujeito" value="{e(sujeito_q)}" maxlength="80" placeholder="WEGE3, RENT3, NVDA, ITR, assembleia…">
@@ -449,13 +728,24 @@ async def detalhe(request: Request) -> Response:
         return PlainTextResponse("Data inválida: use AAAA-MM-DD.", status_code=400)
 
     with _terminal() as c:
-        if c is None or not gcal.tabelas_existem(c):
-            return _vazio(request, "Calendário de catalisadores ainda não disponível neste servidor.")
         try:
+            if c is None or not gcal.tabelas_existem(c):
+                if c is None:
+                    caminho = config.home(criar=False) / "terminal" / "terminal.sqlite"
+                    motivo = SITUACAO_TEXTO["ilegivel"] if caminho.is_file() else SITUACAO_TEXTO["banco_ausente"]
+                else:
+                    motivo = SITUACAO_TEXTO["tabelas_ausentes"]
+                return _vazio(request, motivo)
             det = gcal.detalhe(c, cid, hoje=hoje)
             teses_nomes = _nomes_teses_gt(c) if det is not None else {}
+            indice = _indice_empresas(c) if det is not None else {}
+            sustentados = _sustentados(c) if det is not None else {}
+            if det is not None:
+                _anexar_documento(c, det)
         except sqlite3.OperationalError:
             return _vazio(request, "Calendário de catalisadores temporariamente indisponível.")
+        except sqlite3.Error:
+            return _vazio(request, SITUACAO_TEXTO["ilegivel"])
         if det is None:
             return _pagina(
                 request,
@@ -490,13 +780,25 @@ async def detalhe(request: Request) -> Response:
     if partes_sub:
         subst_html = " · ".join(partes_sub)
 
+    janela_txt = (
+        f'<b>{e(det["intervalo_fmt"])}</b> ({e(det["data_inicio"])} a {e(det["data_fim"])} · precisão {e(det["precisao"])})'
+    )
+    if det.get("data_painel_inicio") and (
+        det.get("data_painel_inicio") != det["data_inicio"] or det.get("data_painel_fim") != det["data_fim"]
+    ):
+        janela_txt += (
+            f'<div class="tr-nota">painel America/Bahia: {e(det["data_painel_inicio"])} a {e(det["data_painel_fim"])}</div>'
+        )
+    if det.get("instante_origem"):
+        janela_txt += f'<div class="tr-nota">instante na fonte: {e(det["instante_origem"])}</div>'
+    status_escrito = det.get("status_exibicao") or ESTADOS_ROTULO.get(det["estado"], (det["estado"],))[0]
     meta_itens = [
-        ("Empresa / sujeito", _sujeito_html(det)),
+        ("Empresa / sujeito", _sujeito_html(det, indice)),
         ("Tipo", e(TIPO_ROTULO.get(det["tipo"], det["tipo"]))),
-        ("Janela / data", f'<b>{e(det["intervalo_fmt"])}</b> ({e(det["data_inicio"])} a {e(det["data_fim"])} · precisão {e(det["precisao"])})'),
-        ("Estado", selos),
+        ("Janela / data", janela_txt),
+        ("Estado", f'{selos}<div class="tr-nota">{e(status_escrito)}</div>'),
         ("Origem", e(ORIGEM_ROTULO.get(det["origem"], det["origem"]))),
-        ("Regra (se inferido)", f'<code>{e(det["regra"])}</code>' if det.get("regra") else "—"),
+        ("Documento ou regra", _prova_html(det)),
         ("Impacto esperado", e(_impacto(det) or "—")),
         ("Medida verificável", medida_txt),
         ("Remarcações", subst_html),
@@ -508,7 +810,10 @@ async def detalhe(request: Request) -> Response:
     if not evs_html:
         evs_html = '<p class="mudo">Sem evidência textual anexada (catalisador inferido por prazo regulatório ou checagem de falsificador).</p>'
 
-    vinc_lista = [_alvo_html(v, teses_nomes) + f' <span class="mudo">· por {e(v["autor"])}</span>' for v in det["vinculos"]]
+    vinc_lista = [
+        _alvo_html(v, teses_nomes, sustentados) + f' <span class="mudo">· por {e(v["autor"])}</span>'
+        for v in det["vinculos"]
+    ]
 
     def _ev_cel(ev_id: str | None) -> str:
         if not ev_id:
@@ -529,13 +834,36 @@ async def detalhe(request: Request) -> Response:
         "<thead><tr><th>#</th><th>Estado</th><th>Quando</th><th>Evidência</th><th>Nota</th><th>Autor</th></tr></thead>"
         f"<tbody>{hist_rows}</tbody></table></div>"
     )
+    rev_rows = []
+    for rev in det.get("historico_revisoes") or []:
+        tipo = REV_ROTULO.get(rev.get("tipo_transicao") or "", rev.get("tipo_transicao") or "—")
+        ant = rev.get("catalisador_anterior")
+        novo = rev.get("catalisador_novo")
+        ant_html = f'<a href="/catalisadores/{e(ant)}">{e(ant)}</a>' if ant else "—"
+        novo_html = f'<a href="/catalisadores/{e(novo)}">{e(novo)}</a>' if novo else "—"
+        rev_rows.append(
+            f'<tr><td>{e(tipo)}</td><td>{quando(rev.get("ts"))}</td><td>{e(rev.get("publicado_em") or "—")}</td>'
+            f'<td>{ant_html}</td><td>{novo_html}</td><td>{_ev_cel(rev.get("evidencia"))}</td>'
+            f'<td>{e(rev.get("nota") or "—")}</td></tr>'
+        )
+    if rev_rows:
+        rev_tabela = (
+            '<div class="tabela-rolagem rolavel"><table class="triagem tr-tabela">'
+            "<thead><tr><th>Revisão</th><th>Quando</th><th>Publicado</th><th>Anterior</th><th>Vigente</th>"
+            "<th>Evidência</th><th>Nota</th></tr></thead>"
+            f'<tbody>{"".join(rev_rows)}</tbody></table></div>'
+        )
+    else:
+        rev_tabela = '<p class="mudo">Nenhuma revisão de data, cancelamento ou retirada além do histórico de estados.</p>'
 
     corpo = f"""<p class="tr-voltar"><a href="/catalisadores">← Catalisadores</a></p>
 <section class="cabeca"><div><p class="data">Catalisador {e(cid)} · {e(det["intervalo_fmt"])}</p>
 <h1>{e(_desc(det))}</h1><p>{selos}</p></div></section>
+{_nota_sinal()}
 <section class="bloco"><div class="bloco-topo"><h2>Detalhes</h2></div>{meta_dl}</section>
 <section class="bloco"><div class="bloco-topo"><h2>Evidências</h2><p>Documentos e trechos literais que sustentam este catalisador.</p></div>{evs_html}</section>
-<section class="bloco"><div class="bloco-topo"><h2>Teses e temas vinculados</h2></div>{_lista(vinc_lista, "Nenhum vínculo registrado.")}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Teses e temas vinculados</h2></div>{_lista(vinc_lista, "Nenhum vínculo sustentado.")}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Histórico de revisões</h2><p>Remarcações, cancelamentos e prazos retirados continuam consultáveis.</p></div>{rev_tabela}</section>
 <section class="bloco"><div class="bloco-topo"><h2>Histórico de estados</h2><p>Só de acréscimo: cada confirmação, ocorrência ou invalidação entra como linha nova.</p></div>{hist_tabela}</section>
 {AVISO}"""
     return _pagina(request, f"Catalisador · {det.get('ticker') or cid}", corpo)
