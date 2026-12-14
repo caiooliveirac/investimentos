@@ -1,0 +1,32 @@
+GET /catalisadores sem banco: 200
+menu sem adoção: Radar, Explorador, Empresas, Teses, Gestoras, Laboratório, Patrimônio, Research Desk
+vazio contém pré-requisito: True
+Access sem token: 403; com token: 200
+GET /catalisadores carregado: 200
+menu com adoção: Radar, Explorador, Empresas, Teses, Gestoras, Catalisadores, Laboratório, Patrimônio, Research Desk
+  contém 'Confirmado': True
+  contém 'Inferido': True
+  contém 'Vencido, sem confirmação': True
+  contém 'CVM IPE': True
+  contém 'SEC EDGAR': True
+  contém '28 abr 2027': True
+  contém '15 ago 2027': True
+  contém 'AGO 2027': True
+  contém '10-K 2027': True
+  contém 'Prazo do falsificador': True
+  contém 'href="/empresas/WEGE3"': True
+  contém 'href="/empresas/MSFT"': True
+  contém 'identificador não resolvido': True
+  contém 'href="/teses/1"': True
+  contém 'histórico': True
+  contém 'href="/evidencia/e8ae9f0364d17c89"': True
+  contém 'SHA-256': True
+  script cru ausente: True
+  script escapado: True
+GET detalhe k4a920a1a70b6924: 200 histórico revisões=True estados=True
+briefing situacao: ok
+briefing fala (376): Desde 2026-01-01: 0 relação(ões) nova(s) ou revista(s) no grafo e 0 investigação(ões) con…. Importa: sem investigações novas, o grafo é a única mudança. Investigar: nada novo. Lacuna: nenhuma aberta. Catalisadores: Confirmado 28 abr 2027 (CVM IPE, WEGE3); Inferido 30 jun 2027 (prazo de falsificador, WEGE3). Lacuna: 1 prazo(s) vencido(s), sem confirmação. Não é recomendação.
+briefing eventos: [{"estado": "Confirmado", "data": "28 abr 2027", "fonte": "CVM IPE", "sujeito": "WEGE3"}, {"estado": "Inferido", "data": "30 jun 2027", "fonte": "prazo de falsificador", "sujeito": "WEGE3"}, {"estado": "Confirmado", "data": "15 ago 2027", "fonte": "SEC EDGAR", "sujeito": "MSFT"}, {"estado": "Inferido", "data": "01 set 2027", "fonte": "RI oficial", "sujeito": "FANT3"}]
+briefing lacunas: [{"mensagem": "1 prazo(s) vencido(s), sem confirmação", "fonte": null}]
+chaves blocos: lacunas,o_que_investigar,o_que_mudou,por_que_importa
+Access autenticado carregado: 200; AGO=True; SEC=True
