@@ -987,3 +987,58 @@ def test_resumo_para_voz_catalisadores_confirmado_inferido_lacuna_e_escopo(base,
     assert "ilegível" in quebrado["fala"] and len(quebrado["fala"]) <= 400
     assert quebrado["blocos"]["o_que_mudou"]
     _sem_ordem_voz(quebrado)
+
+
+def test_resumo_para_voz_corte_de_400_preserva_lacuna_de_fonte_e_aviso(base, entrada):
+    """Blocos longos não derrubam a lacuna do calendário, o primeiro evento nem "Não é recomendação."."""
+    from datetime import timedelta
+
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.gestoras.catalisadores import modelo
+    from investir.terminal import investigacoes
+
+    ct, cp = base
+    hoje = date.today()
+    sha = artefatos.registrar(cp, "https://dados.cvm.gov.br/doc/voz-longa.txt", "cvm",
+                              b"AGO em trinta dias.", "text/plain")
+    ev = evidencia.registrar(ct, entrada.model_copy(update={
+        "fonte": "cvm", "sha256": sha, "trecho": "AGO em trinta dias.", "ancora": None,
+        "publicado_em": date(2026, 11, 1), "as_of": date(2026, 11, 1),
+    }), cp)
+    dia_conf = hoje + timedelta(days=30)
+    dia_inf = hoje + timedelta(days=45)
+    dia_venc = hoje - timedelta(days=20)
+    gcal.registrar(ct, modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="assembleia", descricao="AGO com descrição extensa " * 4,
+        data_inicio=dia_conf, data_fim=dia_conf, precisao="dia", origem="ipe",
+    ), "confirmado", ev.id, "teste")
+    gcal.registrar(ct, modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="checagem", descricao="Prazo do falsificador",
+        data_inicio=dia_inf, data_fim=dia_inf, precisao="dia", origem="falsificador",
+        regra="checar_ate:oficina:1:revisao",
+    ), "inferido", None, "teste")
+    gcal.registrar(ct, modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado", descricao="ITR vencido sem prova",
+        data_inicio=dia_venc, data_fim=dia_venc, precisao="dia", origem="ipe",
+        regra="prazo_regulatorio:cvm_80",
+    ), "inferido", None, "teste")
+    ct.commit()
+
+    longo = "receita recorrente do piloto setorial com margem em expansão e base instalada crescente " * 3
+    _gravar_investigacao(ct, 9, {
+        "conclusao": "triagem_fechada_com_ressalvas_extensas",
+        "candidatos": [
+            {"ticker": t, "id": "cvm:5410", "motivos": [{"detalhe": longo}]}
+            for t in ("WEGE3", "WEGE3F", "WEGX3", "WEGY3")
+        ],
+        "lacunas": [{"pergunta": "Falta a DFP auditada mais recente para fechar a margem do piloto setorial?"}],
+    })
+    voz = investigacoes.resumo_para_voz(ct, 9)
+    fala = voz["fala"]
+    assert len(fala) <= 400 and fala.endswith(" Não é recomendação.")
+    assert "Lacuna do calendário: 1 prazo(s) vencido(s), sem confirmação." in fala
+    assert "Lacuna: Falta a DFP auditada" in fala
+    assert f"Confirmado {modelo.formatar_intervalo(dia_conf, dia_conf, 'dia')} (CVM IPE, WEGE3)" in fala
+    assert any("sem confirmação" in lac["mensagem"] for lac in voz["catalisadores"]["lacunas"])
+    assert {e["estado"] for e in voz["catalisadores"]["eventos"]} >= {"Confirmado", "Inferido"}
+    _sem_ordem_voz(voz)

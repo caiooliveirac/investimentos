@@ -535,6 +535,9 @@ def _catalisadores_voz(c, sujeitos: list[str] | None) -> dict:
             "eventos": [],
             "lacunas": [{"mensagem": "A investigação não tem emissor no escopo.", "fonte": None}],
             "fala": _SITUACAO_VOZ["sem_escopo"],
+            "fala_situacao": _SITUACAO_VOZ["sem_escopo"],
+            "fala_eventos": [],
+            "fala_lacuna": "",
         }
     try:
         prox = gcal.proximos_eventos(c, sujeitos=sujeitos, horizonte_dias=365, limite=5, incluir_macro=sujeitos is None)
@@ -544,6 +547,9 @@ def _catalisadores_voz(c, sujeitos: list[str] | None) -> dict:
             "eventos": [],
             "lacunas": [{"mensagem": "Não foi possível ler o calendário.", "fonte": None}],
             "fala": _SITUACAO_VOZ["ilegivel"],
+            "fala_situacao": _SITUACAO_VOZ["ilegivel"],
+            "fala_eventos": [],
+            "fala_lacuna": "",
         }
     eventos = [_linha_evento_voz(ev) for ev in prox.get("eventos") or []]
     lacunas = []
@@ -560,31 +566,62 @@ def _catalisadores_voz(c, sujeitos: list[str] | None) -> dict:
             "fonte": None,
         })
     situacao = prox.get("situacao") or "sem_dados"
-    if eventos:
-        partes = [f"{ev['estado']} {ev['data']} ({ev['fonte']}, {ev['sujeito']})" for ev in eventos[:2]]
-        fala = "Catalisadores: " + "; ".join(partes)
-    else:
-        fala = _SITUACAO_VOZ.get(situacao, "Catalisadores: nenhum próximo evento")
-    if lacunas:
-        fala += ". Lacuna: " + _curto(lacunas[0]["mensagem"], 70)
-    return {"situacao": situacao, "eventos": eventos, "lacunas": lacunas, "fala": fala}
+    # Cada evento falado leva estado, data, fonte e sujeito; a primeira lacuna de fonte vai à parte,
+    # para que o corte de 400 caracteres nunca a derrube (ver `_montar_fala`).
+    partes = [
+        _curto(f"{ev['estado']} {ev['data']} ({ev['fonte']}, {_curto(str(ev['sujeito']), 24)})", 90)
+        for ev in eventos[:2]
+    ]
+    fala_situacao = "" if partes else _SITUACAO_VOZ.get(situacao, "Catalisadores: nenhum próximo evento")
+    fala = ("Catalisadores: " + "; ".join(partes)) if partes else fala_situacao
+    fala_lacuna = _curto(" ".join(str(lacunas[0]["mensagem"]).split()), 70) if lacunas else ""
+    if fala_lacuna:
+        fala += ". Lacuna: " + fala_lacuna
+    return {"situacao": situacao, "eventos": eventos, "lacunas": lacunas, "fala": fala,
+            "fala_situacao": fala_situacao, "fala_eventos": partes, "fala_lacuna": fala_lacuna}
 
 
-def _montar_fala(blocos: dict, extra: str) -> str:
-    nucleo = (
+_LIMITE_FALA = 400
+_CABECA_MINIMA = 80
+
+
+def _frase(texto: str) -> str:
+    texto = " ".join((texto or "").split())
+    return texto if not texto or texto.endswith((".", "…", "?", "!")) else texto + "."
+
+
+def _montar_fala(blocos: dict, eventos: list[str] | None = None, situacao: str = "",
+                 lacuna_calendario: str = "") -> str:
+    """Fala de até 400 caracteres em que lacunas e o aviso final nunca são cortados.
+
+    Ordem de sacrifício quando não cabe: segundo evento, depois o texto narrativo (o que mudou, por que
+    importa, o que investigar). A lacuna da investigação, a primeira lacuna de fonte do calendário, o
+    primeiro evento (estado, data, fonte) e "Não é recomendação." permanecem.
+    """
+    cabeca = (
         f"{_curto(blocos['o_que_mudou'], 90)}. Importa: {_curto(blocos['por_que_importa'], 80)}. "
-        f"Investigar: {_curto(blocos['o_que_investigar'], 48)}. Lacuna: {_curto(blocos['lacunas'], 60)}."
+        f"Investigar: {_curto(blocos['o_que_investigar'], 48)}."
     )
-    extra = " ".join((extra or "").split())
-    if extra:
-        if not extra.endswith("."):
-            extra += "."
-        nucleo = f"{nucleo} {extra}"
+    lac_inv = " " + _frase(f"Lacuna: {_curto(blocos['lacunas'], 60)}")
+    lac_cal = " " + _frase(f"Lacuna do calendário: {lacuna_calendario}") if lacuna_calendario else ""
     sufixo = " Não é recomendação."
-    if len(nucleo) + len(sufixo) <= 400:
-        return nucleo + sufixo
-    limite = 400 - len(sufixo)
-    return nucleo[: limite - 1].rstrip() + "…" + sufixo
+    eventos = [e for e in (eventos or []) if e]
+
+    def _cat(n: int) -> str:
+        if eventos:
+            return " " + _frase("Catalisadores: " + "; ".join(eventos[:n]))
+        return " " + _frase(situacao) if situacao else ""
+
+    fixo = len(lac_inv) + len(lac_cal) + len(sufixo)
+    cat = _cat(2)
+    if len(cabeca) + len(cat) + fixo <= _LIMITE_FALA:
+        return cabeca + lac_inv + cat + lac_cal + sufixo
+    cat = _cat(1)
+    disponivel = _LIMITE_FALA - fixo
+    if len(cat) > disponivel - _CABECA_MINIMA:
+        cat = " " + _curto(cat.strip(), max(1, disponivel - _CABECA_MINIMA - 1))
+    cabeca = _curto(cabeca, disponivel - len(cat))
+    return cabeca + lac_inv + cat + lac_cal + sufixo
 
 
 def resumo_para_voz(c, inv: int | None = None, desde: str | None = None) -> dict:
@@ -618,8 +655,11 @@ def resumo_para_voz(c, inv: int | None = None, desde: str | None = None) -> dict
             "eventos": [],
             "lacunas": [{"mensagem": "Não foi possível ler o calendário.", "fonte": None}],
             "fala": _SITUACAO_VOZ["ilegivel"],
+            "fala_situacao": _SITUACAO_VOZ["ilegivel"],
+            "fala_eventos": [],
+            "fala_lacuna": "",
         }
-    fala = _montar_fala(blocos, pacote["fala"])
+    fala = _montar_fala(blocos, pacote["fala_eventos"], pacote["fala_situacao"], pacote["fala_lacuna"])
     return {
         "id": inv,
         "blocos": blocos,
