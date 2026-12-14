@@ -1,0 +1,12 @@
+## Runtime antigo (746010f, tentativa 2/3) com os testes novos
+$ uv run pytest -q tests/test_catalisadores.py -k '<5 testes novos>'
+FAILED tests/test_catalisadores.py::test_armazenamento_recusa_confirmacao_sem_dia_no_trecho_e_remarcacao_mantem_prova_propria - Failed: DID NOT RAISE ValueError
+FAILED tests/test_catalisadores.py::test_seletor_de_data_ignora_publicacao_e_data_anterior_da_remarcacao - AssertionError: assert (datetime.dat...1, 10), 'dia') == (datetime.dat...1, 17), 'dia')
+FAILED tests/test_catalisadores.py::test_revisao_mais_nova_volta_a_data_descartada_e_republicacao_defasada_nao_reabre - AssertionError: assert 'existente' == 'remarcado'
+FAILED tests/test_catalisadores.py::test_oficina_volta_a_data_anterior_e_retirada_nao_recria_prazo_duplicado - AssertionError: assert ['2027-01-20', '2027-03-10'] == ['2027-01-20', '2027-02-15']
+FAILED tests/test_catalisadores.py::test_confirmacao_legada_sem_prova_do_dia_sai_dos_proximos_da_web_e_da_voz - KeyError: 'confirmacao_sem_prova'
+5 failed, 24 deselected, 1 warning in 5.52s
+
+## Runtime novo (HEAD)
+$ uv run pytest -q tests/test_catalisadores.py -k '<5 testes novos>'
+5 passed, 24 deselected, 1 warning in 4.69s
