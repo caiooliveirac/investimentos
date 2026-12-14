@@ -546,3 +546,725 @@ def test_cli_coletar_sec_sem_contato_valido_nao_requisita(env_cat, monkeypatch, 
     res = json.loads(saida)["sec"]
     assert res == {"status": "ua_sec_ausente", "motivo": motivo, "detalhe": sec_contato.MOTIVOS[motivo]}
     assert ua is None or ua not in saida
+
+
+# ------------------------------------------------------------------ 7. Tabelas aditivas só-acréscimo e leitura de banco antigo
+def test_gc_so_acrescimo_tabelas_aditivas_e_compatibilidade_banco_antigo(env_cat, tmp_path):
+    ct, cp = env_cat["ct"], env_cat["cp"]
+    ev_cvm = _ev_oficial(ct, cp)
+    cat = modelo.Catalisador(
+        sujeito="empresa:cvm:5410",
+        ticker="WEGE3",
+        tipo="assembleia",
+        descricao="AGO 2027",
+        data_inicio=date(2027, 4, 28),
+        data_fim=date(2027, 4, 28),
+        precisao="dia",
+        origem="ipe",
+        ref="aditivo-1",
+    )
+    cid = calendario.registrar(
+        ct,
+        cat,
+        "confirmado",
+        ev_cvm,
+        "teste",
+        evento_chave="ev:empresa:cvm:5410:assembleia:ago:2027",
+        publicado_em=date(2026, 10, 1),
+    )
+    ev_rem = _ev_oficial(ct, cp, trecho="AGO remarcada para 2027-05-10", dt=date(2026, 10, 15))
+    calendario.remarcar(
+        ct,
+        cid,
+        cat.model_copy(update={"data_inicio": date(2027, 5, 10), "data_fim": date(2027, 5, 10), "ref": "aditivo-2"}),
+        ev_rem,
+        "teste",
+        publicado_em=date(2026, 10, 15),
+    )
+    calendario.registrar_rodada(ct, tipo="coleta", fonte="ipe", status="ok", resumo={"confirmados": 1}, autor="teste")
+
+    # Guardas só-acréscimo nas três tabelas aditivas
+    for sql in (
+        f"UPDATE gc_metadados SET evento_chave='x' WHERE catalisador='{cid}'",
+        f"DELETE FROM gc_metadados WHERE catalisador='{cid}'",
+        "UPDATE gc_revisoes SET nota='x'",
+        "DELETE FROM gc_revisoes",
+        "UPDATE gc_rodadas SET status='ok'",
+        "DELETE FROM gc_rodadas",
+    ):
+        with pytest.raises(sqlite3.IntegrityError, match="só acréscimo"):
+            ct.execute(sql)
+
+    # Banco legado (apenas gc_catalisadores, gc_estados, gc_vinculos) aberto em modo somente leitura (?mode=ro)
+    legado_path = tmp_path / "legado.sqlite"
+    c_leg = tbanco.conectar(legado_path)
+    try:
+        c_leg.executescript(
+            """
+            CREATE TABLE gc_catalisadores (
+                id TEXT PRIMARY KEY, sujeito TEXT NOT NULL, ticker TEXT, tipo TEXT NOT NULL,
+                descricao TEXT NOT NULL, data_inicio TEXT NOT NULL, data_fim TEXT NOT NULL,
+                precisao TEXT NOT NULL, origem TEXT NOT NULL, regra TEXT NOT NULL DEFAULT '',
+                evidencia TEXT, impacto TEXT NOT NULL DEFAULT '', medida TEXT,
+                substitui TEXT, autor TEXT NOT NULL, registrado_em TEXT NOT NULL
+            );
+            CREATE TABLE gc_estados (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, catalisador TEXT NOT NULL, ts TEXT NOT NULL,
+                estado TEXT NOT NULL, evidencia TEXT, nota TEXT NOT NULL DEFAULT '', autor TEXT NOT NULL
+            );
+            CREATE TABLE gc_vinculos (
+                catalisador TEXT NOT NULL, alvo TEXT NOT NULL, papel TEXT NOT NULL,
+                ts TEXT NOT NULL, autor TEXT NOT NULL, PRIMARY KEY (catalisador, alvo, papel)
+            );
+            """
+        )
+        c_leg.execute(
+            """INSERT INTO gc_catalisadores VALUES
+               ('k111111111111111','empresa:cvm:5410','WEGE3','resultado','Janela ITR 3T26',
+                '2026-10-01','2026-11-14','dia','ipe','prazo_regulatorio:cvm_80_art31_45d',
+                NULL,'Prazo legal',NULL,NULL,'legado','2026-09-01T00:00:00+00:00')"""
+        )
+        c_leg.execute(
+            """INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor)
+               VALUES ('k111111111111111','2026-09-01T00:00:00+00:00','inferido',NULL,'legado','legado')"""
+        )
+        c_leg.commit()
+    finally:
+        c_leg.close()
+
+    c_ro = tbanco._abrir_ro(legado_path)
+    assert c_ro is not None
+    try:
+        assert calendario.tabelas_existem(c_ro) is True
+        itens = calendario.calendario(c_ro, de=date(2026, 1, 1), ate=date(2026, 12, 31), hoje=date(2026, 10, 15))
+        assert len(itens) == 1 and itens[0]["tipo_temporal"] == "data_civil"
+        det = calendario.detalhe(c_ro, "k111111111111111", hoje=date(2026, 10, 15))
+        assert det is not None and det["historico_revisoes"] == []
+        prox = calendario.proximos_eventos(c_ro, hoje=date(2026, 10, 15))
+        assert prox["situacao"] == "ok" and len(prox["eventos"]) == 1
+        assert prox["eventos"][0]["data_painel_fim"] == "2026-11-14"
+    finally:
+        c_ro.close()
+
+
+# ------------------------------------------------------------------ 8. IPE: sem data, documento oficial autorizado, documento ausente e adulterado
+def _zip_ipe_csv(linhas_csv: list[str]) -> bytes:
+    cab = (
+        "CNPJ_Companhia;Nome_Companhia;Codigo_CVM;Data_Referencia;Categoria;Tipo;Especie;"
+        "Assunto;Data_Entrega;Tipo_Apresentacao;Protocolo_Entrega;Versao;Link_Download"
+    )
+    conteudo = "\r\n".join([cab, *linhas_csv]).encode("latin1")
+    buf = BytesIO()
+    with ZipFile(buf, "w") as z:
+        z.writestr("ipe_cia_aberta_2026.csv", conteudo)
+    return buf.getvalue()
+
+
+def test_ipe_documento_oficial_autorizado_sem_data_e_documento_ausente(env_cat):
+    ct, cp, cm = env_cat["ct"], env_cat["cp"], env_cat["cm"]
+    url_doc_ok = "https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?NumeroProtocoloEntrega=5001"
+    url_doc_404 = "https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?NumeroProtocoloEntrega=5002"
+    doc_html = (
+        b"<html><body><h1>Calendario de Eventos Corporativos 2026</h1>"
+        b"<p>Divulgacao de Resultados 3T26 prevista para 18/11/2026.</p></body></html>"
+    )
+
+    zip_bytes = _zip_ipe_csv([
+        f"84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Calendario Anual 2026;2026-08-01;AP;IPE-WEG-DOC-1;1;{url_doc_ok}",
+        f"16.670.085/0001-55;LOCALIZA RENT A CAR S.A.;019739;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Calendario Anual 2026;2026-08-02;AP;IPE-RENT-DOC-404;1;{url_doc_404}",
+    ])
+
+    # 1. Sem baixar_documentos: ambos informam apenas competência -> zero confirmados, duas lacunas explícitas!
+    def handler_so_zip(req: httpx.Request) -> httpx.Response:
+        assert "ipe_cia_aberta_2026.zip" in str(req.url)
+        return httpx.Response(200, content=zip_bytes)
+
+    with httpx.Client(transport=httpx.MockTransport(handler_so_zip)) as cli:
+        r1 = fontes.coletar_ipe(
+            ct, cli, ano=2026, emissores={"cvm:5410", "cvm:19739"}, cp=cp, cm=cm, hoje=date(2026, 9, 1)
+        )
+    assert r1["confirmados"] == 0
+    assert r1["ignorados_sem_data"] == 2
+    assert len(r1["lacunas"]) == 2
+    assert all(l["tipo"] == "falta_de_prova" for l in r1["lacunas"])
+
+    calendario.registrar_rodada(ct, tipo="coleta", fonte="ipe", status="parcial", resumo=r1, lacunas=r1["lacunas"], autor="teste")
+    prox_sem_prova = calendario.proximos_eventos(ct, hoje=date(2026, 9, 1))
+    assert prox_sem_prova["situacao"] == "sem_prova"
+    assert prox_sem_prova["tem_prova_faltante"] is True
+    assert prox_sem_prova["tem_eventos_futuros"] is False
+
+    # 2. Com baixar_documentos=True: WEG confirma via documento oficial (SHA-256 conferido); RENT3 404 vira lacuna!
+    def handler_com_docs(req: httpx.Request) -> httpx.Response:
+        u = str(req.url)
+        if "ipe_cia_aberta_2026.zip" in u:
+            return httpx.Response(200, content=zip_bytes)
+        if u == url_doc_ok:
+            return httpx.Response(200, content=doc_html, headers={"content-type": "text/html"})
+        if u == url_doc_404:
+            return httpx.Response(404)
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(handler_com_docs)) as cli:
+        r2 = fontes.coletar_ipe(
+            ct,
+            cli,
+            ano=2026,
+            emissores={"cvm:5410", "cvm:19739"},
+            cp=cp,
+            cm=cm,
+            hoje=date(2026, 9, 1),
+            baixar_documentos=True,
+        )
+    assert r2["confirmados"] == 1
+    assert r2["documentos_lidos"] == 1
+    assert r2["ignorados_sem_data"] == 1
+    assert any(l["tipo"] == "documento_ausente" for l in r2["lacunas"])
+
+    det = calendario.detalhe(ct, r2["ids"][0], hoje=date(2026, 9, 1))
+    assert det is not None
+    assert det["estado"] == "confirmado"
+    assert det["comprovado"] is True
+    assert det["data_inicio"] == "2026-11-18"
+    assert det["evidencia_resumo"]["trecho_conferido"] is True
+    assert len(det["evidencia_resumo"]["conteudo_sha256"]) == 64
+
+    # 3. Controle negativo: documento M7 com artefato adulterado no disco -> não confirma e abre lacuna!
+    from investir.pesquisa import documentos as pdocs
+
+    dv_ad = pdocs.registrar_versao(
+        cp,
+        emissor="cvm:19739",
+        documento="IPE-ADULT-1",
+        documento_tipo="IPE",
+        conteudo=b"Assembleia Geral Ordinaria 2027 marcada para 20/04/2027.",
+        url="https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?NumeroProtocoloEntrega=5999",
+        publicado_em=date(2026, 9, 5),
+        periodo_fim=date(2026, 9, 5),
+        periodo_tipo="eventual",
+    )
+    caminho_art = cp.execute("SELECT caminho FROM artefatos WHERE sha256=?", (dv_ad.artefato_sha256,)).fetchone()["caminho"]
+    (pbanco.raiz() / "brutos" / caminho_art).write_bytes(b"ADULTERADO")
+    r_m7 = fontes.coletar_documentos_m7(ct, cp, sujeitos={"empresa:cvm:19739"}, provedores=("cvm",))
+    assert r_m7["confirmados"] == 0
+    assert any(l["codigo"] == "artefato_invalido" for l in r_m7["lacunas"])
+
+
+# ------------------------------------------------------------------ 9. SEC: submissions sem/com documento oficial datado
+def test_sec_submissions_sem_e_com_documento_oficial_datado(env_cat):
+    from investir.pesquisa import documentos as pdocs
+
+    ct, cp = env_cat["ct"], env_cat["cp"]
+    cp.execute(
+        "INSERT INTO emissores VALUES ('sec:0001045810', 'NVIDIA CORP', 'US', 'USD', NULL, '0001045810', '[\"NVDA\"]', 'Semiconductors')"
+    )
+    cp.commit()
+
+    sub_dict = json.loads((FIX / "sec_submissions_0001045810.json").read_text())
+    sub_dict["filings"]["recent"]["acceptanceDateTime"] = [
+        "2026-08-26T20:20:15.000Z",
+        "2026-08-26T20:15:00.000Z",
+        "2026-09-15T22:45:00.000Z",
+        "2026-02-26T21:10:00.000Z",
+    ]
+    url = psec.SUBMISSIONS.format(cik="0001045810")
+    partefatos.registrar(cp, url, "sec", json.dumps(sub_dict).encode("utf-8"), tipo="application/json")
+
+    # 1. Sem documento oficial datado: submissions gera ocorridos + inferido regulatório, ZERO confirmados!
+    r1 = fontes.coletar_sec(ct, cp, ciks={"1045810"}, offline=True, hoje=date(2026, 10, 1))
+    assert r1["ocorridos"] == 4
+    assert r1["inferidos"] == 1
+    assert r1["confirmados"] == 0
+
+    prox1 = calendario.proximos_eventos(ct, hoje=date(2026, 10, 1), sujeitos=["NVDA"])
+    assert len(prox1["eventos"]) == 1
+    assert prox1["eventos"][0]["estado"] == "inferido"
+    assert prox1["eventos"][0]["regra"] == "prazo_regulatorio:sec_10q_40d_accelerated"
+
+    # Protocolo ocorrido preservou acceptanceDateTime com offset original (+00:00)
+    oc = [x for x in calendario.calendario(ct, de=date(2026, 1, 1), ate=date(2027, 1, 1), sujeitos=["NVDA"]) if x["estado"] == "ocorrido"]
+    assert any(x["tipo_temporal"] == "instante" and x["offset_origem"] == "+00:00" for x in oc)
+
+    # 2. Documento 8-K na M7 SEM data futura explícita -> gera lacuna sem confirmar nada!
+    pdocs.registrar_versao(
+        cp,
+        emissor="sec:0001045810",
+        documento="8-K-sem-data",
+        documento_tipo="8-K",
+        conteudo=b"Item 8.01 Other Events.\nThe company announced routine governance updates with no future schedule.",
+        url="https://www.sec.gov/Archives/edgar/data/1045810/000104581026000220/nvda-8k-nodate.htm",
+        publicado_em=date(2026, 10, 2),
+        periodo_fim=date(2026, 10, 2),
+        periodo_tipo="eventual",
+    )
+    # 3. Documento 8-K oficial na M7 COM data futura explícita + instante EST -> confirma com SHA-256!
+    dv_ok = pdocs.registrar_versao(
+        cp,
+        emissor="sec:0001045810",
+        documento="8-K-earnings-q3",
+        documento_tipo="8-K",
+        conteudo=(
+            b"<html><body><h2>Item 7.01 Regulation FD Disclosure</h2>"
+            b"<p>NVIDIA Q3 2026 earnings release will be published on November 18, 2026.</p>"
+            b"<p>NVIDIA Q3 2026 earnings call is scheduled for November 18, 2026 at 10:30 PM EST.</p>"
+            b"</body></html>"
+        ),
+        url="https://www.sec.gov/Archives/edgar/data/1045810/000104581026000221/nvda-8k-dates.htm",
+        publicado_em=date(2026, 10, 5),
+        periodo_fim=date(2026, 10, 5),
+        periodo_tipo="eventual",
+    )
+
+    r2 = fontes.coletar_sec(ct, cp, ciks={"1045810"}, offline=True, hoje=date(2026, 10, 10))
+    assert r2["confirmados"] == 2  # earnings release + earnings call (eventos distintos!)
+    assert any(l["codigo"] == "documento_sem_data" for l in r2["lacunas"])
+
+    prox2 = calendario.proximos_eventos(ct, hoje=date(2026, 10, 10), sujeitos=["NVDA"])
+    confs = [x for x in prox2["eventos"] if x["estado"] == "confirmado"]
+    assert len(confs) == 2
+    assert all(x["comprovado"] and x["evidencia_resumo"]["conteudo_sha256"] == dv_ok.artefato_sha256 for x in confs)
+    call_ev = [x for x in confs if x["tipo_temporal"] == "instante"][0]
+    assert call_ev["data_fonte_inicio"] == "2026-11-18"
+    assert call_ev["offset_origem"] == "-05:00"
+    assert call_ev["data_painel_inicio"] == "2026-11-19"  # 22:30 EST -> 00:30 America/Bahia do dia seguinte!
+
+    # 4. Data futura americana via caminho existente de anexo oficial (origem='sec') com conferência literal
+    arq_sec = env_cat["tmp"] / "nvda_8k_investor_day.txt"
+    arq_sec.write_text("NVIDIA Investor Day 2027 will take place on March 16, 2027.", encoding="utf-8")
+    cid_anexo_sec = fontes.anexar_oficial(
+        ct,
+        origem="sec",
+        fonte_evidencia="sec",
+        sujeito="empresa:sec:0001045810",
+        ticker="NVDA",
+        tipo="evento_corporativo",
+        descricao="NVIDIA Investor Day 2027",
+        data_inicio=date(2027, 3, 16),
+        data_fim=date(2027, 3, 16),
+        precisao="dia",
+        trecho="NVIDIA Investor Day 2027 will take place on March 16, 2027.",
+        publicado_em=date(2026, 10, 8),
+        arquivo=arq_sec,
+        url="https://www.sec.gov/Archives/edgar/data/1045810/000104581026000225/nvda-investor-day.txt",
+        cp=cp,
+    )
+    det_anx = calendario.detalhe(ct, cid_anexo_sec, hoje=date(2026, 10, 10))
+    assert det_anx["estado"] == "confirmado" and det_anx["comprovado"] is True
+    assert det_anx["data_inicio"] == "2027-03-16"
+
+
+# ------------------------------------------------------------------ 10. Revisões: remarcação, cancelamento, fora de ordem, repetição, duplicatas, distintos e atraso
+def test_revisoes_remarcacao_cancelamento_fora_de_ordem_duplicatas_e_distintos(env_cat):
+    ct, cp, cm = env_cat["ct"], env_cat["cp"], env_cat["cm"]
+    ct.execute("INSERT INTO gt_teses VALUES ('t999999999999999', 'guepardo', 'empresa:cvm:5410', 'WEGE3', 'comprado', '2026-06-01T00:00:00+00:00')")
+    ct.commit()
+
+    # Rodada 1: v1 da divulgação 3T26 + teleconferência 3T26 + AGE aumento de capital (3 eventos distintos na mesma semana!)
+    zip_v1 = _zip_ipe_csv([
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Divulgacao de Resultados 3T26 - 12/11/2026;2026-07-01;AP;IPE-W-DIV-1;1;",
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Teleconferencia de Resultados 3T26 - 13/11/2026;2026-07-01;AP;IPE-W-CALL-1;1;",
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;AGE Aumento de Capital Social - 14/11/2026;2026-07-01;AP;IPE-W-AGE-1;1;",
+    ])
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=zip_v1))) as cli:
+        r1 = fontes.coletar_ipe(ct, cli, ano=2026, emissores={"cvm:5410"}, cp=cp, cm=cm, hoje=date(2026, 8, 1))
+    assert r1["confirmados"] == 3
+    id_div_v1, id_call_v1, id_age_v1 = r1["ids"]
+    det_div_v1_check = calendario.detalhe(ct, id_div_v1, hoje=date(2026, 8, 1))
+    assert det_div_v1_check["data_inicio"] == "2026-11-12" and det_div_v1_check["precisao"] == "dia"
+
+    # Repetição idêntica -> zero duplicatas!
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=zip_v1))) as cli:
+        r1_rep = fontes.coletar_ipe(ct, cli, ano=2026, emissores={"cvm:5410"}, cp=cp, cm=cm, hoje=date(2026, 8, 1))
+    assert r1_rep["confirmados"] == 0 and r1_rep["remarcados"] == 0
+
+    # Todos os 3 eventos distintos da mesma empresa/semana coexistem em próximos com vínculo gt:t999999999999999
+    prox1 = calendario.proximos_eventos(ct, hoje=date(2026, 8, 1))
+    assert {e["id"] for e in prox1["eventos"]} == {id_div_v1, id_call_v1, id_age_v1}
+    assert all(any(v["alvo"] == "gt:t999999999999999" for v in e["vinculos"]) for e in prox1["eventos"])
+
+    # Fonte duplicada confirmando EXATAMENTE a mesma data da divulgação 3T26 -> não duplica em próximos!
+    ev_dup = _ev_oficial(ct, cp, fonte="ri", trecho="Divulgacao de Resultados 3T26 confirmada para 12/11/2026", dt=date(2026, 8, 5))
+    r_dup = calendario.registrar_revisao(
+        ct,
+        modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado",
+            descricao="RI: Divulgacao de Resultados 3T26 - 12/11/2026",
+            data_inicio=date(2026, 11, 12), data_fim=date(2026, 11, 12), precisao="dia", origem="ri", ref="ri-dup",
+        ),
+        estado="confirmado",
+        evidencia=ev_dup,
+        autor="teste",
+        evento_chave="ev:empresa:cvm:5410:resultado:divulgacao:3T2026",
+        publicado_em=date(2026, 8, 5),
+    )
+    assert r_dup["acao"] == "duplicado_mesma_data" and r_dup["vigente_id"] == id_div_v1
+    assert len(calendario.proximos_eventos(ct, hoje=date(2026, 8, 10))["eventos"]) == 3
+
+    # Rodada 2: Remarcação comprovada da divulgação 3T26 para 19/11/2026 + Cancelamento comprovado da AGE!
+    zip_v2 = _zip_ipe_csv([
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Divulgacao de Resultados 3T26 - 19/11/2026;2026-09-15;RE;IPE-W-DIV-2;2;",
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Fato Relevante;;;Cancelamento da AGE Aumento de Capital Social;2026-09-20;AP;IPE-W-AGE-CANC;1;",
+    ])
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=zip_v2))) as cli:
+        r2 = fontes.coletar_ipe(ct, cli, ano=2026, emissores={"cvm:5410"}, cp=cp, cm=cm, hoje=date(2026, 9, 25))
+    assert r2["remarcados"] == 1
+    assert r2["cancelados"] == 1
+    id_div_v2 = r2["ids"][0]
+
+    prox2 = calendario.proximos_eventos(ct, hoje=date(2026, 9, 25))
+    ids_prox2 = {e["id"] for e in prox2["eventos"]}
+    # v1 substituído e AGE cancelada foram omitidos de próximos; v2 e teleconferência permanecem!
+    assert ids_prox2 == {id_div_v2, id_call_v1}
+    assert prox2["contadores"]["substituidos_total"] == 1
+    assert prox2["contadores"]["invalidados_total"] == 1
+    # Vínculo autorizado foi preservado na remarcação
+    det_v2 = calendario.detalhe(ct, id_div_v2, hoje=date(2026, 9, 25))
+    assert det_v2["substitui"] == id_div_v1
+    assert any(v["alvo"] == "gt:t999999999999999" for v in det_v2["vinculos"])
+    det_v1 = calendario.detalhe(ct, id_div_v1, hoje=date(2026, 9, 25))
+    assert det_v1["substituido"] is True and det_v1["substituido_por"][0]["id"] == id_div_v2
+    det_age = calendario.detalhe(ct, id_age_v1, hoje=date(2026, 9, 25))
+    assert det_age["estado"] == "invalidado" and any(r["tipo_transicao"] == "cancelamento" for r in det_age["historico_revisoes"])
+
+    # Chegada fora de ordem: versão ainda mais antiga (publicada em 2026-06-15, data 05/11/2026) chega DEPOIS de v2!
+    zip_antigo = _zip_ipe_csv([
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Divulgacao de Resultados 3T26 - 05/11/2026;2026-06-15;AP;IPE-W-DIV-0;1;",
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;AGE Aumento de Capital Social - 10/11/2026;2026-06-10;AP;IPE-W-AGE-0;1;",
+    ])
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=zip_antigo))) as cli:
+        r_old = fontes.coletar_ipe(ct, cli, ano=2026, emissores={"cvm:5410"}, cp=cp, cm=cm, hoje=date(2026, 9, 26))
+    id_div_v0, id_age_v0 = r_old["ids"]
+
+    # Versões antigas recebidas depois NÃO voltam para próximos nem rebaixam v2!
+    prox3 = calendario.proximos_eventos(ct, hoje=date(2026, 9, 26))
+    assert {e["id"] for e in prox3["eventos"]} == {id_div_v2, id_call_v1}
+    det_v0 = calendario.detalhe(ct, id_div_v0, hoje=date(2026, 9, 26))
+    assert det_v0["substituido"] is True and det_v0["substituido_por"][0]["id"] == id_div_v2
+    det_age_v0 = calendario.detalhe(ct, id_age_v0, hoje=date(2026, 9, 26))
+    assert det_age_v0["estado"] == "invalidado"
+
+    # Atraso sem nova prova: em 2026-11-15, a teleconferência de 13/11 venceu sem prova -> continua 'confirmado' com vencido_sem_confirmacao=True!
+    prox_atraso = calendario.proximos_eventos(ct, hoje=date(2026, 11, 15))
+    assert [e["id"] for e in prox_atraso["eventos"]] == [id_div_v2]
+    assert [e["id"] for e in prox_atraso["vencidos_sem_confirmacao"]] == [id_call_v1]
+    assert prox_atraso["vencidos_sem_confirmacao"][0]["estado"] == "confirmado"
+    assert prox_atraso["vencidos_sem_confirmacao"][0]["status_exibicao"] == "Vencido, sem confirmação"
+
+
+# ------------------------------------------------------------------ 11. Oficina versionada (alteração/retirada/reativação) e vínculo autorizado vs demanda
+def test_oficina_prazos_versionados_alteracao_retirada_e_vinculo_autorizado(env_cat):
+    from investir.teses import oficina
+    from investir.teses.modelo import Invalidacao, Premissa, TeseGuiada
+
+    ct, cp, cm = env_cat["ct"], env_cat["cp"], env_cat["cm"]
+    co = oficina.abrir()
+    try:
+        t1 = TeseGuiada(
+            ticker="WEGE3",
+            emissor="cvm:5410",
+            titulo="Expansão global de motores e T&D",
+            gestora="propria",
+            resumo="Crescimento sustentado com ROIC elevado.",
+            premissas=[
+                Premissa(
+                    id="p1",
+                    texto="Receita segue crescendo acima de 12%",
+                    medida=Medida(metrica="fato:receita_ttm", operador=">", limiar=3.5e10),
+                    checar_ate=date(2027, 2, 15),
+                ),
+            ],
+            invalidacoes=[
+                Invalidacao(
+                    id="i1",
+                    texto="Margem EBIT cai abaixo de 16%",
+                    medida=Medida(metrica="fato:margem_ebit_ttm", operador="<", limiar=0.16),
+                    checar_ate=date(2027, 3, 31),
+                ),
+            ],
+            revisar_em=date(2027, 1, 20),
+        )
+        tid = oficina.criar(co, t1, "caio")
+
+        r1 = fontes.da_oficina(ct, co, cp=cp, cm=cm)
+        assert r1["teses"] == 1 and r1["novos"] == 3
+        prox1 = calendario.proximos_eventos(ct, hoje=date(2026, 12, 1), alvos=[f"oficina:{tid}"])
+        assert len(prox1["eventos"]) == 3
+        assert all(e["estado"] == "inferido" and e["regra"].startswith("checar_ate:oficina:") for e in prox1["eventos"])
+        papeis = {e["vinculos"][0]["papel"] for e in prox1["eventos"]}
+        assert papeis == {"gatilho", "falsifica", "confirma"}
+
+        # Idempotência sob repetição
+        r1_rep = fontes.da_oficina(ct, co, cp=cp, cm=cm)
+        assert r1_rep["novos"] == 0 and r1_rep["remarcados"] == 0 and r1_rep["retirados"] == 0
+
+        # Versão 2: altera revisar_em para 2027-04-10 e RETIRA checar_ate de p1!
+        t2 = t1.model_copy(
+            update={
+                "revisar_em": date(2027, 4, 10),
+                "premissas": [t1.premissas[0].model_copy(update={"checar_ate": None})],
+            }
+        )
+        oficina.salvar(co, tid, t2, "caio", nota="ajusta revisao e retira prazo p1")
+        r2 = fontes.da_oficina(ct, co, cp=cp, cm=cm)
+        assert r2["remarcados"] == 1 and r2["retirados"] == 1
+
+        prox2 = calendario.proximos_eventos(ct, hoje=date(2026, 12, 1), alvos=[f"oficina:{tid}"])
+        datas_prox2 = sorted(e["data_inicio"] for e in prox2["eventos"])
+        assert datas_prox2 == ["2027-03-31", "2027-04-10"]
+        assert prox2["contadores"]["substituidos_total"] == 1
+        assert prox2["contadores"]["retirados_total"] == 1
+
+        # Versão 3: restaura checar_ate de p1 (mesma data 2027-02-15) -> reativa preservando histórico!
+        t3 = t2.model_copy(update={"premissas": [t1.premissas[0]]})
+        oficina.salvar(co, tid, t3, "caio", nota="restaura prazo p1")
+        r3 = fontes.da_oficina(ct, co, cp=cp, cm=cm)
+        assert r3["reativados"] == 1
+        prox3 = calendario.proximos_eventos(ct, hoje=date(2026, 12, 1), alvos=[f"oficina:{tid}"])
+        assert sorted(e["data_inicio"] for e in prox3["eventos"]) == ["2027-02-15", "2027-03-31", "2027-04-10"]
+
+        # Evento de empresa vinda APENAS de demanda (investigação) sem tese nem tema -> entra no escopo, continua SEM tese!
+        ct.execute(
+            "INSERT INTO investigacoes VALUES (1, 'hash1', 'Analisar locacao', '{}', '2026-10-01T00:00:00+00:00', 'v1')"
+        )
+        ct.execute(
+            "INSERT INTO resultados VALUES (1, '2026-10-01T00:00:00+00:00', ?, 'hres1')",
+            (json.dumps({"candidatos": [{"ticker": "RENT3", "emissor": "cvm:19739"}]}),),
+        )
+        ct.commit()
+        esc = fontes.escopo_emissores(ct, cp=cp, cm=cm, c_oficina=co)
+        assert "19739" in esc["cvm_ids"] and "5410" in esc["cvm_ids"]
+
+        zip_dem = _zip_ipe_csv([
+            "16.670.085/0001-55;LOCALIZA RENT A CAR S.A.;019739;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Divulgacao de Resultados 4T26 - 25/02/2027;2026-11-01;AP;IPE-RENT-DEM-1;1;",
+        ])
+        with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=zip_dem))) as cli:
+            r_dem = fontes.coletar_ipe(ct, cli, ano=2026, emissores={"cvm:19739"}, cp=cp, cm=cm, c_oficina=co, hoje=date(2026, 12, 1))
+        det_dem = calendario.detalhe(ct, r_dem["ids"][0], hoje=date(2026, 12, 1))
+        assert det_dem["vinculos"] == [] and det_dem["tem_vinculo"] is False
+
+        # Tema acompanhado com aresta sustentada gera vínculo tema:<slug>, enquanto aresta hipótese não gera vínculo
+        ev_tema = _ev_oficial(ct, cp, trecho="WEG fornece transformadores para transmissao de energia", dt=date(2026, 10, 1))
+        ct.execute("INSERT INTO nos VALUES ('tema:transmissao','tema','Transmissão','BR',NULL,'[]',0,'','2026-10-01T00:00:00+00:00')")
+        ct.execute("INSERT INTO nos VALUES ('empresa:cvm:5410','empresa','WEG','BR','cvm:5410','[\"WEGE3\"]',0,'','2026-10-01T00:00:00+00:00')")
+        ct.execute("INSERT INTO nos VALUES ('empresa:cvm:19739','empresa','Localiza','BR','cvm:19739','[\"RENT3\"]',0,'','2026-10-01T00:00:00+00:00')")
+        ct.execute("INSERT INTO arestas VALUES ('r111111111111111','empresa:cvm:5410','exposto_a','tema:transmissao','2026-10-01T00:00:00+00:00')")
+        ct.execute(
+            "INSERT INTO arestas_estados (aresta, confianca, confianca_motivo, situacao, evidencias, publicado_em, registrado_em, autor) "
+            "VALUES ('r111111111111111','alta','fato','sustentada',?, '2026-10-01','2026-10-01T00:00:00+00:00','teste')",
+            (json.dumps([ev_tema]),),
+        )
+        ct.execute("INSERT INTO arestas VALUES ('r222222222222222','empresa:cvm:19739','exposto_a','tema:transmissao','2026-10-01T00:00:00+00:00')")
+        ct.execute(
+            "INSERT INTO arestas_estados (aresta, confianca, confianca_motivo, situacao, evidencias, publicado_em, registrado_em, autor) "
+            "VALUES ('r222222222222222','baixa','hipotese','hipotese',?, '2026-10-01','2026-10-01T00:00:00+00:00','teste')",
+            (json.dumps([ev_tema]),),
+        )
+        ct.execute(
+            "INSERT INTO temas_versoes (tema, n, ts, autor, conteudo, hash) VALUES ('tema:transmissao',1,'2026-10-01T00:00:00+00:00','teste',?,'ht1')",
+            (json.dumps({"id": "tema:transmissao", "nos_raiz": ["tema:transmissao"]}),),
+        )
+        ct.commit()
+        vincs = fontes.vinculos_autorizados(ct, cp=cp, cm=cm, c_oficina=co)
+        assert ("tema:transmissao", "gatilho") in vincs.get("empresa:cvm:5410", [])
+        assert ("tema:transmissao", "gatilho") not in vincs.get("empresa:cvm:19739", [])
+    finally:
+        co.close()
+
+
+# ------------------------------------------------------------------ 12. Virada de data com fuso (America/Bahia vs UTC vs EST)
+def test_fuso_america_bahia_virada_de_data_civil_vs_instante(env_cat):
+    from datetime import UTC, datetime
+
+    ct, cp = env_cat["ct"], env_cat["cp"]
+    ev_cvm = _ev_oficial(ct, cp, trecho="Evento civil em 2026-11-12", dt=date(2026, 10, 1))
+    ev_sec_est = _ev_oficial(ct, cp, fonte="sec", trecho="Earnings call on November 12, 2026 at 10:30 PM EST", dt=date(2026, 10, 1))
+    ev_sec_utc = _ev_oficial(ct, cp, fonte="sec", trecho="Filing webcast on 2026-11-13T01:00:00Z", dt=date(2026, 10, 1))
+
+    # Rejeita instante sem fuso (naive)
+    with pytest.raises(ValueError, match="offset explícito"):
+        modelo.parse_instante_iso("2026-11-12T22:30:00")
+
+    # 1. Data civil: 2026-11-12 (sem hora/fuso)
+    cid_civil = calendario.registrar(
+        ct,
+        modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado",
+            descricao="Divulgação 3T26 (data civil)", data_inicio=date(2026, 11, 12), data_fim=date(2026, 11, 12),
+            precisao="dia", origem="ipe", ref="fuso-civil",
+        ),
+        "confirmado", ev_cvm, "teste",
+    )
+    # 2. Instante EST: 2026-11-12T22:30:00-05:00 -> dia fonte 12/11, offset -05:00, dia painel America/Bahia 13/11!
+    cid_est = calendario.registrar(
+        ct,
+        modelo.Catalisador(
+            sujeito="empresa:sec:0001045810", ticker="NVDA", tipo="resultado",
+            descricao="Earnings call EST", data_inicio=date(2026, 11, 12), data_fim=date(2026, 11, 12),
+            precisao="dia", origem="sec", ref="fuso-est",
+        ),
+        "confirmado", ev_sec_est, "teste",
+        instante_origem="2026-11-12T22:30:00-05:00",
+    )
+    # 3. Instante UTC: 2026-11-13T01:00:00Z -> dia fonte 13/11, offset +00:00, dia painel America/Bahia 12/11!
+    cid_utc = calendario.registrar(
+        ct,
+        modelo.Catalisador(
+            sujeito="empresa:sec:0001045810", ticker="NVDA", tipo="guidance",
+            descricao="Webcast UTC", data_inicio=date(2026, 11, 13), data_fim=date(2026, 11, 13),
+            precisao="dia", origem="sec", ref="fuso-utc",
+        ),
+        "confirmado", ev_sec_utc, "teste",
+        instante_origem="2026-11-13T01:00:00Z",
+    )
+
+    # Relógio em 2026-11-13 01:30 UTC -> em America/Bahia ainda são 22:30 de 2026-11-12!
+    agora_virada_utc = datetime(2026, 11, 13, 1, 30, tzinfo=UTC)
+    p1 = calendario.proximos_eventos(ct, agora_ref=agora_virada_utc)
+    assert p1["referencia"]["hoje_painel"] == "2026-11-12"
+    assert p1["referencia"]["fuso_painel"] == "America/Bahia"
+    assert {e["id"] for e in p1["eventos"]} == {cid_civil, cid_est, cid_utc}
+    assert p1["vencidos_sem_confirmacao"] == []
+
+    mapa_p1 = {e["id"]: e for e in p1["eventos"]}
+    assert mapa_p1[cid_civil]["tipo_temporal"] == "data_civil"
+    assert mapa_p1[cid_est]["data_fonte_inicio"] == "2026-11-12"
+    assert mapa_p1[cid_est]["offset_origem"] == "-05:00"
+    assert mapa_p1[cid_est]["data_painel_inicio"] == "2026-11-13"
+    assert mapa_p1[cid_est]["instante_painel"] == "2026-11-13T00:30:00-03:00"
+    assert mapa_p1[cid_utc]["data_fonte_inicio"] == "2026-11-13"
+    assert mapa_p1[cid_utc]["offset_origem"] == "+00:00"
+    assert mapa_p1[cid_utc]["data_painel_inicio"] == "2026-11-12"
+
+    # Relógio em 2026-11-13 15:00 UTC (12:00 America/Bahia -> dia 13/11):
+    # cid_civil (12/11) e cid_utc (dia painel 12/11) vencem sem confirmação; cid_est (dia painel 13/11) segue em próximos!
+    p2 = calendario.proximos_eventos(ct, agora_ref=datetime(2026, 11, 13, 15, 0, tzinfo=UTC))
+    assert p2["referencia"]["hoje_painel"] == "2026-11-13"
+    assert [e["id"] for e in p2["eventos"]] == [cid_est]
+    assert {e["id"] for e in p2["vencidos_sem_confirmacao"]} == {cid_civil, cid_utc}
+
+
+# ------------------------------------------------------------------ 13. CLI piloto end-to-end, rodada indisponível e estados de próximos
+def test_cli_piloto_completo_http_simulado_rodada_indisponivel_e_estados(tmp_path, monkeypatch, capsys):
+    from investir.gestoras.catalisadores import comandos
+    from investir.pesquisa import documentos as pdocs
+    from investir.teses import oficina
+    from investir.teses.modelo import Invalidacao, TeseGuiada
+
+    monkeypatch.setenv("INVESTIR_HOME", str(tmp_path))
+    monkeypatch.setenv("INVESTIR_SEC_UA", "Investir Piloto piloto@investir.local")
+
+    # 1. Antes do banco existir -> situacao = 'banco_ausente'
+    assert gcli.main(["catalisadores", "proximos", "--hoje", "2026-10-01"]) == 0
+    assert json.loads(capsys.readouterr().out)["situacao"] == "banco_ausente"
+
+    # Prepara bases com tese BR (Oficina WEGE3) + tese EUA (Oficina NVDA) + falsificador + documento M7 SEC
+    ct = tbanco.conectar()
+    cp = pbanco.conectar()
+    co = oficina.abrir()
+    try:
+        cp.execute("INSERT INTO emissores VALUES ('cvm:5410','WEG S.A.','BR','BRL','84429695000111',NULL,'[\"WEGE3\"]','Indústria')")
+        cp.execute("INSERT INTO emissores VALUES ('sec:0001045810','NVIDIA CORP','US','USD',NULL,'0001045810','[\"NVDA\"]','Semis')")
+        cp.commit()
+
+        oficina.criar(
+            co,
+            TeseGuiada(
+                ticker="WEGE3", emissor="cvm:5410", titulo="Tese WEG piloto", gestora="propria",
+                resumo="Escala industrial.",
+                invalidacoes=[Invalidacao(id="i1", texto="Margem < 15%", medida=Medida(metrica="fato:margem_ebit_ttm", operador="<", limiar=0.15), checar_ate=date(2026, 12, 20))],
+                revisar_em=date(2026, 12, 15),
+            ),
+            "caio",
+        )
+        oficina.criar(
+            co,
+            TeseGuiada(
+                ticker="NVDA", emissor="sec:0001045810", titulo="Tese NVDA piloto", gestora="propria",
+                resumo="Infraestrutura de aceleradores.",
+                revisar_em=date(2026, 12, 22),
+            ),
+            "caio",
+        )
+        tfals.registrar(
+            ct,
+            Falsificador(
+                sujeito="oficina:1", descricao="Receita 12m abaixo de 30 bi",
+                medida=Medida(metrica="fato:receita_ttm", operador="<", limiar=3e10),
+                ticker="WEGE3", emissor="cvm:5410", checar_ate=date(2026, 12, 10),
+            ),
+            autor="teste",
+        )
+        pdocs.registrar_versao(
+            cp,
+            emissor="sec:0001045810",
+            documento="8-K-piloto",
+            documento_tipo="8-K",
+            conteudo=b"Item 7.01: NVIDIA Q3 2026 earnings release scheduled for November 19, 2026.",
+            url="https://www.sec.gov/Archives/edgar/data/1045810/000104581026000230/nvda-8k.htm",
+            publicado_em=date(2026, 10, 1),
+            periodo_fim=date(2026, 10, 1),
+            periodo_tipo="eventual",
+        )
+    finally:
+        ct.close()
+        cp.close()
+        co.close()
+
+    # HTTP simulado para CVM IPE e SEC submissions
+    zip_ipe = (FIX / "ipe_cia_aberta_2026.zip").read_bytes()
+    sub_sec = (FIX / "sec_submissions_0001045810.json").read_bytes()
+    falhar_rede = {"ativo": False}
+
+    def handler_cli(req: httpx.Request) -> httpx.Response:
+        if falhar_rede["ativo"]:
+            return httpx.Response(503)
+        u = str(req.url)
+        if "ipe_cia_aberta_2026.zip" in u:
+            return httpx.Response(200, content=zip_ipe)
+        if "CIK0001045810.json" in u:
+            return httpx.Response(200, content=sub_sec)
+        return httpx.Response(404)
+
+    RealClient = httpx.Client
+    monkeypatch.setattr(comandos.mnot, "cliente", lambda *a, **k: RealClient(transport=httpx.MockTransport(handler_cli)))
+    monkeypatch.setattr(comandos, "proteger_cliente_publico", lambda *a, **k: None)
+    monkeypatch.setattr(comandos.httpx, "Client", lambda *a, **k: RealClient(transport=httpx.MockTransport(handler_cli)))
+
+    # 2. Coleta piloto (IPE + SEC + falsificadores + Oficina) e reconciliação via CLI
+    assert gcli.main(["catalisadores", "coletar", "--ano", "2026", "--hoje", "2026-10-01", "--ipe", "--sec", "--falsificadores", "--oficina"]) == 0
+    out_col = json.loads(capsys.readouterr().out)
+    assert out_col["ipe"]["confirmados"] == 1
+    assert out_col["sec"]["ocorridos"] == 4 and out_col["sec"]["confirmados"] == 1 and out_col["sec"]["inferidos"] == 1
+    assert len(out_col["falsificadores"]) == 1
+    assert out_col["oficina"]["novos"] == 3
+
+    assert gcli.main(["catalisadores", "reconciliar", "--hoje", "2026-10-01"]) == 0
+    _ = json.loads(capsys.readouterr().out)
+
+    assert gcli.main(["catalisadores", "proximos", "--hoje", "2026-10-01", "--sem-macro"]) == 0
+    prox = json.loads(capsys.readouterr().out)
+    # Contém confirmados (WEGE3 IPE + NVDA SEC doc) e inferidos (janelas legais + falsificador + Oficina), sem ocorridos!
+    assert all(e["estado"] in ("confirmado", "inferido") for e in prox["eventos"])
+    assert prox["contadores"]["confirmados"] == 2
+    assert prox["contadores"]["inferidos"] >= 5
+    assert prox["contadores"]["ocorridos_total"] >= 7
+
+    # 3. Rodada indisponível (HTTP 503): mantém os últimos registros válidos intactos e explicita lacuna!
+    falhar_rede["ativo"] = True
+    assert gcli.main(["catalisadores", "coletar", "--ano", "2026", "--hoje", "2026-10-02", "--ipe"]) == 0
+    out_falha = json.loads(capsys.readouterr().out)
+    assert out_falha["ipe"]["status"] == "indisponivel"
+
+    assert gcli.main(["catalisadores", "proximos", "--hoje", "2026-10-02", "--sem-macro"]) == 0
+    prox_pos_falha = json.loads(capsys.readouterr().out)
+    assert prox_pos_falha["situacao"] == "parcial"
+    assert len(prox_pos_falha["eventos"]) == len(prox["eventos"])  # nenhum registro válido foi perdido!
+    assert any(l["tipo"] == "fonte_indisponivel" for l in prox_pos_falha["lacunas"])
+
+    # 4. Janela futura distante sem eventos abertos e sem lacunas -> 'sem_eventos_futuros'
+    ct_ro = tbanco.abrir_leitura()
+    try:
+        prox_dist = calendario.proximos_eventos(ct_ro, hoje=date(2030, 1, 1), incluir_vencidos=False)
+        assert prox_dist["tem_eventos_futuros"] is False
+    finally:
+        ct_ro.close()

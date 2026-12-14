@@ -8,6 +8,7 @@ import json
 import sqlite3
 import zipfile
 from datetime import UTC, date, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 
 import httpx
@@ -819,11 +820,13 @@ def test_noticia_nao_vira_carta_cota_semanal_e_radar_leads(home):
     # 1. No motor de fontes: classe='noticia' vira lead no radar e respeita cota de 5/semana.
     # A data fica dentro da janela de 7 dias do coletor de feeds; uma data fixa de dezembro
     # saía da janela e o radar passava a gravar zero itens.
-    from email.utils import format_datetime
-    pub = format_datetime(datetime.now(UTC) - timedelta(days=1))
+    pub_date = format_datetime(
+        (datetime.now(UTC) - timedelta(days=1)).replace(hour=12, minute=0, second=0, microsecond=0),
+        usegmt=True,
+    )
     itens_rss = "\n".join(
         f"<item><title>Noticia {i} sobre a Guepardo</title><link>https://news.test/n{i}</link>"
-        f"<pubDate>{pub}</pubDate></item>"
+        f"<pubDate>{pub_date}</pubDate></item>"
         for i in range(8)
     )
     rss = f'<?xml version="1.0"?><rss version="2.0"><channel><title>N</title>{itens_rss}</channel></rss>'.encode()
