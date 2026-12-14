@@ -493,13 +493,60 @@ _STOP_EVENTO = frozenset({
 })
 
 
+# Negação imediatamente antes do termo, na mesma oração ("não será cancelada",
+# "sem cancelamento", "has not been cancelled", "won't be postponed to").
+_NEGACAO = frozenset({"não", "nao", "not", "never", "nunca", "nem", "jamais", "sem", "nor", "inexiste"})
+_NEGACAO_INGLES = frozenset({"no"})  # "no" em português é contração ("no dia"); só vale antes de termo em inglês
+_PONTE_NEGACAO = frozenset({
+    "será", "sera", "seria", "foi", "é", "e", "está", "esta", "estão", "estao", "foram", "serão", "serao",
+    "ser", "sido", "houve", "há", "ha", "haverá", "havera", "haveria", "ocorreu", "ocorrerá", "ocorrera",
+    "sofreu", "sofrerá", "sofrera", "terá", "tera", "tem", "teve", "qualquer", "nenhum", "nenhuma",
+    "o", "a", "os", "as", "um", "uma", "de", "do", "da", "seu", "sua", "ainda", "também", "tambem",
+    "previsto", "prevista", "previstos", "previstas", "previsão", "previsao", "se", "nos", "nas",
+    "be", "been", "being", "was", "were", "is", "are", "has", "have", "had", "will", "would", "shall",
+    "any", "the", "an", "yet", "currently", "atualmente",
+})
+_TERMO_INGLES_RE = re.compile(
+    r"^(?:cancel(?:led|ed|lation)|withdrawn|postponed|rescheduled|moved|new|revised|amended)\b",
+    re.IGNORECASE,
+)
+_PALAVRA_RE = re.compile(r"[\w’']+", re.UNICODE)
+
+
+def _negado(texto: str, inicio: int, termo: str) -> bool:
+    """Diz se o termo em `inicio` está negado na mesma oração, com até cinco palavras de ligação."""
+    antes = texto[max(0, inicio - 80):inicio]
+    corte = max(antes.rfind(sep) for sep in (".", ";", ":", "!", "?", "\n", ","))
+    if corte >= 0:
+        antes = antes[corte + 1:]
+    palavras = [w.lower() for w in _PALAVRA_RE.findall(antes)]
+    for i, w in enumerate(reversed(palavras)):
+        if i >= 6:
+            return False
+        if w in _NEGACAO or w.endswith("n't") or w.endswith("n’t"):
+            return True
+        if w in _NEGACAO_INGLES and _TERMO_INGLES_RE.match(termo):
+            return True
+        if w not in _PONTE_NEGACAO:
+            return False
+    return False
+
+
+def _afirma(regex: re.Pattern[str], texto: str) -> bool:
+    return any(not _negado(texto, m.start(), m.group(0)) for m in regex.finditer(texto))
+
+
 def detectar_sinal_revisao(texto: str) -> SinalRevisao:
-    """Identifica se o texto declara cancelamento ou remarcação explícita de evento."""
+    """Identifica se o texto declara cancelamento ou remarcação explícita de evento.
+
+    Termo negado não conta: "não será cancelada", "sem adiamento" e "has not been
+    cancelled" confirmam o evento em vez de invalidá-lo.
+    """
     if not texto:
         return "normal"
-    if _CANCELAMENTO_RE.search(texto):
+    if _afirma(_CANCELAMENTO_RE, texto):
         return "cancelamento"
-    if _REMARCACAO_RE.search(texto):
+    if _afirma(_REMARCACAO_RE, texto):
         return "remarcacao"
     return "normal"
 

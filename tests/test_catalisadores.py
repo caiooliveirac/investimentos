@@ -1268,3 +1268,120 @@ def test_cli_piloto_completo_http_simulado_rodada_indisponivel_e_estados(tmp_pat
         assert prox_dist["tem_eventos_futuros"] is False
     finally:
         ct_ro.close()
+
+
+# ------------------------------------------------------------------ Gate de aceite da issue 210: competência, negação e revisão antiga
+def test_sinal_de_revisao_ignora_negacao():
+    d = modelo.detectar_sinal_revisao
+    assert d("AGE Aumento de Capital Social cancelada") == "cancelamento"
+    assert d("Ata declarada sem efeito") == "cancelamento"
+    assert d("A AGO não será cancelada e ocorre em 29/04/2027") == "normal"
+    assert d("AGO mantida, sem cancelamento") == "normal"
+    assert d("Não houve adiamento da AGE") == "normal"
+    assert d("The annual meeting has not been cancelled") == "normal"
+    assert d("The call won't be postponed to May") == "normal"
+    assert d("no cancellation is expected") == "normal"
+    assert d("Informamos no comunicado o adiamento da AGE para 10/12/2026") == "remarcacao"
+    assert d("Não há nova data; a AGE foi cancelada") == "cancelamento"
+
+
+def test_competencia_nao_confirma_e_confirmado_exige_dia(env_cat):
+    ct, cp, cm = env_cat["ct"], env_cat["cp"], env_cat["cm"]
+    zip_comp = _zip_ipe_csv([
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Divulgacao de Resultados 4T26;2026-07-01;AP;IPE-W-COMP-1;1;",
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;ITR 3T26 - novembro de 2026;2026-07-01;AP;IPE-W-COMP-2;1;",
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Divulgacao de Resultados 1T26 - 05/05/2026;2026-07-01;AP;IPE-W-COMP-3;1;",
+    ])
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=zip_comp))) as cli:
+        r = fontes.coletar_ipe(ct, cli, ano=2026, emissores={"cvm:5410"}, cp=cp, cm=cm, hoje=date(2026, 8, 1))
+    assert r["confirmados"] == 0 and r["ids"] == []
+    assert r["ignorados_sem_data"] == 3
+    assert {l["codigo"] for l in r["lacunas"]} == {"ipe_sem_data_evento"}
+    assert all("competência/entrega sem data" in l["mensagem"] for l in r["lacunas"])
+    assert calendario.proximos_eventos(ct, hoje=date(2026, 8, 1))["eventos"] == []
+
+    ev = _ev_oficial(ct, cp, trecho="Resultados do 3T26 em novembro de 2026", dt=date(2026, 8, 1))
+    trimestral = modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado", descricao="Resultados 3T26",
+        data_inicio=date(2026, 11, 1), data_fim=date(2026, 11, 30), precisao="mes", origem="ipe", ref="comp-mes",
+    )
+    with pytest.raises(ValueError, match="data expressa no dia"):
+        calendario.registrar(ct, trimestral, "confirmado", ev, "teste")
+    with pytest.raises(ValueError, match="data expressa no dia"):
+        calendario.registrar_revisao(ct, trimestral, estado="confirmado", evidencia=ev, autor="teste",
+                                     evento_chave="ev:empresa:cvm:5410:resultado:comp", publicado_em=date(2026, 8, 1))
+    # Janela entra como inferido, com regra explícita.
+    janela = trimestral.model_copy(update={"regra": "texto_da_gestora:ri", "ref": "comp-mes-inf"})
+    cid = calendario.registrar(ct, janela, "inferido", ev, "teste")
+    with pytest.raises(ValueError, match="data expressa no dia"):
+        calendario.mudar_estado(ct, cid, "confirmado", ev, "teste")
+    with pytest.raises(ValueError, match="precisão dia"):
+        fontes.anexar_oficial(
+            ct, origem="ri", fonte_evidencia="ri", sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado",
+            descricao="Resultados do 3T26", data_inicio=date(2026, 11, 1), data_fim=date(2026, 11, 30),
+            precisao="mes", trecho="Resultados do 3T26 em novembro de 2026", publicado_em=date(2026, 8, 1),
+            url="https://ri.weg.net/resultados.txt", autor="teste", cp=cp, offline=True,
+        )
+
+
+def test_negacao_nao_invalida_e_revisao_antiga_nao_reabre(env_cat):
+    ct, cp, cm = env_cat["ct"], env_cat["cp"], env_cat["cm"]
+
+    def coletar(linhas, hoje):
+        z = _zip_ipe_csv(linhas)
+        with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=z))) as cli:
+            return fontes.coletar_ipe(ct, cli, ano=2026, emissores={"cvm:5410"}, cp=cp, cm=cm, hoje=hoje)
+
+    r1 = coletar([
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;AGE Aumento de Capital Social - 14/11/2026;2026-07-01;AP;IPE-N-AGE-1;1;",
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Divulgacao de Resultados 3T26 - 12/11/2026;2026-07-01;AP;IPE-N-DIV-1;1;",
+    ], date(2026, 8, 1))
+    id_age, id_div = r1["ids"]
+
+    # Republicação que nega o cancelamento mantém o evento confirmado.
+    r2 = coletar([
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;AGE Aumento de Capital Social não foi cancelada - 14/11/2026;2026-08-10;RE;IPE-N-AGE-2;2;",
+    ], date(2026, 8, 11))
+    assert r2["cancelados"] == 0
+    det = calendario.detalhe(ct, id_age, hoje=date(2026, 8, 11))
+    assert det["estado"] == "confirmado" and det["status_exibicao"] == "Confirmado"
+
+    # Remarcação da divulgação (v2) e depois entrega: v2 vira ocorrido.
+    r3 = coletar([
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Divulgacao de Resultados 3T26 - 19/11/2026;2026-09-15;RE;IPE-N-DIV-2;2;",
+    ], date(2026, 9, 16))
+    assert r3["remarcados"] == 1
+    id_div_v2 = r3["ids"][0]
+    ev_entrega = _ev_oficial(ct, cp, trecho="ITR 3T26 entregue em 19/11/2026", dt=date(2026, 11, 19))
+    calendario.mudar_estado(ct, id_div_v2, "ocorrido", ev_entrega, "teste", nota="protocolo entregue")
+
+    # Revisão antiga (publicada antes de v2) chega depois do ocorrido: não reabre o evento.
+    r4 = coletar([
+        "84.429.695/0001-11;WEG S.A.;005410;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Divulgacao de Resultados 3T26 - 26/11/2026;2026-08-20;AP;IPE-N-DIV-X;1;",
+    ], date(2026, 11, 20))
+    assert r4["confirmados"] == 0 and r4["remarcados"] == 0
+    id_velho = r4["ids"][0]
+    det_velho = calendario.detalhe(ct, id_velho, hoje=date(2026, 11, 20))
+    assert det_velho["substituido"] is True and det_velho["substituido_por"][0]["id"] == id_div_v2
+    prox = calendario.proximos_eventos(ct, hoje=date(2026, 11, 20))
+    ids = {e["id"] for e in prox["eventos"]}
+    assert id_velho not in ids and id_div_v2 not in ids and id_div not in ids
+    # Isolamento: a AGE do mesmo emissor segue intacta e fora de próximos só porque já passou da data.
+    assert calendario.detalhe(ct, id_age, hoje=date(2026, 11, 20))["estado"] == "confirmado"
+
+    # Inferência posterior não derruba data confirmada da mesma chave.
+    chave_age = calendario.detalhe(ct, id_age, hoje=date(2026, 8, 11))["evento_chave"]
+    r5 = calendario.registrar_revisao(
+        ct,
+        modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="assembleia", descricao="AGE prevista para dezembro",
+            data_inicio=date(2026, 12, 1), data_fim=date(2026, 12, 31), precisao="mes", origem="setorial",
+            regra="prazo_regulatorio:age", ref="age-inferida",
+        ),
+        estado="inferido", evidencia=None, autor="teste", evento_chave=chave_age,
+        publicado_em=date(2026, 9, 1), permitir_remarcacao_implicita=True,
+    )
+    assert r5["acao"] == "versao_anterior_preservada" and r5["vigente_id"] == id_age
+    prox_age = calendario.proximos_eventos(ct, hoje=date(2026, 9, 2))
+    assert id_age in {e["id"] for e in prox_age["eventos"]}
+    assert r5["id"] not in {e["id"] for e in prox_age["eventos"]}

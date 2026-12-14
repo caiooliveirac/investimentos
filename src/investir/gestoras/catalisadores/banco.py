@@ -182,9 +182,15 @@ def _validar_estado_evidencia(
     estado: str,
     evidencia: str | None,
     regra: str = "",
+    precisao: str | None = None,
 ) -> None:
     if estado not in ("confirmado", "inferido", "ocorrido", "invalidado"):
         raise ValueError(f"estado inválido: {estado!r}")
+    if estado == "confirmado" and precisao is not None and precisao != "dia":
+        raise ValueError(
+            f"estado 'confirmado' exige data expressa no dia; precisão {precisao!r} é janela "
+            "ou competência e só entra como 'inferido', com regra"
+        )
     if estado == "inferido":
         if not regra_inferido_valida(regra):
             raise ValueError(
@@ -252,7 +258,7 @@ def registrar(
 ) -> str:
     """Registra catalisador, seu estado inicial e metadados temporais/identidade na mesma transação."""
     preparar(c)
-    _validar_estado_evidencia(c, estado=estado, evidencia=evidencia, regra=cat.regra)
+    _validar_estado_evidencia(c, estado=estado, evidencia=evidencia, regra=cat.regra, precisao=cat.precisao)
 
     temp = normalizar_temporalidade(
         cat.data_inicio,
@@ -356,10 +362,10 @@ def mudar_estado(
 ) -> None:
     """Acrescenta nova transição em `gc_estados` validando exigência de evidência (ADR 004 §6.2 e §6.3)."""
     preparar(c)
-    row = c.execute("SELECT id, regra FROM gc_catalisadores WHERE id = ?", (catalisador,)).fetchone()
+    row = c.execute("SELECT id, regra, precisao FROM gc_catalisadores WHERE id = ?", (catalisador,)).fetchone()
     if row is None:
         raise KeyError(f"catalisador inexistente: {catalisador}")
-    _validar_estado_evidencia(c, estado=estado, evidencia=evidencia, regra=row["regra"])
+    _validar_estado_evidencia(c, estado=estado, evidencia=evidencia, regra=row["regra"], precisao=row["precisao"])
     with gravar(c):
         c.execute(
             """INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor)
@@ -645,7 +651,7 @@ def registrar_revisao(
     if cat is None:
         raise ValueError("cat é obrigatório quando sinal_revisao != 'cancelamento'")
 
-    _validar_estado_evidencia(c, estado=estado, evidencia=evidencia, regra=cat.regra)
+    _validar_estado_evidencia(c, estado=estado, evidencia=evidencia, regra=cat.regra, precisao=cat.precisao)
 
     if not chave:
         with gravar(c):
@@ -733,12 +739,73 @@ def registrar_revisao(
                 )
                 return {"acao": "versao_anterior_cancelada", "id": cid_ant, "vigente_id": None}
 
+        def _ord_membro(m: dict[str, Any]) -> tuple[str, int, str, str]:
+            return _chave_ordem(m.get("publicado_em") or m["registrado_em"][:10], m.get("versao_fonte") or "", m["id"])
+
+        recente = max(membros, key=_ord_membro) if membros else None
+        ord_recente = _ord_membro(recente) if recente is not None else None
+
+        def _preservar_anterior(alvo: dict[str, Any], motivo: str) -> dict[str, Any]:
+            """Grava a entrada como revisão descartada, ligada a `alvo`; nunca fica ativa."""
+            cid_ant = registrar(
+                c,
+                cat,
+                estado,
+                evidencia,
+                autor,
+                nota=nota or f"Versão anterior recebida após revisão {alvo['id']}",
+                evento_chave=chave,
+                instante_origem=instante_origem,
+                instante_fim_origem=instante_fim_origem,
+                publicado_em=publicado_em,
+                versao_fonte=versao_fonte,
+                documento_versao_id=documento_versao_id,
+                origem_detalhe=origem_detalhe,
+            )
+            _aplicar_vinculos(c, cid_ant, vinculos_novos, autor)
+            _copiar_vinculos(c, cid_ant, alvo["id"], autor)
+            ev_alvo = alvo.get("estado_evidencia") or alvo.get("evidencia")
+            fmt_alvo = formatar_intervalo(alvo["data_inicio"], alvo["data_fim"], alvo["precisao"])
+            if estado == "confirmado" and ev_alvo:
+                mudar_estado(
+                    c, cid_ant, "confirmado", ev_alvo, autor,
+                    nota=f"Versão anterior recebida depois · já substituído por {alvo['id']} ({fmt_alvo})",
+                )
+            elif estado == "inferido":
+                mudar_estado(
+                    c, cid_ant, "inferido", None, autor,
+                    nota=f"Versão anterior recebida depois · já substituído por {alvo['id']} ({fmt_alvo})",
+                )
+            _inserir_revisao(
+                c,
+                evento_chave=chave,
+                catalisador_anterior=cid_ant,
+                catalisador_novo=alvo["id"],
+                tipo_transicao="revisao_anterior",
+                publicado_em=alvo.get("publicado_em"),
+                versao_fonte=alvo.get("versao_fonte") or "",
+                evidencia=ev_alvo,
+                nota=motivo,
+                autor=autor,
+            )
+            vigente = alvo["id"] if alvo in ativos_atuais else None
+            return {"acao": "versao_anterior_preservada", "id": cid_ant, "vigente_id": vigente}
+
         # 3. Se não há membros anteriores nesta chave -> novo registro
         ativos = [
             m
             for m in membros
             if not m["substituido"] and not m["retirado"] and m["estado"] in ("confirmado", "inferido")
         ]
+        ativos_atuais = ativos
+        if not ativos and recente is not None and ord_novo[:2] < ord_recente[:2]:
+            # Revisão antiga chegando depois de o membro mais recente ter ocorrido, sido
+            # invalidado ou retirado: fica no histórico como descartada, nunca volta a valer.
+            return _preservar_anterior(
+                recente,
+                f"Versão anterior ({cat.data_inicio.isoformat()}) recebida após {recente['id']} "
+                f"({recente['estado']}); não reabre o evento",
+            )
         if not ativos:
             # Pode haver membro retirado da Oficina com a mesma data/id já tratado acima, ou nova versão após retirada/invalidação
             cid = registrar(
@@ -801,61 +868,18 @@ def registrar_revisao(
             return {"acao": "duplicado_mesma_data", "id": vig["id"], "vigente_id": vig["id"]}
 
         # 5. Janela diferente -> compara precedência cronológica/versão
-        # Se a entrada nova é MAIS ANTIGA que a vigente -> chegada fora de ordem!
-        if ord_novo[:2] < ord_vig[:2]:
-            cid_ant = registrar(
-                c,
-                cat,
-                estado,
-                evidencia,
-                autor,
-                nota=nota or f"Versão anterior recebida após revisão vigente {vig['id']}",
-                evento_chave=chave,
-                instante_origem=instante_origem,
-                instante_fim_origem=instante_fim_origem,
-                publicado_em=publicado_em,
-                versao_fonte=versao_fonte,
-                documento_versao_id=documento_versao_id,
-                origem_detalhe=origem_detalhe,
-            )
-            _aplicar_vinculos(c, cid_ant, vinculos_novos, autor)
-            _copiar_vinculos(c, cid_ant, vig["id"], autor)
-            ev_vig = vig.get("estado_evidencia") or vig.get("evidencia")
-            nova_fmt_vig = formatar_intervalo(vig["data_inicio"], vig["data_fim"], vig["precisao"])
-            if estado == "confirmado" and ev_vig:
-                mudar_estado(
-                    c,
-                    cid_ant,
-                    "confirmado",
-                    ev_vig,
-                    autor,
-                    nota=f"Versão anterior recebida depois · já substituído por {vig['id']} ({nova_fmt_vig})",
-                )
-            elif estado == "inferido":
-                mudar_estado(
-                    c,
-                    cid_ant,
-                    "inferido",
-                    None,
-                    autor,
-                    nota=f"Versão anterior recebida depois · já substituído por {vig['id']} ({nova_fmt_vig})",
-                )
-            _inserir_revisao(
-                c,
-                evento_chave=chave,
-                catalisador_anterior=cid_ant,
-                catalisador_novo=vig["id"],
-                tipo_transicao="revisao_anterior",
-                publicado_em=vig.get("publicado_em"),
-                versao_fonte=vig.get("versao_fonte") or "",
-                evidencia=ev_vig,
-                nota=f"Versão anterior ({cat.data_inicio.isoformat()}) recebida após revisão mais recente {vig['id']}",
-                autor=autor,
-            )
-            return {"acao": "versao_anterior_preservada", "id": cid_ant, "vigente_id": vig["id"]}
+        # Se a entrada nova é MAIS ANTIGA que a vigente, ou que qualquer membro já conhecido
+        # (inclusive ocorrido, invalidado, substituído ou retirado) -> chegada fora de ordem!
+        if ord_novo[:2] < ord_vig[:2] or (ord_recente is not None and ord_novo[:2] < ord_recente[:2]):
+            return _preservar_anterior(vig, f"Versão anterior ({cat.data_inicio.isoformat()}) recebida após revisão mais recente {vig['id']}")
 
         # 6. Entrada nova é mais recente ou versão superior -> remarcação comprovada!
         eh_oficina = chave.startswith("oficina:")
+        if estado == "inferido" and vig["estado"] == "confirmado" and not eh_oficina:
+            # Janela ou checagem inferida não derruba data confirmada em documento oficial.
+            return _preservar_anterior(
+                vig, "Inferência posterior descartada: a data vigente é confirmada em documento oficial",
+            )
         if not (permitir_remarcacao_implicita or sinal_revisao == "remarcacao" or eh_oficina or ord_novo[:2] > ord_vig[:2]):
             # Sem prova de continuidade/versão superior: preserva ambos sem sobrescrever silenciosamente
             cid = registrar(

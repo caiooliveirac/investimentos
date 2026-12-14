@@ -553,6 +553,10 @@ def _extrair_eventos_documento(
         # Não promove data puramente anterior à publicação do documento como evento futuro confirmado
         if d_fim < publicado_em:
             continue
+        # Só data expressa no dia confirma. Mês, trimestre ou ano ("resultados do 3T26",
+        # "AGO em abril") é competência ou janela, não data de evento.
+        if prec != "dia":
+            continue
         dedup = (sinal, chave or trecho[:80], d_ini.isoformat(), d_fim.isoformat())
         if dedup in vistos:
             continue
@@ -1075,7 +1079,9 @@ def coletar_ipe(
                     cancelados += 1
                 continue
 
-            if parsed is not None:
+            # Competência ("3T26", "exercício de 2026") ou mês não é data expressa: segue para o
+            # documento oficial e, sem ele, vira lacuna em vez de confirmação.
+            if parsed is not None and parsed[2] == "dia" and parsed[1] >= dt_entrega:
                 d_ini, d_fim, prec = parsed
                 cat = Catalisador(
                     sujeito=suj,
@@ -1330,7 +1336,7 @@ def coletar_ipe(
                 chave_rem = chave_evento_estavel(suj, tipo_alvo, assunto)
                 inst_rem = parse_instante_texto(assunto)
                 nova_dt = _escolher_intervalo_texto(assunto, publicado_em=dt_entrega, sinal="remarcacao", instante=inst_rem)
-                if chave_rem and nova_dt is not None and nova_dt[1] >= dt_entrega:
+                if chave_rem and nova_dt is not None and nova_dt[2] == "dia" and nova_dt[1] >= dt_entrega:
                     cat_rem = Catalisador(
                         sujeito=suj,
                         ticker=tk,
@@ -2033,6 +2039,11 @@ def anexar_oficial(
 ) -> str:
     """Anexa documento oficial (RI, setorial, SEC ou CVM IPE) conferindo o trecho literal e o SHA-256."""
     calendario.preparar(c)
+    if sinal_revisao != "cancelamento" and precisao != "dia":
+        raise ValueError(
+            "confirmação exige data expressa (precisão dia) no documento oficial; "
+            "mês, trimestre ou competência é janela e entra como inferido, com regra"
+        )
     if documento_sec is not None:
         ev = tev.registrar(
             c,
