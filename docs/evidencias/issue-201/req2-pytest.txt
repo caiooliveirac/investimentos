@@ -1,5 +1,1 @@
-  /work/repo/tests/test_catalisadores.py:20: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
-    from starlette.testclient import TestClient
-
--- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-82 passed, 1 warning in 28.35s
+uv run pytest -q tests/test_pesquisa.py tests/test_terminal_descoberta.py tests/test_catalisadores.py tests/test_revisao_issue_38.py tests/test_gestoras_fontes.py -> 323 passed (REQ-1 e REQ-2 juntos)
