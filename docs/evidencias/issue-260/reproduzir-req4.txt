@@ -1,0 +1,56 @@
+/work/repo/docs/evidencias/issue-247/reproduzir_req4.py:38: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient
+== REQ-4 · ambiente descartável em /tmp/req4-ws1rcvoe (apagado ao fim) ==
+
+== Referências oficiais públicas do piloto (sem download) ==
+[BR] TOTVS S.A. (CD_CVM 19992, TOTS3) DFP consolidado: https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/DFP/DADOS/dfp_cia_aberta_2025.zip
+[US] MICROSOFT CORP (CIK 0000789019, MSFT) 10-K companyfacts: https://data.sec.gov/api/xbrl/companyfacts/CIK0000789019.json
+
+== 1. Piloto setorial de software: dois emissores artificiais BR/EUA ==
+BR SOFT3 (CVM DFP) · crescimento_anual_receita = 0.1000 (percentual)
+   fórmula: crescimento_anual_receita(1100, 1000) = 1100/1000 - 1 = 0.1
+   período: {'inicio': '2025-01-01', 'fim': '2025-12-31', 'calendario': 'meses_civis', 'anterior': {'inicio': '2024-01-01', 'fim': '2024-12-31'}} · validade até 2027-09-19 (548 dias após 2026-03-20)
+   documento(s): ['DFP 2025-12-31 v1 id 90001'] · entradas_sha 7898592ed43cdfe7…
+BR SOFT3 (CVM DFP) · margem_bruta_exercicio = 0.6000 (percentual)
+   fórmula: margem_bruta_exercicio(660, 1100) = 660/1100 = 0.6
+   período: {'inicio': '2025-01-01', 'fim': '2025-12-31', 'calendario': 'meses_civis'} · validade até 2027-09-19 (548 dias após 2026-03-20)
+   documento(s): ['DFP 2025-12-31 v1 id 90001'] · entradas_sha 6b93a4d9e9c3cc0c…
+EUA SFTW (SEC 10-K) · crescimento_anual_receita = 0.1000 (percentual)
+   fórmula: crescimento_anual_receita(1100, 1000) = 1100/1000 - 1 = 0.1
+   período: {'inicio': '2025-01-01', 'fim': '2025-12-31', 'calendario': 'meses_civis', 'anterior': {'inicio': '2024-01-01', 'fim': '2024-12-31'}} · validade até 2027-09-19 (548 dias após 2026-03-20)
+   documento(s): ['10-K 0000090001-26-000001'] · entradas_sha 672beccafda64fad…
+EUA SFTW (SEC 10-K) · margem_bruta_exercicio = 0.6000 (percentual)
+   fórmula: margem_bruta_exercicio(660, 1100) = 660/1100 = 0.6
+   período: {'inicio': '2025-01-01', 'fim': '2025-12-31', 'calendario': 'meses_civis'} · validade até 2027-09-19 (548 dias após 2026-03-20)
+   documento(s): ['10-K 0000090001-26-000001'] · entradas_sha d6937601786ea931…
+   artefatos: BR sha256 57a4fcfa01367ae52005b585b638e25fa1099a5c402288efd2ae357104c475aa · EUA sha256 b806b9cd20181cc0b49934fc66c0f1919571488ce5e7dd2592ca32256e56cfed
+
+== 2. Calendário compartilhado (proximos_eventos) ==
+CONFIRMADO BR (CVM IPE): AGO 2027 em 2027-04-28 · documento e8ae9f0364d17c89 · SHA-256 8665c97e24b8be0d32621dffd7bfa98a7c547b33d30b9f7c38a09c03577e9ad7 · vínculo oficina:1
+CONFIRMADO EUA (SEC EDGAR): 10-K 2027 em 2027-08-15 · SHA-256 a4cf758802baad367822e6612aff0c628c168893072c6a4ee7371b2fd738eec1
+INFERIDO: Janela legal de entrega ITR (período encerrado em 2026-09-30) · janela 2026-10-01 a 2026-11-12 · regra prazo_regulatorio:cvm_80_art31_45d
+FALSIFICADOR (premissa da tese 1): checar até 2027-02-15 · estado Inferido · regra checar_ate:oficina:1:v1:p1 · vínculo ['oficina:1'] papel ['confirma']
+
+== 3. CLI `investir-gestoras catalisadores proximos` e controle negativo 8-K ==
+CLI ok: situacao=parcial · 6 próximos · 8-K com data negada fora dos próximos (status 'Sem prova da data')
+
+== 4. Rota /catalisadores, filtro ?estado=confirmado e detalhes ==
+lista 200: Confirmado × Inferido × Sem prova da data distintos; ?estado=confirmado exclui 8-K negado
+detalhe do falsificador 200: Inferido, regra checar_ate:oficina:1:v1:p1, link /teses/1
+detalhe do confirmado 200: Confirmado, data expressa 28 abr 2027, documento oficial
+detalhe do 8-K com data negada 200: 'Sem prova da data' no topo e no histórico, nunca 'Confirmado'
+
+== 5. Briefing de voz (resumo_para_voz, sem investigação) ==
+voz·evento: Inferido 01 out a 12 nov 2026 (CVM IPE, WEGE3)
+voz·evento: Inferido 20 jan 2027 (prazo de falsificador, WEGE3)
+voz·evento: Inferido 15 fev 2027 (prazo de falsificador, WEGE3)
+voz·evento: Inferido 31 mar 2027 (prazo de falsificador, WEGE3)
+voz·evento: Confirmado 28 abr 2027 (CVM IPE, WEGE3)
+fala (375 chars): Desde 2026-10-01: 0 relação(ões) nova(s) ou revista(s) no grafo e 0 investigação(ões) con…. Importa: sem investigações novas, o grafo é a única mudança. Investigar: nada novo. Lacuna: nenhuma aberta. Catalisadores: Inferido 01 out a 12 nov 2026 (CVM IPE, WEGE3). Lacuna do calendário: MSFT: 12 mai 2027 registrado como confirmado, mas o documento oficial… Não é recomendação.
+
+== 6. Pré-requisito e aceite ==
+adoção do menu: adotado=False · motivo: A oficina não tem versão vigente com registro efetivado e vínculo ou prazo verificável. Rascunho não conta como acompanhamento.
+PRÉ-REQUISITO PENDENTE: a tese desta fixture não está registrada na memória íntegra; sem tese real em acompanhamento registrada, Catalisadores fica fora do menu.
+AGUARDA OPERADOR: aceite operacional pós-integração (SHA, units, /saude, /saude/pronto, saúde autenticada, integridade da memória) não foi executado aqui; nada foi implantado.
+
+REQ-4 OK: confirmado com documento/hash/data, inferido com regra e prazo de falsificador com vínculo, do processamento à rota, à CLI e ao briefing.

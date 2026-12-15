@@ -11,6 +11,8 @@ A #249 (código `441a641`) acrescentou testes explícitos de aceite por requisit
 | `origin/main` (= merge-base) | `cf13d2714f2544735e6167cff156836cb3a2871c` |
 | Candidato da #226 (`origin/mission/201`) | `28fa90dadc748b73c6a9940048de587728498e5f` |
 | Base da #235 (`mission/201` com período anual real e prova por evento) | `d0cde87` |
+| Base da #260 (`origin/mission/201` após #249) | `6264be6` |
+| Candidato da #260 (`r5r5_req3_req4`, código + testes) | `68003f5` |
 
 `origin/main` não avançou além de `cf13d27`; não havia o que integrar e nada da missão foi perdido.
 
@@ -76,6 +78,7 @@ Nenhuma lacuna nova em REQ-1, REQ-2, REQ-3 ou REQ-4: os achados abertos pelos re
 | Paridade CLI × voz × MCP (`eventos` iguais, ≤ 400 caracteres, termina em «Não é recomendação.») | `investigacoes.py:593` (`_montar_fala`) | `test_terminal.py:1051` | ok |
 | Aceite explícito do painel e do menu compartilhado (#249) | `web/catalisadores.py`, `web/paginas.py:124`, `estudo.py:408` | `test_web.py:3773` | ok em `441a641` |
 | Aceite explícito: CLI `catalisadores proximos` e `resumo_para_voz` herdam a seleção do calendário (#249) | `investigacoes.py:528`, `comandos.py` | `test_terminal.py:1155` | ok em `441a641` |
+| Aceite #260: identidade explícita no briefing (`_sujeitos_investigacao`) prevalece sobre ticker duplicado; link `/empresas/{ticker}?emissor=...` desambiguado em `/catalisadores` e resolvido sem mistura em `/empresas/{ticker}` e `pesquisa.sqlite` (400 inválido, 404 inexistente, 403 sem JWT) | `investigacoes.py:534`, `web/catalisadores.py:230`, `web/terminal.py:1639`, `web/empresa_pesquisa.py:276` | `test_terminal.py:1270`, `test_web.py:4003` | ok em `68003f5` |
 
 ### REQ-4 · Piloto BR/EUA e fora do menu sem tese
 
@@ -84,6 +87,7 @@ Nenhuma lacuna nova em REQ-1, REQ-2, REQ-3 ou REQ-4: os achados abertos pelos re
 | BR/EUA, prazo de falsificador, confirmado distinto de inferido | `fontes.py:905`, `:1474`; `banco.py:1530` | `test_catalisadores.py:171`, `:218`, `:857` | ok |
 | Fora do menu sem tese adotada; pré-requisito explicado | `estudo.py:408`; `web/catalisadores.py:506` | `test_web.py:3167`, `:3248` | ok |
 | Pré-requisito do menu no mesmo fluxo do aceite do painel (#249): oculto sem tese vigente na memória íntegra; visível só com o pré-requisito | `estudo.py:408`; `web/paginas.py:124` | `test_web.py:3773` | ok em `441a641` |
+| Aceite #260: data negada em 8-K nunca exibe `Confirmado` na lista `/catalisadores`, no filtro `?estado=confirmado`, no detalhe `/catalisadores/{id}` (inclusive `Histórico de estados`) nem no briefing de voz; reprodução ponta a ponta `reproduzir_req4.py` com controle negativo 8-K | `web/catalisadores.py:368`, `:396`, `:660`, `:984`; `investigacoes.py:567`, `:590` | `test_terminal.py:1371`, `test_web.py:4210`, `docs/evidencias/issue-247/reproduzir_req4.py` | ok em `68003f5` |
 
 ## Controles negativos cobertos
 
@@ -91,7 +95,7 @@ Setor amplo CVM e outro setor sem número; contrato com código; validade vencid
 
 ## Evidências das partes
 
-`docs/evidencias/issue-202/` (#202), `issue-203/` (#203), `issue-206/` (#206), `issue-210/` (#210), `issue-215/` (#215), `issue-220/` (#220), `issue-232/` (#232), `issue-249/` (#249).
+`docs/evidencias/issue-202/` (#202), `issue-203/` (#203), `issue-206/` (#206), `issue-210/` (#210), `issue-215/` (#215), `issue-220/` (#220), `issue-232/` (#232), `issue-249/` (#249), `issue-260/` (#260).
 
 ## Aceite explícito da #249
 
@@ -105,6 +109,17 @@ Medido no código `441a641`, usuário sem privilégio, sem navegador. Saídas em
 | `uv run pytest -q` | 1133 passed, 1 skipped, 1 warning, 302,46 s |
 
 A única mudança de runtime da #249 é a recusa de escala mista em `setorial.py:428` e `:468`. Os testes de calendário, painel, menu, CLI e voz passaram sem correção nesses módulos.
+
+## Rodada r5 (`#260` · `r5r5_req3_req4`)
+
+Medido no commit `68003f5`, usuário sem privilégio, sem navegador, sem rede real. Saídas completas em `docs/evidencias/issue-260/`.
+
+| Comando | Resultado |
+| --- | --- |
+| `uv run pytest -q tests/test_terminal.py tests/test_web.py tests/test_teses.py` | 209 passed, 1 warning, 70,64 s |
+| `uv run python docs/evidencias/issue-247/reproduzir_req4.py` | `REQ-4 OK` (exit 0) |
+| `uv run pytest -q` | 1137 passed, 1 skipped, 1 warning, 415,48 s |
+| `git diff --check`; `python3 scripts/checar_pr.py --base origin/main` e `--base origin/mission/201` | 0 ocorrências (exit 0) |
 
 ## Para o operador conferir (sem captura de tela)
 

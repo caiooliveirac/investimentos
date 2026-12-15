@@ -1,0 +1,8 @@
+=== git diff --check ===
+git diff --check: ok
+=== checar_pr --base origin/main ===
+git diff --check: ok
+Segredos/dados locais: 828 arquivos; 0 ocorrências.
+=== checar_pr --base origin/mission/201 ===
+git diff --check: ok
+Segredos/dados locais: 828 arquivos; 0 ocorrências.
