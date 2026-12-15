@@ -8,5 +8,5 @@ tests/test_terminal_descoberta.py:14
     from starlette.testclient import TestClient
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-257 passed, 1 warning in 101.06s (0:01:41)
+257 passed, 1 warning in 77.41s (0:01:17)
 EXIT:0
