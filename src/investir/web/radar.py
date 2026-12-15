@@ -493,20 +493,31 @@ def _historico(gestoras: list[dict]) -> str:
 
 def _ponte() -> str:
     """Liga o radar ao resto do estudo: próximos eventos das teses e onde ver o placar delas."""
-    from .. import estudo
-    from ..gestoras.catalisadores.modelo import hoje_painel
+    prox = []
     try:
-        hoje = hoje_painel().isoformat()
-        prox = []
+        # Imports dentro do try: uma falha ao carregar o calendário degrada para
+        # agenda vazia em vez de derrubar a tela do radar.
+        from .. import estudo
+        from ..gestoras.catalisadores.modelo import hoje_painel
+
+        hoje = hoje_painel()
         for t in estudo.todas():
             if not t["viva"]:
                 continue
+            candidatos = []
             if t.get("revisar_em"):
-                prox.append({"data": t["revisar_em"], "rotulo": "Revisar tese", "tickers": [t["ticker"]], "titulo": t["titulo"]})
+                candidatos.append((t["revisar_em"], "Revisar tese", t["titulo"]))
             for p_ in t.get("prazos", []):
                 rot = "Checar invalidação" if p_["tipo"] == "invalidacao" else "Checar premissa"
-                prox.append({"data": p_["data"], "rotulo": rot, "tickers": [t["ticker"]], "titulo": p_["texto"]})
-        prox = sorted((x for x in prox if x["data"] >= hoje), key=lambda x: x["data"])[:3]
+                candidatos.append((p_["data"], rot, p_["texto"]))
+            for bruto, rotulo, titulo in candidatos:
+                try:
+                    dia = date.fromisoformat(str(bruto).strip()[:10])
+                except ValueError:
+                    continue  # data fora do formato ISO não entra por comparação de texto
+                prox.append({"data": dia.isoformat(), "_dia": dia, "rotulo": rotulo,
+                             "tickers": [t["ticker"]], "titulo": titulo})
+        prox = sorted((x for x in prox if x["_dia"] >= hoje), key=lambda x: x["_dia"])[:3]
     except Exception:  # a ponte nunca derruba o radar
         log.exception("ponte do radar")
         prox = []

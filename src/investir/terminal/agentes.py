@@ -131,14 +131,8 @@ def setorial(c, cp, candidatos: list[Candidato], consulta, em: date, sujeito: st
             itens.append({"ticker": cand.ticker, "aplicado": False, "motivo": motivo,
                           "setor": setor, "setor_fonte": fonte})
             continue
-        if cp is None:
-            lacunas.append(Lacuna(
-                sujeito=sujeito, pergunta=f"Indicadores de software de {cand.ticker} até {em}?",
-                por_que_importa="sem pesquisa.sqlite não há fato consolidado para o piloto",
-                fonte_candidata=_fonte(cand)))
-            itens.append({"ticker": cand.ticker, "aplicado": False, "motivo": "cobertura insuficiente",
-                          "setor": setor, "setor_fonte": fonte})
-            continue
+        # Sem pesquisa.sqlite (cp=None) o piloto devolve uma lacuna por indicador
+        # ("cobertura insuficiente"); não resumir os KPIs numa lacuna coletiva.
         leitura = piloto.avaliar(cp, cand.id, em, setor=piloto.SETOR)
         for ind in leitura["indicadores"]:
             if ind["estado"] == "calculado":
@@ -196,7 +190,14 @@ _FONTE_KPI = {
 def _periodo_kpi(per: dict | None) -> str:
     if not per:
         return "período fiscal não identificado nos fatos"
-    txt = f"exercício de 12 meses de {per.get('inicio') or 'início não informado'} a {per.get('fim')}"
+    rotulo = "exercício de 12 meses"
+    if per.get("calendario") == "semanas":
+        try:
+            dias = (date.fromisoformat(str(per.get("fim"))) - date.fromisoformat(str(per.get("inicio")))).days + 1
+        except (TypeError, ValueError):
+            dias = 0
+        rotulo = f"exercício de {dias // 7} semanas" if dias in (364, 371) else "exercício anual"
+    txt = f"{rotulo} de {per.get('inicio') or 'início não informado'} a {per.get('fim')}"
     ant = per.get("anterior")
     if ant:
         txt += f", comparado a {ant.get('inicio') or 'início não informado'} a {ant.get('fim')}"

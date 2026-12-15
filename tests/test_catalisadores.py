@@ -1071,6 +1071,42 @@ def test_oficina_prazos_versionados_alteracao_retirada_e_vinculo_autorizado(env_
         co.close()
 
 
+# ------------------------------------------------------------------ 11b. Vínculo por ticker não atravessa emissor explícito
+def test_vinculo_com_emissor_explicito_nao_vaza_pelo_ticker_para_outro_emissor(env_cat):
+    from investir.teses import oficina
+    from investir.teses.modelo import Premissa, TeseGuiada
+
+    ct, cp, cm = env_cat["ct"], env_cat["cp"], env_cat["cm"]
+    # Outro emissor no cadastro usando o MESMO ticker da tese.
+    cp.execute(
+        "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+        ("cvm:99999", "Outra Empresa S.A.", "BR", "BRL", "00000000000199", None, json.dumps(["WEGE3"]), "Outros"),
+    )
+    cp.commit()
+    ct.execute("INSERT INTO gt_teses VALUES ('t222222222222222', 'guepardo', 'empresa:cvm:5410', 'WEGE3', 'comprado', '2026-10-01T00:00:00+00:00')")
+    ct.commit()
+    co = oficina.abrir()
+    try:
+        tid = oficina.criar(co, TeseGuiada(
+            ticker="WEGE3", emissor="cvm:5410", titulo="Expansão global de motores", gestora="propria",
+            resumo="Crescimento com ROIC elevado.",
+            premissas=[Premissa(id="p1", texto="Receita segue crescendo",
+                                medida=Medida(metrica="fato:receita_ttm", operador=">", limiar=3.5e10),
+                                checar_ate=date(2027, 2, 15))],
+            revisar_em=date(2027, 1, 20),
+        ), "caio")
+        mapa = fontes.vinculos_autorizados(ct, cp=cp, cm=cm, c_oficina=co)
+        alvos_5410 = {a for a, _papel in fontes._vinculos_para(mapa, "empresa:cvm:5410", "WEGE3")}
+        alvos_99999 = {a for a, _papel in fontes._vinculos_para(mapa, "empresa:cvm:99999", "WEGE3")}
+        assert f"oficina:{tid}" in alvos_5410 and "gt:t222222222222222" in alvos_5410
+        assert f"oficina:{tid}" not in alvos_99999 and "gt:t222222222222222" not in alvos_99999
+        # A chave por ticker nem nasce para tese com emissor explícito.
+        assert f"oficina:{tid}" not in {a for a, _p in mapa.get("tk:WEGE3", [])}
+        assert "gt:t222222222222222" not in {a for a, _p in mapa.get("tk:WEGE3", [])}
+    finally:
+        co.close()
+
+
 # ------------------------------------------------------------------ 12. Virada de data com fuso (America/Bahia vs UTC vs EST)
 def test_fuso_america_bahia_virada_de_data_civil_vs_instante(env_cat):
     from datetime import UTC, datetime
@@ -2217,6 +2253,66 @@ def test_reconvocacao_oficial_mesma_data_dia_posterior_mesmo_dia_fusos_e_histori
     ]
     assert len(prox_4t) == 1 and prox_4t[0]["data_inicio"] == "2027-02-25"
     assert prox_4t[0]["publicado_em_ts"] == "2026-11-20T15:00:00-03:00"
+
+
+@pytest.mark.parametrize("ordem", [
+    ("conv", "canc", "rec"), ("conv", "rec", "canc"), ("canc", "conv", "rec"),
+    ("canc", "rec", "conv"), ("rec", "conv", "canc"), ("rec", "canc", "conv"),
+])
+def test_reconvocacao_sobrevive_a_qualquer_ordem_de_chegada_dos_documentos(env_cat, ordem):
+    """Os mesmos três documentos, em qualquer ordem de chegada, deixam a reconvocação vigente.
+
+    Na ordem convocação → reconvocação → cancelamento, a reconvocação é absorvida no
+    membro existente pela idempotência exata; a publicação dela precisa ficar registrada
+    (comprovação adicional) para o cancelamento mais antigo não retirar o evento.
+    """
+    ct, cp, cm = env_cat["ct"], env_cat["cp"], env_cat["cm"]
+    chave = "ev:empresa:cvm:5410:assembleia:age:aumento-capital-social"
+
+    def cat():
+        return modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="assembleia",
+            descricao="AGE Aumento de Capital Social",
+            data_inicio=date(2026, 12, 10), data_fim=date(2026, 12, 10),
+            precisao="dia", origem="ipe", ref="ipe-cal:AGE-1",
+        )
+
+    docs = {
+        "conv": ("AGE Aumento de Capital Social convocada para 10/12/2026", date(2026, 10, 1), "1"),
+        "canc": ("Cancelamento da AGE Aumento de Capital Social", date(2026, 10, 10), "2"),
+        "rec": ("AGE Aumento de Capital Social reconvocada para 10/12/2026", date(2026, 10, 20), "3"),
+    }
+    for nome in ordem:
+        trecho, pub, ver = docs[nome]
+        evid = _ev_oficial(ct, cp, trecho=trecho, dt=pub)
+        if nome == "canc":
+            calendario.registrar_revisao(
+                ct, None, estado="invalidado", evidencia=evid, autor="teste",
+                evento_chave=chave, publicado_em=pub, versao_fonte=ver, sinal_revisao="cancelamento")
+        else:
+            calendario.registrar_revisao(
+                ct, cat(), estado="confirmado", evidencia=evid, autor="teste",
+                evento_chave=chave, publicado_em=pub, versao_fonte=ver,
+                vinculos_novos=[("oficina:1", "gatilho")] if nome == "conv" else [])
+    # Versão oficial anterior ao cancelamento, chegando por último, nunca rebaixa nem reabre.
+    ev_ant = _ev_oficial(ct, cp, trecho="AGE Aumento de Capital Social confirmada para 10/12/2026", dt=date(2026, 10, 5))
+    calendario.registrar_revisao(
+        ct, cat(), estado="confirmado", evidencia=ev_ant, autor="teste",
+        evento_chave=chave, publicado_em=date(2026, 10, 5), versao_fonte="1b")
+
+    prox = calendario.proximos_eventos(ct, hoje=date(2026, 10, 25))
+    assert len(prox["eventos"]) == 1, (ordem, prox["eventos"])
+    assert prox["eventos"][0]["data_inicio"] == "2026-12-10" and prox["eventos"][0]["estado"] == "confirmado"
+    det = calendario.detalhe(ct, prox["eventos"][0]["id"], hoje=date(2026, 10, 25))
+    assert det["estado"] == "confirmado" and any(v["alvo"] == "oficina:1" for v in det["vinculos"])
+    # Repetir o cancelamento antigo continua sem efeito.
+    trecho, pub, ver = docs["canc"]
+    ev_canc2 = _ev_oficial(ct, cp, trecho=trecho, dt=pub)
+    r = calendario.registrar_revisao(
+        ct, None, estado="invalidado", evidencia=ev_canc2, autor="teste",
+        evento_chave=chave, publicado_em=pub, versao_fonte=ver, sinal_revisao="cancelamento")
+    assert r["cancelados"] == [] and r["vigente_id"] == prox["eventos"][0]["id"]
+    assert [e["id"] for e in calendario.proximos_eventos(ct, hoje=date(2026, 10, 25))["eventos"]] == [prox["eventos"][0]["id"]]
 
 
 def test_compatibilidade_banco_antigo_sem_coluna_publicado_em_ts_ro_e_migracao_aditiva(tmp_path, monkeypatch):
