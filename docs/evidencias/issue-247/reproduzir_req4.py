@@ -148,6 +148,27 @@ def main() -> int:
                 data_inicio=date(2026, 10, 1), data_fim=date(2026, 11, 12), precisao="dia",
                 origem="ipe", regra="prazo_regulatorio:cvm_80_art31_45d",
             ), "inferido", None, "teste")
+
+            # Controle negativo REQ-4: 8-K negando expressamente a data (forçado no banco como 'confirmado')
+            ev_neg_8k = prova(
+                ct,
+                "sec",
+                "Form 8-K Item 7.01: The Company has withdrawn any tentative target and will not report "
+                "Q4 earnings on May 12, 2027, and has not scheduled a release date.",
+                date(2026, 10, 20),
+            )
+            cid_neg_8k = "k2478a0000000001"
+            ct.execute(
+                """INSERT INTO gc_catalisadores (id, sujeito, ticker, tipo, descricao, data_inicio, data_fim,
+                   precisao, origem, regra, evidencia, impacto, medida, substitui, autor, registrado_em)
+                   VALUES (?,'empresa:sec:0000789019','MSFT','resultado','Q4 earnings 8-K data negada',
+                   '2027-05-12','2027-05-12','dia','sec','',?, '', NULL, NULL,'teste','2026-10-20T12:00:00+00:00')""",
+                (cid_neg_8k, ev_neg_8k.id),
+            )
+            ct.execute(
+                "INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor) VALUES (?,?,?,?,?,?)",
+                (cid_neg_8k, "2026-10-20T12:00:00+00:00", "confirmado", ev_neg_8k.id, "controle negativo", "teste"),
+            )
             ct.commit()
 
             print("\n== 2. Calendário compartilhado (proximos_eventos) ==")
@@ -174,16 +195,24 @@ def main() -> int:
                   f"regra {fals['regra']} · vínculo {[v['alvo'] for v in det_fals['vinculos']]} papel "
                   f"{[v['papel'] for v in det_fals['vinculos']]}")
 
-            print("\n== 3. CLI `investir-gestoras catalisadores proximos` (mesma consulta) ==")
+            print("\n== 3. CLI `investir-gestoras catalisadores proximos` e controle negativo 8-K ==")
             buf = StringIO()
             with redirect_stdout(buf):
                 codigo = gcli.main(["catalisadores", "proximos", "--hoje", HOJE.isoformat(), "--horizonte", "365"])
             cli = json.loads(buf.getvalue())
             assert codigo == 0 and {cid_conf, cid_sec, cid_inf, fals["id"]} <= {e["id"] for e in cli["eventos"]}
+            assert cid_neg_8k not in {e["id"] for e in cli["eventos"]}, cli["eventos"]
+            assert any(lac.get("catalisador") == cid_neg_8k for lac in cli["lacunas"]), cli["lacunas"]
+            buf_ver = StringIO()
+            with redirect_stdout(buf_ver):
+                codigo_ver = gcli.main(["catalisadores", "ver", cid_neg_8k])
+            cli_neg = json.loads(buf_ver.getvalue())
+            assert codigo_ver == 0 and cli_neg["confirmacao_sem_prova"] is True
+            assert cli_neg["status_exibicao"] == "Sem prova da data", cli_neg
             print(f"CLI ok: situacao={cli['situacao']} · {len(cli['eventos'])} próximos · "
-                  f"ids do confirmado/inferido/falsificador presentes")
+                  f"8-K com data negada fora dos próximos (status '{cli_neg['status_exibicao']}')")
 
-            print("\n== 4. Rota /catalisadores e detalhe do falsificador ==")
+            print("\n== 4. Rota /catalisadores, filtro ?estado=confirmado e detalhes ==")
             app = Starlette(
                 routes=[Route("/catalisadores", web_cat.tela), Route("/catalisadores/{id}", web_cat.detalhe),
                         Route("/evidencia/{id}", web_term.evidencia),
@@ -193,11 +222,12 @@ def main() -> int:
             cliente = TestClient(app)
             html = cliente.get("/catalisadores", params={"hoje": HOJE.isoformat(), "janela": "todos"})
             assert html.status_code == 200, html.status_code
-            for esperado in ("Confirmado", "Inferido", "28 abr 2027", "CVM IPE", "SEC EDGAR", "SHA-256",
-                             'href="/empresas/WEGE3"', f'href="/teses/{tid}"'):
+            for esperado in ("Confirmado", "Inferido", "Sem prova da data", "28 abr 2027", "CVM IPE",
+                             "SEC EDGAR", "SHA-256", 'href="/empresas/WEGE3"', f'href="/teses/{tid}"'):
                 assert esperado in html.text, esperado
-            print("lista 200: Confirmado × Inferido distintos, 28 abr 2027, CVM IPE, SEC EDGAR, "
-                  "SHA-256 visível, links de empresa e da tese da Oficina")
+            html_conf = cliente.get("/catalisadores", params={"hoje": HOJE.isoformat(), "janela": "todos", "estado": "confirmado"})
+            assert html_conf.status_code == 200 and cid_conf in html_conf.text and cid_neg_8k not in html_conf.text
+            print("lista 200: Confirmado × Inferido × Sem prova da data distintos; ?estado=confirmado exclui 8-K negado")
             det = cliente.get(f"/catalisadores/{fals['id']}", params={"hoje": HOJE.isoformat()})
             assert det.status_code == 200 and "Inferido" in det.text and fals["regra"] in det.text
             assert f'href="/teses/{tid}"' in det.text
@@ -205,6 +235,9 @@ def main() -> int:
             det_conf = cliente.get(f"/catalisadores/{cid_conf}", params={"hoje": HOJE.isoformat()})
             assert det_conf.status_code == 200 and "Confirmado" in det_conf.text and "28 abr 2027" in det_conf.text
             print("detalhe do confirmado 200: Confirmado, data expressa 28 abr 2027, documento oficial")
+            det_neg = cliente.get(f"/catalisadores/{cid_neg_8k}", params={"hoje": HOJE.isoformat()})
+            assert det_neg.status_code == 200 and "Sem prova da data" in det_neg.text and "Confirmado" not in det_neg.text
+            print("detalhe do 8-K com data negada 200: 'Sem prova da data' no topo e no histórico, nunca 'Confirmado'")
 
             print("\n== 5. Briefing de voz (resumo_para_voz, sem investigação) ==")
             # Mesmo dia de referência das demais superfícies nesta reprodução.
@@ -214,6 +247,9 @@ def main() -> int:
             eventos_voz = voz["catalisadores"]["eventos"]
             estados = {e["estado"] for e in eventos_voz}
             assert "Confirmado" in estados and "Inferido" in estados, eventos_voz
+            assert all(e["id"] != cid_neg_8k for e in eventos_voz), eventos_voz
+            assert any("sem prova" in lac["mensagem"].lower() or "não escreve" in lac["mensagem"].lower()
+                       for lac in voz["catalisadores"]["lacunas"]), voz["catalisadores"]["lacunas"]
             assert len(voz["fala"]) <= 400 and voz["fala"].endswith("Não é recomendação."), voz["fala"]
             assert "compre" not in voz["fala"].lower() and "comprar" not in voz["fala"].lower()
             for e in eventos_voz:

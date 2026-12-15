@@ -8,6 +8,7 @@ Cada etapa é gravada uma vez, ao terminar, com início, fim, latência, modo, m
 """
 
 import json
+import re
 import sqlite3
 import time
 from contextlib import ExitStack
@@ -486,8 +487,58 @@ _SITUACAO_VOZ = {
 }
 
 
+_EMISSOR_EXPLICITO_RE = re.compile(r"^(?:empresa:)?(cvm|sec):([0-9]+)$", re.IGNORECASE)
+
+_NEGACAO_DATA_RE = re.compile(
+    r"(?:"
+    r"\b(?:will|would|shall|does|did|do)\s+not\s+(?:report|release|announce|hold|host|convene|occur|"
+    r"take\s+place|happen|publish|file|issue|disclose|deliver)\b"
+    r"|\b(?:won't|will\s+not|does\s+not|did\s+not|cannot|can't)\s+(?:be\s+)?"
+    r"(?:held|hosted|convened|released|announced|reported|published|filed|scheduled|occurring|taking\s+place)\b"
+    r"|\b(?:has|have|had)\s+not\s+(?:yet\s+)?(?:scheduled|set|fixed|confirmed|announced|determined|established)\b"
+    r"|\bno\s+(?:date|earnings\s+release|conference\s+call|meeting)\s+(?:has\s+been\s+)?"
+    r"(?:scheduled|set|confirmed|announced|determined)\b"
+    r"|\bnot\s+(?:scheduled|set|confirmed|expected|planned)\s+"
+    r"(?:for|on|to\s+(?:occur|be\s+held|take\s+place|report|release|announce))\b"
+    r"|\bn[aã]o\s+(?:ser[aá]\s+(?:realizad[oa]|divulgad[oa]|publicad[oa]|feit[oa]|mantid[oa])|"
+    r"ocorrer[aá]|acontecer[aá]|divulgar[aá]|publicar[aá]|realizar[aá]|"
+    r"est[aá]\s+(?:marcad[oa]|agendad[oa]|previst[oa]|confirmad[oa])|"
+    r"foi\s+(?:marcad[oa]|agendad[oa]|definid[oa]|confirmad[oa])|h[aá]\s+data)\b"
+    r"|\bsem\s+data\s+(?:definida|marcada|confirmada|prevista)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _trecho_nega_data_evento(trecho: str | None) -> bool:
+    """Defesa em profundidade: detecta negação explícita da data/agendamento do evento no trecho."""
+    if not isinstance(trecho, str) or not trecho.strip():
+        return False
+    return bool(_NEGACAO_DATA_RE.search(trecho))
+
+
+def _sujeito_canonico_emissor(valor) -> str | None:
+    """Normaliza `cvm:<n>`, `sec:<cik>` ou `empresa:<cvm|sec>:...` para o sujeito canônico."""
+    if not isinstance(valor, str):
+        return None
+    m = _EMISSOR_EXPLICITO_RE.fullmatch(valor.strip())
+    if not m:
+        return None
+    fonte = m.group(1).lower()
+    dig = m.group(2)
+    if fonte == "cvm":
+        return f"empresa:cvm:{int(dig)}"
+    n = int(dig)
+    if n <= 0 or len(str(n)) > 10:
+        return None
+    return f"empresa:sec:{str(n).zfill(10)}"
+
+
 def _sujeitos_investigacao(res: dict) -> list[str]:
-    """Emissores e tickers da investigação. Lista vazia significa escopo vazio, não o calendário inteiro."""
+    """Emissores da investigação. Identidade explícita prevalece sobre ticker solto.
+
+    Lista vazia significa escopo vazio, não o calendário inteiro.
+    """
     vistos: list[str] = []
 
     def add(valor) -> None:
@@ -500,18 +551,55 @@ def _sujeitos_investigacao(res: dict) -> list[str]:
     for cand in res.get("candidatos") or []:
         if not isinstance(cand, dict):
             continue
-        add(cand.get("ticker"))
+        canon = (
+            _sujeito_canonico_emissor(cand.get("emissor"))
+            or _sujeito_canonico_emissor(cand.get("id"))
+        )
+        if canon:
+            add(canon)
+            continue
         ident = cand.get("id") or cand.get("emissor") or ""
-        add(ident)
-        if isinstance(ident, str) and ident.startswith(("cvm:", "sec:")):
-            add("empresa:" + ident)
-        elif isinstance(ident, str) and ident.startswith("empresa:"):
+        if isinstance(ident, str) and ident.strip().startswith("empresa:"):
+            add(ident)
+            continue
+        add(cand.get("ticker"))
+        if isinstance(ident, str):
             add(ident)
     return vistos
 
 
+def _evento_confirmado_sem_prova(c, ev: dict) -> bool:
+    """Defesa em profundidade: recusa item marcado como confirmado sem prova literal ou com data negada."""
+    if ev.get("confirmacao_sem_prova") or ev.get("status_exibicao") == "Sem prova da data":
+        return True
+    if ev.get("estado") != "confirmado":
+        return False
+    if ev.get("comprovado") is False:
+        return True
+    ev_res = ev.get("evidencia_resumo")
+    trecho = (ev_res.get("trecho") if isinstance(ev_res, dict) else None) or ""
+    if not trecho:
+        ev_id = ev.get("evidencia_vigente") or ev.get("evidencia")
+        if ev_id and c is not None:
+            try:
+                ev_obj = evidencia.obter(c, ev_id)
+                trecho = (getattr(ev_obj, "trecho", None) if ev_obj is not None else None) or ""
+            except sqlite3.Error:
+                trecho = ""
+    return _trecho_nega_data_evento(trecho)
+
+
 def _linha_evento_voz(ev: dict) -> dict:
-    estado = ev.get("status_exibicao") or ev.get("estado") or ""
+    if ev.get("confirmacao_sem_prova") or (
+        ev.get("estado") == "confirmado" and ev.get("comprovado") is False
+    ):
+        estado = "Sem prova da data"
+    else:
+        estado = ev.get("status_exibicao") or ev.get("estado") or ""
+        if estado == "confirmado":
+            estado = "Confirmado"
+        elif estado == "inferido":
+            estado = "Inferido"
     data = ev.get("intervalo_fmt") or ev.get("data_inicio") or ""
     origem = _ORIGEM_VOZ.get(ev.get("origem") or "", ev.get("origem") or "fonte não declarada")
     sujeito = ev.get("ticker") or ev.get("sujeito") or ""
@@ -551,7 +639,21 @@ def _catalisadores_voz(c, sujeitos: list[str] | None) -> dict:
             "fala_eventos": [],
             "fala_lacuna": "",
         }
-    eventos = [_linha_evento_voz(ev) for ev in prox.get("eventos") or []]
+    eventos = []
+    lacunas_sem_prova: list[dict] = []
+    for ev in prox.get("eventos") or []:
+        if _evento_confirmado_sem_prova(c, ev):
+            alvo = ev.get("ticker") or ev.get("sujeito") or "evento"
+            quando_ev = ev.get("intervalo_fmt") or ev.get("data_inicio") or ""
+            lacunas_sem_prova.append({
+                "mensagem": _curto(
+                    f"{alvo}: {quando_ev} sem prova da data no documento oficial; fora dos próximos.",
+                    160,
+                ),
+                "fonte": ev.get("origem") or None,
+            })
+            continue
+        eventos.append(_linha_evento_voz(ev))
     lacunas = []
     for lac in prox.get("lacunas") or []:
         if not isinstance(lac, dict):
@@ -559,6 +661,9 @@ def _catalisadores_voz(c, sujeitos: list[str] | None) -> dict:
         msg = lac.get("mensagem") or lac.get("tipo")
         if msg:
             lacunas.append({"mensagem": _curto(str(msg), 160), "fonte": lac.get("fonte")})
+    for lac in lacunas_sem_prova:
+        if lac["mensagem"] not in {x["mensagem"] for x in lacunas}:
+            lacunas.append(lac)
     vencidos = prox.get("vencidos_sem_confirmacao") or []
     if vencidos:
         lacunas.append({
@@ -566,6 +671,11 @@ def _catalisadores_voz(c, sujeitos: list[str] | None) -> dict:
             "fonte": None,
         })
     situacao = prox.get("situacao") or "sem_dados"
+    if lacunas_sem_prova:
+        if not eventos and not vencidos:
+            situacao = "sem_prova"
+        elif situacao == "ok":
+            situacao = "parcial"
     # Cada evento falado leva estado, data, fonte e sujeito; a primeira lacuna de fonte vai à parte,
     # para que o corte de 400 caracteres nunca a derrube (ver `_montar_fala`).
     partes = [

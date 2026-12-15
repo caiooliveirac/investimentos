@@ -1298,8 +1298,12 @@ def _teses_por_ticker() -> dict[str, list[dict]]:
     return dict(out)
 
 
-def _teses_e_rascunho_empresa(ticker: str) -> tuple[list[dict], int | None]:
-    """Lê teses de `ticker` e id de eventual rascunho originado da ficha (mode=ro)."""
+def _teses_e_rascunho_empresa(
+    ticker: str,
+    *,
+    emissor: str | None = None,
+) -> tuple[list[dict], int | None]:
+    """Lê teses de `ticker` (filtrando por `emissor` canônico quando informado) e id de eventual rascunho."""
     from ..teses import oficina
 
     try:
@@ -1309,10 +1313,23 @@ def _teses_e_rascunho_empresa(ticker: str) -> tuple[list[dict], int | None]:
     if c is None:
         return [], None
     tk = ticker.strip().upper()
+    emissor_c = epesq.canon_emissor(emissor) if emissor else None
     with closing(c):
         try:
-            lista = [t for t in oficina.listar(c) if t["ticker"].upper() == tk]
+            todas = [t for t in oficina.listar(c) if t["ticker"].upper() == tk]
+            if emissor_c is not None:
+                lista = [
+                    t for t in todas
+                    if epesq.canon_emissor(getattr(t["tese"], "emissor", None)) == emissor_c
+                ]
+            else:
+                lista = todas
             rascunho_id = oficina.buscar_por_origem(c, tk, "empresa")
+            if rascunho_id is not None and emissor_c is not None:
+                ult = oficina.ultima(c, rascunho_id)
+                t_rasc = ult["tese"] if isinstance(ult, dict) else None
+                if epesq.canon_emissor(getattr(t_rasc, "emissor", None)) != emissor_c:
+                    rascunho_id = None
         except (sqlite3.Error, ValueError, TypeError):
             return [], None
     return lista, rascunho_id
@@ -1346,15 +1363,32 @@ def _emissor_valido(val) -> str | None:
     return s if EMISSOR_VALIDO.fullmatch(s) else None
 
 
-def _universo_empresa(c: sqlite3.Connection | None, ticker: str) -> dict | None:
+def _no_emissor_canon(no: dict) -> str | None:
+    return epesq.canon_emissor(no.get("emissor")) or epesq.canon_emissor(no.get("id"))
+
+
+def _universo_empresa(
+    c: sqlite3.Connection | None,
+    ticker: str,
+    *,
+    emissor: str | None = None,
+) -> dict | None:
     if c is None:
         return None
+    emissor_c = epesq.canon_emissor(emissor) if emissor else None
     try:
         colunas = {r["name"] for r in c.execute("PRAGMA table_info(universo)")}
         ordem = " ORDER BY ausente_desde IS NOT NULL, carregado_em DESC" if "ausente_desde" in colunas else ""
-        r = c.execute("SELECT * FROM universo WHERE ticker=? OR tickers LIKE ?" + ordem + " LIMIT 1",
-                      (ticker, f'%"{ticker}"%')).fetchone()
-        return dict(r) if r else None
+        if emissor_c is None:
+            r = c.execute("SELECT * FROM universo WHERE ticker=? OR tickers LIKE ?" + ordem + " LIMIT 1",
+                          (ticker, f'%"{ticker}"%')).fetchone()
+            return dict(r) if r else None
+        rows = c.execute("SELECT * FROM universo WHERE ticker=? OR tickers LIKE ?" + ordem,
+                         (ticker, f'%"{ticker}"%')).fetchall()
+        for r in rows:
+            if epesq.canon_emissor(r["id"]) == emissor_c:
+                return dict(r)
+        return None
     except sqlite3.Error:
         return None
 
@@ -1506,11 +1540,12 @@ def html_tema(tm: dict) -> str:
     return f'{link} <span class="mudo">· {n} salto(s), {e(tm.get("confianca_rotulo") or "")}</span>'
 
 
-def _investigacoes_com(c, ticker: str) -> list[dict]:
+def _investigacoes_com(c, ticker: str, *, emissor: str | None = None) -> list[dict]:
     """Investigações em que a empresa é candidata, com o resumo dos demais candidatos,
     afirmações/motivos ligados a ela e as lacunas registradas naquela investigação."""
     if c is None:
         return []
+    emissor_c = epesq.canon_emissor(emissor) if emissor else None
     out = []
     try:
         rows = c.execute(
@@ -1531,8 +1566,12 @@ def _investigacoes_com(c, ticker: str) -> list[dict]:
         padrao = re.compile(r"\b" + re.escape(ticker) + r"\b")
         for pos, x in enumerate(cands, 1):
             try:
-                if not isinstance(x, dict) or x.get("ticker") != ticker:
+                if not isinstance(x, dict) or str(x.get("ticker") or "").upper() != ticker:
                     continue
+                if emissor_c is not None:
+                    cand_em = epesq.canon_emissor(x.get("emissor")) or epesq.canon_emissor(x.get("id"))
+                    if cand_em != emissor_c:
+                        continue
                 motivos = x.get("motivos") or []
                 if not isinstance(motivos, list):
                     motivos = []
@@ -1615,9 +1654,16 @@ def empresa(request: Request) -> Response:
     t = request.path_params["ticker"].upper()
     if not TICKER.match(t):
         return PlainTextResponse("Ticker inválido.", status_code=400)
+    emissor_filtro: str | None = None
+    if "emissor" in request.query_params:
+        emissor_filtro = epesq.normalizar_emissor_param(request.query_params.get("emissor") or "")
+        if emissor_filtro is None:
+            return PlainTextResponse("Emissor inválido: use cvm:<n> ou sec:<cik>.", status_code=400)
     with _terminal() as c:
-        nos = [n for n in _nos_empresa(c) if t in n["tickers"]]
-        uni = _universo_empresa(c, t)
+        nos = [n for n in _nos_empresa(c) if t in [tk.upper() for tk in n["tickers"]]]
+        if emissor_filtro is not None:
+            nos = [n for n in nos if _no_emissor_canon(n) == emissor_filtro]
+        uni = _universo_empresa(c, t, emissor=emissor_filtro)
         cache: dict = {n["id"]: n for n in nos}
         arestas, lac = [], []
         if c is not None and nos:
@@ -1636,26 +1682,63 @@ def empresa(request: Request) -> Response:
             '<p class="vazio">Esta empresa ainda não aparece no grafo de cadeias.</p>'
         hip_html = [f'Hipótese: {_frase(a, c, cache)}' for a in arestas if a["situacao"] == "hipotese"][:3]
         temas_html = [html_tema(tm) for tm in temas_exp]
-        invs = _investigacoes_com(c, t)
-    teses, rascunho_empresa_id = _teses_e_rascunho_empresa(t)
-    radar = _radar_por_ticker(t)
+        invs = _investigacoes_com(c, t, emissor=emissor_filtro)
+    teses, rascunho_empresa_id = _teses_e_rascunho_empresa(t, emissor=emissor_filtro)
+    radar = [] if emissor_filtro is not None else _radar_por_ticker(t)
     from . import mercado as mdados
 
-    mercado = None
-    m = mdados.conectar()
-    if m is not None:
-        with closing(m):
-            try:
-                mercado = mdados.ativo(m, t)
-            except (sqlite3.Error, ValueError, TypeError):
-                mercado = None
-    emissor = (next((n.get("emissor") for n in nos if n.get("emissor")), None)
-               or next((n["id"][len("empresa:"):] for n in nos if n["id"].startswith(("empresa:cvm:", "empresa:sec:"))), None)
-               or (uni or {}).get("id"))
-    pesq = epesq.carregar_pesquisa_empresa(t, emissor, pais=(uni or {}).get("pais") or (nos[0].get("pais") if nos else None))
-    if not (nos or uni or teses or radar or invs or mercado or pesq["tem_pesquisa"]):
-        return _pagina(request, t, "empresa", f'<p class="tr-voltar"><a href="/empresas">← Empresas</a></p>'
-                       f'<p class="vazio">Nada sobre {e(t)} no radar, nas teses, no grafo, nas investigações ou na pesquisa.</p>', 404)
+    if emissor_filtro is not None:
+        emissor = emissor_filtro
+        pesq = epesq.carregar_pesquisa_empresa(
+            t,
+            emissor_filtro,
+            pais=(uni or {}).get("pais") or (nos[0].get("pais") if nos else None),
+            explicito=True,
+            tem_vinculo_externo=bool(nos or uni or teses or invs),
+        )
+        existe = bool(nos or uni or teses or invs or pesq["tem_pesquisa"])
+        if not existe:
+            return _pagina(
+                request,
+                f"{t} · {emissor_filtro}",
+                "empresa",
+                '<p class="tr-voltar"><a href="/empresas">← Empresas</a></p>'
+                f'<p class="vazio">Emissor {e(emissor_filtro)} não encontrado para {e(t)} '
+                'nas teses, no grafo, no universo, nas investigações ou na pesquisa.</p>',
+                404,
+            )
+        mercado = None
+        if emissor_filtro.startswith("cvm:"):
+            m = mdados.conectar()
+            if m is not None:
+                with closing(m):
+                    try:
+                        mercado = mdados.ativo(m, t)
+                    except (sqlite3.Error, ValueError, TypeError):
+                        mercado = None
+    else:
+        mercado = None
+        m = mdados.conectar()
+        if m is not None:
+            with closing(m):
+                try:
+                    mercado = mdados.ativo(m, t)
+                except (sqlite3.Error, ValueError, TypeError):
+                    mercado = None
+        emissor = (next((n.get("emissor") for n in nos if n.get("emissor")), None)
+                   or next((n["id"][len("empresa:"):] for n in nos if n["id"].startswith(("empresa:cvm:", "empresa:sec:"))), None)
+                   or (uni or {}).get("id"))
+        pesq = epesq.carregar_pesquisa_empresa(t, emissor, pais=(uni or {}).get("pais") or (nos[0].get("pais") if nos else None))
+        if not (nos or uni or teses or radar or invs or mercado or pesq["tem_pesquisa"]):
+            return _pagina(request, t, "empresa", f'<p class="tr-voltar"><a href="/empresas">← Empresas</a></p>'
+                           f'<p class="vazio">Nada sobre {e(t)} no radar, nas teses, no grafo, nas investigações ou na pesquisa.</p>', 404)
+    emissor_exib = (
+        emissor_filtro
+        or epesq.canon_emissor(emissor)
+        or epesq.canon_emissor(pesq.get("emissor"))
+        or emissor
+        or pesq.get("emissor")
+    )
     nome = (nos[0]["nome"] if nos else None) or (uni or {}).get("nome") or pesq.get("nome") \
         or (getattr(mercado, "nome", None) if mercado else None) or t
     meta = []
@@ -1724,8 +1807,9 @@ def empresa(request: Request) -> Response:
         _lista(hip_html + lac_txt[:2],
                "Nada pendente."),
         f"<p>{len(lac_txt)} lacuna(s) aberta(s): perguntas do grafo, investigações, pacote congelado e ingestão de fatos.</p>")
+    cab_data = f"{e(t)} · {e(emissor_exib)}" if emissor_exib else e(t)
     corpo = f"""<p class="tr-voltar"><a href="/empresas">← Empresas</a></p>
-<section class="cabeca"><div><p class="data">{e(t)}</p><h1>{e(nome)}</h1><p class="sub">{" ".join(meta)}</p>
+<section class="cabeca"><div><p class="data">{cab_data}</p><h1>{e(nome)}</h1><p class="sub">{" ".join(meta)}</p>
 {det_empresa}
 <div class="acoes-tese">{"".join(links)}</div></div></section>
 {quatro}

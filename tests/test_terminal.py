@@ -1265,3 +1265,215 @@ def test_aceite_req3_cli_e_resumo_para_voz_herdam_calendario(base, capsys):
     assert "Lacuna do calendário" in voz["fala"] or "Lacuna:" in voz["fala"]
     assert "importado" not in voz["fala"]
     _sem_ordem_voz(voz)
+
+
+def test_aceite_req3_resumo_para_voz_emissor_explicito_nao_mistura_ticker_duplicado(base, entrada):
+    """Aceite REQ-3 (#260): identidade explícita prevalece sobre ticker compartilhado entre BR e EUA."""
+    from datetime import timedelta
+
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.gestoras.catalisadores import modelo
+    from investir.terminal import investigacoes
+
+    ct, cp = base
+    hoje = date.today()
+    dia_br = hoje + timedelta(days=25)
+    dia_us = hoje + timedelta(days=40)
+    dia_uniq = hoje + timedelta(days=55)
+
+    def prova(fonte, trecho, url):
+        sha = artefatos.registrar(cp, url, fonte, trecho.encode(), "text/plain")
+        ev = evidencia.registrar(ct, entrada.model_copy(update={
+            "fonte": fonte, "sha256": sha, "trecho": trecho, "ancora": None,
+            "publicado_em": hoje - timedelta(days=5), "as_of": hoje - timedelta(days=5),
+        }), cp)
+        assert ev.trecho_conferido
+        return ev.id
+
+    ev_br = prova("cvm", f"AGO da Soft Brasil em {dia_br:%d/%m/%Y}.",
+                  "https://dados.cvm.gov.br/doc/req3-br-260.txt")
+    ev_us = prova("sec", f"Form 10-K expected on {dia_us.isoformat()}.",
+                  "https://www.sec.gov/Archives/edgar/data/789019/req3-us-260.txt")
+    ev_uniq = prova("cvm", f"AGO da Unica em {dia_uniq:%d/%m/%Y}.",
+                    "https://dados.cvm.gov.br/doc/req3-uniq-260.txt")
+
+    cid_br = gcal.registrar(ct, modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="SOFT", tipo="assembleia", descricao="AGO Soft Brasil",
+        data_inicio=dia_br, data_fim=dia_br, precisao="dia", origem="ipe",
+    ), "confirmado", ev_br, "teste")
+    cid_us = gcal.registrar(ct, modelo.Catalisador(
+        sujeito="empresa:sec:0000789019", ticker="SOFT", tipo="resultado", descricao="10-K Soft USA",
+        data_inicio=dia_us, data_fim=dia_us, precisao="dia", origem="sec",
+    ), "confirmado", ev_us, "teste")
+    cid_uniq = gcal.registrar(ct, modelo.Catalisador(
+        sujeito="empresa:cvm:88888", ticker="UNIQ", tipo="assembleia", descricao="AGO Unica",
+        data_inicio=dia_uniq, data_fim=dia_uniq, precisao="dia", origem="ipe",
+    ), "confirmado", ev_uniq, "teste")
+
+    # Lacunas em rodadas distintas para cada emissor que compartilha o ticker SOFT
+    gcal.registrar_rodada(
+        ct, tipo="coleta", fonte="ipe", status="parcial",
+        resumo={"lidos": 1},
+        lacunas=[{"fonte": "ipe", "tipo": "sem_data_evento", "sujeito": "empresa:cvm:5410",
+                  "mensagem": "Falta data da teleconferência BR (cvm:5410)."}],
+        autor="teste",
+    )
+    gcal.registrar_rodada(
+        ct, tipo="coleta", fonte="sec", status="parcial",
+        resumo={"lidos": 1},
+        lacunas=[{"fonte": "sec", "tipo": "sem_data_evento", "sujeito": "empresa:sec:0000789019",
+                  "mensagem": "Falta data do 8-K EUA (sec:0000789019)."}],
+        autor="teste",
+    )
+    ct.commit()
+
+    # Identidade explícita não inclui ticker solto; forma com zeros à esquerda/curta é normalizada.
+    assert investigacoes._sujeitos_investigacao(
+        {"candidatos": [{"ticker": "SOFT", "id": "cvm:005410"}]}
+    ) == ["empresa:cvm:5410"]
+    assert investigacoes._sujeitos_investigacao(
+        {"candidatos": [{"ticker": "SOFT", "emissor": "sec:789019"}]}
+    ) == ["empresa:sec:0000789019"]
+    assert investigacoes._sujeitos_investigacao(
+        {"candidatos": [{"ticker": "UNIQ"}]}
+    ) == ["UNIQ"]
+
+    _gravar_investigacao(ct, 101, {
+        "conclusao": "triagem_fechada",
+        "candidatos": [{"ticker": "SOFT", "id": "cvm:5410", "motivos": [{"detalhe": "software BR"}]}],
+        "lacunas": [{"pergunta": "Falta DFP anual BR?"}],
+    })
+    voz_br = investigacoes.resumo_para_voz(ct, 101)
+    assert [ev["id"] for ev in voz_br["catalisadores"]["eventos"]] == [cid_br]
+    assert all("Soft USA" not in ev["descricao"] for ev in voz_br["catalisadores"]["eventos"])
+    assert any("cvm:5410" in lac["mensagem"] for lac in voz_br["catalisadores"]["lacunas"])
+    assert all("sec:0000789019" not in lac["mensagem"] for lac in voz_br["catalisadores"]["lacunas"])
+    assert "SEC EDGAR" not in voz_br["fala"] and "CVM IPE" in voz_br["fala"]
+    assert len(voz_br["fala"]) <= 400 and voz_br["fala"].endswith("Não é recomendação.")
+    _sem_ordem_voz(voz_br)
+
+    _gravar_investigacao(ct, 102, {
+        "conclusao": "triagem_fechada",
+        "candidatos": [{"ticker": "SOFT", "emissor": "sec:789019", "motivos": [{"detalhe": "software EUA"}]}],
+        "lacunas": [{"pergunta": "Falta 10-K anual EUA?"}],
+    })
+    voz_us = investigacoes.resumo_para_voz(ct, 102)
+    assert [ev["id"] for ev in voz_us["catalisadores"]["eventos"]] == [cid_us]
+    assert all("Soft Brasil" not in ev["descricao"] for ev in voz_us["catalisadores"]["eventos"])
+    assert any("sec:0000789019" in lac["mensagem"] for lac in voz_us["catalisadores"]["lacunas"])
+    assert all("cvm:5410" not in lac["mensagem"] for lac in voz_us["catalisadores"]["lacunas"])
+    assert "CVM IPE" not in voz_us["fala"] and "SEC EDGAR" in voz_us["fala"]
+    assert len(voz_us["fala"]) <= 400 and voz_us["fala"].endswith("Não é recomendação.")
+    _sem_ordem_voz(voz_us)
+
+    # Sem identidade explícita: fallback por ticker continua operando.
+    _gravar_investigacao(ct, 103, {
+        "conclusao": "triagem_fechada",
+        "candidatos": [{"ticker": "UNIQ", "motivos": [{"detalhe": "ticker único sem emissor"}]}],
+        "lacunas": [],
+    })
+    voz_uniq = investigacoes.resumo_para_voz(ct, 103)
+    assert [ev["id"] for ev in voz_uniq["catalisadores"]["eventos"]] == [cid_uniq]
+    assert len(voz_uniq["fala"]) <= 400 and voz_uniq["fala"].endswith("Não é recomendação.")
+    _sem_ordem_voz(voz_uniq)
+
+
+def test_aceite_req4_8k_negando_data_nunca_vira_confirmado_no_briefing(base, entrada):
+    """Aceite REQ-4 (#260): 8-K negando data (coleta e registro forçado) nunca vira 'Confirmado' na voz."""
+    from datetime import timedelta
+
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.gestoras.catalisadores import fontes
+    from investir.terminal import investigacoes
+
+    ct, cp = base
+    hoje = date.today()
+    dia_neg = hoje + timedelta(days=35)
+    pub = hoje - timedelta(days=2)
+    texto_8k = (
+        f"Form 8-K Item 7.01: The Company will not report Q4 earnings on {dia_neg:%B %d, %Y} "
+        "and has not scheduled a release date."
+    )
+
+    cp.execute("INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+               ("sec:0000789019", "MICROSOFT CORP", "US", "USD", None, "0000789019", '["MSFT"]', "Software"))
+    sha_8k = artefatos.registrar(
+        cp, "https://www.sec.gov/Archives/edgar/data/789019/8k-neg-260.txt", "sec",
+        texto_8k.encode(), "text/plain",
+    )
+    cp.execute(
+        """INSERT INTO documento_versoes
+           (id, emissor, provedor, documento, documento_tipo, versao, versao_fonte,
+            artefato_sha256, url, formato, titulo, publicado_em, periodo_inicio, periodo_fim,
+            periodo_tipo, secoes_sha256, secoes_count, registrado_em)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            "dv-8k-neg-260", "sec:0000789019", "sec", "0000789019-26-000260", "8-K", 1, "1",
+            sha_8k, "https://www.sec.gov/Archives/edgar/data/789019/8k-neg-260.txt", "txt",
+            "Form 8-K negando data", pub.isoformat(), None, pub.isoformat(), "eventual",
+            "0" * 64, 0, f"{pub.isoformat()}T12:00:00+00:00",
+        ),
+    )
+    cp.commit()
+
+    # 1) Via coleta de documentos M7 (8-K negando a data)
+    gcal.preparar(ct)
+    r_m7 = fontes.coletar_documentos_m7(ct, cp, sujeitos={"empresa:sec:0000789019"}, hoje=hoje)
+    if r_m7.get("lacunas"):
+        gcal.registrar_rodada(
+            ct, tipo="coleta", fonte="sec", status="parcial",
+            resumo={"documentos_lidos": r_m7["documentos_lidos"]},
+            lacunas=r_m7["lacunas"], autor="teste",
+        )
+    ct.commit()
+
+    _gravar_investigacao(ct, 104, {
+        "conclusao": "triagem_fechada",
+        "candidatos": [{"ticker": "MSFT", "id": "sec:0000789019", "motivos": [{"detalhe": "piloto EUA"}]}],
+        "lacunas": [{"pergunta": "Falta data oficial de resultados."}],
+    })
+    voz_coleta = investigacoes.resumo_para_voz(ct, 104)
+    assert voz_coleta["catalisadores"]["eventos"] == []
+    assert "Confirmado" not in voz_coleta["fala"]
+    assert "Confirmado" not in json.dumps(voz_coleta["catalisadores"]["eventos"], ensure_ascii=False)
+    assert voz_coleta["catalisadores"]["lacunas"], voz_coleta["catalisadores"]
+    assert "Lacuna do calendário" in voz_coleta["fala"]
+    assert len(voz_coleta["fala"]) <= 400 and voz_coleta["fala"].endswith("Não é recomendação.")
+    _sem_ordem_voz(voz_coleta)
+
+    # 2) Registro forçado no banco com estado='confirmado' e evidência 8-K que nega a data
+    ev_neg = evidencia.registrar(ct, entrada.model_copy(update={
+        "fonte": "sec", "sha256": sha_8k, "trecho": texto_8k, "ancora": None,
+        "publicado_em": pub, "as_of": pub,
+    }), cp)
+    ct.execute(
+        """INSERT INTO gc_catalisadores (id, sujeito, ticker, tipo, descricao, data_inicio, data_fim,
+           precisao, origem, regra, evidencia, impacto, medida, substitui, autor, registrado_em)
+           VALUES ('k2608a0000000001','empresa:sec:0000789019','MSFT','resultado','Q4 earnings 8-K negado',
+           ?,?,'dia','sec','',?, '', NULL, NULL,'teste','2026-01-01T00:00:00+00:00')""",
+        (dia_neg.isoformat(), dia_neg.isoformat(), ev_neg.id),
+    )
+    ct.execute(
+        "INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor) VALUES (?,?,?,?,?,?)",
+        ("k2608a0000000001", "2026-01-01T00:00:00+00:00", "confirmado", ev_neg.id, "forçado", "teste"),
+    )
+    ct.commit()
+
+    # Defesa em profundidade em `_linha_evento_voz`
+    assert investigacoes._linha_evento_voz({
+        "id": "k2608a0000000001", "estado": "confirmado", "confirmacao_sem_prova": True,
+        "status_exibicao": "Confirmado", "data_inicio": dia_neg.isoformat(), "origem": "sec", "ticker": "MSFT",
+    })["estado"] == "Sem prova da data"
+    assert investigacoes._linha_evento_voz({
+        "id": "k2608a0000000001", "estado": "confirmado", "comprovado": False,
+        "data_inicio": dia_neg.isoformat(), "origem": "sec", "ticker": "MSFT",
+    })["estado"] == "Sem prova da data"
+
+    voz_forc = investigacoes.resumo_para_voz(ct, 104)
+    assert voz_forc["catalisadores"]["eventos"] == []
+    assert "Confirmado" not in voz_forc["fala"]
+    assert "Confirmado" not in json.dumps(voz_forc["catalisadores"]["eventos"], ensure_ascii=False)
+    assert voz_forc["catalisadores"]["lacunas"], voz_forc["catalisadores"]
+    assert "Lacuna do calendário" in voz_forc["fala"]
+    assert len(voz_forc["fala"]) <= 400 and voz_forc["fala"].endswith("Não é recomendação.")
+    _sem_ordem_voz(voz_forc)
