@@ -2421,3 +2421,214 @@ def test_compatibilidade_banco_antigo_sem_coluna_publicado_em_ts_ro_e_migracao_a
             c_rw.execute("DELETE FROM gc_revisoes")
     finally:
         c_rw.close()
+
+
+def test_aceite_req2_comprovacao_dia_e_reconvocacao_temporal(env_cat):
+    """Aceite REQ-2: dia do próprio evento, ordem pela publicação oficial e prazos sem tese artificial.
+
+    O confirmado exige documento oficial com SHA-256 e o dia daquele evento. Atraso, republicação,
+    cancelamento e reconvocação na mesma data seguem a data/hora oficial, não a ordem de chegada.
+    O histórico é só-acréscimo, a repetição não duplica e o corte do painel é America/Bahia.
+    """
+    import hashlib
+
+    from investir.terminal.modelo import Falsificador
+    from investir.teses.modelo import Medida
+
+    ct, cp, cm = env_cat["ct"], env_cat["cp"], env_cat["cm"]
+    ct.execute("INSERT INTO nos VALUES ('empresa:cvm:5410','empresa','WEG','BR','cvm:5410','[\"WEGE3\"]',0,'','2026-10-01T00:00:00+00:00')")
+    ct.execute("INSERT INTO nos VALUES ('empresa:cvm:19739','empresa','Localiza','BR','cvm:19739','[\"RENT3\"]',0,'','2026-10-01T00:00:00+00:00')")
+    ct.commit()
+
+    def prova(trecho: str, pub: date, fonte: str = "cvm") -> tuple[str, str]:
+        digest = hashlib.sha256(trecho.encode()).hexdigest()[:12]
+        url = f"https://dados.cvm.gov.br/doc/aceite249-{fonte}-{digest}.txt"
+        sha = partefatos.registrar(cp, url, fonte, trecho.encode(), tipo="text/plain")
+        ev = tev.registrar(
+            ct,
+            EvidenciaEntrada(fonte=fonte, sha256=sha, localizador="p. 1", publicado_em=pub, as_of=pub, trecho=trecho),
+            c_pesq=cp,
+        )
+        assert ev.trecho_conferido and ev.conteudo_sha256 == sha and len(sha) == 64
+        return ev.id, sha
+
+    # (a) O dia de outro evento, do mesmo emissor ou de outro, não confirma.
+    cat_res = modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado",
+        descricao="Divulgacao de Resultados 3T26",
+        data_inicio=date(2026, 12, 10), data_fim=date(2026, 12, 10), precisao="dia", origem="ipe",
+        ref="aceite249-res",
+    )
+    ev_ago, _ = prova("AGO 2026 marcada para 10/12/2026", date(2026, 10, 1))
+    ev_outro, _ = prova("RENT3 - Divulgacao de Resultados 3T26 em 10/12/2026", date(2026, 10, 2))
+    for ev_ruim in (ev_ago, ev_outro):
+        with pytest.raises(ValueError, match="não sustenta"):
+            calendario.registrar(ct, cat_res, "confirmado", ev_ruim, "teste")
+    assert ct.execute("SELECT COUNT(*) FROM gc_catalisadores").fetchone()[0] == 0
+
+    def age(sujeito: str, ticker: str, ref: str) -> modelo.Catalisador:
+        return modelo.Catalisador(
+            sujeito=sujeito, ticker=ticker, tipo="assembleia",
+            descricao="AGE Aumento de Capital Social",
+            data_inicio=date(2026, 12, 10), data_fim=date(2026, 12, 10),
+            precisao="dia", origem="ipe", ref=ref,
+        )
+
+    def pacote(prefixo: str) -> dict[str, tuple[str, str, str]]:
+        textos = {
+            "conv": "AGE Aumento de Capital Social convocada para 10/12/2026",
+            "repub": "Republicacao: AGE Aumento de Capital Social confirmada para 10/12/2026",
+            "canc": "Cancelamento da AGE Aumento de Capital Social",
+            "rec": "AGE Aumento de Capital Social reconvocada para 10/12/2026",
+        }
+        pubs = {
+            "conv": "2026-10-01T09:00:00-03:00",
+            "repub": "2026-10-05T16:00:00-03:00",
+            "canc": "2026-10-10T11:00:00-03:00",
+            "rec": "2026-10-20T09:30:00-03:00",
+        }
+        versoes = {"conv": "1", "repub": "1b", "canc": "2", "rec": "3"}
+        saida = {}
+        for nome, trecho in textos.items():
+            ev, sha = prova(f"{prefixo} {trecho}", date.fromisoformat(pubs[nome][:10]))
+            saida[nome] = (ev, pubs[nome], versoes[nome], sha)
+        return saida
+
+    def aplicar(ordem: tuple[str, ...], sujeito: str, ticker: str, chave: str, docs: dict) -> str:
+        ref = f"ipe-cal:{chave[-12:]}"
+        for nome in ordem:
+            ev, pub, ver, _sha = docs[nome]
+            if nome == "canc":
+                calendario.registrar_revisao(
+                    ct, None, estado="invalidado", evidencia=ev, autor="teste",
+                    evento_chave=chave, publicado_em=pub, versao_fonte=ver, sinal_revisao="cancelamento",
+                )
+            else:
+                calendario.registrar_revisao(
+                    ct, age(sujeito, ticker, ref), estado="confirmado", evidencia=ev, autor="teste",
+                    evento_chave=chave, publicado_em=pub, versao_fonte=ver,
+                )
+        n_cat = ct.execute("SELECT COUNT(*) FROM gc_catalisadores").fetchone()[0]
+        n_rev = ct.execute("SELECT COUNT(*) FROM gc_revisoes").fetchone()[0]
+        ev, pub, ver, _sha = docs["rec"]
+        de_novo = calendario.registrar_revisao(
+            ct, age(sujeito, ticker, ref), estado="confirmado", evidencia=ev, autor="teste",
+            evento_chave=chave, publicado_em=pub, versao_fonte=ver,
+        )
+        assert de_novo["acao"] == "existente"
+        assert ct.execute("SELECT COUNT(*) FROM gc_catalisadores").fetchone()[0] == n_cat
+        assert ct.execute("SELECT COUNT(*) FROM gc_revisoes").fetchone()[0] == n_rev
+        return de_novo["vigente_id"]
+
+    # (b) Duas ordens de chegada; a publicação oficial mais nova (reconvocação) fica vigente.
+    chave_weg = "ev:empresa:cvm:5410:assembleia:age:aumento-capital-social"
+    chave_rent = "ev:empresa:cvm:19739:assembleia:age:aumento-capital-social"
+    docs_weg = pacote("Protocolo 249A")
+    docs_rent = pacote("Protocolo 249B")
+    id_weg = aplicar(("rec", "canc", "repub", "conv"), "empresa:cvm:5410", "WEGE3", chave_weg, docs_weg)
+    id_rent = aplicar(("conv", "repub", "canc", "rec"), "empresa:cvm:19739", "RENT3", chave_rent, docs_rent)
+
+    hoje = date(2026, 10, 25)
+    prox = calendario.proximos_eventos(ct, hoje=hoje)
+    assert prox["referencia"]["fuso_painel"] == "America/Bahia"
+    por_chave = {e["evento_chave"]: e for e in prox["eventos"] if e.get("evento_chave") in (chave_weg, chave_rent)}
+    assert set(por_chave) == {chave_weg, chave_rent}
+    for chave, doc, vigente in ((chave_weg, docs_weg, id_weg), (chave_rent, docs_rent, id_rent)):
+        item = por_chave[chave]
+        assert item["id"] == vigente and item["estado"] == "confirmado"
+        assert item["status_exibicao"] == "Confirmado" and item["data_inicio"] == "2026-12-10"
+        det = calendario.detalhe(ct, vigente, hoje=hoje)
+        assert det["evidencia_resumo"]["conteudo_sha256"] == doc["rec"][3]
+        assert det["evidencia_resumo"]["trecho_conferido"] is True
+        tipos = {r["tipo_transicao"] for r in det["historico_revisoes"]}
+        assert "cancelamento" in tipos and "comprovacao_adicional" in tipos
+        assert all(r["publicado_em_ts"] for r in det["historico_revisoes"] if r["tipo_transicao"] == "comprovacao_adicional")
+
+    # Atraso sem nova prova e fuso: 22:30 em -05:00 vira 16/12 no painel e, no dia 17, está vencido.
+    ev_sec, sha_sec = prova(
+        "NVIDIA Q3 2026 earnings call on 2026-12-15T22:30:00-05:00", date(2026, 11, 10), fonte="sec",
+    )
+    chave_sec = "ev:empresa:sec:0001045810:resultado:teleconferencia:3T2026"
+    r_sec = calendario.registrar_revisao(
+        ct,
+        modelo.Catalisador(
+            sujeito="empresa:sec:0001045810", ticker="NVDA", tipo="resultado",
+            descricao="NVIDIA Q3 2026 earnings call",
+            data_inicio=date(2026, 12, 15), data_fim=date(2026, 12, 15),
+            precisao="dia", origem="sec", ref="sec:8k-aceite249",
+        ),
+        estado="confirmado", evidencia=ev_sec, autor="teste", evento_chave=chave_sec,
+        publicado_em="2026-11-10T09:30:00-05:00", instante_origem="2026-12-15T22:30:00-05:00",
+    )
+    det_sec = calendario.detalhe(ct, r_sec["id"], hoje=hoje)
+    assert det_sec["offset_origem"] == "-05:00" and det_sec["data_fonte_inicio"] == "2026-12-15"
+    assert det_sec["data_painel_inicio"] == "2026-12-16"
+    assert det_sec["evidencia_resumo"]["conteudo_sha256"] == sha_sec
+    assert modelo.FUSO_PAINEL == "America/Bahia"
+    venc = calendario.detalhe(ct, r_sec["id"], hoje=date(2026, 12, 17))
+    assert venc["status_exibicao"] == "Vencido, sem confirmação" and venc["vencido_sem_confirmacao"] is True
+    lista_venc = calendario.proximos_eventos(ct, sujeitos=["NVDA"], hoje=date(2026, 12, 17))
+    assert [e["id"] for e in lista_venc["vencidos_sem_confirmacao"]] == [r_sec["id"]]
+    assert r_sec["id"] not in {e["id"] for e in lista_venc["eventos"]}
+
+    # (c) Inferido distinto do confirmado; falsificador e Oficina não inventam tese.
+    tfals.registrar(ct, Falsificador(
+        sujeito="empresa:cvm:5410", descricao="Margem do exercício abaixo do piso",
+        medida=Medida(metrica="fato:margem_ebit_ttm", operador="<", limiar=0.16),
+        ticker="WEGE3", emissor="cvm:5410", checar_ate=date(2027, 3, 15),
+    ), "teste")
+    tfals.registrar(ct, Falsificador(
+        sujeito="empresa:cvm:5410", descricao="Checagem vencida sem documento",
+        medida=Medida(metrica="fato:margem_ebit_ttm", operador="<", limiar=0.10),
+        ticker="WEGE3", emissor="cvm:5410", checar_ate=date(2026, 9, 1),
+    ), "teste")
+    ids_f = fontes.dos_falsificadores(ct)
+    assert len(ids_f) == 2
+    por_prazo = {calendario.detalhe(ct, fid, hoje=hoje)["data_inicio"]: calendario.detalhe(ct, fid, hoje=hoje) for fid in ids_f}
+    fut, atr = por_prazo["2027-03-15"], por_prazo["2026-09-01"]
+    assert fut["estado"] == atr["estado"] == "inferido"
+    assert fut["vinculos"] == atr["vinculos"] == []
+    assert fut["status_exibicao"] == "Inferido" and fut["id"] not in {id_weg, id_rent, r_sec["id"]}
+    assert atr["status_exibicao"] == "Vencido, sem confirmação"
+    assert atr["id"] not in {e["id"] for e in calendario.proximos_eventos(ct, hoje=hoje)["eventos"]}
+
+    from investir.teses import oficina
+    from investir.teses.modelo import TeseGuiada
+
+    co = oficina.abrir()
+    try:
+        tid = oficina.criar(co, TeseGuiada(
+            ticker="WEGE3", emissor="cvm:5410", titulo="Acompanhamento de motores",
+            gestora="propria", resumo="Tese real da oficina, não um vínculo inventado no calendário.",
+            revisar_em=date(2027, 1, 20),
+        ), "teste")
+        proj = fontes.da_oficina(ct, co, cp=cp, cm=cm)
+        assert proj["novos"] == 1
+        det_of = calendario.detalhe(ct, proj["ids"][0], hoje=hoje)
+        assert det_of["estado"] == "inferido" and det_of["status_exibicao"] == "Inferido"
+        assert [(v["alvo"], v["papel"]) for v in det_of["vinculos"]] == [(f"oficina:{tid}", "gatilho")]
+    finally:
+        co.close()
+
+    ct.execute("INSERT INTO investigacoes VALUES (1, 'h249', 'Demanda de locacao', '{}', '2026-10-01T00:00:00+00:00', 'v1')")
+    ct.execute(
+        "INSERT INTO resultados VALUES (1, '2026-10-01T00:00:00+00:00', ?, 'r249')",
+        (json.dumps({"candidatos": [{"ticker": "RENT3", "emissor": "cvm:19739"}]}),),
+    )
+    ct.commit()
+    esc = fontes.escopo_emissores(ct, cp=cp, cm=cm)
+    assert "19739" in esc["cvm_ids"]
+    zip_dem = _zip_ipe_csv([
+        "16.670.085/0001-55;LOCALIZA RENT A CAR S.A.;019739;2026-12-31;Calendário de Eventos Corporativos;Calendário Anual;;Divulgacao de Resultados 4T26 - 25/02/2027;2026-11-01;AP;IPE-RENT-249;1;",
+    ])
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=zip_dem))) as cli:
+        r_dem = fontes.coletar_ipe(ct, cli, ano=2026, emissores={"cvm:19739"}, cp=cp, cm=cm, hoje=hoje, inferir_proximo=False)
+    det_dem = calendario.detalhe(ct, r_dem["ids"][0], hoje=hoje)
+    assert det_dem["estado"] == "confirmado" and det_dem["vinculos"] == [] and det_dem["tem_vinculo"] is False
+
+    with pytest.raises(sqlite3.IntegrityError, match="só acréscimo"):
+        ct.execute("UPDATE gc_revisoes SET nota='alterado'")
+    ct.rollback()
+    with pytest.raises(sqlite3.IntegrityError, match="só acréscimo"):
+        ct.execute("DELETE FROM gc_catalisadores")
+    ct.rollback()

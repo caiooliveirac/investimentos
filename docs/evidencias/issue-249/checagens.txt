@@ -1,0 +1,12 @@
+Medido com a árvore da #249 (código 441a641 mais esta evidência), antes do commit de evidência.
+git diff --check: saída 0
+
+python3 scripts/checar_pr.py --base origin/mission/201
+git diff --check: ok
+Segredos/dados locais: 823 arquivos; 0 ocorrências.
+saída 0
+
+python3 scripts/checar_pr.py --base origin/main
+git diff --check: ok
+Segredos/dados locais: 823 arquivos; 0 ocorrências.
+saída 0

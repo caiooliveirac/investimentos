@@ -2081,3 +2081,158 @@ def test_piloto_recusa_par_misto_meses_civis_e_semanas(c):
     assert cres["estado"] == "lacuna" and cres["valor"] is None and cres["motivo"] == "período incompatível"
     margem = _ind(leitura, "margem_bruta_exercicio")
     assert margem["estado"] == "calculado" and margem["periodo"]["calendario"] == "semanas"
+
+
+def test_aceite_req1_validacao_periodo_anual_piloto_setorial(c):
+    """Aceite REQ-1: exercício anual real, dois emissores BR/EUA e recusa com lacuna explícita.
+
+    Aceita 12 meses civis exatos (inclusive a virada bissexta) e 52/53 semanas (364/371 dias).
+    Recusa trimestre, semestre, período parcial ou estendido, ITR/10-Q, par misto, dia bissexto
+    descoberto e unidade ou escala incompatível. Outro setor não recebe número.
+    """
+    contrato = setorial.validar_definicao(setorial._definicao())
+    assert contrato["indicadores"] == ["crescimento_anual_receita", "margem_bruta_exercicio"]
+    assert contrato["validade_dias"] == 548 and contrato["setor"] == "software"
+    expressao = setorial._definicao()
+    expressao["indicadores"][0]["operacao"] = "eval('1100/1000-1')"
+    with pytest.raises(setorial.ContratoInvalido):
+        setorial.validar_definicao(expressao)
+
+    sha_br = _artefato(c, "https://dados.cvm.gov.br/exemplo/aceite-req1-br", "cvm")
+    sha_us = _artefato(c, "https://www.sec.gov/Archives/edgar/data/90021/aceite-req1.json", "sec")
+    _par_exercicios(c, "cvm:90021", unidade="BRL", documento="DFP 2025-12-31 v1 id 90021", sha=sha_br)
+    _par_exercicios(
+        c, "sec:0000090021", unidade="USD", documento="10-K 0000090021-26-000001", sha=sha_us,
+        loc=lambda ano: (lambda conta: _loc_us(
+            "RevenueFromContractWithCustomerExcludingAssessedTax" if conta == "3.01" else "GrossProfit")),
+        origem_rec="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+        origem_lb="us-gaap:GrossProfit")
+    for emissor, moeda, documento, fonte in (
+        ("cvm:90021", "BRL", "DFP 2025-12-31 v1 id 90021", "DRE:3.01"),
+        ("sec:0000090021", "USD", "10-K 0000090021-26-000001", "us-gaap:"),
+    ):
+        primeira = setorial.avaliar(c, emissor, _EM_PILOTO)
+        assert primeira == setorial.avaliar(c, emissor, _EM_PILOTO)
+        assert primeira["aplicado"] is True and primeira["versao"] == "piloto-software-1"
+        crescimento = _ind(primeira, "crescimento_anual_receita")
+        margem = _ind(primeira, "margem_bruta_exercicio")
+        assert crescimento["estado"] == margem["estado"] == "calculado"
+        assert crescimento["valor"] == pytest.approx(0.1) and margem["valor"] == pytest.approx(0.6)
+        assert crescimento["unidade"] == margem["unidade"] == "percentual"
+        assert crescimento["periodo_fiscal"] == margem["periodo_fiscal"] == "exercicio_anual_12_meses"
+        assert "crescimento_anual_receita(1100, 1000)" in crescimento["metodo"]
+        assert "margem_bruta_exercicio(660, 1100)" in margem["metodo"]
+        assert crescimento["periodo"] == {
+            "inicio": "2025-01-01", "fim": "2025-12-31", "calendario": "meses_civis",
+            "anterior": {"inicio": "2024-01-01", "fim": "2024-12-31"},
+        }
+        assert crescimento["validade"]["dias"] == 548 and crescimento["validade"]["vencida"] is False
+        assert crescimento["validade"]["publicado_em"] == "2026-03-20"
+        assert crescimento["validade"]["valido_ate"] == "2027-09-19"
+        assert any("Consolidação" in t for t in crescimento["limitacoes"])
+        assert any("Calendário fiscal" in t for t in crescimento["limitacoes"])
+        assert any("Aquisições" in t for t in crescimento["limitacoes"])
+        assert any("Reconhecimento de receita" in t for t in crescimento["limitacoes"])
+        assert any("recorrente" in t.lower() for t in primeira["lacunas_estruturais"])
+        assert any("segmento" in t.lower() for t in primeira["lacunas_estruturais"])
+        for fato in crescimento["fatos"] + margem["fatos"]:
+            assert fato["documento"] == documento and fato["unidade"] == moeda
+            assert len(fato["artefato"]) == 64 and fato["publicado_em"] == "2026-03-20"
+        assert {r["ticker"] for r in primeira["referencias_publicas"]} == {"TOTS3", "MSFT"}
+        origens = {f.origem for f in F.conhecidos(c, emissor, "receita", _EM_PILOTO)}
+        assert any(o.startswith(fonte) for o in origens)
+
+    # Virada bissexta: o dia 29/02 fica dentro do exercício anterior e os dois encostam.
+    _par_datas(c, "cvm:90022", "2023-03-01", "2024-02-29", "2024-03-01", "2025-02-28")
+    bissexto = setorial.avaliar(c, "cvm:90022", _EM_PILOTO)
+    cres_b = _ind(bissexto, "crescimento_anual_receita")
+    assert cres_b["estado"] == "calculado" and cres_b["valor"] == pytest.approx(0.1)
+    assert cres_b["periodo"]["calendario"] == "meses_civis"
+    assert cres_b["periodo"]["anterior"] == {"inicio": "2023-03-01", "fim": "2024-02-29"}
+    assert _ind(bissexto, "margem_bruta_exercicio")["estado"] == "calculado"
+
+    # 52 semanas (364 dias) e 53 semanas (371 dias), consecutivas.
+    _par_datas(c, "cvm:90023", "2024-01-01", "2024-12-29", "2024-12-30", "2026-01-04")
+    semanas = setorial.avaliar(c, "cvm:90023", date(2026, 6, 30))
+    cres_s = _ind(semanas, "crescimento_anual_receita")
+    assert cres_s["estado"] == "calculado" and cres_s["valor"] == pytest.approx(0.1)
+    assert cres_s["periodo"]["calendario"] == "semanas"
+    assert (date.fromisoformat("2024-12-29") - date.fromisoformat("2024-01-01")).days + 1 == 364
+    assert (date.fromisoformat("2026-01-04") - date.fromisoformat("2024-12-30")).days + 1 == 371
+    assert _ind(semanas, "margem_bruta_exercicio")["periodo"]["calendario"] == "semanas"
+
+    # Trimestre, semestre e trechos que arredondam para 12 meses sem fechar o exercício.
+    _par_datas(c, "cvm:90024", "2024-01-01", "2024-12-31", "2025-07-01", "2025-09-30")
+    _gap(setorial.avaliar(c, "cvm:90024", _EM_PILOTO))
+    _par_datas(c, "cvm:90025", "2024-01-01", "2024-12-31", "2025-01-01", "2025-06-30")
+    _gap(setorial.avaliar(c, "cvm:90025", _EM_PILOTO))
+    _par_datas(c, "cvm:90026", "2024-01-01", "2024-12-31", "2025-01-01", "2025-12-17")
+    assert F.conhecidos(c, "cvm:90026", "receita", _EM_PILOTO)[-1].meses == 12
+    _gap(setorial.avaliar(c, "cvm:90026", _EM_PILOTO))
+    _par_datas(c, "cvm:90027", "2024-01-01", "2024-12-31", "2025-01-01", "2026-01-15")
+    _gap(setorial.avaliar(c, "cvm:90027", _EM_PILOTO))
+
+    _par_datas(c, "cvm:90028", "2024-01-01", "2024-12-31", "2025-01-01", "2025-12-31",
+               documento="ITR 2025-12-31 v1")
+    _gap(setorial.avaliar(c, "cvm:90028", _EM_PILOTO))
+    sha_q = _artefato(c, "https://www.sec.gov/Archives/edgar/data/90029/10q.json", "sec")
+    _par_exercicios(
+        c, "sec:0000090029", unidade="USD", documento="10-Q 0000090029-26-000001", sha=sha_q,
+        loc=lambda ano: (lambda conta: _loc_us(
+            "RevenueFromContractWithCustomerExcludingAssessedTax" if conta == "3.01" else "GrossProfit")),
+        origem_rec="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+        origem_lb="us-gaap:GrossProfit")
+    _gap(setorial.avaliar(c, "sec:0000090029", _EM_PILOTO))
+
+    # Par misto: meses civis contra semanas. O crescimento recusa; a margem do exercício atual, válido, calcula.
+    _par_datas(c, "cvm:90030", "2023-01-01", "2023-12-31", "2024-01-01", "2024-12-29")
+    misto = setorial.avaliar(c, "cvm:90030", _EM_PILOTO)
+    assert _ind(misto, "crescimento_anual_receita")["motivo"] == "período incompatível"
+    assert _ind(misto, "crescimento_anual_receita")["valor"] is None
+    assert _ind(misto, "margem_bruta_exercicio")["estado"] == "calculado"
+    assert _ind(misto, "margem_bruta_exercicio")["periodo"]["calendario"] == "semanas"
+
+    # O fim em 28/02 deixa 29/02/2024 de fora: o par não é anual, embora as datas "andem" um ano.
+    _par_datas(c, "cvm:90031", "2023-03-01", "2024-02-28", "2024-03-01", "2025-02-28")
+    lacuna_dia = setorial.avaliar(c, "cvm:90031", _EM_PILOTO)
+    assert _ind(lacuna_dia, "crescimento_anual_receita")["motivo"] == "período incompatível"
+    assert _ind(lacuna_dia, "crescimento_anual_receita")["valor"] is None
+    assert _ind(lacuna_dia, "margem_bruta_exercicio")["estado"] == "calculado"
+
+    sha_un = _artefato(c, "https://dados.cvm.gov.br/exemplo/aceite-req1-unidade", "cvm")
+    F.gravar(c, [
+        _fato_piloto("cvm:90032", "receita", 1000.0, "2024-01-01", "2024-12-31", "2026-03-20", unidade="EUR",
+                     documento="DFP 2024-12-31 v1", sha=sha_un, localizador=_loc_br(2024, "3.01"), origem="DRE:3.01"),
+        _fato_piloto("cvm:90032", "receita", 1100.0, "2025-01-01", "2025-12-31", "2026-03-20", unidade="BRL",
+                     documento="DFP 2025-12-31 v1", sha=sha_un, localizador=_loc_br(2025, "3.01"), origem="DRE:3.01"),
+        _fato_piloto("cvm:90032", "lucro_bruto", 660.0, "2025-01-01", "2025-12-31", "2026-03-20", unidade="BRL",
+                     documento="DFP 2025-12-31 v1", sha=sha_un, localizador=_loc_br(2025, "3.03"), origem="DRE:3.03"),
+    ])
+    unid = setorial.avaliar(c, "cvm:90032", _EM_PILOTO)
+    assert _ind(unid, "crescimento_anual_receita")["estado"] == "lacuna"
+    assert _ind(unid, "crescimento_anual_receita")["valor"] is None
+    assert _ind(unid, "crescimento_anual_receita")["motivo"] == "unidade incompatível"
+
+    # As duas escalas existem na DFP; misturá-las publicaria um crescimento ou uma margem sem sentido.
+    sha_esc = _artefato(c, "https://dados.cvm.gov.br/exemplo/aceite-req1-escala", "cvm")
+    F.gravar(c, [
+        _fato_piloto("cvm:90033", "receita", 1000.0, "2024-01-01", "2024-12-31", "2026-03-20", unidade="BRL",
+                     documento="DFP 2024-12-31 v1", sha=sha_esc, localizador=_loc_br(2024, "3.01", "UNIDADE"),
+                     origem="DRE:3.01"),
+        _fato_piloto("cvm:90033", "receita", 1100.0, "2025-01-01", "2025-12-31", "2026-03-20", unidade="BRL",
+                     documento="DFP 2025-12-31 v1", sha=sha_esc, localizador=_loc_br(2025, "3.01", "MIL"),
+                     origem="DRE:3.01"),
+        _fato_piloto("cvm:90033", "lucro_bruto", 660.0, "2025-01-01", "2025-12-31", "2026-03-20", unidade="BRL",
+                     documento="DFP 2025-12-31 v1", sha=sha_esc, localizador=_loc_br(2025, "3.03", "UNIDADE"),
+                     origem="DRE:3.03"),
+    ])
+    escala = setorial.avaliar(c, "cvm:90033", _EM_PILOTO)
+    assert _ind(escala, "crescimento_anual_receita")["motivo"] == "unidade incompatível"
+    assert _ind(escala, "crescimento_anual_receita")["valor"] is None
+    assert _ind(escala, "margem_bruta_exercicio")["motivo"] == "unidade incompatível"
+    assert _ind(escala, "margem_bruta_exercicio")["valor"] is None
+
+    outro = setorial.avaliar(c, "cvm:90021", _EM_PILOTO, setor="saude")
+    assert outro["aplicado"] is False and outro["motivo"] == "setor alheio ao piloto"
+    assert outro["cobertura"] == "pendente" and outro["indicadores"] == []
+    assert outro["piloto"] is None
