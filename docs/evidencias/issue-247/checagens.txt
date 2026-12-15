@@ -1,0 +1,21 @@
+git diff --check: exit 0 (sem saída)
+
+python3 scripts/checar_pr.py --base origin/mission/201
+git diff --check: ok
+Segredos/dados locais: 815 arquivos; 0 ocorrências.
+exit 0
+
+63d6808 Preservar reconvocação em qualquer ordem de chegada dos documentos
+7c89b55 Não trocar emissor por ticker duplicado nem sustentar tese alheia
+56cd205 Exigir exercício anual exato e lacuna por KPI no piloto setorial
+ src/investir/gestoras/catalisadores/banco.py  | 129 ++++++++++++++++++--------
+ src/investir/gestoras/catalisadores/fontes.py |  30 ++++--
+ src/investir/pesquisa/setorial.py             |  79 ++++++++++------
+ src/investir/terminal/agentes.py              |  19 ++--
+ src/investir/web/catalisadores.py             | 129 ++++++++++++++++++++------
+ src/investir/web/radar.py                     |  25 +++--
+ tests/test_catalisadores.py                   |  96 +++++++++++++++++++
+ tests/test_pesquisa.py                        |  42 +++++++++
+ tests/test_terminal_descoberta.py             |  23 +++++
+ tests/test_web.py                             |  89 ++++++++++++++++++
+ 10 files changed, 544 insertions(+), 117 deletions(-)
