@@ -1150,3 +1150,118 @@ def test_cli_e_voz_herdam_reconvocacao_prova_por_evento_e_inferido(base, capsys,
     via_mcp = asyncio.run(_mcp())
     assert via_mcp["catalisadores"]["eventos"] == ev_voz
     assert via_mcp["fala"] == voz["fala"]
+
+
+def test_aceite_req3_cli_e_resumo_para_voz_herdam_calendario(base, capsys):
+    """Aceite REQ-3: a CLI e a voz usam a mesma seleção do calendário, sem sugerir ordem.
+
+    O reconvocado confirmado entra nos próximos; o inferido fica distinto; cancelado e confirmação
+    sem prova do dia ficam de fora. A lacuna permanece e a fala encerra com «Não é recomendação.».
+    """
+    from datetime import timedelta
+
+    from investir.gestoras import cli as gcli
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.gestoras.catalisadores import modelo
+    from investir.terminal import investigacoes
+
+    ct, cp = base
+    hoje = date.today()
+    dia = hoje + timedelta(days=30)
+    dia_inf = hoje + timedelta(days=50)
+    dia_venc = hoje - timedelta(days=40)
+    br = f"{dia:%d/%m/%Y}"
+
+    def prova(trecho, publicado):
+        url = f"https://dados.cvm.gov.br/doc/aceite249-{abs(hash(trecho))}.txt"
+        sha = artefatos.registrar(cp, url, "cvm", trecho.encode(), "text/plain")
+        ev = evidencia.registrar(ct, EvidenciaEntrada(
+            fonte="cvm", sha256=sha, localizador="p. 1", publicado_em=publicado, as_of=publicado, trecho=trecho,
+        ), cp)
+        assert ev.trecho_conferido and ev.conteudo_sha256 == sha and len(sha) == 64
+        return ev.id, sha
+
+    chave = "ev:empresa:cvm:5410:assembleia:age:aumento-capital-social"
+    age = modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="assembleia",
+        descricao="AGE Aumento de Capital Social", data_inicio=dia, data_fim=dia,
+        precisao="dia", origem="ipe", ref="ipe-cal:AGE-249",
+    )
+    p0, p1, p2 = hoje - timedelta(days=30), hoje - timedelta(days=20), hoje - timedelta(days=10)
+    ev_conv, _ = prova(f"AGE Aumento de Capital Social convocada para {br}", p0)
+    ev_canc, _ = prova("Cancelamento da AGE Aumento de Capital Social", p1)
+    ev_rec, sha_rec = prova(f"AGE Aumento de Capital Social reconvocada para {br}", p2)
+    r0 = gcal.registrar_revisao(
+        ct, age, estado="confirmado", evidencia=ev_conv, autor="teste",
+        evento_chave=chave, publicado_em=p0, versao_fonte="1",
+    )
+    gcal.registrar_revisao(
+        ct, None, estado="invalidado", evidencia=ev_canc, autor="teste",
+        evento_chave=chave, publicado_em=p1, versao_fonte="2", sinal_revisao="cancelamento",
+    )
+    r2 = gcal.registrar_revisao(
+        ct, age, estado="confirmado", evidencia=ev_rec, autor="teste",
+        evento_chave=chave, publicado_em=p2, versao_fonte="3",
+    )
+    id_rec, id_orig = r2["id"], r0["id"]
+    ev_ago, _ = prova(f"AGO 2026 marcada para {br}", p2)
+    ct.execute(
+        """INSERT INTO gc_catalisadores (id, sujeito, ticker, tipo, descricao, data_inicio, data_fim,
+           precisao, origem, regra, evidencia, impacto, medida, substitui, autor, registrado_em)
+           VALUES ('k249ace1e0abcdef','empresa:cvm:5410','WEGE3','resultado','Resultados 3T26 importado',
+           ?,?,'dia','ipe','',?, '', NULL, NULL,'teste','2026-01-01T00:00:00+00:00')""",
+        (dia.isoformat(), dia.isoformat(), ev_ago),
+    )
+    ct.execute(
+        "INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor) VALUES (?,?,?,?,?,?)",
+        ("k249ace1e0abcdef", "2026-01-01T00:00:00+00:00", "confirmado", ev_ago, "", "teste"),
+    )
+    id_inf = gcal.registrar(ct, modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="checagem",
+        descricao="Prazo do falsificador de margem",
+        data_inicio=dia_inf, data_fim=dia_inf, precisao="dia", origem="falsificador",
+        regra="checar_ate:oficina:1:revisao",
+    ), "inferido", None, "teste")
+    gcal.registrar(ct, modelo.Catalisador(
+        sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado",
+        descricao="ITR vencido sem prova",
+        data_inicio=dia_venc, data_fim=dia_venc, precisao="dia", origem="ipe",
+        regra="prazo_regulatorio:cvm_80",
+    ), "inferido", None, "teste")
+    ct.commit()
+
+    assert gcli.main([
+        "catalisadores", "proximos", "--hoje", hoje.isoformat(), "--horizonte", "365", "--limite", "5",
+    ]) == 0
+    prox = json.loads(capsys.readouterr().out)
+    ids = [e["id"] for e in prox["eventos"]]
+    assert ids[0] == id_rec and id_inf in ids
+    assert id_orig not in ids and "k249ace1e0abcdef" not in ids
+    assert all(e["descricao"] != "ITR vencido sem prova" for e in prox["eventos"])
+    por_id = {e["id"]: e for e in prox["eventos"]}
+    assert por_id[id_rec]["estado"] == "confirmado" and por_id[id_rec]["status_exibicao"] == "Confirmado"
+    assert por_id[id_inf]["estado"] == "inferido" and por_id[id_inf]["status_exibicao"] == "Inferido"
+    assert any(e["id"] != id_rec and e["status_exibicao"] == "Vencido, sem confirmação"
+               for e in prox["vencidos_sem_confirmacao"])
+    assert any("não escreve esse dia" in lac["mensagem"] for lac in prox["lacunas"])
+    assert "Resultados 3T26 importado" not in json.dumps(prox["eventos"], ensure_ascii=False)
+
+    assert gcli.main(["catalisadores", "ver", id_rec]) == 0
+    det = json.loads(capsys.readouterr().out)
+    assert det["estado"] == "confirmado"
+    assert det["evidencia_resumo"]["conteudo_sha256"] == sha_rec
+    assert any(r["tipo_transicao"] == "cancelamento" for r in det["historico_revisoes"])
+
+    voz = investigacoes.resumo_para_voz(ct, None, "2000-01-01")
+    ev_voz = voz["catalisadores"]["eventos"]
+    assert [e["id"] for e in ev_voz] == ids
+    assert ev_voz[0]["estado"] == "Confirmado" and ev_voz[0]["fonte"] == "CVM IPE"
+    assert any(e["id"] == id_inf and e["estado"] == "Inferido" for e in ev_voz)
+    assert all(e["estado"] not in ("Invalidado", "Sem prova da data") for e in ev_voz)
+    assert any("não escreve esse dia" in lac["mensagem"] for lac in voz["catalisadores"]["lacunas"])
+    assert any("sem confirmação" in lac["mensagem"] for lac in voz["catalisadores"]["lacunas"])
+    assert len(voz["fala"]) <= 400 and voz["fala"].endswith("Não é recomendação.")
+    assert f"Confirmado {modelo.formatar_intervalo(dia, dia, 'dia')}" in voz["fala"]
+    assert "Lacuna do calendário" in voz["fala"] or "Lacuna:" in voz["fala"]
+    assert "importado" not in voz["fala"]
+    _sem_ordem_voz(voz)

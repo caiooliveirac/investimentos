@@ -424,6 +424,9 @@ def _crescimento(receita: list[F.Fato], ignorados: list[dict], mercado: str, em:
     if pronto is None:
         return _lacuna("crescimento_anual_receita", _motivo_sem_par(receita, ignorados, mercado, na))
     atual, anterior = pronto
+    # MIL e UNIDADE são escalas válidas da DFP, mas não se misturam no mesmo cálculo.
+    if _escala(atual, mercado) != _escala(anterior, mercado):
+        return _lacuna("crescimento_anual_receita", "unidade incompatível", (anterior, atual))
     try:
         valor = crescimento_anual_receita(atual.valor, anterior.valor)
     except DenominadorInvalido:
@@ -462,7 +465,7 @@ def _margem(receita: list[F.Fato], bruto: list[F.Fato], ign_receita: list[dict],
     problema = _problema_medida(lb, mercado, na)
     if problema:
         return _lacuna("margem_bruta_exercicio", problema, (atual, lb))
-    if lb.unidade != atual.unidade:
+    if lb.unidade != atual.unidade or _escala(lb, mercado) != _escala(atual, mercado):
         return _lacuna("margem_bruta_exercicio", "unidade incompatível", (atual, lb))
     try:
         valor = margem_bruta_exercicio(lb.valor, atual.valor)

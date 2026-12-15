@@ -3768,3 +3768,232 @@ def test_catalisadores_ticker_duplicado_nao_troca_emissor_nem_sustenta_tese_alhe
     assert det_weg.status_code == 200
     assert "WEG S.A." in det_weg.text and f'href="/teses/{tid}"' in det_weg.text
     _sem_ordem(html)
+
+
+def test_aceite_req3_painel_catalisadores_e_menu_compartilhado(painel, cliente, chave, home):
+    """Aceite REQ-3: /catalisadores autenticado, menu compartilhado e vínculos sem tese artificial.
+
+    A lista e o detalhe mostram o evento reconvocado (data, CVM IPE ou SEC EDGAR, SHA-256 e histórico),
+    separam Inferido de Vencido, sem confirmação, e não trocam o emissor quando o ticker se repete.
+    O menu de paginas.py só aparece com o sinal de estudo.py: tese vigente na memória íntegra.
+    """
+    import hashlib
+    import re as _re
+
+    from investir import estudo
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.gestoras.catalisadores import modelo
+    from investir.pesquisa import artefatos, banco as pbanco
+    from investir.terminal import banco as tbanco
+    from investir.terminal import evidencia as tev
+    from investir.terminal.modelo import EvidenciaEntrada
+    from investir.teses import oficina as O
+    from investir.teses.modelo import TeseGuiada
+    from investir.web import paginas
+
+    assert cliente.get("/catalisadores").status_code == 403
+    assert cliente.get("/catalisadores", headers=h(token(chave))).status_code == 200
+
+    vazio = painel.get("/catalisadores")
+    assert vazio.status_code == 200
+    assert "Nenhum catalisador registrado ainda" in vazio.text
+    assert "investir-gestoras catalisadores coletar" in vazio.text
+    assert "O menu só mostra Catalisadores quando o calendário abre e há tese acompanhada." in vazio.text
+    assert _nomes_nav(vazio.text) == AREAS_SEM_CAT
+    assert estudo.menu_catalisadores_visivel(home) is False
+    assert all(item[0] != "catalisadores" for item in paginas._areas_nav())
+    _sem_ordem(vazio.text)
+
+    hoje = date(2026, 10, 25)
+    dia = date(2026, 12, 10)
+    ct, cp = tbanco.conectar(), pbanco.conectar()
+    try:
+        gcal.preparar(ct)
+        for linha in (
+            ("cvm:5410", "WEG S.A.", "BR", "BRL", "84429695000111", None, '["WEGE3"]', "Bens Industriais"),
+            ("cvm:99999", "Outra Empresa S.A.", "BR", "BRL", "00000000000199", None, '["WEGE3"]', "Outros"),
+            ("sec:0000789019", "Microsoft", "US", "USD", None, "0000789019", '["MSFT"]', "Software"),
+        ):
+            cp.execute("INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)", linha)
+        cp.commit()
+        ct.execute("INSERT INTO nos (id, tipo, nome, emissor, tickers, criado_em) VALUES (?,?,?,?,?,?)",
+                   ("empresa:cvm:5410", "empresa", "WEG S.A.", "cvm:5410", '["WEGE3"]', "2026-01-01T00:00:00+00:00"))
+        ct.execute("INSERT INTO nos (id, tipo, nome, emissor, tickers, criado_em) VALUES (?,?,?,?,?,?)",
+                   ("empresa:cvm:99999", "empresa", "Outra Empresa S.A.", "cvm:99999", '["WEGE3"]', "2026-01-01T00:00:00+00:00"))
+        ct.execute("INSERT INTO nos (id, tipo, nome, emissor, tickers, criado_em) VALUES (?,?,?,?,?,?)",
+                   ("empresa:sec:0000789019", "empresa", "Microsoft", "sec:0000789019", '["MSFT"]', "2026-01-01T00:00:00+00:00"))
+        ct.execute("INSERT INTO nos (id, tipo, nome, tickers, criado_em) VALUES (?,?,?,?,?)",
+                   ("tema:software-aceite", "tema", "Software", "[]", "2026-01-01T00:00:00+00:00"))
+        ct.execute(
+            "INSERT INTO temas_versoes (tema, n, ts, autor, conteudo, hash) VALUES (?,?,?,?,?,?)",
+            ("tema:software-aceite", 1, "2026-01-01T00:00:00+00:00", "teste", "{}", "ab" * 32),
+        )
+        ct.commit()
+
+        def prova(fonte, trecho):
+            digest = hashlib.sha256(trecho.encode()).hexdigest()[:12]
+            if fonte == "sec":
+                url = f"https://www.sec.gov/Archives/edgar/data/789019/aceite249-{digest}.txt"
+            else:
+                url = f"https://dados.cvm.gov.br/doc/aceite249-{digest}.txt"
+            sha = artefatos.registrar(cp, url, fonte, trecho.encode(), tipo="text/plain")
+            ev = tev.registrar(ct, EvidenciaEntrada(
+                fonte=fonte, sha256=sha, localizador="p. 1", publicado_em=date(2026, 10, 20),
+                as_of=date(2026, 10, 20), trecho=trecho,
+            ), c_pesq=cp)
+            assert ev.trecho_conferido and ev.conteudo_sha256 == sha
+            return ev.id, sha
+
+        chave_ev = "ev:empresa:cvm:5410:assembleia:age:aumento-capital-social"
+        age = modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="assembleia",
+            descricao="AGE Aumento de Capital Social", data_inicio=dia, data_fim=dia,
+            precisao="dia", origem="ipe", ref="ipe-cal:AGE-249",
+        )
+        ev_conv, _ = prova("cvm", "AGE Aumento de Capital Social convocada para 10/12/2026")
+        ev_canc, _ = prova("cvm", "Cancelamento da AGE Aumento de Capital Social")
+        ev_rec, sha_rec = prova("cvm", "AGE Aumento de Capital Social reconvocada para 10/12/2026")
+        r0 = gcal.registrar_revisao(
+            ct, age, estado="confirmado", evidencia=ev_conv, autor="teste",
+            evento_chave=chave_ev, publicado_em=date(2026, 10, 1), versao_fonte="1",
+        )
+        gcal.registrar_revisao(
+            ct, None, estado="invalidado", evidencia=ev_canc, autor="teste",
+            evento_chave=chave_ev, publicado_em=date(2026, 10, 10), versao_fonte="2",
+            sinal_revisao="cancelamento",
+        )
+        r2 = gcal.registrar_revisao(
+            ct, age, estado="confirmado", evidencia=ev_rec, autor="teste",
+            evento_chave=chave_ev, publicado_em=date(2026, 10, 20), versao_fonte="3",
+        )
+        id_rec, id_orig = r2["id"], r0["id"]
+        gcal.vincular(ct, id_rec, "tema:software-aceite", "confirma", "teste")
+        ev_sec, sha_sec = prova("sec", "Form 10-K expected on August 15, 2027.")
+        id_sec = gcal.registrar(ct, modelo.Catalisador(
+            sujeito="empresa:sec:0000789019", ticker="MSFT", tipo="resultado", descricao="10-K 2027",
+            data_inicio=date(2027, 8, 15), data_fim=date(2027, 8, 15), precisao="dia", origem="sec",
+        ), "confirmado", ev_sec, "teste")
+        id_inf = gcal.registrar(ct, modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="checagem",
+            descricao="Prazo do falsificador de margem",
+            data_inicio=date(2027, 6, 30), data_fim=date(2027, 6, 30), precisao="dia",
+            origem="falsificador", regra="checar_ate:oficina:1:revisao",
+        ), "inferido", None, "teste")
+        id_venc = gcal.registrar(ct, modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado",
+            descricao="ITR vencido sem prova nova",
+            data_inicio=date(2026, 1, 15), data_fim=date(2026, 1, 15), precisao="dia", origem="ipe",
+            regra="prazo_regulatorio:cvm_80",
+        ), "inferido", None, "teste")
+        ev_ago, _ = prova("cvm", "AGO 2026 marcada para 10/12/2026")
+        ct.execute(
+            """INSERT INTO gc_catalisadores (id, sujeito, ticker, tipo, descricao, data_inicio, data_fim,
+               precisao, origem, regra, evidencia, impacto, medida, substitui, autor, registrado_em)
+               VALUES ('k249ace1e0abcdef','empresa:cvm:5410','WEGE3','resultado','Resultados 3T26 importado',
+               ?,?,'dia','ipe','',?, '', NULL, NULL,'teste','2026-01-01T00:00:00+00:00')""",
+            (dia.isoformat(), dia.isoformat(), ev_ago),
+        )
+        ct.execute(
+            "INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor) VALUES (?,?,?,?,?,?)",
+            ("k249ace1e0abcdef", "2026-01-01T00:00:00+00:00", "confirmado", ev_ago, "", "teste"),
+        )
+        id_outra = gcal.registrar(ct, modelo.Catalisador(
+            sujeito="empresa:cvm:99999", ticker="WEGE3", tipo="checagem",
+            descricao="Evento da outra empresa",
+            data_inicio=date(2027, 3, 1), data_fim=date(2027, 3, 1), precisao="dia",
+            origem="falsificador", regra="prazo_regulatorio:teste",
+        ), "inferido", None, "teste")
+        ct.commit()
+    finally:
+        ct.close()
+        cp.close()
+
+    assert estudo.menu_catalisadores_visivel(home) is False
+    assert all(item[0] != "catalisadores" for item in paginas._areas_nav())
+    assert _nomes_nav(painel.get("/").text) == AREAS_SEM_CAT
+
+    def _linha(html, cid):
+        return _re.search(rf"<tr>(?:(?!</tr>).)*href=\"/catalisadores/{cid}\"(?:(?!</tr>).)*</tr>", html, _re.S).group(0)
+
+    params = {"hoje": hoje.isoformat(), "janela": "todos"}
+    html = painel.get("/catalisadores", params=params).text
+    assert "AGE Aumento de Capital Social" in html and "10 dez 2026" in html
+    assert "CVM IPE" in html and "SEC EDGAR" in html
+    assert f"SHA-256 {sha_rec[:16]}" in html and f"SHA-256 {sha_sec[:16]}" in html
+    assert "Confirmado" in html and "Inferido" in html and "Vencido, sem confirmação" in html
+    proximos = html[html.index("<h2>Próximos</h2>"):html.index("</section>", html.index("<h2>Próximos</h2>"))]
+    assert f"/catalisadores/{id_rec}" in proximos and f"/catalisadores/{id_sec}" in proximos
+    assert f"/catalisadores/{id_inf}" in proximos
+    assert f"/catalisadores/{id_orig}" not in proximos
+    assert "/catalisadores/k249ace1e0abcdef" not in proximos and f"/catalisadores/{id_venc}" not in proximos
+    linha_rec = _linha(html, id_rec)
+    assert "Confirmado" in linha_rec and "CVM IPE" in linha_rec and "Invalidado" not in linha_rec
+    assert 'href="/explorador/tema/software-aceite"' in linha_rec
+    linha_inf = _linha(html, id_inf)
+    assert "Inferido" in linha_inf and "Confirmado" not in linha_inf
+    linha_venc = _linha(html, id_venc)
+    assert "Vencido, sem confirmação" in linha_venc and "Confirmado" not in linha_venc
+    linha_outra = _linha(html, id_outra)
+    assert "Outra Empresa S.A." in linha_outra and "cvm:99999" in linha_outra
+    assert "WEG S.A." not in linha_outra
+    linha_weg = _linha(html, id_rec)
+    assert "WEG S.A." in linha_weg and "cvm:5410" in linha_weg and 'href="/empresas/WEGE3"' in linha_weg
+    assert 'href="/empresas/MSFT"' in _linha(html, id_sec)
+    _sem_ordem(html)
+
+    det = painel.get(f"/catalisadores/{id_rec}", params=params)
+    assert det.status_code == 200
+    assert "Confirmado" in det.text and "10 dez 2026" in det.text and "CVM IPE" in det.text
+    assert f"SHA-256 {sha_rec[:16]}" in det.text
+    assert "Histórico de revisões" in det.text and "Cancelamento" in det.text
+    sec = painel.get(f"/catalisadores/{id_sec}", params=params)
+    assert sec.status_code == 200 and "SEC EDGAR" in sec.text and f"SHA-256 {sha_sec[:16]}" in sec.text
+    inf = painel.get(f"/catalisadores/{id_inf}", params=params)
+    assert inf.status_code == 200 and "Inferido" in inf.text and "checar_ate:oficina:1:revisao" in inf.text
+
+    c = O.abrir()
+    try:
+        tid = O.criar(c, TeseGuiada(
+            ticker="WEGE3", emissor="cvm:5410", titulo="Tese de acompanhamento", gestora="Casa",
+            resumo="Versão vigente ainda sem prova na memória.", revisar_em=date(2027, 6, 30),
+        ), "teste")
+        atual = O.ultima(c, tid)
+        O.anotar_registro(c, tid, atual["hash"], "registrado", 77, "efetivado")
+    finally:
+        c.close()
+    assert estudo.adocao_catalisadores(home)["adotado"] is False
+    assert "não existe na memória" in estudo.adocao_catalisadores(home)["motivo"]
+    assert estudo.menu_catalisadores_visivel(home) is False
+    assert all(item[0] != "catalisadores" for item in paginas._areas_nav())
+    assert _nomes_nav(painel.get("/catalisadores", params=params).text) == AREAS_SEM_CAT
+
+    certo = _evento_memoria(tid, atual["hash"])
+    c = O.abrir()
+    try:
+        O.anotar_registro(c, tid, atual["hash"], "registrado", certo, "efetivado")
+    finally:
+        c.close()
+    ct = tbanco.conectar()
+    try:
+        gcal.vincular(ct, id_rec, f"oficina:{tid}", "gatilho", "teste")
+        gcal.vincular(ct, id_outra, f"oficina:{tid}", "gatilho", "teste")
+        gcal.vincular(ct, id_sec, "oficina:99999", "gatilho", "teste")
+    finally:
+        ct.close()
+
+    assert estudo.adocao_catalisadores(home)["adotado"] is True
+    assert estudo.menu_catalisadores_visivel(home) is True
+    assert any(item[0] == "catalisadores" for item in paginas._areas_nav())
+    html = painel.get("/catalisadores", params=params).text
+    assert _nomes_nav(html) == AREAS_COM_CAT
+    assert f'href="/teses/{tid}"' in _linha(html, id_rec)
+    linha_outra = _linha(html, id_outra)
+    assert f'href="/teses/{tid}"' not in linha_outra and "vínculo não sustentado" in linha_outra
+    assert "Outra Empresa S.A." in linha_outra and "WEG S.A." not in linha_outra
+    assert 'href="/teses/99999"' not in html and "vínculo não sustentado" in _linha(html, id_sec)
+    _sem_ordem(html)
+
+    aut = cliente.get("/catalisadores", headers=h(token(chave)), params=params)
+    assert aut.status_code == 200 and "AGE Aumento de Capital Social" in aut.text
+    assert _nomes_nav(aut.text) == AREAS_COM_CAT
+    assert cliente.get("/catalisadores").status_code == 403
