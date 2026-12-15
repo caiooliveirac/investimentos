@@ -1760,14 +1760,15 @@ def correspondencia_assembleia(
     perfil = _perfil_texto_evento(f"{descricao}\n{trecho_agenda}", evento_chave=evento_chave)
     if perfil["categoria"] != "assembleia" or perfil["subtipos"] != {subtipo}:
         return None
-    codigos = _codigos_assembleia(f"{descricao}\n{trecho_agenda}")
+    codigos_documentados = _codigos_assembleia(trecho_agenda)
+    codigos = codigos_documentados | _codigos_assembleia(descricao)
     mesmo_dia = dia is not None and dia == dia_civil
-    if codigo and codigo in codigos:
+    if codigo and codigo in codigos_documentados:
         if len(codigos) > 1 or (dia is not None and dia_civil is not None and not mesmo_dia):
             return "conflito_codigo"
         return "codigo"
     if mesmo_dia:
-        return "conflito_data" if len(codigos) > 1 or (codigo and codigos) else "data"
+        return "conflito_data" if len(codigos) > 1 or (codigo and codigos and codigo not in codigos) else "data"
     return None
 
 
