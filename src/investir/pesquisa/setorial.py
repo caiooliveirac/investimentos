@@ -29,7 +29,7 @@ VERSAO = "piloto-software-1"
 SETOR = "software"
 DIAS_VALIDADE = 548
 UNIDADE = "percentual"
-DIAS_ANUAL_MIN, DIAS_ANUAL_MAX = 364, 371
+DIAS_SEMANAS_ANUAIS = (364, 371)  # 52 e 53 semanas exatas; nenhum outro comprimento prova exercício anual
 PERIODO_FISCAL = "exercicio_anual_12_meses"
 
 OPERACOES = frozenset({"crescimento_anual_receita", "margem_bruta_exercicio"})
@@ -79,7 +79,7 @@ def _exigir_finitos(*valores: float) -> None:
 
 LIMITACOES = (
     "Consolidação: usa só o demonstrativo consolidado (DFP _con ou companyfacts da entidade) e não separa controlada nem combinação de negócios.",
-    "Calendário fiscal: exige dois exercícios de 12 meses com início e fim deslocados em um ano; mudança de fim de exercício não é ajustada.",
+    "Calendário fiscal: exige exercício de 12 meses civis exatos (fim na véspera do aniversário do início) ou de 52/53 semanas exatas (364/371 dias), e par de exercícios consecutivos sem lacuna nem sobreposição; mudança de calendário ou de fim de exercício não é ajustada.",
     "Aquisições: o crescimento da receita consolidada inclui aquisições e não mede crescimento orgânico.",
     "Reconhecimento de receita: a conta da DRE ou a tag de receita e GrossProfit não descreve a política de reconhecimento.",
     "Receita recorrente exige dado próprio; não é derivada da receita consolidada.",
@@ -437,7 +437,7 @@ def _crescimento(receita: list[F.Fato], ignorados: list[dict], mercado: str, em:
     metodo = (f"crescimento_anual_receita({_num(atual.valor)}, {_num(anterior.valor)}) "
               f"= {_num(atual.valor)}/{_num(anterior.valor)} - 1 = {_num(valor)}")
     return _calculado("crescimento_anual_receita", valor, metodo, fatos, validade, em, {
-        "inicio": atual.inicio, "fim": atual.fim,
+        "inicio": atual.inicio, "fim": atual.fim, "calendario": _calendario_anual(atual),
         "anterior": {"inicio": anterior.inicio, "fim": anterior.fim},
     })
 
@@ -477,7 +477,7 @@ def _margem(receita: list[F.Fato], bruto: list[F.Fato], ign_receita: list[dict],
     metodo = (f"margem_bruta_exercicio({_num(lb.valor)}, {_num(atual.valor)}) "
               f"= {_num(lb.valor)}/{_num(atual.valor)} = {_num(valor)}")
     return _calculado("margem_bruta_exercicio", valor, metodo, fatos, validade, em, {
-        "inicio": atual.inicio, "fim": atual.fim,
+        "inicio": atual.inicio, "fim": atual.fim, "calendario": _calendario_anual(atual),
     })
 
 
@@ -527,39 +527,63 @@ def _motivo_sem_anual(fatos: list[F.Fato], mercado: str, na: frozenset = frozens
     return _problema_medida(ultimo, mercado, na) or "cobertura insuficiente"
 
 
-def _dias_anuais(fato: F.Fato) -> tuple[date, date] | None:
-    """Intervalo real do fato se for exercício anual (364 a 371 dias inclusivos); senão None."""
+def _intervalo(fato: F.Fato) -> tuple[date, date] | None:
     try:
         ini, fim = date.fromisoformat(fato.inicio or ""), date.fromisoformat(fato.fim or "")
     except (TypeError, ValueError):
         return None
-    if ini > fim or not DIAS_ANUAL_MIN <= (fim - ini).days + 1 <= DIAS_ANUAL_MAX:
+    return (ini, fim) if ini <= fim else None
+
+
+def _aniversario(dia: date) -> date:
+    """Mesmo dia civil um ano depois; 29/02 aniversaria em 01/03 no ano não bissexto."""
+    try:
+        return dia.replace(year=dia.year + 1)
+    except ValueError:
+        return date(dia.year + 1, 3, 1)
+
+
+def _calendario_anual(fato: F.Fato) -> str | None:
+    """Como o intervalo prova ser exercício anual; durações entre 365 e 370 dias não provam nada.
+
+    `meses_civis`: 12 meses exatos, do início à véspera do seu aniversário (2023-03-01 a
+    2024-02-29, com o dia bissexto dentro; um fim em 2024-02-28 para esse início não
+    fecha 12 meses porque deixa o 29/02 de fora). `semanas`: 364 ou 371 dias
+    exatos (52/53 semanas). Qualquer outro comprimento é período incompatível.
+    """
+    intervalo = _intervalo(fato)
+    if intervalo is None:
         return None
-    return ini, fim
+    ini, fim = intervalo
+    if fim + timedelta(days=1) == _aniversario(ini):
+        return "meses_civis"
+    if (fim - ini).days + 1 in DIAS_SEMANAS_ANUAIS:
+        return "semanas"
+    return None
+
+
+def _dias_anuais(fato: F.Fato) -> tuple[date, date] | None:
+    """Intervalo real do fato se for exercício anual comprovado; senão None."""
+    return _intervalo(fato) if _calendario_anual(fato) else None
 
 
 def _anual(fato: F.Fato) -> bool:
-    return _dias_anuais(fato) is not None
+    return _calendario_anual(fato) is not None
 
 
 def _comparavel(atual: F.Fato, anterior: F.Fato) -> bool:
-    if not _anual(atual) or not _anual(anterior):
-        return False
-    ini_a, fim_a = _dias_anuais(atual)
-    ini_b, fim_b = _dias_anuais(anterior)
-    if fim_b >= ini_a:
-        return False
-    if ini_b == _um_ano_antes(ini_a) and fim_b == _um_ano_antes(fim_a):
-        return True
-    # calendário de 52/53 semanas: exercícios consecutivos, sem lacuna nem sobreposição
-    return (ini_a - fim_b).days == 1
+    """Exercícios consecutivos do mesmo calendário, encostados sem lacuna nem sobreposição.
 
-
-def _um_ano_antes(dia: date) -> date:
-    try:
-        return dia.replace(year=dia.year - 1)
-    except ValueError:
-        return dia.replace(year=dia.year - 1, day=28)
+    A adjacência (`fim anterior + 1 dia == início atual`) vale para os dois calendários e
+    substitui o deslocamento de datas em um ano, que na virada bissexta aceitava um par
+    com um dia descoberto. Par misto (meses civis × semanas) é mudança de calendário.
+    """
+    cal_a, cal_b = _calendario_anual(atual), _calendario_anual(anterior)
+    if cal_a is None or cal_a != cal_b:
+        return False
+    ini_a, _ = _dias_anuais(atual)
+    _, fim_b = _dias_anuais(anterior)
+    return fim_b + timedelta(days=1) == ini_a
 
 
 def _problema_medida(fato: F.Fato, mercado: str, na: frozenset = frozenset()) -> str | None:
@@ -639,7 +663,8 @@ def _calculado(ind: str, valor: float, metodo: str, fatos: tuple[F.Fato, ...], v
 def _periodo(ind: str, fatos: tuple[F.Fato, ...]) -> dict | None:
     if ind == "crescimento_anual_receita" and len(fatos) == 2:
         anterior, atual = fatos
-        return {"inicio": atual.inicio, "fim": atual.fim, "anterior": {"inicio": anterior.inicio, "fim": anterior.fim}}
+        return {"inicio": atual.inicio, "fim": atual.fim, "calendario": _calendario_anual(atual),
+                "anterior": {"inicio": anterior.inicio, "fim": anterior.fim}}
     if fatos:
-        return {"inicio": fatos[0].inicio, "fim": fatos[0].fim}
+        return {"inicio": fatos[0].inicio, "fim": fatos[0].fim, "calendario": _calendario_anual(fatos[0])}
     return None

@@ -2039,3 +2039,45 @@ def test_piloto_aceita_calendario_52_53_semanas(c):
     # lacuna entre os exercícios: recusa
     _par_datas(c, "cvm:91702", "2024-01-01", "2024-12-29", "2025-01-10", "2026-01-04")
     assert _ind(setorial.avaliar(c, "cvm:91702", date(2026, 6, 30)), "crescimento_anual_receita")["estado"] == "lacuna"
+
+
+def test_piloto_recusa_par_deslocado_com_dia_bissexto_descoberto(c):
+    # As datas deslocadas em um ano (2023-03-01→2024-02-28 contra 2024-03-01→2025-02-28)
+    # deixam 2024-02-29 fora dos dois exercícios: o anterior não fecha 12 meses civis.
+    _par_datas(c, "cvm:91801", "2023-03-01", "2024-02-28", "2024-03-01", "2025-02-28")
+    leitura = setorial.avaliar(c, "cvm:91801", _EM_PILOTO)
+    cres = _ind(leitura, "crescimento_anual_receita")
+    assert cres["estado"] == "lacuna" and cres["valor"] is None and cres["motivo"] == "período incompatível"
+    # O exercício atual sozinho fecha 12 meses, então a margem ainda calcula.
+    assert _ind(leitura, "margem_bruta_exercicio")["estado"] == "calculado"
+    # Com o dia bissexto dentro do exercício anterior, o par encosta e calcula.
+    _par_datas(c, "cvm:91802", "2023-03-01", "2024-02-29", "2024-03-01", "2025-02-28")
+    cres = _ind(setorial.avaliar(c, "cvm:91802", _EM_PILOTO), "crescimento_anual_receita")
+    assert cres["estado"] == "calculado" and cres["valor"] == pytest.approx(0.1)
+    assert cres["periodo"]["calendario"] == "meses_civis"
+
+
+@pytest.mark.parametrize("ini_a,fim_a,ini_b,fim_b", [
+    # 367 e 370 dias adjacentes: dentro da antiga faixa 364–371, mas nem 12 meses civis nem semanas exatas
+    ("2023-01-01", "2024-01-02", "2024-01-03", "2025-01-06"),
+    # Início em 02/01 nos dois anos: 364 dias num ano comum e 365 no bissexto; o dia 01/01/2024 fica descoberto
+    ("2023-01-02", "2023-12-31", "2024-01-02", "2024-12-31"),
+])
+def test_piloto_recusa_duracao_intermediaria_adjacente(c, ini_a, fim_a, ini_b, fim_b):
+    emissor = "cvm:9181" + ini_a[-2:] + fim_b[-2:]
+    _par_datas(c, emissor, ini_a, fim_a, ini_b, fim_b)
+    leitura = setorial.avaliar(c, emissor, _EM_PILOTO)
+    cres = _ind(leitura, "crescimento_anual_receita")
+    assert cres["estado"] == "lacuna" and cres["valor"] is None and cres["motivo"] == "período incompatível"
+    margem = _ind(leitura, "margem_bruta_exercicio")
+    assert margem["estado"] == "lacuna" and margem["valor"] is None and margem["motivo"] == "período incompatível"
+
+
+def test_piloto_recusa_par_misto_meses_civis_e_semanas(c):
+    # Anterior de 12 meses civis e atual de 52 semanas, adjacentes: mudança de calendário não é ajustada.
+    _par_datas(c, "cvm:91821", "2023-01-01", "2023-12-31", "2024-01-01", "2024-12-29")
+    leitura = setorial.avaliar(c, "cvm:91821", _EM_PILOTO)
+    cres = _ind(leitura, "crescimento_anual_receita")
+    assert cres["estado"] == "lacuna" and cres["valor"] is None and cres["motivo"] == "período incompatível"
+    margem = _ind(leitura, "margem_bruta_exercicio")
+    assert margem["estado"] == "calculado" and margem["periodo"]["calendario"] == "semanas"

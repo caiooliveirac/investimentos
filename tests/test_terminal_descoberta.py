@@ -501,6 +501,29 @@ def test_piloto_software_na_investigacao_completa_sem_modelo(mundo):
     assert any("data.sec.gov" in r["url"] and "CIK0000789019" in r["url"] for r in saida["referencias_publicas"])
 
 
+def test_piloto_sem_pesquisa_sqlite_gera_lacuna_por_indicador(mundo, monkeypatch):
+    from types import SimpleNamespace
+
+    from investir.terminal.modelo import Candidato, Motivo
+
+    c, cp, cf, _ = mundo
+    monkeypatch.setattr(agentes, "_classificacao_de",
+                        lambda _c, _cand: ("software", "Fundamentus Programas e Serviços"))
+    cand = Candidato(id="cvm:90001", ticker="SOFT3", nome="Software Artificial S.A.", pais="BR", pontos=1,
+                     motivos=[Motivo(criterio="setor", detalhe="x", pontos=1)])
+    consulta = SimpleNamespace(setores=["software"])
+    saida = agentes.setorial(c, None, [cand], consulta, EM, "inv:teste")
+    perguntas = [l.pergunta for l in saida["lacunas"]]
+    # Uma lacuna por KPI com o motivo do piloto, e nenhuma lacuna coletiva "Indicadores de software".
+    assert any(p.startswith("Crescimento anual da receita de SOFT3") and "cobertura insuficiente" in p for p in perguntas)
+    assert any(p.startswith("Margem bruta do exercício de SOFT3") and "cobertura insuficiente" in p for p in perguntas)
+    assert not any(p.startswith("Indicadores de software de SOFT3") for p in perguntas)
+    assert saida["afirmacoes"] == []
+    itens = saida["etapa"]["candidatos"]
+    assert itens and itens[0]["aplicado"] is True
+    assert [i["estado"] for i in itens[0]["leitura"]["indicadores"]] == ["lacuna", "lacuna"]
+
+
 def test_resultado_tem_nao_e_recomendacao_e_fala_curta(mundo):
     c, cp, cf, _ = mundo
     r = investigacoes.iniciar(cf, c, cp, "fornecedores de Gamma GPU " + "x" * 300, em=EM)
