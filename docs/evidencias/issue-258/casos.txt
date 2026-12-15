@@ -1,0 +1,14 @@
+uv run python — operações depois da correção (SHA 7f94716)
+
+crescimento 1100/1000: 0.10000000000000009 finito=True texto_percentual=10.0
+crescimento 1e308/1e-10: NumeroNaoFinito (número não finito)
+crescimento -1e308/1e-10: NumeroNaoFinito (número não finito)
+margem 1e308/1e-10: NumeroNaoFinito (número não finito)
+margem -1e308/1e-10: NumeroNaoFinito (número não finito)
+crescimento 10**400/1: NumeroNaoFinito (número não finito)
+margem -(10**400)/1: NumeroNaoFinito (número não finito)
+crescimento 10**307/1e-10: NumeroNaoFinito (número não finito)
+crescimento 1e308/2: 5e+307 finito=True texto_percentual=inf
+
+O último caso continua finito: o quociente cabe em float. O texto do KPI
+(`valor * 100`) é que estoura e imprime inf. Não é o defeito desta issue.

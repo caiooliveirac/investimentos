@@ -10,6 +10,8 @@ Indicadores do piloto:
 
 Os dois usam fatos consolidados conhecidos na data de corte (publicação e fim do
 período até a data; versão de documento posterior à data-base fica de fora).
+Entradas finitas cujo quociente não cabe em float (inf, nan ou OverflowError)
+viram lacuna só daquele indicador.
 Outro setor não é calculado.
 """
 
@@ -52,7 +54,7 @@ class DenominadorInvalido(ValueError):
 
 
 class NumeroNaoFinito(ValueError):
-    """Entrada que não é um número finito."""
+    """Entrada ou quociente que não cabe em float finito."""
 
 
 def crescimento_anual_receita(atual: float, anterior: float) -> float:
@@ -60,7 +62,13 @@ def crescimento_anual_receita(atual: float, anterior: float) -> float:
     _exigir_finitos(atual, anterior)
     if anterior <= 0:
         raise DenominadorInvalido("denominador inválido")
-    return atual / anterior - 1.0
+    try:
+        resultado = atual / anterior - 1.0
+    except OverflowError as exc:
+        raise NumeroNaoFinito("número não finito") from exc
+    if not _eh_finito(resultado):
+        raise NumeroNaoFinito("número não finito")
+    return resultado
 
 
 def margem_bruta_exercicio(lucro_bruto: float, receita: float) -> float:
@@ -68,12 +76,26 @@ def margem_bruta_exercicio(lucro_bruto: float, receita: float) -> float:
     _exigir_finitos(lucro_bruto, receita)
     if receita <= 0:
         raise DenominadorInvalido("denominador inválido")
-    return lucro_bruto / receita
+    try:
+        resultado = lucro_bruto / receita
+    except OverflowError as exc:
+        raise NumeroNaoFinito("número não finito") from exc
+    if not _eh_finito(resultado):
+        raise NumeroNaoFinito("número não finito")
+    return resultado
+
+
+def _eh_finito(valor) -> bool:
+    """False para inf, nan e inteiro que não converte para float."""
+    try:
+        return math.isfinite(valor)
+    except OverflowError:
+        return False
 
 
 def _exigir_finitos(*valores: float) -> None:
     for v in valores:
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not _eh_finito(v):
             raise NumeroNaoFinito("número não finito")
 
 
@@ -427,14 +449,15 @@ def _crescimento(receita: list[F.Fato], ignorados: list[dict], mercado: str, em:
     # MIL e UNIDADE são escalas válidas da DFP, mas não se misturam no mesmo cálculo.
     if _escala(atual, mercado) != _escala(anterior, mercado):
         return _lacuna("crescimento_anual_receita", "unidade incompatível", (anterior, atual))
+    fatos = (anterior, atual)
     try:
         valor = crescimento_anual_receita(atual.valor, anterior.valor)
     except DenominadorInvalido:
-        return _lacuna("crescimento_anual_receita", "denominador inválido", (anterior, atual))
-    except NumeroNaoFinito:
-        return _lacuna("crescimento_anual_receita", "número não finito", (anterior, atual))
+        return _lacuna("crescimento_anual_receita", "denominador inválido", fatos)
+    except (NumeroNaoFinito, OverflowError):
+        return _lacuna("crescimento_anual_receita", "número não finito", fatos,
+                       _validade(max(atual.publicado_em, anterior.publicado_em), em))
     validade = _validade(max(atual.publicado_em, anterior.publicado_em), em)
-    fatos = (anterior, atual)
     if validade["vencida"]:
         return _lacuna("crescimento_anual_receita", "validade vencida", fatos, validade)
     metodo = (f"crescimento_anual_receita({_num(atual.valor)}, {_num(anterior.valor)}) "
@@ -467,12 +490,14 @@ def _margem(receita: list[F.Fato], bruto: list[F.Fato], ign_receita: list[dict],
         return _lacuna("margem_bruta_exercicio", problema, (atual, lb))
     if lb.unidade != atual.unidade or _escala(lb, mercado) != _escala(atual, mercado):
         return _lacuna("margem_bruta_exercicio", "unidade incompatível", (atual, lb))
+    fatos_medida = (lb, atual)
     try:
         valor = margem_bruta_exercicio(lb.valor, atual.valor)
     except DenominadorInvalido:
-        return _lacuna("margem_bruta_exercicio", "denominador inválido", (lb, atual))
-    except NumeroNaoFinito:
-        return _lacuna("margem_bruta_exercicio", "número não finito", (lb, atual))
+        return _lacuna("margem_bruta_exercicio", "denominador inválido", fatos_medida)
+    except (NumeroNaoFinito, OverflowError):
+        return _lacuna("margem_bruta_exercicio", "número não finito", fatos_medida,
+                       _validade(max(atual.publicado_em, lb.publicado_em), em))
     validade = _validade(max(atual.publicado_em, lb.publicado_em), em)
     fatos = (atual, lb)
     if validade["vencida"]:
@@ -590,7 +615,7 @@ def _comparavel(atual: F.Fato, anterior: F.Fato) -> bool:
 
 
 def _problema_medida(fato: F.Fato, mercado: str, na: frozenset = frozenset()) -> str | None:
-    if isinstance(fato.valor, bool) or not isinstance(fato.valor, (int, float)) or not math.isfinite(fato.valor):
+    if isinstance(fato.valor, bool) or not isinstance(fato.valor, (int, float)) or not _eh_finito(fato.valor):
         return "número não finito"
     if fato.artefato in na:
         return "período incompatível"

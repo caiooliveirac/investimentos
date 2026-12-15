@@ -401,12 +401,13 @@ def test_agente_planejado_vira_lacuna(mundo):
     assert agentes.AGENTES["setorial"].implementado
 
 
-def _fatos_software(cp, emissor, unidade, documento, localizador, origem_rec, origem_lb):
+def _fatos_software(cp, emissor, unidade, documento, localizador, origem_rec, origem_lb,
+                    pares=((2024, 1000.0, 600.0), (2025, 1100.0, 660.0))):
     sha = artefatos.registrar(cp, f"https://exemplo.invalid/piloto/{emissor}", "cvm" if emissor.startswith("cvm:") else "sec",
                               f"fatos {emissor}".encode())
     pub = "2026-03-20"
     linhas = []
-    for ano, receita, bruto in ((2024, 1000.0, 600.0), (2025, 1100.0, 660.0)):
+    for ano, receita, bruto in pares:
         base = {"emissor": emissor, "unidade": unidade, "publicado_em": pub, "documento": documento, "artefato": sha,
                 "inicio": f"{ano}-01-01", "fim": f"{ano}-12-31"}
         linhas.append(base | {"conceito": "receita", "valor": receita, "localizador": localizador("3.01", ano),
@@ -499,6 +500,137 @@ def test_piloto_software_na_investigacao_completa_sem_modelo(mundo):
     assert {r["ticker"] for r in saida["referencias_publicas"]} == {"TOTS3", "MSFT"}
     assert any("dados.cvm.gov.br" in r["url"] and "dfp_cia_aberta_2025" in r["url"] for r in saida["referencias_publicas"])
     assert any("data.sec.gov" in r["url"] and "CIK0000789019" in r["url"] for r in saida["referencias_publicas"])
+
+
+def test_investigacao_quociente_fora_da_faixa_vira_lacuna_sem_derrubar_o_desk(mundo):
+    """Fatos finitos cujo quociente estoura float: a investigação conclui e só o indicador afetado vira lacuna."""
+    from pydantic import ValidationError
+
+    c, cp, cf, _ = mundo
+    br = [l for l in UNIVERSO if l["pais"] == "BR"] + [
+        {"pais": "BR", "id": "cvm:90001", "ticker": "SOFT3", "nome": "Software Artificial S.A.",
+         "mercado_setor": "Programas e Serviços", "receita": 1.1e9, "moeda": "BRL", "liquidez_brl": 5e6},
+        {"pais": "BR", "id": "cvm:90021", "ticker": "CRESC3", "nome": "Crescimento Estourado S.A.",
+         "mercado_setor": "Programas e Serviços", "receita": 1.1e9, "moeda": "BRL", "liquidez_brl": 5e6},
+        {"pais": "BR", "id": "cvm:90022", "ticker": "MARG3", "nome": "Margem Estourada S.A.",
+         "mercado_setor": "Programas e Serviços", "receita": 1.1e9, "moeda": "BRL", "liquidez_brl": 5e6},
+        {"pais": "BR", "id": "cvm:90002", "ticker": "AMPL3", "nome": "Comunicacao Ampla S.A.",
+         "cvm_setor": "Comunicação e Informática", "receita": 8e8, "moeda": "BRL", "liquidez_brl": 3e6},
+    ]
+    universo.carregar(c, "BR", br, "fixture software overflow")
+
+    def loc_br(conta, ano):
+        return (f"dfp_cia_aberta_DRE_con_{ano}.csv; CD_CONTA={conta}; DS_CONTA=Conta; "
+                f"ORDEM_EXERC=ULTIMO; VL_CONTA=1.0 MIL")
+
+    _fatos_software(cp, "cvm:90001", "BRL", "DFP 2025-12-31 v1 id 90001", loc_br, "DRE:3.01", "DRE:3.03")
+    _fatos_software(cp, "cvm:90021", "BRL", "DFP 2025-12-31 v1 id 90021", loc_br, "DRE:3.01", "DRE:3.03",
+                    pares=((2024, 1e-10, 1e-10), (2025, 1e308, 5e307)))
+    _fatos_software(cp, "cvm:90022", "BRL", "DFP 2025-12-31 v1 id 90022", loc_br, "DRE:3.01", "DRE:3.03",
+                    pares=((2024, 1000.0, 600.0), (2025, 1e-10, 1e308)))
+
+    pedido = investigacoes.iniciar(cf, c, cp, "empresas de software", profundidade="completa", em=EM)
+    try:
+        investigacoes.trabalhar(cf=cf, c=c, cp=cp, em=EM)
+    except ValidationError as exc:
+        raise AssertionError(f"investigação encerrou com ValidationError: {exc}") from exc
+    assert _estados(c, pedido["id"])[-1] == "concluida"
+    st = investigacoes.status(c, pedido["id"])
+    assert st["estado"] == "concluida"
+    assert all(e["erro"] is None for e in st["etapas"])
+    res = investigacoes.resultado(c, pedido["id"])
+    assert res is not None
+    assert {x["ticker"] for x in res["candidatos"]} >= {"SOFT3", "CRESC3", "MARG3", "AMPL3"}
+
+    def kpis(ticker):
+        return [a for a in res["afirmacoes"] if a["tipo"] == "calculo" and a["texto"].startswith(f"{ticker}:")]
+
+    soft = kpis("SOFT3")
+    assert sorted(round(a["valor"], 6) for a in soft) == [0.1, 0.6]
+    cresc = kpis("CRESC3")
+    assert len(cresc) == 1 and "margem bruta" in cresc[0]["texto"] and cresc[0]["valor"] == pytest.approx(0.5)
+    marg = kpis("MARG3")
+    assert len(marg) == 1 and "crescimento anual" in marg[0]["texto"]
+    assert marg[0]["valor"] == pytest.approx(1e-10 / 1000.0 - 1.0)
+    assert not any(a["texto"].startswith("CRESC3: crescimento") for a in res["afirmacoes"])
+    assert not any(a["texto"].startswith("MARG3: margem") for a in res["afirmacoes"])
+    perguntas = [l["pergunta"] for l in res["lacunas"]]
+    assert any(p.startswith("Crescimento anual da receita de CRESC3") and "número não finito" in p for p in perguntas)
+    assert any(p.startswith("Margem bruta do exercício de MARG3") and "número não finito" in p for p in perguntas)
+    assert not any(p.startswith("Crescimento anual da receita de SOFT3") for p in perguntas)
+    assert not any(p.startswith("Margem bruta do exercício de SOFT3") for p in perguntas)
+    assert any("AMPL3" in p and "classificação não sustentada" in p for p in perguntas)
+    lac_cresc = next(l for l in res["lacunas"] if l["pergunta"].startswith("Crescimento anual da receita de CRESC3"))
+    assert "Validade: válido até 2027-09-19" in lac_cresc["por_que_importa"]
+    assert "Documentos:" in lac_cresc["por_que_importa"] and "DFP 2025-12-31 v1 id 90021" in lac_cresc["por_que_importa"]
+    assert c.execute("SELECT COUNT(*) FROM chamadas_modelo").fetchone()[0] == 0
+
+
+def test_agente_setorial_nao_entrega_valor_nao_finito_nem_mascara_contrato(mundo, monkeypatch):
+    from types import SimpleNamespace
+
+    from pydantic import ValidationError
+
+    from investir.terminal.modelo import Candidato, Motivo
+
+    c, cp, cf, _ = mundo
+    monkeypatch.setattr(agentes, "_classificacao_de",
+                        lambda _c, _cand: ("software", "Fundamentus Programas e Serviços"))
+
+    def loc(conta, ano):
+        return (f"dfp_cia_aberta_DRE_con_{ano}.csv; CD_CONTA={conta}; DS_CONTA=Conta; "
+                f"ORDEM_EXERC=ULTIMO; VL_CONTA=1.0 MIL")
+
+    _fatos_software(cp, "cvm:90001", "BRL", "DFP 2025-12-31 v1 id 90001", loc, "DRE:3.01", "DRE:3.03")
+    fid = cp.execute(
+        "SELECT id FROM fatos WHERE emissor=? AND conceito='lucro_bruto' AND fim='2025-12-31'",
+        ("cvm:90001",)).fetchone()["id"]
+    fato = cp.execute("SELECT * FROM fatos WHERE id=?", (fid,)).fetchone()
+    sha = "a" * 64
+    ref = {"fato": fid, "conceito": "lucro_bruto", "valor": fato["valor"], "unidade": "BRL",
+           "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-03-20",
+           "documento": fato["documento"], "artefato": fato["artefato"], "localizador": fato["localizador"]}
+    periodo = {"inicio": "2025-01-01", "fim": "2025-12-31", "calendario": "meses_civis"}
+    validade = {"regra": "dias_apos_publicacao", "dias": 548, "publicado_em": "2026-03-20",
+                "valido_ate": "2027-09-19", "vencida": False}
+    cand = Candidato(id="cvm:90001", ticker="SOFT3", nome="Software Artificial S.A.", pais="BR", pontos=1,
+                     motivos=[Motivo(criterio="setor", detalhe="x", pontos=1)])
+    consulta = SimpleNamespace(setores=["software"])
+
+    def indicador(ind_id, valor, metodo, entradas=sha):
+        return {"id": ind_id, "estado": "calculado", "valor": valor, "unidade": "percentual", "motivo": None,
+                "metodo": metodo, "entradas_sha": entradas, "fato_ids": [fid], "fatos": [dict(ref)],
+                "periodo": dict(periodo), "validade": dict(validade)}
+
+    def avaliar_estouro(*_a, **_k):
+        return {"indicadores": [
+            indicador("crescimento_anual_receita", float("inf"), "crescimento_anual_receita(1e308, 1e-10) = inf"),
+            indicador("margem_bruta_exercicio", 0.6, "margem_bruta_exercicio(660, 1100) = 660/1100 = 0.6"),
+        ]}
+
+    monkeypatch.setattr("investir.pesquisa.setorial.avaliar", avaliar_estouro)
+    saida = agentes.setorial(c, cp, [cand], consulta, EM, "inv:teste")
+    assert len(saida["afirmacoes"]) == 1
+    assert saida["afirmacoes"][0].valor == pytest.approx(0.6)
+    assert "margem bruta" in saida["afirmacoes"][0].texto
+    assert any(l.pergunta.startswith("Crescimento anual da receita de SOFT3") and "número não finito" in l.pergunta
+               for l in saida["lacunas"])
+    recusado = saida["etapa"]["candidatos"][0]["leitura"]["indicadores"][0]
+    assert recusado["estado"] == "lacuna" and recusado["valor"] is None and recusado["motivo"] == "número não finito"
+
+    def avaliar_contrato(*_a, **_k):
+        return {"indicadores": [indicador("crescimento_anual_receita", 0.1, None, entradas=None)]}
+
+    monkeypatch.setattr("investir.pesquisa.setorial.avaliar", avaliar_contrato)
+    with pytest.raises(ValidationError):
+        agentes.setorial(c, cp, [cand], consulta, EM, "inv:teste")
+
+    def avaliar_tipo(*_a, **_k):
+        return {"indicadores": [indicador("crescimento_anual_receita", "nao-e-numero", "metodo qualquer")]}
+
+    monkeypatch.setattr("investir.pesquisa.setorial.avaliar", avaliar_tipo)
+    with pytest.raises(ValueError):
+        agentes.setorial(c, cp, [cand], consulta, EM, "inv:teste")
 
 
 def test_piloto_sem_pesquisa_sqlite_gera_lacuna_por_indicador(mundo, monkeypatch):

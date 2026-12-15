@@ -1,0 +1,4 @@
+git diff --check: ok
+Segredos/dados locais: 829 arquivos; 0 ocorrências.
+EXIT:0
+DIFF_CHECK:0
