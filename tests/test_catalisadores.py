@@ -3123,8 +3123,8 @@ def test_req3_filtro_por_identidade_explicita_nao_mistura_emissores_mesmo_ticker
 
 @pytest.mark.parametrize("via", ["ipe", "m7_cvm", "m7_sec"])
 @pytest.mark.parametrize("caso", [
-    "data_civil", "sem_identidade", "id_conflitante", "id_especifico", "ambiguo",
-    "mesmo_dia_codigo", "mesmo_dia_sem_codigo", "codigo_so_na_descricao",
+    "data_civil", "data_no_titulo", "sem_identidade", "id_conflitante", "id_especifico", "ambiguo",
+    "mesmo_dia_codigo", "mesmo_dia_sem_codigo", "codigo_so_na_descricao", "codigo_em_confirmacao",
 ])
 def test_reconciliacao_prova_identidade_da_assembleia(env_cat, capsys, monkeypatch, via, caso):
     from investir.gestoras.catalisadores import comandos
@@ -3143,18 +3143,22 @@ def test_reconciliacao_prova_identidade_da_assembleia(env_cat, capsys, monkeypat
             nome, dia = prefixo.split(",")[0], dia_a
         texto = f"{nome} marcada para {dia.isoformat()}"
         prova_agenda = texto
-        if caso == "codigo_so_na_descricao":
+        if caso in {"codigo_so_na_descricao", "codigo_em_confirmacao"}:
             prova_agenda = f"{nome.split(',')[0]} marcada para {dia.isoformat()}"
         ev = _ev_oficial(ct, cp, fonte=fonte, trecho=prova_agenda, dt=date(2027, 3, 19))
         ids.append(calendario.registrar(ct, modelo.Catalisador(
             sujeito=sujeito, tipo="assembleia", descricao=texto,
             data_inicio=dia, data_fim=dia, precisao="dia", origem="ipe" if fonte == "cvm" else "sec",
         ), "confirmado", ev, "teste"))
+        if caso == "codigo_em_confirmacao" and codigo == "A":
+            ev_codigo = _ev_oficial(ct, cp, fonte=fonte, trecho=texto, dt=date(2027, 3, 20))
+            calendario.mudar_estado(ct, ids[-1], "confirmado", ev_codigo, "teste")
     id_a, id_b = ids
 
     assuntos = {
         "cvm": {
             "data_civil": "Ata da AGE realizada em 20/04/2027",
+            "data_no_titulo": "Ata da Assembleia Geral Extraordinária de 20/04/2027",
             "sem_identidade": "Ata da AGE publicada em 24/04/2027",
             "id_conflitante": "Ata da AGE (identificador da assembleia: REUN-C) realizada em 20/04/2027",
             "id_especifico": "Ata da AGE (identificador da assembleia: REUN-A)",
@@ -3162,9 +3166,11 @@ def test_reconciliacao_prova_identidade_da_assembleia(env_cat, capsys, monkeypat
             "mesmo_dia_codigo": "Ata da AGE (identificador da assembleia: REUN-A) realizada em 20/04/2027",
             "mesmo_dia_sem_codigo": "Ata da AGE realizada em 20/04/2027",
             "codigo_so_na_descricao": "Ata da AGE (identificador da assembleia: REUN-A)",
+            "codigo_em_confirmacao": "Ata da AGE (identificador da assembleia: REUN-A)",
         },
         "sec": {
             "data_civil": "The Special Meeting was held on April 20, 2027.",
+            "data_no_titulo": "Minutes of the Special Meeting on April 20, 2027.",
             "sem_identidade": "On April 24, 2027, the minutes of the Special Meeting were published.",
             "id_conflitante": "The Special Meeting (Meeting ID: REUN-C) was held on April 20, 2027.",
             "id_especifico": "The Special Meeting (Meeting ID: REUN-A) was held.",
@@ -3172,6 +3178,7 @@ def test_reconciliacao_prova_identidade_da_assembleia(env_cat, capsys, monkeypat
             "mesmo_dia_codigo": "The Special Meeting (Meeting ID: REUN-A) was held on April 20, 2027.",
             "mesmo_dia_sem_codigo": "The Special Meeting was held on April 20, 2027.",
             "codigo_so_na_descricao": "The Special Meeting (Meeting ID: REUN-A) was held.",
+            "codigo_em_confirmacao": "The Special Meeting (Meeting ID: REUN-A) was held.",
         },
     }
     assunto = assuntos[fonte][caso]
@@ -3223,7 +3230,7 @@ def test_reconciliacao_prova_identidade_da_assembleia(env_cat, capsys, monkeypat
         assert gcli.main(["catalisadores", "reconciliar", "--hoje", hoje.isoformat()]) == 0
         return json.loads(capsys.readouterr().out)
 
-    esperado = caso in {"data_civil", "id_especifico", "mesmo_dia_codigo"}
+    esperado = caso in {"data_civil", "data_no_titulo", "id_especifico", "mesmo_dia_codigo", "codigo_em_confirmacao"}
     res = reconciliar_cli()
     assert [r["catalisador"] for r in res["detalhes"]] == ([id_a] if esperado else [])
     det_a = calendario.detalhe(ct, id_a, hoje=hoje)
@@ -3235,13 +3242,18 @@ def test_reconciliacao_prova_identidade_da_assembleia(env_cat, capsys, monkeypat
         assert det_a["estado"] == "ocorrido"
         assert assunto in prova["trecho"] and prova["trecho_conferido"]
         assert prova["publicado_em"] == dia_b.isoformat()
-        if not mesmo_dia:
-            with pytest.raises(ValueError, match="identidade desta assembleia"):
-                calendario.mudar_estado(ct, id_b, "ocorrido", prova["id"], "teste")
+        with pytest.raises(ValueError, match="identidade desta assembleia"):
+            calendario.mudar_estado(ct, id_b, "ocorrido", prova["id"], "teste")
         if sha_ata:
             assert prova["conteudo_sha256"] == sha_ata
     else:
         assert det_a["status_exibicao"] == "Vencido, sem confirmação"
+        if caso == "mesmo_dia_sem_codigo":
+            entregas = calendario.calendario(ct, de=dia_a, ate=dia_b, estados=["ocorrido"], hoje=hoje)
+            assert entregas
+            for entrega in entregas:
+                with pytest.raises(ValueError, match="identidade desta assembleia"):
+                    calendario.mudar_estado(ct, id_a, "ocorrido", entrega["evidencia_vigente"], "teste")
     estados = ct.execute("SELECT * FROM gc_estados ORDER BY id").fetchall()
     assert coletar()["ocorridos"] == 0
     assert reconciliar_cli()["reconciliados"] == 0

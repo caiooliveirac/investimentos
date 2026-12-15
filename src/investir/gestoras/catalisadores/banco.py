@@ -548,19 +548,66 @@ def prova_realizacao_assembleia(
     )
 
 
-def identificar_assembleia_alvo(
-    c: sqlite3.Connection, alvo: sqlite3.Row | dict, evento_chave: str, prova: OcorrenciaAssembleia,
+def _identificar_assembleia_alvo(
+    c: sqlite3.Connection, alvo: dict, prova: OcorrenciaAssembleia,
 ) -> CorrespondenciaAssembleia | None:
-    ev_agenda = tev.obter(c, alvo["evidencia"]) if alvo["evidencia"] else None
+    confirmado = c.execute(
+        "SELECT evidencia FROM gc_estados WHERE catalisador = ? AND estado = 'confirmado' ORDER BY id DESC LIMIT 1",
+        (alvo["id"],),
+    ).fetchone()
+    id_agenda = confirmado["evidencia"] if confirmado else alvo["evidencia"]
+    ev_agenda = tev.obter(c, id_agenda) if id_agenda else None
+    trecho_agenda = (
+        ev_agenda.trecho if ev_agenda and ev_agenda.trecho_conferido and ev_agenda.conteudo_sha256
+        and ev_agenda.fonte in FONTES_OFICIAIS_CONFIRMACAO else ""
+    )
     dia_civil = (
         date.fromisoformat(alvo["data_inicio"])
         if alvo["precisao"] == "dia" and alvo["data_inicio"] == alvo["data_fim"] else None
     )
     return correspondencia_assembleia(
-        prova, descricao=alvo["descricao"], evento_chave=evento_chave,
-        trecho_agenda=ev_agenda.trecho if ev_agenda and ev_agenda.trecho_conferido else "",
+        prova, descricao=alvo["descricao"], evento_chave=alvo["evento_chave"] or "",
+        trecho_agenda=trecho_agenda,
         dia_civil=dia_civil,
     )
+
+
+def assembleias_da_agenda(
+    c: sqlite3.Connection, itens: Sequence[dict],
+) -> tuple[dict[str, list[dict]], set[str]]:
+    """Distingue os alvos da agenda dos protocolos, incluindo alvos já ocorridos."""
+    encerrados = {
+        linha["catalisador"]
+        for linha in c.execute(
+            """SELECT e.catalisador FROM gc_estados AS e JOIN gc_catalisadores AS k ON k.id = e.catalisador
+               WHERE k.tipo = 'assembleia'
+               GROUP BY e.catalisador
+               HAVING MIN(CASE WHEN e.estado IN ('confirmado', 'inferido') THEN e.id END)
+                    < MAX(CASE WHEN e.estado = 'ocorrido' THEN e.id END)"""
+        )
+    }
+    por_emissor: dict[str, list[dict]] = {}
+    for x in itens:
+        if x["tipo"] != "assembleia" or x["confirmacao_sem_prova"]:
+            continue
+        aberto = x["estado"] in ("confirmado", "inferido") and not x["substituido"] and not x["retirado"]
+        if aberto or (x["estado"] == "ocorrido" and x["id"] in encerrados):
+            por_emissor.setdefault(x["sujeito"], []).append(x)
+    return por_emissor, encerrados
+
+
+def alvo_da_ata(c: sqlite3.Connection, candidatos: Sequence[dict], prova: OcorrenciaAssembleia) -> str | None:
+    por_identidade: dict[str, list[str]] = {}
+    for alvo in candidatos:
+        identidade = _identificar_assembleia_alvo(c, alvo, prova)
+        if identidade is not None:
+            por_identidade.setdefault(identidade, []).append(alvo["id"])
+    if "conflito_codigo" in por_identidade:
+        return None
+    compativeis = por_identidade.get("codigo") or (
+        [] if "conflito_data" in por_identidade else por_identidade.get("data", [])
+    )
+    return compativeis[0] if len(compativeis) == 1 else None
 
 
 def mudar_estado(
@@ -574,7 +621,7 @@ def mudar_estado(
     """Acrescenta nova transição em `gc_estados` validando exigência de evidência (ADR 004 §6.2 e §6.3)."""
     preparar(c)
     row = c.execute(
-        """SELECT id, sujeito, ticker, tipo, descricao, regra, precisao, data_inicio, data_fim, origem, evidencia
+        """SELECT id, sujeito, ticker, tipo, descricao, regra, precisao, data_inicio, data_fim, origem
            FROM gc_catalisadores WHERE id = ?""",
         (catalisador,),
     ).fetchone()
@@ -599,10 +646,6 @@ def mudar_estado(
         descricao=row["descricao"],
         evento_chave=evento_chave,
     )
-    if estado == "ocorrido" and row["tipo"] == "assembleia":
-        prova = prova_realizacao_assembleia(c, evidencia, row["sujeito"], row["ticker"])
-        if prova is None or identificar_assembleia_alvo(c, row, evento_chave, prova) not in {"codigo", "data"}:
-            raise ValueError("estado 'ocorrido' exige prova oficial da identidade desta assembleia")
     if estado == "invalidado":
         est_atual = c.execute(
             "SELECT estado FROM gc_estados WHERE catalisador = ? ORDER BY id DESC LIMIT 1",
@@ -622,6 +665,16 @@ def mudar_estado(
                 evento_chave=evento_chave,
             )
     with gravar(c):
+        if estado == "ocorrido" and row["tipo"] == "assembleia":
+            sujeito = row["sujeito"]
+            prova = prova_realizacao_assembleia(c, evidencia, sujeito, row["ticker"])
+            alvo = None
+            if prova is not None:
+                itens = calendario(c, de=date.min, ate=date.max, sujeitos=[sujeito])
+                alvos, _ = assembleias_da_agenda(c, itens)
+                alvo = alvo_da_ata(c, alvos.get(sujeito, []), prova)
+            if alvo != catalisador:
+                raise ValueError("estado 'ocorrido' exige prova oficial da identidade desta assembleia")
         c.execute(
             """INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor)
                VALUES (?, ?, ?, ?, ?, ?)""",

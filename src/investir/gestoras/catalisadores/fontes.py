@@ -2579,29 +2579,13 @@ def _reconciliar_entregas(c: sqlite3.Connection, hoje_ef: date) -> dict[str, Any
         for x in todos
         if x["estado"] in ("confirmado", "inferido") and not x.get("substituido") and not x.get("retirado")
     ]
-    # Uma assembleia encerrada continua ocupando sua identidade. Um protocolo nunca é
-    # candidato a alvo, e uma transição de estado nunca vira um segundo protocolo.
-    encerrados = {
-        linha["catalisador"]
-        for linha in c.execute(
-            """SELECT e.catalisador FROM gc_estados AS e JOIN gc_catalisadores AS k ON k.id = e.catalisador
-               WHERE k.tipo = 'assembleia'
-               GROUP BY e.catalisador
-               HAVING MIN(CASE WHEN e.estado IN ('confirmado', 'inferido') THEN e.id END)
-                    < MAX(CASE WHEN e.estado = 'ocorrido' THEN e.id END)"""
-        )
-    }
+    alvos_assembleia, encerrados = calendario.assembleias_da_agenda(c, todos)
     entregas = [
         x
         for x in todos
         if x["estado"] == "ocorrido" and x["origem"] in ("ipe", "sec") and x["evidencia_vigente"]
         and (x["tipo"] != "assembleia" or x["id"] not in encerrados)
     ]
-    alvos_assembleia: dict[str, list[dict]] = {}
-    for x in abertos + [x for x in todos if x["id"] in encerrados and x["estado"] == "ocorrido"]:
-        if x["tipo"] == "assembleia" and not x["confirmacao_sem_prova"]:
-            alvos_assembleia.setdefault(x["sujeito"], []).append(x)
-
     atas_por_alvo = {}
     for ent in entregas:
         if ent["tipo"] != "assembleia" or ent["sujeito"] not in alvos_assembleia:
@@ -2611,18 +2595,9 @@ def _reconciliar_entregas(c: sqlite3.Connection, hoje_ef: date) -> dict[str, Any
         )
         if prova is None:
             continue
-        por_identidade: dict[str, list[str]] = {}
-        for alvo in alvos_assembleia[ent["sujeito"]]:
-            identidade = calendario.identificar_assembleia_alvo(c, alvo, alvo["evento_chave"] or "", prova)
-            if identidade is not None:
-                por_identidade.setdefault(identidade, []).append(alvo["id"])
-        if "conflito_codigo" in por_identidade:
-            continue
-        compativeis = por_identidade.get("codigo") or (
-            [] if "conflito_data" in por_identidade else por_identidade.get("data", [])
-        )
-        if len(compativeis) == 1:
-            atas_por_alvo.setdefault(compativeis[0], ent)
+        alvo = calendario.alvo_da_ata(c, alvos_assembleia[ent["sujeito"]], prova)
+        if alvo is not None:
+            atas_por_alvo.setdefault(alvo, ent)
 
     reconciliados: list[dict[str, Any]] = []
     vencidos_sem_confirmacao = 0

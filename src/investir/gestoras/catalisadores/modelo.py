@@ -943,7 +943,8 @@ _PROVENTO_EVT_RE = re.compile(
     re.IGNORECASE,
 )
 _ASSEMBLEIA_EVT_RE = re.compile(
-    r"\b(?:ago|age|agm|egm|assembleia(?:\s+geral)?|annual\s+(?:general\s+)?meeting|"
+    r"\b(?:ago|age|agm|egm|assembleia(?:\s+geral(?:\s+(?:ordin[aá]ria|extraordin[aá]ria))?)?|"
+    r"annual\s+(?:general\s+)?meeting|"
     r"special\s+meeting|extraordinary\s+general\s+meeting|shareholders?\s+meeting|stockholders?\s+meeting)\b",
     re.IGNORECASE,
 )
@@ -1676,7 +1677,7 @@ _FUTURO_ASSEMBLEIA_RE = re.compile(
 )
 _DIA_REALIZACAO_ASSEMBLEIA_RE = re.compile(
     rf"(?:{_REALIZACAO_ASSEMBLEIA_RE.pattern}\s+(?:em|no\s+dia|on)\s+|"
-    r"\b(?:ago|age|agm|egm|assembleia\s+geral\s+(?:ordin[aá]ria|extraordin[aá]ria))\s+d[eo]\s+)"
+    rf"{_ASSEMBLEIA_EVT_RE.pattern}\s+(?:d[eo]|of|on)\s+)"
     + _DATA_EXATA_PAT + rf"|^\s*(?:em|no\s+dia|on)\s+{_DATA_EXATA_PAT}[,\s]+"
     rf"(?:(?:the|a)\s+)?(?:{_ASSEMBLEIA_EVT_RE.pattern}\s+{_REALIZACAO_ASSEMBLEIA_RE.pattern}"
     r"|(?:(?:the\s+company|a\s+companhia|we)\s+)?(?:held|realizou(?:-se)?))",
