@@ -1071,6 +1071,42 @@ def test_oficina_prazos_versionados_alteracao_retirada_e_vinculo_autorizado(env_
         co.close()
 
 
+# ------------------------------------------------------------------ 11b. Vínculo por ticker não atravessa emissor explícito
+def test_vinculo_com_emissor_explicito_nao_vaza_pelo_ticker_para_outro_emissor(env_cat):
+    from investir.teses import oficina
+    from investir.teses.modelo import Premissa, TeseGuiada
+
+    ct, cp, cm = env_cat["ct"], env_cat["cp"], env_cat["cm"]
+    # Outro emissor no cadastro usando o MESMO ticker da tese.
+    cp.execute(
+        "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+        ("cvm:99999", "Outra Empresa S.A.", "BR", "BRL", "00000000000199", None, json.dumps(["WEGE3"]), "Outros"),
+    )
+    cp.commit()
+    ct.execute("INSERT INTO gt_teses VALUES ('t222222222222222', 'guepardo', 'empresa:cvm:5410', 'WEGE3', 'comprado', '2026-10-01T00:00:00+00:00')")
+    ct.commit()
+    co = oficina.abrir()
+    try:
+        tid = oficina.criar(co, TeseGuiada(
+            ticker="WEGE3", emissor="cvm:5410", titulo="Expansão global de motores", gestora="propria",
+            resumo="Crescimento com ROIC elevado.",
+            premissas=[Premissa(id="p1", texto="Receita segue crescendo",
+                                medida=Medida(metrica="fato:receita_ttm", operador=">", limiar=3.5e10),
+                                checar_ate=date(2027, 2, 15))],
+            revisar_em=date(2027, 1, 20),
+        ), "caio")
+        mapa = fontes.vinculos_autorizados(ct, cp=cp, cm=cm, c_oficina=co)
+        alvos_5410 = {a for a, _papel in fontes._vinculos_para(mapa, "empresa:cvm:5410", "WEGE3")}
+        alvos_99999 = {a for a, _papel in fontes._vinculos_para(mapa, "empresa:cvm:99999", "WEGE3")}
+        assert f"oficina:{tid}" in alvos_5410 and "gt:t222222222222222" in alvos_5410
+        assert f"oficina:{tid}" not in alvos_99999 and "gt:t222222222222222" not in alvos_99999
+        # A chave por ticker nem nasce para tese com emissor explícito.
+        assert f"oficina:{tid}" not in {a for a, _p in mapa.get("tk:WEGE3", [])}
+        assert "gt:t222222222222222" not in {a for a, _p in mapa.get("tk:WEGE3", [])}
+    finally:
+        co.close()
+
+
 # ------------------------------------------------------------------ 12. Virada de data com fuso (America/Bahia vs UTC vs EST)
 def test_fuso_america_bahia_virada_de_data_civil_vs_instante(env_cat):
     from datetime import UTC, datetime

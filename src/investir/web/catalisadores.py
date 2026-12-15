@@ -236,9 +236,19 @@ def _sujeito_html(item: dict, indice: dict | None = None) -> str:
     suj = item.get("sujeito") or ""
     suj_n = _norm_sujeito(suj)
     tk = (item.get("ticker") or "").strip().upper()
-    info_tk = indice.get("por_ticker", {}).get(tk) if tk else None
+    bruto_tk = indice.get("por_ticker", {}).get(tk) if tk else None
+    # Um ticker pode identificar mais de um emissor nos cadastros: cada um é um registro
+    # próprio e só o registro do sujeito do evento pode virar link.
+    infos_tk = [bruto_tk] if isinstance(bruto_tk, dict) else list(bruto_tk or [])
     info_suj = indice.get("por_sujeito", {}).get(suj_n) if suj else None
     empresa = suj_n.startswith("empresa:")
+    if empresa:
+        info_tk = next(
+            (i for i in infos_tk if suj_n in i.get("sujeitos", set()) or _norm_sujeito(i.get("sujeito")) == suj_n),
+            None,
+        )
+    else:
+        info_tk = infos_tk[0] if len(infos_tk) == 1 else None
 
     def _link(tk_ok: str, info: dict) -> str:
         ident = info.get("emissor") or suj or tk_ok
@@ -249,9 +259,15 @@ def _sujeito_html(item: dict, indice: dict | None = None) -> str:
             f'<div class="tr-nota">{e(nota)}</div>'
         )
 
-    if tk and TICKER.match(tk) and info_tk is not None:
-        if not empresa or suj_n in info_tk.get("sujeitos", set()):
+    if tk and TICKER.match(tk) and infos_tk:
+        if info_tk is not None:
             return _link(tk, info_tk)
+        if not empresa:
+            return (
+                f'<span><b>{e(tk)}</b></span>'
+                f'<div class="tr-nota">{e(_rotulo_sujeito(suj))} · ticker identifica mais de uma empresa '
+                f'no cadastro; identificador ambíguo, sem link</div>'
+            )
         return (
             f'<span><b>{e(tk)}</b></span>'
             f'<div class="tr-nota">{e(_rotulo_sujeito(suj))} · ticker de outro emissor no cadastro; '
@@ -268,15 +284,34 @@ def _sujeito_html(item: dict, indice: dict | None = None) -> str:
     return f'<span title="{e(suj)}">{e(_rotulo_sujeito(suj))}</span>'
 
 
-def _alvo_html(v: dict, teses_nomes: dict[str, str], sustentados: dict | None = None) -> str:
-    """Tema ou tese só viram link quando o alvo existe. Vínculo solto fica em texto."""
+def _vinculo_do_emissor(info: dict | None, item: dict | None) -> bool:
+    """A tese é do emissor do evento? Existir não basta: emissor explícito incompatível derruba.
+
+    Sem `item` ou sem ficha da tese (`info`), não há como confrontar e vale a existência.
+    Tese com emissor explícito (`cvm:`/`sec:`/sujeito `empresa:`) só sustenta evento do
+    mesmo sujeito; sem emissor, sustenta pelo ticker do evento.
+    """
+    if info is None or item is None:
+        return True
+    emissor = info.get("emissor")
+    if emissor:
+        return emissor == _norm_sujeito(item.get("sujeito"))
+    tk_tese = (info.get("ticker") or "").strip().upper()
+    tk_evento = (item.get("ticker") or "").strip().upper()
+    return bool(tk_tese) and tk_tese == tk_evento
+
+
+def _alvo_html(v: dict, teses_nomes: dict[str, str], sustentados: dict | None = None,
+               item: dict | None = None) -> str:
+    """Tema ou tese só viram link quando o alvo existe e é do emissor do evento."""
     sustentados = sustentados or {"oficina": set(), "temas": set(), "gt": set()}
     alvo = v["alvo"]
     papel = PAPEL_ROTULO.get(v["papel"], v["papel"])
     papel_html = f' <span class="mudo">({e(papel)})</span>'
     if alvo.startswith("oficina:"):
         oid = alvo[8:]
-        if oid.isdigit() and oid in sustentados["oficina"]:
+        if (oid.isdigit() and oid in sustentados["oficina"]
+                and _vinculo_do_emissor((sustentados.get("oficina_info") or {}).get(oid), item)):
             return f'<a class="tr-ev" href="/teses/{e(oid)}">oficina #{e(oid)}</a>{papel_html}'
         return f'<span class="tr-ev" title="{e(alvo)}">oficina #{e(oid)} · vínculo não sustentado</span>{papel_html}'
     if alvo.startswith("tema:"):
@@ -287,7 +322,7 @@ def _alvo_html(v: dict, teses_nomes: dict[str, str], sustentados: dict | None = 
     rot = teses_nomes.get(alvo, alvo)
     if alvo.startswith("gt:"):
         gid = alvo[3:]
-        if gid in sustentados["gt"]:
+        if gid in sustentados["gt"] and _vinculo_do_emissor((sustentados.get("gt_info") or {}).get(gid), item):
             return f'<a class="tr-ev" href="/gestoras/teses/{quote(gid)}">{e(rot)}</a>{papel_html}'
         return f'<span class="tr-ev" title="{e(alvo)}">{e(rot)} · vínculo não sustentado</span>{papel_html}'
     return f'<span class="tr-ev" title="{e(alvo)}">{e(rot)}</span>{papel_html}'
@@ -348,8 +383,13 @@ def _prova_html(item: dict) -> str:
 
 
 def _indice_empresas(c: sqlite3.Connection) -> dict:
-    """Ticker e sujeito canônico resolvidos em `nos` ou em `pesquisa.sqlite`. Somente leitura."""
-    por_ticker: dict[str, dict] = {}
+    """Ticker e sujeito canônico resolvidos em `nos` ou em `pesquisa.sqlite`. Somente leitura.
+
+    `por_ticker` guarda uma lista de registros, um por emissor: quando o mesmo ticker
+    aparece para duas empresas nos cadastros, os registros não se fundem e nenhum
+    sujeito é acrescentado à ficha do outro.
+    """
+    por_ticker: dict[str, list[dict]] = {}
     por_sujeito: dict[str, dict] = {}
 
     def _guardar(ticker: str | None, emissor: str | None, nome: str | None, sujeito: str | None) -> None:
@@ -357,17 +397,24 @@ def _indice_empresas(c: sqlite3.Connection) -> dict:
         if not tk or not TICKER.match(tk):
             return
         em = emissor if isinstance(emissor, str) and emissor.startswith(("cvm:", "sec:")) else None
-        info = por_ticker.setdefault(
-            tk, {"ticker": tk, "emissor": em, "nome": (nome or "").strip() or None, "sujeito": sujeito, "sujeitos": set()},
-        )
-        if em and not info.get("emissor"):
-            info["emissor"] = em
-        if nome and not info.get("nome"):
-            info["nome"] = nome.strip()
-        for alias in (sujeito, f"empresa:{em}" if em else None):
-            if alias:
-                info["sujeitos"].add(_norm_sujeito(alias))
-                por_sujeito.setdefault(_norm_sujeito(alias), info)
+        chave = _norm_sujeito(sujeito) if sujeito else (_norm_sujeito(f"empresa:{em}") if em else f"tk:{tk}")
+        info = por_sujeito.get(chave)
+        if info is None:
+            info = {"ticker": tk, "emissor": em, "nome": (nome or "").strip() or None,
+                    "sujeito": chave, "sujeitos": {chave}}
+            por_sujeito[chave] = info
+        else:
+            # Mesmo sujeito em outro cadastro só enriquece a própria ficha.
+            if em and not info.get("emissor"):
+                info["emissor"] = em
+            if nome and not info.get("nome"):
+                info["nome"] = nome.strip()
+        if info not in por_ticker.setdefault(tk, []):
+            por_ticker[tk].append(info)
+        if em:
+            alias = _norm_sujeito(f"empresa:{em}")
+            info["sujeitos"].add(alias)
+            por_sujeito.setdefault(alias, info)
 
     try:
         for r in c.execute("SELECT id, nome, emissor, tickers FROM nos WHERE tipo='empresa' AND anonimo=0"):
@@ -401,15 +448,34 @@ def _indice_empresas(c: sqlite3.Connection) -> dict:
     return {"por_ticker": por_ticker, "por_sujeito": por_sujeito}
 
 
-def _sustentados(c: sqlite3.Connection) -> dict[str, set[str]]:
-    """Alvos que existem de fato: tese da Oficina, tema versionado ou tese de gestora."""
+def _emissor_explicito(valor: str | None) -> str | None:
+    """Sujeito `empresa:<cvm|sec>:…` normalizado a partir de `cvm:`/`sec:`/sujeito; senão None."""
+    s = (valor or "").strip()
+    if s.startswith(("cvm:", "sec:")):
+        return _norm_sujeito(f"empresa:{s}")
+    norm = _norm_sujeito(s)
+    return norm if norm.startswith("empresa:") else None
+
+
+def _sustentados(c: sqlite3.Connection) -> dict:
+    """Alvos que existem de fato: tese da Oficina, tema versionado ou tese de gestora.
+
+    Além dos conjuntos de existência, devolve a ficha mínima de cada tese
+    (`oficina_info`/`gt_info`: emissor explícito normalizado e ticker) para a
+    renderização recusar vínculo de outro emissor gravado no calendário.
+    """
     gt: set[str] = set()
+    gt_info: dict[str, dict] = {}
     temas: set[str] = set()
     oficina_ids: set[str] = set()
+    oficina_info: dict[str, dict] = {}
     try:
         if gtbanco.tabelas_existem(c):
-            for r in c.execute("SELECT id FROM gt_teses"):
-                gt.add(str(r["id"]))
+            for r in c.execute("SELECT id, empresa, ticker FROM gt_teses"):
+                gid = str(r["id"])
+                gt.add(gid)
+                gt_info[gid] = {"emissor": _emissor_explicito(r["empresa"]),
+                                "ticker": (r["ticker"] or "").strip().upper() or None}
     except sqlite3.Error:
         pass
     try:
@@ -426,13 +492,18 @@ def _sustentados(c: sqlite3.Connection) -> dict[str, set[str]]:
         ofi = oficina.abrir_leitura()
         if ofi is not None:
             for item in oficina.listar(ofi):
-                oficina_ids.add(str(item["id"]))
-    except (sqlite3.Error, OSError, ValueError, TypeError):
+                oid = str(item["id"])
+                oficina_ids.add(oid)
+                tese = item["tese"]
+                oficina_info[oid] = {"emissor": _emissor_explicito(getattr(tese, "emissor", None)),
+                                     "ticker": (getattr(tese, "ticker", "") or "").strip().upper() or None}
+    except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, AttributeError):
         pass
     finally:
         if ofi is not None:
             ofi.close()
-    return {"gt": gt, "temas": temas, "oficina": oficina_ids}
+    return {"gt": gt, "temas": temas, "oficina": oficina_ids,
+            "gt_info": gt_info, "oficina_info": oficina_info}
 
 
 def _nota_sinal() -> str:
@@ -655,7 +726,7 @@ async def tela(request: Request) -> Response:
 
         origem_txt = ORIGEM_ROTULO.get(x["origem"], x["origem"])
         prova_html = _prova_html(x)
-        vinc_html = " ".join(_alvo_html(v, teses_nomes, sustentados) for v in x["vinculos"]) or '<span class="mudo">sem vínculo sustentado</span>'
+        vinc_html = " ".join(_alvo_html(v, teses_nomes, sustentados, x) for v in x["vinculos"]) or '<span class="mudo">sem vínculo sustentado</span>'
         impacto_txt = _impacto(x)
         impacto_html = f'<div class="tr-nota">{e(impacto_txt)}</div>' if impacto_txt else ""
         tipo_txt = TIPO_ROTULO.get(x["tipo"], x["tipo"])
@@ -860,7 +931,7 @@ async def detalhe(request: Request) -> Response:
         evs_html = '<p class="mudo">Sem evidência textual anexada (catalisador inferido por prazo regulatório ou checagem de falsificador).</p>'
 
     vinc_lista = [
-        _alvo_html(v, teses_nomes, sustentados) + f' <span class="mudo">· por {e(v["autor"])}</span>'
+        _alvo_html(v, teses_nomes, sustentados, det) + f' <span class="mudo">· por {e(v["autor"])}</span>'
         for v in det["vinculos"]
     ]
 

@@ -449,23 +449,38 @@ def vinculos_autorizados(
         if chave:
             mapa_sets.setdefault(chave, set()).add((alvo, papel))
 
-    # Mapeia ticker -> sujeito canônico em pesquisa.sqlite para ligar Oficina por ticker quando `emissor` for nulo
+    # Mapeia ticker -> sujeito canônico em pesquisa.sqlite para ligar Oficina por ticker quando `emissor` for nulo.
+    # Ticker que identifica dois emissores no cadastro é ambíguo e não resolve sujeito nenhum.
     tk_para_suj: dict[str, str] = {}
+    tk_ambiguos: set[str] = set()
     if cp is not None:
         try:
             for r in cp.execute("SELECT id, tickers FROM emissores"):
                 suj_em = f"empresa:{r['id']}"
                 for tk in json.loads(r["tickers"] or "[]"):
                     if isinstance(tk, str) and tk.strip():
-                        tk_para_suj[tk.strip().upper()] = suj_em
+                        chave = tk.strip().upper()
+                        if chave in tk_ambiguos:
+                            continue
+                        atual = tk_para_suj.get(chave)
+                        if atual is None:
+                            tk_para_suj[chave] = suj_em
+                        elif atual != suj_em:
+                            tk_ambiguos.add(chave)
+                            del tk_para_suj[chave]
         except sqlite3.OperationalError:
             pass
+
+    def _emissor_explicito(valor: object) -> bool:
+        return isinstance(valor, str) and valor.startswith(("empresa:cvm:", "empresa:sec:", "cvm:", "sec:"))
 
     if gtbanco.tabelas_existem(c):
         for r in c.execute("SELECT id, empresa, ticker FROM gt_teses"):
             alvo = f"gt:{r['id']}"
             _add(r["empresa"], alvo, "gatilho")
-            if r["ticker"]:
+            # Com emissor explícito, a chave por ticker ligaria a tese a evento de outro
+            # emissor que usa o mesmo ticker; o vínculo nasce só pelo sujeito.
+            if r["ticker"] and not _emissor_explicito(r["empresa"]):
                 _add(f"tk:{r['ticker'].upper()}", alvo, "gatilho")
 
     if c_oficina is not None:
@@ -474,15 +489,18 @@ def vinculos_autorizados(
                 t = item["tese"]
                 alvo = f"oficina:{item['id']}"
                 tk_u = t.ticker.upper()
-                _add(f"tk:{tk_u}", alvo, "gatilho")
                 if t.emissor:
+                    # Emissor explícito manda: nada de chave por ticker, que arrastaria a
+                    # tese para evento de outro emissor com o mesmo ticker.
                     if t.emissor.startswith("cvm:"):
                         cd = t.emissor.removeprefix("cvm:").lstrip("0") or "0"
                         _add(f"empresa:cvm:{cd}", alvo, "gatilho")
                     elif t.emissor.startswith("sec:"):
                         _add(f"empresa:sec:{psec.cik10(t.emissor.removeprefix('sec:'))}", alvo, "gatilho")
-                elif tk_u in tk_para_suj:
-                    _add(tk_para_suj[tk_u], alvo, "gatilho")
+                else:
+                    _add(f"tk:{tk_u}", alvo, "gatilho")
+                    if tk_u in tk_para_suj:
+                        _add(tk_para_suj[tk_u], alvo, "gatilho")
         except sqlite3.OperationalError:
             pass
 

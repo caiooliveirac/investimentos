@@ -3594,6 +3594,38 @@ def test_rota_catalisadores_usa_dia_do_painel_na_virada_utc(painel, home, monkey
     assert "Vencido, sem confirmação" in painel.get(f"/catalisadores/{cid}", params={"hoje": "2026-11-13"}).text
 
 
+# ------------------------------------------------------------------ radar: ponte usa o dia do painel na virada de fuso
+def test_radar_ponte_prazo_de_hoje_bahia_visivel_com_servidor_em_utc(painel, home, monkeypatch):
+    """Às 23h30 em America/Bahia (02h30 UTC do dia seguinte), o prazo de hoje continua no Radar."""
+    from datetime import UTC, datetime
+
+    from investir import estudo
+    from investir.gestoras.catalisadores import modelo
+
+    instante = datetime(2026, 11, 13, 2, 30, tzinfo=UTC)  # 23h30 de 12/11/2026 em America/Bahia
+    hoje_real = modelo.hoje_painel
+
+    def _hoje_painel(agora_ref=None):
+        return hoje_real(agora_ref if agora_ref is not None else instante)
+
+    monkeypatch.setattr(modelo, "hoje_painel", _hoje_painel)
+    monkeypatch.setattr(estudo, "todas", lambda: [{
+        "viva": True, "ticker": "WEGE3", "titulo": "Tese acompanhada", "revisar_em": None,
+        "prazos": [
+            {"tipo": "premissa", "data": "2026-11-12", "texto": "Prazo que vence hoje na Bahia"},
+            {"tipo": "premissa", "data": "2026-11-11", "texto": "Prazo de ontem na Bahia"},
+            {"tipo": "premissa", "data": "2027/01/05", "texto": "Prazo fora do formato ISO"},
+        ],
+    }])
+
+    r = painel.get("/radar")
+    assert r.status_code == 200
+    assert "Prazos das suas teses" in r.text
+    assert "Prazo que vence hoje na Bahia" in r.text and "12 nov" in r.text
+    assert "Prazo de ontem na Bahia" not in r.text
+    assert "Prazo fora do formato ISO" not in r.text
+
+
 # ------------------------------------------------------------------ issue 235 (REQ-3): /catalisadores com o calendário corrigido
 def test_catalisadores_reconvocado_confirmado_legado_sem_prova_fora_e_inferido_distinto(painel, home):
     import re as _re
@@ -3679,3 +3711,60 @@ def test_catalisadores_reconvocado_confirmado_legado_sem_prova_fora_e_inferido_d
     assert "Confirmado" not in leg.text.split("Histórico")[0].replace("registrado como confirmado", "")
     inf = painel.get(f"/catalisadores/{id_inf}", params={"hoje": hoje.isoformat()})
     assert inf.status_code == 200 and "Inferido" in inf.text and "Confirmado" not in inf.text.split("Histórico")[0]
+
+
+# ------------------------------------------------------------------ ticker duplicado não troca emissor nem sustenta tese alheia
+def test_catalisadores_ticker_duplicado_nao_troca_emissor_nem_sustenta_tese_alheia(painel, home):
+    import re as _re
+
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.gestoras.catalisadores import modelo
+    from investir.pesquisa import banco as pbanco
+    from investir.terminal import banco as tbanco
+
+    tid, _ = _tese_oficina(emissor="cvm:5410", prazo=True)
+    ct = tbanco.conectar()
+    cp = pbanco.conectar()
+    try:
+        gcal.preparar(ct)
+        cp.execute("INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                   ("cvm:5410", "WEG S.A.", "BR", "BRL", "84429695000111", None, '["WEGE3"]', "Bens Industriais"))
+        cp.execute("INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                   ("cvm:99999", "Outra Empresa S.A.", "BR", "BRL", "00000000000199", None, '["WEGE3"]', "Outros"))
+        cp.commit()
+        ct.execute("INSERT INTO nos (id, tipo, nome, emissor, tickers, criado_em) VALUES (?,?,?,?,?,?)",
+                   ("empresa:cvm:5410", "empresa", "WEG S.A.", "cvm:5410", '["WEGE3"]', "2026-01-01T00:00:00+00:00"))
+        ct.execute("INSERT INTO nos (id, tipo, nome, emissor, tickers, criado_em) VALUES (?,?,?,?,?,?)",
+                   ("empresa:cvm:99999", "empresa", "Outra Empresa S.A.", "cvm:99999", '["WEGE3"]', "2026-01-01T00:00:00+00:00"))
+        ct.commit()
+
+        def _ev(sujeito, descricao):
+            return gcal.registrar(ct, modelo.Catalisador(
+                sujeito=sujeito, ticker="WEGE3", tipo="checagem", descricao=descricao,
+                data_inicio=date(2027, 3, 1), data_fim=date(2027, 3, 1), precisao="dia",
+                origem="falsificador", regra="prazo_regulatorio:teste"), "inferido", None, "teste")
+
+        cid_weg = _ev("empresa:cvm:5410", "Evento da empresa certa")
+        cid_outra = _ev("empresa:cvm:99999", "Evento da outra empresa")
+        gcal.vincular(ct, cid_weg, f"oficina:{tid}", "gatilho", "teste")
+        # Vínculo gravado apontando para a tese de outro emissor (dado legado/manual).
+        gcal.vincular(ct, cid_outra, f"oficina:{tid}", "gatilho", "teste")
+    finally:
+        ct.close()
+        cp.close()
+
+    html = painel.get("/catalisadores", params={"hoje": "2026-12-13", "janela": "todos"}).text
+    linha_outra = _re.search(rf'<tr>(?:(?!</tr>).)*href="/catalisadores/{cid_outra}"(?:(?!</tr>).)*</tr>', html, _re.S).group(0)
+    assert "Outra Empresa S.A." in linha_outra and "cvm:99999" in linha_outra
+    assert "WEG S.A." not in linha_outra and f'href="/teses/{tid}"' not in linha_outra
+    assert "vínculo não sustentado" in linha_outra
+
+    det_outra = painel.get(f"/catalisadores/{cid_outra}", params={"hoje": "2026-12-13"})
+    assert det_outra.status_code == 200
+    assert "Outra Empresa S.A." in det_outra.text and f'href="/teses/{tid}"' not in det_outra.text
+    assert "vínculo não sustentado" in det_outra.text
+
+    det_weg = painel.get(f"/catalisadores/{cid_weg}", params={"hoje": "2026-12-13"})
+    assert det_weg.status_code == 200
+    assert "WEG S.A." in det_weg.text and f'href="/teses/{tid}"' in det_weg.text
+    _sem_ordem(html)
