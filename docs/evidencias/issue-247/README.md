@@ -31,18 +31,42 @@ publicação e o cancelamento antigo, ao chegar por último, invalidava o membro
 | Detalhe renderizava tese da Oficina de outro emissor (vínculo por ticker com emissor explícito incompatível) | `src/investir/gestoras/catalisadores/fontes.py`: tese com emissor explícito não gera chave `tk:` e ticker ambíguo não resolve sujeito; `src/investir/web/catalisadores.py`: `_sustentados` devolve emissor/ticker de cada tese e `_alvo_html` exige compatibilidade com o evento (vale também para vínculo já gravado e para `gt:`) | `tests/test_catalisadores.py::test_vinculo_com_emissor_explicito_nao_vaza_pelo_ticker_para_outro_emissor` e o teste web acima |
 | `radar.py`: import de `hoje_painel` fora do try, comparação lexicográfica de datas e falta de teste da virada de fuso | `src/investir/web/radar.py`: imports dentro do try de `_ponte()`, datas validadas com `date.fromisoformat` e comparadas como datas | `tests/test_web.py::test_radar_ponte_prazo_de_hoje_bahia_visivel_com_servidor_em_utc` (GET `/radar` às 23h30 Bahia/02h30 UTC) |
 
-## REQ-4
+## REQ-4 — piloto BR/EUA ponta a ponta reproduzido nesta rodada
 
-Sem mudança de comportamento nesta parte: o pré-requisito de adoção (tese real em
-acompanhamento) e o `aguarda operador` pós-integração já estavam registrados e o
-menu continua condicionado (testes de menu em `tests/test_web.py` verdes). O piloto
-BR/EUA ponta a ponta segue coberto pelas fixtures das issues anteriores
-(`docs/evidencias/issue-201/`), sem reprodução nova nesta rodada dirigida.
+`reproduzir_req4.py` (neste diretório) executa o fluxo inteiro em ambiente
+descartável, com fixtures artificiais e as referências públicas oficiais do piloto
+(CVM DFP e SEC companyfacts, sem download), e falha com código nonzero se qualquer
+conferência quebrar. Saída integral em `req4-piloto.txt`:
+
+```
+uv run python docs/evidencias/issue-247/reproduzir_req4.py
+```
+
+| Etapa | Resultado observado |
+| --- | --- |
+| Processamento setorial BR/EUA | SOFT3 (CVM DFP) e SFTW (SEC 10-K) artificiais: crescimento 0,1000 e margem 0,6000, com fórmula, unidade `percentual`, período 2025-01-01 a 2025-12-31 (`meses_civis`) contra 2024, documento, `entradas_sha` e validade até 2027-09-19 |
+| Confirmado com documento, hash e data | AGO 2027 em 2027-04-28 (CVM IPE, SHA-256 `8665c97e…e9ad7`) e 10-K 2027 em 2027-08-15 (SEC EDGAR, SHA-256 `a4cf7588…eec1`), ambos `confirmacao_sem_prova=False` |
+| Inferido com regra | Janela legal de entrega ITR 2026-10-01 a 2026-11-12, regra `prazo_regulatorio:cvm_80_art31_45d`, estado `inferido` |
+| Prazo de falsificador com vínculo | Premissa da tese da Oficina: checar até 2027-02-15, regra `checar_ate:oficina:1:v1:p1`, vínculo `oficina:1` (mais revisão e invalidação projetadas por `fontes.da_oficina`) |
+| CLI | `investir-gestoras catalisadores proximos --hoje 2026-10-25 --horizonte 365`: `situacao=ok`, 6 próximos com os quatro ids |
+| Rota | GET `/catalisadores` e detalhes: 200, `Confirmado` × `Inferido`, `28 abr 2027`, `CVM IPE`, `SEC EDGAR`, SHA-256 visível, links `/empresas/WEGE3` e `/teses/1` |
+| Briefing | `resumo_para_voz` com eventos `Confirmado` e `Inferido` (estado, data, fonte, sujeito), fala de 335 caracteres terminando em «Não é recomendação.» |
+
+**Pré-requisito pendente:** na mesma reprodução, `estudo.adocao_catalisadores()`
+devolve `adotado=False` («A oficina não tem versão vigente com registro efetivado
+e vínculo ou prazo verificável. Rascunho não conta como acompanhamento.»). Sem tese
+real em acompanhamento registrada na memória íntegra, o piloto permanece fora do
+menu, por desenho.
+
+**Aguarda operador:** o aceite operacional pós-integração (SHA e alvo do
+atualizador, units e permissões, `/saude`, `/saude/pronto`, saúde autenticada,
+integridade da memória e snapshots) não foi executado nesta reprodução local;
+nenhuma produção é declarada verde.
 
 ## Comandos
 
-Ver `req1-pytest.txt`, `req2-req3-pytest.txt`, `pytest-completo.txt` e
-`checagens.txt` neste diretório. Controle negativo: cada teste novo falha contra o
+Ver `req1-pytest.txt`, `req2-req3-pytest.txt`, `req4-piloto.txt`,
+`pytest-completo.txt` e `checagens.txt` neste diretório. Controle negativo: cada teste novo falha contra o
 código anterior pelo defeito correspondente (a sonda de permutações do REQ-2 foi
 executada antes da correção e reproduziu a perda da reconvocação numa das seis
 ordens).
