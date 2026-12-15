@@ -2236,3 +2236,56 @@ def test_aceite_req1_validacao_periodo_anual_piloto_setorial(c):
     assert outro["aplicado"] is False and outro["motivo"] == "setor alheio ao piloto"
     assert outro["cobertura"] == "pendente" and outro["indicadores"] == []
     assert outro["piloto"] is None
+
+
+@pytest.mark.parametrize("operacao,args", [
+    (setorial.crescimento_anual_receita, (1e308, 1e-10)),
+    (setorial.margem_bruta_exercicio, (1e308, 1e-10)),
+    (setorial.crescimento_anual_receita, (-1e308, 1e-10)),
+    (setorial.margem_bruta_exercicio, (-1e308, 1e-10)),
+    (setorial.crescimento_anual_receita, (10**400, 1)),
+    (setorial.margem_bruta_exercicio, (10**400, 1)),
+    (setorial.crescimento_anual_receita, (-(10**400), 1)),
+    (setorial.margem_bruta_exercicio, (-(10**400), 1)),
+    (setorial.crescimento_anual_receita, (10**307, 1e-10)),
+    (setorial.margem_bruta_exercicio, (-(10**307), 1e-10)),
+])
+def test_quociente_fora_da_faixa_de_float_levanta_numero_nao_finito(operacao, args):
+    with pytest.raises(setorial.NumeroNaoFinito):
+        operacao(*args)
+
+
+def test_problema_medida_int_fora_da_faixa_de_float_nao_estoura():
+    loc = ("dfp_cia_aberta_DRE_con_2025.csv; CD_CONTA=3.01; DS_CONTA=Conta; "
+           "ORDEM_EXERC=ULTIMO; VL_CONTA=1.0 MIL")
+    fato = F.Fato("f1", "cvm:1", "receita", 10**400, "BRL", "2025-01-01", "2025-12-31",
+                  "2026-03-20", "DFP 2025-12-31 v1", "a" * 64, loc, "DRE:3.01")
+    assert setorial._problema_medida(fato, "BR") == "número não finito"
+    assert setorial._problema_medida(replace(fato, valor=-(10**400)), "BR") == "número não finito"
+    assert setorial._problema_medida(replace(fato, valor=1100.0), "BR") is None
+
+
+def test_piloto_quociente_fora_da_faixa_vira_lacuna_do_indicador(c):
+    sha = _artefato(c, "https://dados.cvm.gov.br/exemplo/dfp-soft-overflow", "cvm")
+    doc = "DFP 2025-12-31 v1"
+    _par_exercicios(c, "cvm:90041", unidade="BRL", documento=doc, sha=sha,
+                    receita=(1e-10, 1e308), bruto=(1e-10, 5e307))
+    leitura = setorial.avaliar(c, "cvm:90041", _EM_PILOTO)
+    cres = _ind(leitura, "crescimento_anual_receita")
+    margem = _ind(leitura, "margem_bruta_exercicio")
+    assert cres["estado"] == "lacuna" and cres["valor"] is None and cres["motivo"] == "número não finito"
+    assert {f["valor"] for f in cres["fatos"]} == {1e-10, 1e308}
+    assert cres["periodo"]["fim"] == "2025-12-31" and cres["periodo"]["anterior"]["fim"] == "2024-12-31"
+    assert cres["validade"]["publicado_em"] == "2026-03-20" and cres["validade"]["vencida"] is False
+    assert margem["estado"] == "calculado" and margem["valor"] == pytest.approx(0.5)
+
+    _par_exercicios(c, "cvm:90042", unidade="BRL", documento=doc, sha=sha,
+                    receita=(1000.0, 1e-10), bruto=(600.0, 1e308))
+    leitura = setorial.avaliar(c, "cvm:90042", _EM_PILOTO)
+    cres = _ind(leitura, "crescimento_anual_receita")
+    margem = _ind(leitura, "margem_bruta_exercicio")
+    assert margem["estado"] == "lacuna" and margem["valor"] is None and margem["motivo"] == "número não finito"
+    assert {f["valor"] for f in margem["fatos"]} == {1e-10, 1e308}
+    assert margem["periodo"]["fim"] == "2025-12-31"
+    assert margem["validade"]["publicado_em"] == "2026-03-20" and margem["validade"]["vencida"] is False
+    assert cres["estado"] == "calculado" and cres["valor"] == pytest.approx(1e-10 / 1000.0 - 1.0)

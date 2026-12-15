@@ -5,6 +5,7 @@ Nenhum agente lê carteira, estado pessoal, política ou a cascata.
 """
 
 import json
+import math
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -104,6 +105,16 @@ def fundamentalista(c, cp, candidato: Candidato, em: date, sujeito: str) -> tupl
     return afirmacoes, lacunas
 
 
+def _valor_nao_finito(valor) -> bool:
+    """True só para número fora da faixa de float. Outro tipo segue o contrato de Afirmacao."""
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return False
+    try:
+        return not math.isfinite(valor)
+    except OverflowError:
+        return True
+
+
 def setorial(c, cp, candidatos: list[Candidato], consulta, em: date, sujeito: str) -> dict:
     """Piloto de software na investigação completa. Outro setor continua como cobertura pendente."""
     from ..pesquisa import setorial as piloto
@@ -135,6 +146,11 @@ def setorial(c, cp, candidatos: list[Candidato], consulta, em: date, sujeito: st
         # ("cobertura insuficiente"); não resumir os KPIs numa lacuna coletiva.
         leitura = piloto.avaliar(cp, cand.id, em, setor=piloto.SETOR)
         for ind in leitura["indicadores"]:
+            if ind["estado"] == "calculado" and _valor_nao_finito(ind.get("valor")):
+                # Afirmacao recusa inf/nan; passar o valor derrubaria a investigação inteira.
+                ind["estado"] = "lacuna"
+                ind["motivo"] = ind.get("motivo") or "número não finito"
+                ind["valor"] = None
             if ind["estado"] == "calculado":
                 fatos = sorted(_fatos_por_id(cp, ind["fato_ids"]), key=lambda f: f.id)
                 afirmacoes.append(Afirmacao(
