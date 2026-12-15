@@ -779,6 +779,146 @@ _ROTULO_PUB_PASSADO_RE = re.compile(
     re.IGNORECASE,
 )
 
+# ------------------------------------------------------------------ Detecção e remoção de datas expressamente negadas
+_DIA_MES_NEG_RE = re.compile(
+    rf"(?:\b\d{{1,2}}(?:º|o)?\s+de\s+(?:{_MESES_PAT_CI})\b|\b(?:{_MESES_PAT_CI})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?!\d))",
+    re.IGNORECASE,
+)
+
+_SUBSEG_CONTRASTE_RE = re.compile(
+    r"(\s*;\s*"
+    r"|\s*,?\s+\b(?:instead(?!\s+of\b)|however|rather(?!\s+than\b)|whereas|while|but|mas(?:\s+sim)?|por[eé]m|contudo|todavia|e\s+sim|em\s+vez\s+disso|ao\s+inv[eé]s\s+disso)\b"
+    r"|\s*,?\s+\b(?:and|e)\s+(?=(?:will\s+(?!not\b)|remains\b|is\s+(?:scheduled|set|confirmed)\b|it\s+(?:will|is|remains)\b|the\s+company\s+will\b|ser[aá]\s+(?:realizad[oa]|divulgad[oa]|em\b|no\s+dia\b)|ocorrer[aá]\b|acontecer[aá]\b|realizar[aá]\b|divulgar[aá]\b|est[aá]\s+(?:marcad[oa]|agendad[oa]|confirmad[oa])|mantid[oa]\b|permanece\b))"
+    r")",
+    re.IGNORECASE,
+)
+
+_CONTRASTE_INICIO_RE = re.compile(
+    r"^(?:instead(?!\s+of\b)|rather(?!\s+than\b)|however|but|mas(?:\s+sim)?|por[eé]m|contudo|todavia|e\s+sim|em\s+vez\s+disso|ao\s+inv[eé]s\s+disso)\b",
+    re.IGNORECASE,
+)
+
+_ADV_NEG = r"(?:\s+(?:yet|currently|officially|formally|presently|still|previously|ainda|atualmente|oficialmente|formalmente))?"
+_TERMOS_REV_NEG_EN = r"(?:cancel(?:lation|ing|led|ed)|postponement|postponed|delay(?:ed)?|change|rescheduling|rescheduled|alteration|revision)"
+_TERMOS_REV_NEG_PT = r"(?:cancelamento|cancelad[oa]|adiamento|adiad[oa]|remarca[cç][aã]o|remarcad[oa]|altera[cç][aã]o|mudan[cç]a|atraso)"
+
+_NEGACAO_DATA_RE = re.compile(
+    r"(?:"
+    # EN: has/have/had not scheduled/set/planned/announced/confirmed/held...
+    rf"\b(?:(?:has|have|had)\s+not|hasn['’]t|haven['’]t|hadn['’]t){_ADV_NEG}\s+"
+    r"(?:scheduled|set|planned|announced|confirmed|convened|called|determined|fixed|established|arranged|designated|released|published|reported|held|filed)\b"
+    r"|"
+    # EN: will/does/is/are/... not [be] hold/release/occur/take place/plan/intend/scheduled/on/for/the date...
+    rf"\b(?:(?:will|would|shall|does|do|did|is|are|was|were|can|could|may|might)\s+not|"
+    r"won['’]t|wouldn['’]t|doesn['’]t|don['’]t|didn['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|cannot|can['’]t)"
+    rf"{_ADV_NEG}\s+(?:be\s+)?"
+    r"(?:hold(?:ing)?|held|releas(?:e|ing|ed)|report(?:ing|ed)?|occur(?:ring|red)?|take\s+place|taking\s+place|"
+    r"happen(?:ing)?|conduct(?:ing|ed)?|conven(?:e|ing|ed)|host(?:ing|ed)?|publish(?:ing|ed)?|announc(?:e|ing|ed)|"
+    r"schedul(?:e|ing|ed)|set\b|plan(?:ning|ned)?|intend(?:ing)?|expect(?:ing|ed)?|confirm(?:ing|ed)?|"
+    r"fil(?:e|ing|ed)|pay(?:ing)?|paid|distribut(?:e|ing|ed)|deliver(?:ing|ed)?|on\b|for\b|at\b|(?:the\s+)?(?:date|day)\b)"
+    r"|"
+    # EN: denies/refutes that ...
+    r"\b(?:den(?:ies|y|ied)|refut(?:es|e|ed))\s+(?:rumors?\s+)?(?:that\s+)?"
+    r"(?:[a-z0-9'’\-]+\s+){0,6}(?:will|is|are|has|have|was|were|earnings|meeting|call|release|event)\b"
+    r"|"
+    # EN: direct participial/prepositional "not scheduled/set/planned/held/on/for"
+    rf"\bnot{_ADV_NEG}\s+(?:scheduled|set|planned|expected|confirmed|occurring|taking\s+place|held|on\b|for\b)"
+    r"|"
+    # EN: "there is/are/will be no <event/date/schedule> ..." (excluding no cancellation/postponement/delay/change)
+    rf"\bthere\s+(?:is|are|was|were|will\s+be|has\s+been|have\s+been)\s+no\s+(?!(?:any\s+)?{_TERMOS_REV_NEG_EN}\b)"
+    r"(?:[a-z0-9'’\-]+\s+){0,5}"
+    r"(?:earnings|call|release|meeting|dividend|guidance|event|conference|webcast|filing|report|results|date|"
+    r"scheduled|set|planned|expected|confirmed|held|occurring|taking\s+place)\b"
+    r"|"
+    # EN: "no <event> [is/will be] scheduled/set/planned/held/for/on" (excluding PT "no dia/mes/...")
+    rf"\bno\s+(?!(?:any\s+)?(?:{_TERMOS_REV_NEG_EN}|later\s+than|dia|m[eê]s|ano|trimestre|semestre|per[ií]odo|exerc[ií]cio|calend[aá]rio|brasil|mercado)\b)"
+    r"(?:[a-z0-9'’\-]+\s+){0,5}"
+    r"(?:(?:is|are|was|were|has\s+been|have\s+been|will\s+be)\s+)?"
+    r"(?:scheduled|set|planned|expected|confirmed|held|occurring|taking\s+place)\b"
+    r"|"
+    rf"\bno\s+(?!(?:any\s+)?(?:{_TERMOS_REV_NEG_EN}|later\s+than)\b)"
+    r"(?:[a-z0-9'’\-]+\s+){0,4}"
+    r"(?:earnings|call|release|meeting|dividend|guidance|event|conference|webcast|filing|report|results)\b"
+    r"[^.;|\n]{0,35}?\b(?:for|on)\b"
+    r"|"
+    # PT: não realizará/ocorrerá/divulgará/agendou/marcou/planeja/pretende/prevê/há/haverá/será/está/é/foi...
+    rf"\bn[aã]o{_ADV_NEG}\s+(?:"
+    r"realizar[aá]|ocorrer[aá]|acontecer[aá]|divulgar[aá]|publicar[aá]|apresentar[aá]|convocar[aá]|"
+    r"agend(?:ou|ar[aá]|a\b)|marc(?:ou|ar[aá]|a\b)|confirm(?:ou|ar[aá]|a\b)|defin(?:iu|ir[aá]|e\b)|"
+    r"program(?:ou|ar[aá]|a\b)|fix(?:ou|ar[aá]|a\b)|estabelec(?:eu|er[aá]|e\b)|planeja|pretende|prev[eê]|espera|ter[aá]\s+lugar|"
+    rf"(?:h[aá]|haver[aá]|existe|existir[aá])\s+(?!(?:qualquer\s+|nenhum[a]?\s+)?{_TERMOS_REV_NEG_PT}\b)"
+    r"(?:[a-zà-ÿ0-9'’\-]+\s+){0,5}(?:divulga[cç][aã]o|resultado|resultados|assembleia|ago|age|teleconfer[eê]ncia|"
+    r"webcast|reuni[aã]o|evento|provento|dividendo|jcp|guidance|data|previs[aã]o|"
+    r"marcad[oa]|agendad[oa]|previst[oa]|programad[oa]|confirmad[oa])\b|"
+    r"tem(?:os)?\s+(?:[a-zà-ÿ0-9'’\-]+\s+){0,5}(?:marcad[oa]|agendad[oa]|previst[oa]|programad[oa]|confirmad[oa])|"
+    r"ser[aá]\s+(?:realizad[oa]|divulgad[oa]|publicad[oa]|apresentad[oa]|efetuad[oa]|pag[oa]|em\b|no\s+dia\b|na\s+data\b|para\b)|"
+    r"est[aá]\s+(?:marcad[oa]|agendad[oa]|previst[oa]|programad[oa]|confirmad[oa]|definid[oa])|"
+    r"[eé]\s+(?:em\b|no\s+dia\b|na\s+data\b|para\b|(?:a\s+)?data\b)|"
+    r"foi\s+(?:marcad[oa]|agendad[oa]|previst[oa]|programad[oa]|confirmad[oa]|definid[oa])|"
+    r"em\b|no\s+dia\b|na\s+data\b)"
+    r"|"
+    # PT: nenhum(a)/inexiste ... marcada/agendada/prevista/para/em
+    rf"\b(?:nenhum[a]?|inexiste)\s+(?!{_TERMOS_REV_NEG_PT}\b)"
+    r"(?:[a-zà-ÿ0-9'’\-]+\s+){0,6}(?:est[aá]\s+)?"
+    r"(?:marcad[oa]|agendad[oa]|previst[oa]|programad[oa]|confirmad[oa]|para\b|em\b|no\s+dia\b)"
+    r"|"
+    # PT: sem data marcada / sem previsão para <data> ou desmente/nega que ...
+    r"\bsem\s+(?:data\s+)?(?:marcad[oa]|agendad[oa]|previst[oa]|previs[aã]o|confirma[cç][aã]o)\s+(?:para|em|no\s+dia)\b"
+    r"|"
+    r"\b(?:desment(?:e|iu|em)|neg(?:a|ou|am))\s+(?:rumores?\s+de\s+)?que\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _subsegmento_nega_data(seg: str) -> bool:
+    """Diz se o sub-segmento nega expressamente o agendamento/realização de um evento numa data."""
+    if not seg or not seg.strip():
+        return False
+    if not (_DATA_EXATA_RE.search(seg) or _DIA_MES_NEG_RE.search(seg)):
+        return False
+    return bool(_NEGACAO_DATA_RE.search(seg))
+
+
+def _apagar_datas_subsegmento(seg: str) -> str:
+    """Remove datas exatas, instantes e pares dia+mês de um sub-segmento negado preservando o texto do evento."""
+    out = _ISO_INSTANTE_RE.sub(" ", seg)
+    out = _EN_INSTANTE_RE.sub(" ", out)
+    out = _PT_INSTANTE_RE.sub(" ", out)
+    out = _DATA_EXATA_RE.sub(" ", out)
+    out = _DIA_MES_NEG_RE.sub(" ", out)
+    return out
+
+
+def remover_datas_negadas(texto: str) -> str:
+    """Remove datas expressamente negadas (EN e PT), preservando negação de cancelamento/adiamento e datas afirmadas em contraste."""
+    if not texto or not texto.strip():
+        return texto or ""
+    partes = _SUBSEG_CONTRASTE_RE.split(texto)
+    reconstruido: list[str] = []
+    for i, parte in enumerate(partes):
+        if i % 2 == 1:
+            # Delimitador de contraste/coordenação
+            reconstruido.append(parte)
+            continue
+        if _subsegmento_nega_data(parte):
+            reconstruido.append(_apagar_datas_subsegmento(parte))
+        else:
+            reconstruido.append(parte)
+    return "".join(reconstruido)
+
+
+def contem_data_negada(texto: str) -> bool:
+    """Diz se o texto contém ao menos uma data expressamente negada (EN ou PT)."""
+    if not texto or not texto.strip():
+        return False
+    for cl in segmentar_clausulas_evento(texto):
+        partes = _SUBSEG_CONTRASTE_RE.split(cl)
+        for i in range(0, len(partes), 2):
+            if _subsegmento_nega_data(partes[i]):
+                return True
+    return False
+
 _PROVENTO_EVT_RE = re.compile(
     r"\b(?:dividendo|dividendos|dividends?|jcp|juros\s+sobre\s+o?\s*capital\s+pr[oó]prio|"
     r"provento|proventos|bonifica[cç][aã]o|record\s+date|payment\s+date|ex-dividendo|data[\s-]com)\b",
@@ -890,15 +1030,80 @@ def _dividir_sentencas(texto: str) -> list[str]:
 def _dividir_coordenadas_multi_evento(clausula: str) -> list[str]:
     """Separa eventos coordenados numa mesma frase (`AGO em 10/11/2026 e Divulgacao 3T26 em 18/11/2026`).
 
-    Preserva intactas remarcações (`de X para Y`, `anteriormente prevista para X`), intervalos e datelines.
+    Também separa eventos distintos quando um está cancelado e outro datado/afirmado na mesma frase
+    (`Divulgacao 3T26 em 12/11/2026 e Teleconferencia 3T26 cancelada`), preservando intactas remarcações
+    (`de X para Y`, `anteriormente prevista para X`), contrastes do mesmo evento (`not on X, instead on Y`),
+    intervalos e datelines.
     """
-    if not clausula or len(_DATA_EXATA_RE.findall(clausula)) < 2:
+    if not clausula:
         return [clausula]
+
+    # 1. Separação explícita por conjunção contrastiva quando ambos os lados identificam eventos distintos
+    m_contr = re.search(
+        r"(?P<sep>\s*,?\s+\b(?:enquanto|whereas|while|mas|por[eé]m|contudo|however)\b\s+)",
+        clausula,
+        re.IGNORECASE,
+    )
+    if m_contr:
+        esq = clausula[:m_contr.start("sep")].strip(" ,;-–—")
+        dir_ = clausula[m_contr.end("sep"):].strip(" ,;-–—")
+        if esq and dir_ and _MARCADOR_EVENTO_RE.search(esq) and _MARCADOR_EVENTO_RE.search(dir_):
+            return _dividir_coordenadas_multi_evento(esq) + _dividir_coordenadas_multi_evento(dir_)
+
+    n_datas = len(_DATA_EXATA_RE.findall(clausula))
+    tem_canc = bool(_CANCELAMENTO_RE.search(clausula))
+    if n_datas < 2 and not (tem_canc and n_datas >= 1):
+        # Ainda verifica dois eventos distintos onde um é cancelado e o outro tem status afirmativo distinto
+        if tem_canc:
+            m_ce = re.search(
+                r"(?P<sep>\s*,\s*(?:e\s+|and\s+)?|\s+(?:e|and)\s+)",
+                clausula,
+                re.IGNORECASE,
+            )
+            if m_ce:
+                esq = clausula[:m_ce.start("sep")].strip(" ,;-–—")
+                dir_ = clausula[m_ce.end("sep"):].strip(" ,;-–—")
+                status_afirm_re = re.compile(
+                    r"\b(?:mantid[oa]|confirmad[oa]|agendad[oa]|marcad[oa]|previst[oa]|ocorrer[aá]|"
+                    r"remains|confirmed|scheduled|will\s+be\s+held)\b",
+                    re.IGNORECASE,
+                )
+                if (
+                    esq
+                    and dir_
+                    and _MARCADOR_EVENTO_RE.search(esq)
+                    and _MARCADOR_EVENTO_RE.search(dir_)
+                    and (
+                        (bool(_CANCELAMENTO_RE.search(esq)) and not _CANCELAMENTO_RE.search(dir_) and bool(status_afirm_re.search(dir_)))
+                        or (bool(_CANCELAMENTO_RE.search(dir_)) and not _CANCELAMENTO_RE.search(esq) and bool(status_afirm_re.search(esq)))
+                    )
+                ):
+                    return [esq, dir_]
+        return [clausula]
+
     # Não fragmenta cláusula que é claramente uma remarcação "de X para Y" ou "anteriormente ..."
     if _DE_X_PARA_Y_RE.search(clausula) or _DATA_ANTERIOR_CLAUSULA_RE.search(clausula):
         # Ainda pode haver um segundo evento distinto DEPOIS da remarcação, mas só se houver >2 datas
-        if len(_DATA_EXATA_RE.findall(clausula)) <= 2:
+        if n_datas <= 2 and not tem_canc:
             return [clausula]
+
+    # Quando um lado tem data e o outro tem cancelamento (e ambos têm marcador de evento)
+    if tem_canc and n_datas == 1:
+        for m_sep in re.finditer(r"(?P<sep>\s*,\s*(?:e\s+|and\s+)?|\s+(?:e|and)\s+|\s+[–—]\s+)", clausula, re.IGNORECASE):
+            esq = clausula[:m_sep.start("sep")].strip(" ,;-–—")
+            dir_ = clausula[m_sep.end("sep"):].strip(" ,;-–—")
+            if not esq or not dir_:
+                continue
+            if _MARCADOR_EVENTO_RE.search(esq) and _MARCADOR_EVENTO_RE.search(dir_):
+                esq_tem_d = bool(_DATA_EXATA_RE.search(esq))
+                dir_tem_d = bool(_DATA_EXATA_RE.search(dir_))
+                esq_tem_c = bool(_CANCELAMENTO_RE.search(esq))
+                dir_tem_c = bool(_CANCELAMENTO_RE.search(dir_))
+                if (esq_tem_d and dir_tem_c and not esq_tem_c) or (esq_tem_c and dir_tem_d and not dir_tem_c):
+                    return [esq, dir_]
+
+    if n_datas < 2:
+        return [clausula]
 
     segmentos: list[str] = []
     atual_ini = 0
@@ -928,11 +1133,11 @@ def _dividir_coordenadas_multi_evento(clausula: str) -> list[str]:
             re.IGNORECASE,
         ):
             continue
-        # Só divide se ambos os lados têm marcador de evento e o lado direito tem outra data exata
+        # Só divide se ambos os lados têm marcador de evento e o lado direito tem outra data exata ou cancelamento
         if (
             _MARCADOR_EVENTO_RE.search(lado_esq)
             and _MARCADOR_EVENTO_RE.search(lado_dir)
-            and _DATA_EXATA_RE.search(lado_dir)
+            and (_DATA_EXATA_RE.search(lado_dir) or _CANCELAMENTO_RE.search(lado_dir))
         ):
             segmentos.append(lado_esq)
             atual_ini = corte_dir
@@ -960,11 +1165,21 @@ def segmentar_clausulas_evento(texto: str) -> list[str]:
             l_norm = " ".join(linha.split()).strip()
             if not l_norm:
                 continue
-            for parte_pv in re.split(r"\s*;\s*", l_norm):
-                p = parte_pv.strip()
-                if not p:
-                    continue
-                blocos.extend(_dividir_sentencas(p))
+            partes_pv = [p.strip() for p in re.split(r"\s*;\s*", l_norm) if p.strip()]
+            fundidas_pv: list[str] = []
+            for p in partes_pv:
+                # Preserva contraste do mesmo evento ("will not hold on Nov 10; instead will hold on Nov 19")
+                if fundidas_pv and _CONTRASTE_INICIO_RE.match(p) and not _MARCADOR_EVENTO_RE.search(p):
+                    fundidas_pv[-1] = f"{fundidas_pv[-1]}; {p}"
+                else:
+                    fundidas_pv.append(p)
+            for p in fundidas_pv:
+                sents = _dividir_sentencas(p)
+                for s in sents:
+                    if blocos and _CONTRASTE_INICIO_RE.match(s) and not _MARCADOR_EVENTO_RE.search(s):
+                        blocos[-1] = f"{blocos[-1]} {s}"
+                    else:
+                        blocos.append(s)
 
     out: list[str] = []
     for b in blocos:
@@ -973,8 +1188,10 @@ def segmentar_clausulas_evento(texto: str) -> list[str]:
 
 
 def _limpar_datas_nao_vigentes(clausula: str, *, publicado_em: date | None = None) -> str:
-    """Remove datas de protocolo, publicação e datas anteriores/substituídas de uma cláusula."""
+    """Remove datas de protocolo, publicação, datas expressamente negadas e datas anteriores/substituídas."""
     s = _META_PROTOCOLO_RE.sub(" ", clausula or "")
+    # Remove datas expressamente negadas (EN e PT), preservando negação de cancelamento/adiamento e contrastes afirmados
+    s = remover_datas_negadas(s)
     # Remove data de origem X em "de X para Y" / "from X to Y", mantendo "para Y" / "to Y"
     s = _DE_X_PARA_Y_RE.sub(lambda m: f" {m.group('dest')} {m.group('nova')}", s)
     # Remove datas explicitamente marcadas como anteriores/substituídas
@@ -1006,6 +1223,11 @@ def _limpar_datas_nao_vigentes(clausula: str, *, publicado_em: date | None = Non
     return s
 
 
+def limpar_datas_nao_vigentes(clausula: str, *, publicado_em: date | None = None) -> str:
+    """Interface pública para limpeza de datas de protocolo, publicação, negadas e anteriores."""
+    return _limpar_datas_nao_vigentes(clausula, publicado_em=publicado_em)
+
+
 def _extrair_forma_periodica(texto: str) -> str | None:
     up = sem_acento(texto or "").upper()
     for forma in ("10-K", "10-Q", "20-F", "DFP", "ITR"):
@@ -1034,6 +1256,72 @@ def _periodo_de_chave(evento_chave: str) -> str | None:
             return f"{tri}T{ano}"
         return str(ano)
     return None
+
+
+def interpretar_evento_chave(evento_chave: str) -> dict[str, Any]:
+    """Extrai sujeito, tipo, subtipo, forma, ação de provento, slug de AGE e período de uma `evento_chave`."""
+    chave = (evento_chave or "").strip()
+    out: dict[str, Any] = {
+        "sujeito": "",
+        "tipo": "",
+        "subtipo": "",
+        "forma": None,
+        "acao_provento": None,
+        "periodo": _periodo_de_chave(chave),
+        "age_tokens": set(),
+    }
+    if not chave:
+        return out
+
+    m_suj = re.match(
+        r"^(?:ev|prazo):((?:empresa:(?:cvm|sec|ext):[^:]+|macro:[^:]+|tema:[^:]+)):(.*)$",
+        chave,
+        re.IGNORECASE,
+    )
+    resto = ""
+    if m_suj:
+        out["sujeito"] = _sujeito_canonico(m_suj.group(1))
+        resto = m_suj.group(2)
+
+    chave_l = chave.lower()
+    if chave_l.startswith("prazo:") and resto:
+        forma = _extrair_forma_periodica(resto.split(":", 1)[0])
+        if forma:
+            out["tipo"] = "resultado"
+            out["subtipo"] = "divulgacao"
+            out["forma"] = forma
+    elif ":resultado:teleconferencia:" in chave_l:
+        out["tipo"] = "resultado"
+        out["subtipo"] = "teleconferencia"
+    elif ":resultado:divulgacao:" in chave_l:
+        out["tipo"] = "resultado"
+        out["subtipo"] = "divulgacao"
+    elif ":assembleia:ago:" in chave_l:
+        out["tipo"] = "assembleia"
+        out["subtipo"] = "ago"
+    elif ":assembleia:age:" in chave_l:
+        out["tipo"] = "assembleia"
+        out["subtipo"] = "age"
+        slug = chave_l.split(":assembleia:age:", 1)[1].split(":", 1)[0]
+        toks = {t for t in re.findall(r"[a-z0-9]{3,}", slug) if t not in _STOP_EVENTO and not t.isdigit()}
+        out["age_tokens"] = toks
+    elif ":provento:" in chave_l:
+        out["tipo"] = "provento"
+        partes_p = chave_l.split(":provento:", 1)[1].split(":")
+        if partes_p and partes_p[0] in ("jcp", "dividendo", "bonificacao"):
+            out["subtipo"] = partes_p[0]
+        if len(partes_p) >= 2 and partes_p[1] in ("pagamento", "data_com", "aprovacao"):
+            out["acao_provento"] = partes_p[1]
+    elif ":guidance:" in chave_l:
+        out["tipo"] = "guidance"
+    elif ":evento_corporativo:investor-day:" in chave_l:
+        out["tipo"] = "evento_corporativo"
+        out["subtipo"] = "investor_day"
+    elif resto:
+        cand_tipo = resto.split(":", 1)[0].lower()
+        if cand_tipo in ("resultado", "assembleia", "provento", "guidance", "evento_corporativo", "macro", "dado_setorial"):
+            out["tipo"] = cand_tipo
+    return out
 
 
 def _perfil_texto_evento(texto: str, *, tipo_hint: str = "", evento_chave: str = "") -> dict[str, Any]:
@@ -1093,24 +1381,39 @@ def _perfil_texto_evento(texto: str, *, tipo_hint: str = "", evento_chave: str =
             subtipos.add("oferta")
 
     # Enriquecimento a partir de `evento_chave` quando fornecido (para o evento alvo)
-    chave_l = (evento_chave or "").lower()
-    if ":resultado:teleconferencia:" in chave_l:
-        categoria = "resultado"
-        subtipos.add("teleconferencia")
-        subtipos.discard("divulgacao")
-    elif ":resultado:divulgacao:" in chave_l:
-        categoria = "resultado"
-        subtipos.add("divulgacao")
-        subtipos.discard("teleconferencia")
-    elif ":assembleia:ago:" in chave_l:
-        categoria = "assembleia"
-        subtipos.add("ago")
-    elif ":assembleia:age:" in chave_l:
-        categoria = "assembleia"
-        subtipos.add("age")
-    elif ":evento_corporativo:investor-day:" in chave_l:
-        categoria = "evento_corporativo"
-        subtipos.add("investor_day")
+    info_ch = interpretar_evento_chave(evento_chave) if evento_chave else None
+    if info_ch:
+        if info_ch["tipo"] == "resultado" and info_ch["subtipo"] == "teleconferencia":
+            categoria = "resultado"
+            subtipos.add("teleconferencia")
+            subtipos.discard("divulgacao")
+        elif info_ch["tipo"] == "resultado" and info_ch["subtipo"] == "divulgacao":
+            categoria = "resultado"
+            subtipos.add("divulgacao")
+            subtipos.discard("teleconferencia")
+        elif info_ch["tipo"] == "assembleia" and info_ch["subtipo"] == "ago":
+            categoria = "assembleia"
+            subtipos.add("ago")
+        elif info_ch["tipo"] == "assembleia" and info_ch["subtipo"] == "age":
+            categoria = "assembleia"
+            subtipos.add("age")
+            if not age_toks and info_ch["age_tokens"]:
+                age_toks = set(info_ch["age_tokens"])
+        elif info_ch["tipo"] == "provento":
+            categoria = "provento"
+            if info_ch["subtipo"]:
+                subtipos.add(info_ch["subtipo"])
+            if not acao_prov and info_ch["acao_provento"]:
+                acao_prov = info_ch["acao_provento"]
+        elif info_ch["tipo"] == "guidance":
+            categoria = "guidance"
+        elif info_ch["tipo"] == "evento_corporativo" and info_ch["subtipo"] == "investor_day":
+            categoria = "evento_corporativo"
+            subtipos.add("investor_day")
+        elif categoria is None and info_ch["tipo"]:
+            categoria = info_ch["tipo"]
+        if not forma and info_ch["forma"]:
+            forma = info_ch["forma"]
 
     if categoria is None and tipo_hint in (
         "resultado", "assembleia", "provento", "guidance", "evento_corporativo", "macro", "dado_setorial"
@@ -1193,15 +1496,38 @@ def _perfis_compativeis(ev_p: dict[str, Any], cl_p: dict[str, Any]) -> bool:
     return True
 
 
+def normalizar_sujeito_filtro(valor: str) -> tuple[str, bool]:
+    """Normaliza um item de filtro de sujeito e indica se ele é identidade explícita de emissor/entidade.
+
+    - `empresa:cvm:005410` ou `cvm:005410` -> (`empresa:cvm:5410`, True)
+    - `empresa:sec:789019` ou `sec:789019` -> (`empresa:sec:0000789019`, True)
+    - `empresa:ext:...`, `macro:...`, `tema:...` -> (valor normalizado, True)
+    - Ticker puro (`WEGE3`, `MSFT`, `ACME`) -> (`WEGE3`, False)
+    """
+    s = (valor or "").strip()
+    if not s:
+        return "", False
+    sl = s.lower()
+    if sl.startswith("empresa:cvm:"):
+        cd = s[len("empresa:cvm:"):].strip().lstrip("0") or "0"
+        return f"empresa:cvm:{cd}", True
+    if sl.startswith("cvm:"):
+        cd = s[len("cvm:"):].strip().lstrip("0") or "0"
+        return f"empresa:cvm:{cd}", True
+    if sl.startswith("empresa:sec:"):
+        cik = s[len("empresa:sec:"):].strip().lstrip("0") or "0"
+        return f"empresa:sec:{cik.zfill(10)}", True
+    if sl.startswith("sec:"):
+        cik = s[len("sec:"):].strip().lstrip("0") or "0"
+        return f"empresa:sec:{cik.zfill(10)}", True
+    if sl.startswith(("empresa:", "macro:", "tema:")):
+        return s, True
+    return s.upper(), False
+
+
 def _sujeito_canonico(sujeito: str) -> str:
-    s = (sujeito or "").strip()
-    if s.startswith("empresa:cvm:"):
-        cd = s.removeprefix("empresa:cvm:").lstrip("0") or "0"
-        return f"empresa:cvm:{cd}"
-    if s.startswith("empresa:sec:"):
-        cik = s.removeprefix("empresa:sec:").lstrip("0") or "0"
-        return f"empresa:sec:{cik.zfill(10)}"
-    return s
+    s, eh_exp = normalizar_sujeito_filtro(sujeito)
+    return s if eh_exp else (sujeito or "").strip()
 
 
 def _tokens_identidade_nome(texto: str) -> set[str]:
@@ -1390,6 +1716,89 @@ def trecho_sustenta_evento(
         cl_perfil = _perfil_texto_evento(cl_limpa, tipo_hint=tipo_cab_ipe)
         if cl_perfil["categoria"] is None and loc_perfil is not None and loc_perfil["categoria"] == "macro":
             cl_perfil = loc_perfil
+
+        if not _perfis_compativeis(ev_perfil, cl_perfil):
+            continue
+
+        return True
+
+    return False
+
+
+def trecho_sustenta_cancelamento(
+    trecho: str,
+    *,
+    sujeito: str = "",
+    ticker: str | None = None,
+    tipo: str = "",
+    descricao: str = "",
+    evento_chave: str = "",
+    localizador: str = "",
+    url: str = "",
+    emissores_conhecidos: dict[str, set[str]] | None = None,
+) -> bool:
+    """Verifica se o trecho oficial sustenta especificamente o cancelamento da identidade afetada.
+
+    Exige:
+    - trecho não vazio e compatível com o emissor do sujeito afetado;
+    - ao menos uma cláusula segmentada afirmando cancelamento (`detectar_sinal_revisao(cl) == 'cancelamento'`,
+      nunca negado nem ausente);
+    - identificação compatível da categoria/subtipo/período do evento alvo (recusa cláusula genérica sem
+      categoria quando o evento alvo tem identidade/categoria conhecida e recusa cancelamento de outro evento
+      do mesmo emissor, inclusive em documentos multi-evento).
+    """
+    if not trecho or not trecho.strip():
+        return False
+
+    info_ch = interpretar_evento_chave(evento_chave) if evento_chave else None
+    suj_ef = (sujeito or "").strip() or (info_ch["sujeito"] if info_ch else "")
+    tipo_ef = (tipo or "").strip() or (info_ch["tipo"] if info_ch else "")
+
+    if not _emissor_compativel(
+        sujeito=suj_ef,
+        ticker=ticker,
+        descricao=descricao,
+        trecho=trecho,
+        localizador=localizador,
+        url=url,
+        emissores_conhecidos=emissores_conhecidos,
+    ):
+        return False
+
+    ev_perfil = _perfil_texto_evento(descricao or "", tipo_hint=tipo_ef or "", evento_chave=evento_chave or "")
+
+    campos_ipe = _extrair_campos_ipe(trecho)
+    tipo_cab_ipe = ""
+    cab_p: dict[str, Any] | None = None
+    if campos_ipe is not None:
+        cab_txt = f"{campos_ipe.get('categoria', '')} {campos_ipe.get('tipo', '')}"
+        cab_p = _perfil_texto_evento(cab_txt)
+        tipo_cab_ipe = cab_p["categoria"] or ""
+
+    loc_perfil = _perfil_texto_evento(localizador or "") if localizador else None
+
+    clausulas = segmentar_clausulas_evento(trecho)
+    if not clausulas:
+        return False
+
+    for cl in clausulas:
+        if detectar_sinal_revisao(cl) != "cancelamento":
+            continue
+
+        cl_perfil = _perfil_texto_evento(cl, tipo_hint=tipo_cab_ipe)
+        if (
+            cab_p is not None
+            and not cl_perfil["subtipos"]
+            and cab_p["subtipos"]
+            and cl_perfil["categoria"] == cab_p["categoria"]
+        ):
+            cl_perfil["subtipos"] = set(cab_p["subtipos"])
+        if cl_perfil["categoria"] is None and loc_perfil is not None and loc_perfil["categoria"] == "macro":
+            cl_perfil = loc_perfil
+
+        # Cláusula genérica sem categoria/identificação não pode cancelar evento com categoria/identidade conhecida.
+        if ev_perfil["categoria"] is not None and cl_perfil["categoria"] is None:
+            continue
 
         if not _perfis_compativeis(ev_perfil, cl_perfil):
             continue
