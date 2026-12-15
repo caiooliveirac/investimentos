@@ -3935,9 +3935,10 @@ def test_aceite_req3_painel_catalisadores_e_menu_compartilhado(painel, cliente, 
     assert "Vencido, sem confirmação" in linha_venc and "Confirmado" not in linha_venc
     linha_outra = _linha(html, id_outra)
     assert "Outra Empresa S.A." in linha_outra and "cvm:99999" in linha_outra
+    assert 'href="/empresas/WEGE3?emissor=cvm:99999"' in linha_outra
     assert "WEG S.A." not in linha_outra
     linha_weg = _linha(html, id_rec)
-    assert "WEG S.A." in linha_weg and "cvm:5410" in linha_weg and 'href="/empresas/WEGE3"' in linha_weg
+    assert "WEG S.A." in linha_weg and "cvm:5410" in linha_weg and 'href="/empresas/WEGE3?emissor=cvm:5410"' in linha_weg
     assert 'href="/empresas/MSFT"' in _linha(html, id_sec)
     _sem_ordem(html)
 
@@ -3997,3 +3998,303 @@ def test_aceite_req3_painel_catalisadores_e_menu_compartilhado(painel, cliente, 
     assert aut.status_code == 200 and "AGE Aumento de Capital Social" in aut.text
     assert _nomes_nav(aut.text) == AREAS_COM_CAT
     assert cliente.get("/catalisadores").status_code == 403
+
+
+def test_aceite_req3_link_empresa_desambiguado_por_emissor_e_validacao(painel, cliente, chave, home):
+    """Aceite REQ-3 (#260): ticker duplicado em /catalisadores abre /empresas/{ticker}?emissor=... certo."""
+    import hashlib
+    import re as _re
+
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.gestoras.catalisadores import modelo
+    from investir.mercado import base as mbase
+    from investir.pesquisa import artefatos, banco as pbanco, fatos as F
+    from investir.radar import base as rbanco
+    from investir.terminal import banco as tbanco
+    from investir.terminal import evidencia as tev
+    from investir.terminal.modelo import EvidenciaEntrada
+    from investir.teses import oficina as O
+    from investir.teses.modelo import TeseGuiada
+    from investir.web import empresa_pesquisa as epesq
+
+    ct, cp = tbanco.conectar(), pbanco.conectar()
+    cm = mbase.abrir()
+    cr = rbanco.abrir()
+    co = O.abrir()
+    try:
+        gcal.preparar(ct)
+        # Dois emissores (BR cvm:5410 e US sec:0000789019) compartilhando ticker "SOFT",
+        # além de um terceiro com ticker único "UNIQ" para checar retrocompatibilidade do link.
+        for linha in (
+            ("cvm:5410", "Soft Brasil S.A.", "BR", "BRL", "84429695000111", None, '["SOFT"]', "Software"),
+            ("sec:0000789019", "Soft USA Corp", "US", "USD", None, "0000789019", '["SOFT"]', "Software"),
+            ("cvm:88888", "Unica S.A.", "BR", "BRL", "11111111000111", None, '["UNIQ"]', "Industrial"),
+        ):
+            cp.execute("INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)", linha)
+        sha_br = artefatos.registrar(cp, "https://dados.cvm.gov.br/doc/dfp-soft-br-260", "cvm", b"dfp br 260")
+        sha_us = artefatos.registrar(cp, "https://www.sec.gov/Archives/edgar/data/789019/10k-soft-us-260.htm", "sec", b"10k us 260")
+        F.gravar(cp, [
+            {"emissor": "cvm:5410", "conceito": "receita", "valor": 1_200_000_000.0, "unidade": "BRL",
+             "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-03-10",
+             "documento": "DFP Soft Brasil 2025", "artefato": sha_br, "localizador": "DRE 3.01 BR", "origem": "DRE:3.01"},
+            {"emissor": "sec:0000789019", "conceito": "receita", "valor": 9_500_000_000.0, "unidade": "USD",
+             "inicio": "2025-01-01", "fim": "2025-12-31", "publicado_em": "2026-02-20",
+             "documento": "10-K 0000789019-26-000011", "artefato": sha_us, "localizador": "us-gaap:Revenues US",
+             "origem": "us-gaap:Revenues"},
+        ])
+        cp.commit()
+
+        # Pacote congelado e triagem pertencentes apenas ao emissor BR (não podem vazar para o emissor US)
+        _gravar_pacote(home, _pacote_fixture("SOFT", "cvm:5410", nome="Soft Brasil S.A."))
+        tri = {
+            "versao": "triagem-0.1.0", "data_base": "2026-11-30", "universo": 1,
+            "linhas": [{"ticker": "SOFT", "nome": "Soft Brasil S.A.", "setor": "Software",
+                        "hash_pacote": hashlib.sha256(b"tri-soft-br").hexdigest(), "preco": 25.0, "wacc": 0.12,
+                        "expectativa": {"crescimento_exigido_5a": 0.05, "diagnostico": "solução única",
+                                        "percentil_taxa_base": 0.5, "fracao_que_entregou": 0.5, "amostra": 100,
+                                        "retorno_implicito": 0.13},
+                        "qualidade": {}, "lacunas": []}],
+            "fora": [], "falhas": [],
+        }
+        d_tri = home / "pesquisa" / "triagem"
+        d_tri.mkdir(parents=True, exist_ok=True)
+        (d_tri / "2026-11-30.json").write_text(json.dumps(tri, ensure_ascii=False))
+
+        # Nós, universo e investigações separados por emissor
+        ct.execute("INSERT INTO nos (id, tipo, nome, pais, emissor, tickers, criado_em) VALUES (?,?,?,?,?,?,?)",
+                   ("empresa:cvm:5410", "empresa", "Soft Brasil S.A.", "BR", "cvm:5410", '["SOFT"]', "2026-01-01T00:00:00+00:00"))
+        ct.execute("INSERT INTO nos (id, tipo, nome, pais, emissor, tickers, criado_em) VALUES (?,?,?,?,?,?,?)",
+                   ("empresa:sec:0000789019", "empresa", "Soft USA Corp", "US", "sec:0000789019", '["SOFT"]', "2026-01-01T00:00:00+00:00"))
+        ct.execute("INSERT INTO nos (id, tipo, nome, pais, emissor, tickers, criado_em) VALUES (?,?,?,?,?,?,?)",
+                   ("empresa:cvm:88888", "empresa", "Unica S.A.", "BR", "cvm:88888", '["UNIQ"]', "2026-01-01T00:00:00+00:00"))
+        ct.execute("""INSERT INTO universo (id,ticker,nome,pais,bolsa,setor,setor_fonte,fonte,carregado_em)
+                      VALUES (?,?,?,?,?,?,?,?,?)""",
+                   ("cvm:5410", "SOFT", "Soft Brasil S.A.", "BR", "B3", "software", "fundamentus", "fixture", "2026-01-01T00:00:00+00:00"))
+        ct.execute("""INSERT INTO universo (id,ticker,nome,pais,bolsa,setor,setor_fonte,fonte,carregado_em)
+                      VALUES (?,?,?,?,?,?,?,?,?)""",
+                   ("sec:0000789019", "SOFT", "Soft USA Corp", "US", "NASDAQ", "software", "sec_sic", "fixture", "2026-01-01T00:00:00+00:00"))
+
+        ct.execute(
+            "INSERT INTO investigacoes (id, pedido_hash, pergunta, parametros, criada_em, versao_pipeline) "
+            "VALUES (1, 'p1', 'Estudo BR Soft', '{}', '2026-01-01T00:00:00+00:00', 'inv-0.1.0')"
+        )
+        ct.execute("INSERT INTO resultados (investigacao, ts, conteudo, hash) VALUES (1, '2026-01-01T00:00:00+00:00', ?, 'h1')",
+                   (json.dumps({"candidatos": [{"ticker": "SOFT", "id": "cvm:5410", "nome": "Soft Brasil S.A.",
+                                                "motivos": [{"detalhe": "motivo exclusivo BR"}]}],
+                                "afirmacoes": [], "lacunas": []}, ensure_ascii=False),))
+        ct.execute(
+            "INSERT INTO investigacoes (id, pedido_hash, pergunta, parametros, criada_em, versao_pipeline) "
+            "VALUES (2, 'p2', 'Estudo US Soft', '{}', '2026-01-01T00:00:00+00:00', 'inv-0.1.0')"
+        )
+        ct.execute("INSERT INTO resultados (investigacao, ts, conteudo, hash) VALUES (2, '2026-01-01T00:00:00+00:00', ?, 'h2')",
+                   (json.dumps({"candidatos": [{"ticker": "SOFT", "id": "sec:0000789019", "nome": "Soft USA Corp",
+                                                "motivos": [{"detalhe": "motivo exclusivo US"}]}],
+                                "afirmacoes": [], "lacunas": []}, ensure_ascii=False),))
+
+        # Teses da Oficina separadas por emissor
+        O.criar(co, TeseGuiada(
+            ticker="SOFT", emissor="cvm:5410", titulo="Tese Exclusiva Soft Brasil",
+            gestora="Casa", resumo="Resumo BR.",
+        ), "teste")
+        O.criar(co, TeseGuiada(
+            ticker="SOFT", emissor="sec:0000789019", titulo="Tese Exclusiva Soft USA",
+            gestora="Casa", resumo="Resumo US.",
+        ), "teste")
+
+        # Cotação B3 e item de radar com ticker SOFT: não podem aparecer em sec: nem mascarar 404
+        cm.execute("INSERT INTO ativos(ticker,classe,nome,setor,no_universo,atualizado_em) VALUES ('SOFT','acao','Soft Brasil B3','Software',1,'2026-10-01')")
+        cm.commit()
+        cr.execute(
+            "INSERT INTO itens(chave, tipo, fonte, titulo, resumo, url, tickers, data_evento, coletado_em, estado) "
+            "VALUES ('r260','noticia','teste','Notícia B3 de SOFT','res','https://ex.com','[\"SOFT\"]','2026-10-01','2026-10-01','novo')"
+        )
+        cr.commit()
+
+        # Catalisadores para os três emissores
+        cid_br = gcal.registrar(ct, modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="SOFT", tipo="checagem", descricao="Prazo Soft Brasil",
+            data_inicio=date(2027, 4, 10), data_fim=date(2027, 4, 10), precisao="dia",
+            origem="falsificador", regra="checar_ate:oficina:1:revisao",
+        ), "inferido", None, "teste")
+        cid_us = gcal.registrar(ct, modelo.Catalisador(
+            sujeito="empresa:sec:0000789019", ticker="SOFT", tipo="checagem", descricao="Prazo Soft USA",
+            data_inicio=date(2027, 5, 10), data_fim=date(2027, 5, 10), precisao="dia",
+            origem="falsificador", regra="checar_ate:oficina:2:revisao",
+        ), "inferido", None, "teste")
+        cid_uniq = gcal.registrar(ct, modelo.Catalisador(
+            sujeito="empresa:cvm:88888", ticker="UNIQ", tipo="checagem", descricao="Prazo Unica",
+            data_inicio=date(2027, 6, 10), data_fim=date(2027, 6, 10), precisao="dia",
+            origem="falsificador", regra="checar_ate:oficina:3:revisao",
+        ), "inferido", None, "teste")
+        ct.commit()
+    finally:
+        co.close()
+        cr.close()
+        cm.close()
+        ct.close()
+        cp.close()
+
+    # Autenticação JWT permanece obrigatória em /catalisadores e /empresas/{ticker}
+    assert cliente.get("/catalisadores").status_code == 403
+    assert cliente.get("/empresas/SOFT?emissor=cvm:5410").status_code == 403
+    assert cliente.get("/empresas/SOFT?emissor=sec:0000789019", headers=h(token(chave))).status_code == 200
+
+    params = {"hoje": "2026-10-25", "janela": "todos"}
+    html = painel.get("/catalisadores", params=params).text
+
+    def _linha(doc, cid):
+        return _re.search(rf'<tr>(?:(?!</tr>).)*href="/catalisadores/{cid}"(?:(?!</tr>).)*</tr>', doc, _re.S).group(0)
+
+    linha_br = _linha(html, cid_br)
+    linha_us = _linha(html, cid_us)
+    linha_uniq = _linha(html, cid_uniq)
+    href_br = _re.search(r'href="(/empresas/[^"]+)"', linha_br).group(1)
+    href_us = _re.search(r'href="(/empresas/[^"]+)"', linha_us).group(1)
+    href_uniq = _re.search(r'href="(/empresas/[^"]+)"', linha_uniq).group(1)
+    assert href_br == "/empresas/SOFT?emissor=cvm:5410"
+    assert href_us == "/empresas/SOFT?emissor=sec:0000789019"
+    assert href_uniq == "/empresas/UNIQ"  # ticker único preserva link retrocompatível
+
+    # Detalhe do catalisador também traz o link desambiguado e o identificador na primeira dobra
+    det_us = painel.get(f"/catalisadores/{cid_us}", params=params)
+    assert det_us.status_code == 200
+    assert f'href="{href_us}"' in det_us.text
+    cab_det = det_us.text.split('<section class="cabeca">', 1)[1].split("</section>", 1)[0]
+    assert "sec:0000789019" in cab_det and "Inferido" in cab_det
+
+    # Seguir o link da linha BR abre exclusivamente o emissor BR
+    pg_br = painel.get(href_br)
+    assert pg_br.status_code == 200
+    cab_br = pg_br.text.split('<section class="cabeca">', 1)[1].split("</section>", 1)[0]
+    assert "Soft Brasil S.A." in cab_br and "cvm:5410" in cab_br
+    assert "DFP Soft Brasil 2025" in pg_br.text and "Tese Exclusiva Soft Brasil" in pg_br.text
+    assert "Estudo BR Soft" in pg_br.text and 'href="/ativo/SOFT"' in pg_br.text
+    assert "Soft USA Corp" not in pg_br.text and "10-K 0000789019-26-000011" not in pg_br.text
+    assert "Tese Exclusiva Soft USA" not in pg_br.text and "Estudo US Soft" not in pg_br.text
+
+    # Seguir o link da linha US abre exclusivamente o emissor US (sem cotação B3, pacote nem triagem BR)
+    pg_us = painel.get(href_us)
+    assert pg_us.status_code == 200
+    cab_us = pg_us.text.split('<section class="cabeca">', 1)[1].split("</section>", 1)[0]
+    assert "Soft USA Corp" in cab_us and "sec:0000789019" in cab_us
+    assert "10-K 0000789019-26-000011" in pg_us.text and "Tese Exclusiva Soft USA" in pg_us.text
+    assert "Estudo US Soft" in pg_us.text
+    assert "Soft Brasil S.A." not in pg_us.text and "DFP Soft Brasil 2025" not in pg_us.text
+    assert "Tese Exclusiva Soft Brasil" not in pg_us.text and "Estudo BR Soft" not in pg_us.text
+    assert 'href="/ativo/SOFT"' not in pg_us.text  # sem cotação B3 para emissor SEC
+    assert "Premissas do pacote congelado" not in pg_us.text  # pacote BR não vaza para emissor US
+    assert "Notícia B3 de SOFT" not in pg_us.text
+
+    # Normalização canônica na query string
+    assert "sec:0000789019" in painel.get("/empresas/SOFT?emissor=sec:789019").text
+    assert "cvm:5410" in painel.get("/empresas/SOFT?emissor=cvm:005410").text
+
+    # 400 para ?emissor= inválido
+    for invalido in ("", "abc", "empresa:cvm:5410", "sec:0", "sec:12345678901", "cvm:-1"):
+        assert painel.get(f"/empresas/SOFT?emissor={invalido}").status_code == 400, invalido
+
+    # 404 para ?emissor= inexistente (ou existente mas de outro ticker), mesmo havendo radar/mercado para SOFT
+    assert painel.get("/empresas/SOFT?emissor=cvm:999999").status_code == 404
+    assert painel.get("/empresas/SOFT?emissor=sec:0000111111").status_code == 404
+    assert painel.get("/empresas/UNIQ?emissor=cvm:5410").status_code == 404
+
+    # `carregar_pesquisa_empresa` com emissor explícito não faz fallback por ticker nem anexa pacote/triagem alheios
+    pesq_us = epesq.carregar_pesquisa_empresa("SOFT", "sec:789019")
+    assert pesq_us["emissor"] == "sec:0000789019" and pesq_us["pacote"] is None and pesq_us["triagem"] is None
+    pesq_inex = epesq.carregar_pesquisa_empresa("SOFT", "cvm:999999", explicito=True)
+    assert pesq_inex["tem_pesquisa"] is False and pesq_inex["pacote"] is None and pesq_inex["triagem"] is None
+
+
+def test_aceite_req4_8k_negando_data_nunca_exibe_confirmado_no_painel_nem_historico(painel, home):
+    """Aceite REQ-4 (#260): data negada em 8-K vira 'Sem prova da data' na lista, filtro e histórico do detalhe."""
+    import re as _re
+
+    from investir.gestoras.catalisadores import banco as gcal
+    from investir.gestoras.catalisadores import modelo
+    from investir.pesquisa import artefatos, banco as pbanco
+    from investir.terminal import banco as tbanco
+    from investir.terminal import evidencia as tev
+    from investir.terminal.modelo import EvidenciaEntrada
+
+    hoje = date(2026, 10, 25)
+    dia_ok = date(2027, 4, 28)
+    dia_neg = date(2027, 5, 12)
+    ct, cp = tbanco.conectar(), pbanco.conectar()
+    try:
+        gcal.preparar(ct)
+        cp.execute("INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+                   ("sec:0000789019", "MICROSOFT CORP", "US", "USD", None, "0000789019", '["MSFT"]', "Software"))
+        cp.commit()
+
+        def prova(trecho, sufixo):
+            url = f"https://www.sec.gov/Archives/edgar/data/789019/req4-{sufixo}.txt"
+            sha = artefatos.registrar(cp, url, "sec", trecho.encode(), tipo="text/plain")
+            ev = tev.registrar(ct, EvidenciaEntrada(
+                fonte="sec", sha256=sha, localizador="Form 8-K · p. 1",
+                publicado_em=date(2026, 10, 20), as_of=date(2026, 10, 20), trecho=trecho,
+            ), c_pesq=cp)
+            assert ev.trecho_conferido
+            return ev.id
+
+        ev_ok = prova("Form 10-K expected on April 28, 2027.", "ok")
+        cid_ok = gcal.registrar(ct, modelo.Catalisador(
+            sujeito="empresa:sec:0000789019", ticker="MSFT", tipo="resultado",
+            descricao="10-K 2027 confirmado", data_inicio=dia_ok, data_fim=dia_ok,
+            precisao="dia", origem="sec",
+        ), "confirmado", ev_ok, "teste")
+
+        # 8-K negando expressamente a data (registro forçado como 'confirmado' em gc_estados)
+        ev_neg = prova(
+            "Form 8-K Item 7.01: The Company will not report Q4 earnings on May 12, 2027 "
+            "and has not scheduled a release date.",
+            "neg",
+        )
+        cid_neg = "k2608a0000000001"
+        ct.execute(
+            """INSERT INTO gc_catalisadores (id, sujeito, ticker, tipo, descricao, data_inicio, data_fim,
+               precisao, origem, regra, evidencia, impacto, medida, substitui, autor, registrado_em)
+               VALUES (?,'empresa:sec:0000789019','MSFT','resultado','Q4 earnings 8-K negado',
+               ?,?,'dia','sec','',?, '', NULL, NULL,'teste','2026-10-20T12:00:00+00:00')""",
+            (cid_neg, dia_neg.isoformat(), dia_neg.isoformat(), ev_neg),
+        )
+        ct.execute(
+            "INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor) VALUES (?,?,?,?,?,?)",
+            (cid_neg, "2026-10-20T12:00:00+00:00", "confirmado", ev_neg, "registro forçado", "teste"),
+        )
+        ct.commit()
+    finally:
+        ct.close()
+        cp.close()
+
+    params = {"hoje": hoje.isoformat(), "janela": "todos"}
+    # 1) Lista /catalisadores: nunca mostra 'Confirmado' para o 8-K negado; mostra 'Sem prova da data' e fora de Próximos
+    lista = painel.get("/catalisadores", params=params)
+    assert lista.status_code == 200
+    proximos = lista.text[lista.text.index("<h2>Próximos</h2>"):lista.text.index("</section>", lista.text.index("<h2>Próximos</h2>"))]
+    assert f"/catalisadores/{cid_ok}" in proximos
+    assert f"/catalisadores/{cid_neg}" not in proximos
+    linha_neg = _re.search(rf'<tr>(?:(?!</tr>).)*href="/catalisadores/{cid_neg}"(?:(?!</tr>).)*</tr>', lista.text, _re.S).group(0)
+    assert "Sem prova da data" in linha_neg and "Confirmado" not in linha_neg
+    assert "sem prova da data" in lista.text.lower()
+
+    # 2) Filtro ?estado=confirmado: exclui o 8-K negado e traz apenas o confirmado de verdade
+    filtrado = painel.get("/catalisadores", params=params | {"estado": "confirmado"})
+    assert filtrado.status_code == 200
+    assert f"/catalisadores/{cid_ok}" in filtrado.text
+    assert f"/catalisadores/{cid_neg}" not in filtrado.text
+    assert "Q4 earnings 8-K negado" not in filtrado.text
+
+    # 3) Detalhe /catalisadores/{id}: nem cabeçalho, nem Detalhes, nem Histórico de estados exibem 'Confirmado'
+    det = painel.get(f"/catalisadores/{cid_neg}", params={"hoje": hoje.isoformat()})
+    assert det.status_code == 200
+    cab = det.text.split('<section class="cabeca">', 1)[1].split("</section>", 1)[0]
+    assert "Q4 earnings 8-K negado" in cab and "sec:0000789019" in cab and "Sem prova da data" in cab
+    hist = det.text.split("<h2>Histórico de estados</h2>", 1)[1].split("</section>", 1)[0]
+    assert '<span class="pilula alerta">Sem prova da data</span>' in hist
+    assert "Confirmado" not in hist
+    assert "Confirmado" not in det.text
+    # Todas as tabelas do detalhe e da lista ficam dentro de `.tabela-rolagem` (sem overflow horizontal fora)
+    assert det.text.count("<table ") == det.text.count('<div class="tabela-rolagem rolavel"><table ')
+    assert lista.text.count("<table ") == lista.text.count('<div class="tabela-rolagem rolavel"><table ')
+    _sem_ordem(lista.text)
+    _sem_ordem(det.text)

@@ -55,6 +55,36 @@ SEC_ESTADOS = {
 
 _ACCN = re.compile(r"\b(\d{10}-\d{2}-\d{6})\b")
 _FORMS = ("10-K", "10-Q", "20-F", "40-F")
+_EMISSOR_PARAM = re.compile(r"^(cvm|sec):([0-9]+)$", re.IGNORECASE)
+
+
+def normalizar_emissor_param(valor: str | None) -> str | None:
+    """Valida e normaliza query param `?emissor=` para `cvm:<int>` ou `sec:<cik10>`."""
+    if not isinstance(valor, str):
+        return None
+    m = _EMISSOR_PARAM.fullmatch(valor.strip())
+    if not m:
+        return None
+    fonte = m.group(1).lower()
+    dig = m.group(2)
+    if fonte == "cvm":
+        if len(dig) > 12:
+            return None
+        return f"cvm:{int(dig)}"
+    try:
+        return f"sec:{sec.validar_cik(dig)}"
+    except ValueError:
+        return None
+
+
+def canon_emissor(valor: str | None) -> str | None:
+    """Normaliza `cvm:...`, `sec:...`, `empresa:cvm:...` ou `empresa:sec:...` para forma canônica."""
+    if not isinstance(valor, str):
+        return None
+    s = valor.strip()
+    if s.lower().startswith("empresa:"):
+        s = s[8:]
+    return normalizar_emissor_param(s)
 
 
 # ------------------------------------------------------------------ abertura somente leitura
@@ -130,10 +160,18 @@ def _estado_sec(cp: sqlite3.Connection | None, cf: sqlite3.Connection | None,
 _DATA_ARQ = re.compile(r"^(\d{4}-\d{2}-\d{2})-")
 
 
-def _ler_pacote(ticker: str, em: date | None = None) -> tuple[dict | None, str | None]:
+def _pacote_compativel(p: dict, emissor: str | None) -> bool:
+    if not emissor:
+        return True
+    emp_em = canon_emissor((p.get("empresa") or {}).get("emissor"))
+    return emp_em is not None and emp_em == emissor
+
+
+def _ler_pacote(ticker: str, em: date | None = None, *, emissor: str | None = None) -> tuple[dict | None, str | None]:
     """Último pacote congelado com data-base <= `em` e hash conferido. Adulterado/ilegível/futuro → lacuna."""
     em = em or date.today()
     corte = em.isoformat()
+    emissor_c = canon_emissor(emissor) if emissor else None
     achado = None
     try:
         achado = dossie.ler_pacote_ate(ticker, em)
@@ -142,12 +180,13 @@ def _ler_pacote(ticker: str, em: date | None = None) -> tuple[dict | None, str |
     if achado is not None:
         p = achado[1] if isinstance(achado, tuple) and len(achado) == 2 else achado
         if isinstance(p, dict) and str(p.get("data_base") or "9999") <= corte:
-            try:
-                if dossie.hash_pacote(p) == p.get("hash"):
-                    return p, None
-            except (TypeError, ValueError):
-                pass
-    # Sem pacote válido até `em`: diagnostica se há arquivo ilegível, adulterado ou apenas de base futura.
+            if _pacote_compativel(p, emissor_c):
+                try:
+                    if dossie.hash_pacote(p) == p.get("hash"):
+                        return p, None
+                except (TypeError, ValueError):
+                    pass
+    # Sem pacote válido até `em` (ou mais recente pertence a outro emissor): percorre os arquivos.
     d = config.home(criar=False) / "pesquisa" / "dossies" / ticker
     arqs = sorted(d.glob("*-pacote.json"), reverse=True) if d.is_dir() else []
     if not arqs:
@@ -156,15 +195,29 @@ def _ler_pacote(ticker: str, em: date | None = None) -> tuple[dict | None, str |
     for arq in arqs:
         m = _DATA_ARQ.match(arq.name)
         if m and m.group(1) > corte:
-            futuros.append(m.group(1))
+            if emissor_c is None:
+                futuros.append(m.group(1))
+            else:
+                try:
+                    pf = json.loads(arq.read_text(encoding="utf-8"))
+                    if isinstance(pf, dict) and _pacote_compativel(pf, emissor_c):
+                        futuros.append(m.group(1))
+                except (OSError, ValueError):
+                    pass
             continue
         try:
             p = json.loads(arq.read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            if emissor_c is not None:
+                continue
             return None, (f"Pacote congelado de {ticker} ilegível; nenhum número foi exibido. "
                           "Regenere com `investir-pesquisa dossie`.")
         if not isinstance(p, dict):
+            if emissor_c is not None:
+                continue
             return None, f"Pacote congelado de {ticker} em formato inesperado; nenhum número foi exibido."
+        if emissor_c is not None and not _pacote_compativel(p, emissor_c):
+            continue
         base = str(p.get("data_base") or "")
         if base > corte:
             futuros.append(base[:10])
@@ -176,6 +229,8 @@ def _ler_pacote(ticker: str, em: date | None = None) -> tuple[dict | None, str |
         if not conferido:
             return None, (f"Pacote congelado de {ticker} com hash divergente (adulterado depois de congelado); "
                           "os números não são exibidos. Regenere com `investir-pesquisa dossie`.")
+        if emissor_c is not None:
+            return p, None
         return None, (f"Pacote congelado de {ticker} com metadados inconsistentes no nome do arquivo; "
                       "os números não são exibidos. Regenere com `investir-pesquisa dossie`.")
     if futuros:
@@ -207,13 +262,50 @@ def _ultima_triagem(em: date | None = None) -> dict | None:
     return None
 
 
-def _linha_triagem(ticker: str) -> tuple[dict | None, str | None, dict | None]:
+def _item_triagem_compativel(item: dict, emissor: str | None, *, explicito: bool) -> bool:
+    if not emissor:
+        return True
+    if emissor.startswith("sec:"):
+        return False
+    em_item = canon_emissor(item.get("emissor"))
+    if em_item is None and item.get("cd_cvm") is not None:
+        em_item = canon_emissor(f"cvm:{item['cd_cvm']}")
+    if em_item is not None:
+        return em_item == emissor
+    return not explicito
+
+
+def _linha_triagem(
+    ticker: str,
+    *,
+    emissor: str | None = None,
+    explicito: bool = False,
+) -> tuple[dict | None, dict | None, dict | None]:
     """Registro já gravado da última triagem (sem recalcular nada). Devolve (linha, fora, registro)."""
+    emissor_c = canon_emissor(emissor) if emissor else None
+    if emissor_c and emissor_c.startswith("sec:"):
+        return None, None, None
     r = _ultima_triagem()
     if r is None:
         return None, None, None
-    linha = next((l for l in r["linhas"] if isinstance(l, dict) and l.get("ticker") == ticker), None)
-    fora = next((x for x in r.get("fora") or [] if isinstance(x, dict) and x.get("ticker") == ticker), None)
+    linha = next(
+        (
+            l for l in r["linhas"]
+            if isinstance(l, dict)
+            and str(l.get("ticker") or "").upper() == ticker
+            and _item_triagem_compativel(l, emissor_c, explicito=explicito)
+        ),
+        None,
+    )
+    fora = next(
+        (
+            x for x in r.get("fora") or []
+            if isinstance(x, dict)
+            and str(x.get("ticker") or "").upper() == ticker
+            and _item_triagem_compativel(x, emissor_c, explicito=explicito)
+        ),
+        None,
+    )
     return linha, fora, r
 
 
@@ -227,16 +319,30 @@ def _escolher_fato(fs: list[F.Fato], conceito: str) -> F.Fato:
 
 
 # ------------------------------------------------------------------ carga
-def carregar_pesquisa_empresa(ticker: str, emissor: str | None = None, *, pais: str | None = None) -> dict:
-    """Lê fatos, estado SEC, pacote congelado e triagem de `ticker`. Somente leitura, sem rede."""
+def carregar_pesquisa_empresa(
+    ticker: str,
+    emissor: str | None = None,
+    *,
+    pais: str | None = None,
+    explicito: bool = False,
+    tem_vinculo_externo: bool = False,
+) -> dict:
+    """Lê fatos, estado SEC, pacote congelado e triagem de `ticker`. Somente leitura, sem rede.
+
+    Quando `emissor` explícito é informado, compara de forma canônica sem cair no fallback
+    por ticker para outro emissor e não anexa pacote congelado nem triagem de outro emissor.
+    """
     ticker = ticker.upper()
     d: dict = {"ticker": ticker, "emissor": None, "nome": None, "pais": pais, "moeda": None,
                "fatos": [], "sec": None, "pacote": None, "pacote_erro": None,
                "triagem": None, "fora": None, "lacunas": [], "tem_pesquisa": False,
                "documentos": None}
+    emissor_fornecido = bool(emissor and str(emissor).strip())
+    emissor_canon = canon_emissor(emissor) if emissor_fornecido else None
     # Lê o pacote congelado antes de consultar fatos/SEC: se o emissor não está no grafo/universo nem em
     # emissores.tickers (ex.: CVM sem tickers gravados), o emissor do pacote libera a leitura dos fatos.
-    d["pacote"], d["pacote_erro"] = _ler_pacote(ticker)
+    # Com `emissor` explícito, só aceita pacote pertencente ao mesmo emissor canônico.
+    d["pacote"], d["pacote_erro"] = _ler_pacote(ticker, emissor=emissor_canon or (emissor if emissor_fornecido else None))
     p = d["pacote"]
     emissor_pacote = None
     if p is not None:
@@ -245,7 +351,8 @@ def carregar_pesquisa_empresa(ticker: str, emissor: str | None = None, *, pais: 
         d["pais"] = d["pais"] or emp.get("pais") or ("BR" if emp.get("moeda") == "BRL" else "US" if emp.get("moeda") == "USD" else None)
         d["moeda"] = emp.get("moeda")
         emissor_pacote = emp.get("emissor")
-    emissor_alvo = emissor or emissor_pacote
+    emissor_alvo = emissor_canon or (str(emissor).strip() if emissor_fornecido else None) or emissor_pacote
+    emissor_encontrado = False
 
     cp = None
     try:
@@ -260,8 +367,21 @@ def carregar_pesquisa_empresa(ticker: str, emissor: str | None = None, *, pais: 
                 rows = []
             achado = None
             if emissor_alvo:
-                achado = next((r for r in rows if r["id"] == emissor_alvo), None)
-            if achado is None:
+                alvo_c = canon_emissor(emissor_alvo)
+                for r in rows:
+                    r_id = r["id"]
+                    r_c = canon_emissor(r_id)
+                    if (alvo_c is not None and r_c == alvo_c) or r_id == emissor_alvo:
+                        if explicito:
+                            try:
+                                r_tks = [str(t).upper() for t in json.loads(r["tickers"] or "[]")]
+                            except ValueError:
+                                r_tks = []
+                            if r_tks and ticker not in r_tks:
+                                continue
+                        achado = r
+                        break
+            if achado is None and not emissor_fornecido:
                 for r in rows:
                     try:
                         tickers = [str(t).upper() for t in json.loads(r["tickers"] or "[]")]
@@ -271,12 +391,14 @@ def carregar_pesquisa_empresa(ticker: str, emissor: str | None = None, *, pais: 
                         achado = r
                         break
             if achado is not None:
+                emissor_encontrado = True
                 d["emissor"] = achado["id"]
                 d["nome"] = achado["nome"] or d["nome"]
                 d["pais"] = d["pais"] or achado["pais"]
                 d["moeda"] = achado["moeda"] or d["moeda"]
         if emissor_alvo and not d["emissor"]:
-            d["emissor"] = emissor_alvo
+            if not explicito or tem_vinculo_externo or p is not None:
+                d["emissor"] = emissor_alvo
         # fatos publicados mais recentes, por conceito (point-in-time de hoje)
         if cp is not None and d["emissor"]:
             escolhidos: list[tuple[str, str, F.Fato]] = []
@@ -331,7 +453,11 @@ def carregar_pesquisa_empresa(ticker: str, emissor: str | None = None, *, pais: 
         if cp is not None:
             cp.close()
 
-    linha, fora, reg = _linha_triagem(ticker)
+    linha, fora, reg = _linha_triagem(
+        ticker,
+        emissor=emissor_canon or d["emissor"],
+        explicito=emissor_fornecido or explicito,
+    )
     if fora:
         d["fora"] = fora
     if p is None and linha is not None:
@@ -340,8 +466,10 @@ def carregar_pesquisa_empresa(ticker: str, emissor: str | None = None, *, pais: 
         d["nome"] = d["nome"] or linha.get("nome")
         d["pais"] = d["pais"] or "BR"
         d["moeda"] = d["moeda"] or "BRL"
-    d["tem_pesquisa"] = bool(d["fatos"] or p is not None or d["triagem"] or d["emissor"]
-                             or d["pacote_erro"] or d["fora"])
+    d["tem_pesquisa"] = bool(
+        d["fatos"] or p is not None or d["triagem"] or emissor_encontrado
+        or d["pacote_erro"] or d["fora"]
+    )
     d["lacunas"] = _lacunas(d)
     return d
 

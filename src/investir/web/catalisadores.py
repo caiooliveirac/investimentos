@@ -24,6 +24,7 @@ from ..gestoras.teses import banco as gtbanco
 from ..pesquisa import banco as pbanco
 from ..terminal import banco as tbanco
 from ..terminal import evidencia as tev
+from ..terminal.investigacoes import _trecho_nega_data_evento
 from ..teses.modelo import Medida
 from . import dados, paginas
 from .paginas import e, quando
@@ -226,11 +227,29 @@ def _norm_sujeito(suj: str | None) -> str:
     return s
 
 
+def _emissor_canonico(valor: str | None) -> str | None:
+    """Forma canônica `cvm:<int>` ou `sec:<cik10>` para URLs e desambiguação de emissor."""
+    s = (valor or "").strip()
+    m = re.fullmatch(r"(?:empresa:)?(cvm|sec):([0-9]+)", s, re.IGNORECASE)
+    if not m:
+        return None
+    fonte = m.group(1).lower()
+    dig = m.group(2)
+    if fonte == "cvm":
+        return f"cvm:{int(dig)}"
+    n = int(dig)
+    if n <= 0 or len(str(n)) > 10:
+        return None
+    return f"sec:{str(n).zfill(10)}"
+
+
 def _sujeito_html(item: dict, indice: dict | None = None) -> str:
     """Empresa pelo identificador resolvido. Sem resolução, o código aparece sem link.
 
     O ticker do evento só vira link se estiver no cadastro e pertencer ao mesmo
     emissor do sujeito. Ticker de outra empresa ou fora do cadastro fica em texto.
+    Quando o ticker pertence a mais de um emissor no cadastro, o link inclui
+    `?emissor=<canonico>` para abrir diretamente a ficha do emissor certo.
     """
     indice = indice or {}
     suj = item.get("sujeito") or ""
@@ -254,8 +273,19 @@ def _sujeito_html(item: dict, indice: dict | None = None) -> str:
         ident = info.get("emissor") or suj or tk_ok
         nome = info.get("nome")
         nota = ident if not nome else f"{nome} · {ident}"
+        bruto_ok = indice.get("por_ticker", {}).get(tk_ok)
+        infos_ok = [bruto_ok] if isinstance(bruto_ok, dict) else list(bruto_ok or [])
+        href = f"/empresas/{quote(tk_ok)}"
+        if len(infos_ok) > 1:
+            em_canon = (
+                _emissor_canonico(info.get("emissor"))
+                or _emissor_canonico(info.get("sujeito"))
+                or _emissor_canonico(suj)
+            )
+            if em_canon:
+                href = f'/empresas/{quote(tk_ok)}?emissor={quote(em_canon, safe=":")}'
         return (
-            f'<a href="/empresas/{quote(tk_ok)}"><b>{e(tk_ok)}</b></a>'
+            f'<a href="{href}"><b>{e(tk_ok)}</b></a>'
             f'<div class="tr-nota">{e(nota)}</div>'
         )
 
@@ -331,6 +361,7 @@ def _alvo_html(v: dict, teses_nomes: dict[str, str], sustentados: dict | None = 
 def _anexar_documento(c: sqlite3.Connection, item: dict) -> None:
     ev_id = item.get("evidencia_vigente") or item.get("evidencia")
     doc = None
+    trecho = ""
     if ev_id:
         try:
             ev = tev.obter(c, ev_id)
@@ -338,6 +369,7 @@ def _anexar_documento(c: sqlite3.Connection, item: dict) -> None:
             ev = None
         if ev is not None:
             publicado = getattr(ev, "publicado_em", None)
+            trecho = getattr(ev, "trecho", "") or ""
             doc = {
                 "id": ev.id,
                 "fonte": ev.fonte,
@@ -347,15 +379,61 @@ def _anexar_documento(c: sqlite3.Connection, item: dict) -> None:
                 "publicado_em": publicado.isoformat() if hasattr(publicado, "isoformat") else (publicado or None),
             }
     item["documento"] = doc
+    if (
+        item.get("estado") == "confirmado"
+        and not item.get("confirmacao_sem_prova")
+        and _trecho_nega_data_evento(trecho)
+    ):
+        item["confirmacao_sem_prova"] = True
+        item["status_exibicao"] = "Sem prova da data"
+        item["vencido_sem_confirmacao"] = False
 
 
 def _selo_estado(item: dict) -> tuple[str, str]:
     """Rótulo e tom do estado como o calendário o projeta (nunca "Confirmado" sem o dia comprovado)."""
-    if item.get("confirmacao_sem_prova"):
+    if item.get("confirmacao_sem_prova") or item.get("status_exibicao") == "Sem prova da data":
         return "Sem prova da data", "alerta"
     if item.get("substituido") or item.get("retirado"):
         return item.get("status_exibicao") or ("Substituído" if item.get("substituido") else "Retirado"), "neutra"
     return ESTADOS_ROTULO.get(item["estado"], (item["estado"], "neutra"))
+
+
+def _selo_historico_estado(det: dict, h: dict, evs_detalhe: dict) -> tuple[str, str]:
+    """Rótulo e tom de cada linha do histórico de estados (nunca exibe "Confirmado" sem prova)."""
+    if h.get("confirmacao_sem_prova") or h.get("status_exibicao") == "Sem prova da data":
+        return "Sem prova da data", "alerta"
+    estado = h.get("estado") or ""
+    if estado == "confirmado":
+        ev_id = h.get("evidencia") or det.get("evidencia")
+        ev_obj = evs_detalhe.get(ev_id) if ev_id else None
+        trecho = (ev_obj.get("trecho") if isinstance(ev_obj, dict) else "") or ""
+        if _trecho_nega_data_evento(trecho):
+            return "Sem prova da data", "alerta"
+        if "confirmacao_sem_prova" not in h:
+            if det.get("confirmacao_sem_prova") and (
+                not h.get("evidencia") or h.get("evidencia") == det.get("evidencia_vigente")
+            ):
+                return "Sem prova da data", "alerta"
+            if not ev_id:
+                return "Sem prova da data", "alerta"
+    rot, tom = ESTADOS_ROTULO.get(estado, (estado, "neutra"))
+    if h.get("status_exibicao"):
+        rot = str(h["status_exibicao"])
+    return rot, tom
+
+
+def _ident_cabecalho(det: dict, indice: dict | None = None) -> str:
+    """Identificador curto do emissor/sujeito para exibição na primeira dobra do detalhe."""
+    tk = (det.get("ticker") or "").strip().upper()
+    suj = det.get("sujeito") or ""
+    em = _emissor_canonico(suj)
+    if tk and em:
+        return f"{tk} · {em}"
+    if em:
+        return em
+    if tk:
+        return tk
+    return _rotulo_sujeito(suj)
 
 
 def _prova_html(item: dict) -> str:
@@ -625,6 +703,11 @@ async def tela(request: Request) -> Response:
             sustentados = _sustentados(c)
             for item in todos:
                 _anexar_documento(c, item)
+            if estado_q == "confirmado":
+                todos = [
+                    x for x in todos
+                    if not x.get("confirmacao_sem_prova") and x.get("status_exibicao") != "Sem prova da data"
+                ]
         except sqlite3.OperationalError:
             return _vazio(request, "As tabelas de catalisadores não estão disponíveis para leitura.")
         except sqlite3.Error:
@@ -781,6 +864,7 @@ async def tela(request: Request) -> Response:
     situacao = (leitura or {}).get("situacao") or ""
     texto_sit = SITUACAO_TEXTO.get(situacao, "")
     lacunas_vis = []
+    cids_lacuna: set[str] = set()
     for lac in (leitura or {}).get("lacunas") or []:
         if not isinstance(lac, dict):
             continue
@@ -791,6 +875,15 @@ async def tela(request: Request) -> Response:
         msg = lac.get("mensagem") or lac.get("tipo")
         if msg:
             lacunas_vis.append(str(msg))
+            if lac.get("catalisador"):
+                cids_lacuna.add(str(lac["catalisador"]))
+    for x in itens:
+        if x.get("confirmacao_sem_prova") and not x.get("substituido") and not x.get("retirado"):
+            if x["id"] not in cids_lacuna:
+                lacunas_vis.append(
+                    f"{_nome(x)}: {x['intervalo_fmt']} sem prova da data no documento oficial; fora dos próximos."
+                )
+                cids_lacuna.add(x["id"])
     lac_html = ""
     if lacunas_vis:
         lac_html = "<ul>" + "".join(f"<li>{e(m)}</li>" for m in lacunas_vis[:6]) + "</ul>"
@@ -940,9 +1033,10 @@ async def detalhe(request: Request) -> Response:
             return "—"
         return f'<a class="tr-ev" href="/evidencia/{e(ev_id)}">{e(ev_id[:8])}</a>'
 
+    evs_detalhe = det.get("evidencias_detalhe") or {}
     hist_rows = "".join(
         f'<tr><td>#{h["id"]}</td>'
-        f'<td>{_pil(*ESTADOS_ROTULO.get(h["estado"], (h["estado"], "neutra")))}</td>'
+        f'<td>{_pil(*_selo_historico_estado(det, h, evs_detalhe))}</td>'
         f'<td class="tr-nowrap">{quando(h["ts"])}</td>'
         f'<td>{_ev_cel(h.get("evidencia"))}</td>'
         f'<td>{e(h.get("nota") or "—")}</td>'
@@ -976,8 +1070,9 @@ async def detalhe(request: Request) -> Response:
     else:
         rev_tabela = '<p class="mudo">Nenhuma revisão de data, cancelamento ou retirada além do histórico de estados.</p>'
 
+    ident_cab = _ident_cabecalho(det, indice)
     corpo = f"""<p class="tr-voltar"><a href="/catalisadores">← Catalisadores</a></p>
-<section class="cabeca"><div><p class="data">Catalisador {e(cid)} · {e(det["intervalo_fmt"])}</p>
+<section class="cabeca"><div><p class="data">Catalisador {e(cid)} · {e(det["intervalo_fmt"])} · {e(ident_cab)}</p>
 <h1>{e(_desc(det))}</h1><p>{selos}</p></div></section>
 {_nota_sinal()}
 <section class="bloco"><div class="bloco-topo"><h2>Detalhes</h2></div>{meta_dl}</section>
