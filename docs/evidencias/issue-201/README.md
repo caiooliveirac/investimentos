@@ -1,6 +1,8 @@
 # Evidência integrada da missão #201 (M8 · Catalisadores comprovados e um piloto setorial)
 
-Partes r2f1 (#226) e r3r3_req3 (#235). Auditoria do candidato integrado contra REQ-1..REQ-4, sem navegador, sem modelo, sem rede real. A matriz abaixo vale para o candidato `d0cde87` (`mission/201` com #233 e #234) mais os testes de regressão da #235.
+Partes r2f1 (#226) e r3r3_req3 (#235). Auditoria do candidato integrado contra REQ-1..REQ-4, sem navegador, sem modelo, sem rede real. A matriz histórica abaixo vale para o candidato `d0cde87` (`mission/201` com #233 e #234) mais os testes de regressão da #235.
+
+A #249 (código `441a641`) acrescentou testes explícitos de aceite por requisito e a recusa de escala mista no piloto. Os números dessa execução estão em `docs/evidencias/issue-249/` e na seção «Aceite explícito da #249».
 
 ## Sincronização
 
@@ -40,7 +42,8 @@ Nenhuma lacuna nova em REQ-1, REQ-2, REQ-3 ou REQ-4: os achados abertos pelos re
 | Recusa a setor amplo CVM e a outro setor | `setorial.py:305` (`classificacao_sustentada`), `:352` | `test_pesquisa.py:1753` | ok |
 | Versão posterior à data-base ignorada | `setorial.py:370` | `test_pesquisa.py:1821` | ok |
 | Período fiscal anual por datas reais (12 meses de calendário, não rótulo) e forma do artefato | `setorial.py:484` (`_par_anual`), `:496` (`_ultimo_anual_valido`), `:541` (`_anual`) | `test_pesquisa.py:1934`, `:1976`, `:2005` | ok |
-| Investigação completa, dois emissores, sem modelo | `src/investir/terminal/investigacoes.py`, `agentes.py:206-222` (validade e fonte visíveis) | `test_terminal_descoberta.py:419` | ok |
+| Investigação completa, dois emissores, sem modelo | `src/investir/terminal/investigacoes.py`, `agentes.py:206-222` (validade e fonte visíveis) | `test_terminal_descoberta.py:419`, `:504` | ok |
+| Aceite explícito (#249): 12 meses civis com virada bissexta, 52/53 semanas, recusa de trimestre, semestre, parcial, estendido, `ITR`/`10-Q`, par misto, lacuna bissexta e escala; dois emissores BR/EUA; outro setor | `setorial.py:428`, `:468` (escala `MIL` × `UNIDADE` vira lacuna `unidade incompatível`) | `test_pesquisa.py:2086` | ok em `441a641` |
 
 ### REQ-2 · Calendário com prova e histórico
 
@@ -57,6 +60,7 @@ Nenhuma lacuna nova em REQ-1, REQ-2, REQ-3 ou REQ-4: os achados abertos pelos re
 | Fuso America/Bahia | `modelo.py:328` (`hoje_painel`) | `test_catalisadores.py:1075`, `test_web.py:3531` | ok |
 | Tabelas só-acréscimo, compatíveis com banco antigo | `banco.py` (triggers `gc_*`) | `test_catalisadores.py:97`, `:552` | ok |
 | Comandos `coletar` e `reconciliar` | `comandos.py:33`, `:54`, `:110`; `fontes.py:2232` | `test_catalisadores.py:171`, `:528` | ok |
+| Aceite explícito (#249): prova do dia só do próprio evento; reconvocação na mesma data pela publicação oficial; atraso, republicação, cancelamento, histórico só-acréscimo, dedupe e fuso; confirmado distinto de inferido; falsificador e Oficina sem tese artificial | calendário já corrigido (`banco.py`, `modelo.py`, `fontes.py`); sem mudança de runtime na #249 | `test_catalisadores.py:2426` | ok em `441a641` |
 
 ### REQ-3 · `/catalisadores`, menu e voz
 
@@ -70,6 +74,8 @@ Nenhuma lacuna nova em REQ-1, REQ-2, REQ-3 ou REQ-4: os achados abertos pelos re
 | CLI e MCP com o mesmo payload | `investigacoes.py:627` | `test_terminal.py:864` | ok |
 | Três superfícies, mesmo cenário: reconvocado `Confirmado`; confirmação com prova de outro evento fora de `Confirmado` e dos próximos; `Inferido` distinto | `web/catalisadores.py:517`, `:769`; `comandos.py:390` (`proximos`), `:410` (`ver`); `investigacoes.py:528`, `:627` | `test_web.py:3598`; `test_terminal.py:1051` | ok |
 | Paridade CLI × voz × MCP (`eventos` iguais, ≤ 400 caracteres, termina em «Não é recomendação.») | `investigacoes.py:593` (`_montar_fala`) | `test_terminal.py:1051` | ok |
+| Aceite explícito do painel e do menu compartilhado (#249) | `web/catalisadores.py`, `web/paginas.py:124`, `estudo.py:408` | `test_web.py:3773` | ok em `441a641` |
+| Aceite explícito: CLI `catalisadores proximos` e `resumo_para_voz` herdam a seleção do calendário (#249) | `investigacoes.py:528`, `comandos.py` | `test_terminal.py:1155` | ok em `441a641` |
 
 ### REQ-4 · Piloto BR/EUA e fora do menu sem tese
 
@@ -77,6 +83,7 @@ Nenhuma lacuna nova em REQ-1, REQ-2, REQ-3 ou REQ-4: os achados abertos pelos re
 | --- | --- | --- | --- |
 | BR/EUA, prazo de falsificador, confirmado distinto de inferido | `fontes.py:905`, `:1474`; `banco.py:1530` | `test_catalisadores.py:171`, `:218`, `:857` | ok |
 | Fora do menu sem tese adotada; pré-requisito explicado | `estudo.py:408`; `web/catalisadores.py:506` | `test_web.py:3167`, `:3248` | ok |
+| Pré-requisito do menu no mesmo fluxo do aceite do painel (#249): oculto sem tese vigente na memória íntegra; visível só com o pré-requisito | `estudo.py:408`; `web/paginas.py:124` | `test_web.py:3773` | ok em `441a641` |
 
 ## Controles negativos cobertos
 
@@ -84,7 +91,20 @@ Setor amplo CVM e outro setor sem número; contrato com código; validade vencid
 
 ## Evidências das partes
 
-`docs/evidencias/issue-202/` (#202), `issue-203/` (#203), `issue-206/` (#206), `issue-210/` (#210), `issue-215/` (#215), `issue-220/` (#220), `issue-232/` (#232).
+`docs/evidencias/issue-202/` (#202), `issue-203/` (#203), `issue-206/` (#206), `issue-210/` (#210), `issue-215/` (#215), `issue-220/` (#220), `issue-232/` (#232), `issue-249/` (#249).
+
+## Aceite explícito da #249
+
+Medido no código `441a641`, usuário sem privilégio, sem navegador. Saídas em `docs/evidencias/issue-249/`.
+
+| Comando | Resultado |
+| --- | --- |
+| `uv run pytest -q tests/test_pesquisa.py tests/test_terminal_descoberta.py` | 243 passed, 1 warning, 50,61 s |
+| `uv run pytest -q tests/test_catalisadores.py tests/test_revisao_issue_38.py tests/test_gestoras_fontes.py` | 94 passed, 1 warning, 44,37 s |
+| `uv run pytest -q tests/test_terminal.py tests/test_web.py tests/test_teses.py` | 205 passed, 1 warning, 45,59 s |
+| `uv run pytest -q` | 1133 passed, 1 skipped, 1 warning, 302,46 s |
+
+A única mudança de runtime da #249 é a recusa de escala mista em `setorial.py:428` e `:468`. Os testes de calendário, painel, menu, CLI e voz passaram sem correção nesses módulos.
 
 ## Para o operador conferir (sem captura de tela)
 
