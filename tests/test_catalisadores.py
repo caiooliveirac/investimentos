@@ -3118,3 +3118,191 @@ def test_req3_filtro_por_identidade_explicita_nao_mistura_emissores_mesmo_ticker
     assert {e["id"] for e in prox_tk["eventos"]} == {cid_br, cid_us}
     cal_tk = calendario.calendario(ct, de=date(2027, 4, 1), ate=date(2027, 5, 1), sujeitos=["DUPX"], hoje=hoje)
     assert {e["id"] for e in cal_tk} == {cid_br, cid_us}
+
+
+@pytest.mark.parametrize("via", ["ipe", "m7_cvm", "m7_sec"])
+@pytest.mark.parametrize("caso", [
+    "data_civil", "sem_identidade", "id_conflitante", "id_especifico", "ambiguo",
+    "mesmo_dia_codigo", "mesmo_dia_sem_codigo",
+])
+def test_reconciliacao_prova_identidade_da_assembleia(env_cat, capsys, monkeypatch, via, caso):
+    from investir.gestoras.catalisadores import comandos
+    from investir.pesquisa import documentos as pdocs
+
+    ct, cp, cm = env_cat["ct"], env_cat["cp"], env_cat["cm"]
+    fonte = "sec" if via == "m7_sec" else "cvm"
+    sujeito = "empresa:cvm:5410" if fonte == "cvm" else "empresa:sec:0001010101"
+    dia_a, dia_b, hoje = date(2027, 4, 20), date(2027, 4, 24), date(2027, 4, 25)
+    mesmo_dia = caso.startswith("mesmo_dia")
+    prefixo = "AGE, identificador da assembleia: REUN-A," if fonte == "cvm" else "Special Meeting, Meeting ID: REUN-A,"
+    ids = []
+    for codigo, dia in [("A", dia_a), ("B", dia_b)]:
+        nome = prefixo.replace("REUN-A", f"REUN-{codigo}")
+        if mesmo_dia and codigo == "B":
+            nome, dia = prefixo.split(",")[0], dia_a
+        texto = f"{nome} marcada para {dia.isoformat()}"
+        ev = _ev_oficial(ct, cp, fonte=fonte, trecho=texto, dt=date(2027, 3, 19))
+        ids.append(calendario.registrar(ct, modelo.Catalisador(
+            sujeito=sujeito, tipo="assembleia", descricao=texto,
+            data_inicio=dia, data_fim=dia, precisao="dia", origem="ipe" if fonte == "cvm" else "sec",
+        ), "confirmado", ev, "teste"))
+    id_a, id_b = ids
+
+    assuntos = {
+        "cvm": {
+            "data_civil": "Ata da AGE realizada em 20/04/2027",
+            "sem_identidade": "Ata da AGE publicada em 24/04/2027",
+            "id_conflitante": "Ata da AGE (identificador da assembleia: REUN-C) realizada em 20/04/2027",
+            "id_especifico": "Ata da AGE (identificador da assembleia: REUN-A)",
+            "ambiguo": "Ata da AGE realizada em 20/04/2027 ou 24/04/2027",
+            "mesmo_dia_codigo": "Ata da AGE (identificador da assembleia: REUN-A) realizada em 20/04/2027",
+            "mesmo_dia_sem_codigo": "Ata da AGE realizada em 20/04/2027",
+        },
+        "sec": {
+            "data_civil": "The Special Meeting was held on April 20, 2027.",
+            "sem_identidade": "On April 24, 2027, the minutes of the Special Meeting were published.",
+            "id_conflitante": "The Special Meeting (Meeting ID: REUN-C) was held on April 20, 2027.",
+            "id_especifico": "The Special Meeting (Meeting ID: REUN-A) was held.",
+            "ambiguo": "The Special Meeting was held on April 20, 2027 or April 24, 2027.",
+            "mesmo_dia_codigo": "The Special Meeting (Meeting ID: REUN-A) was held on April 20, 2027.",
+            "mesmo_dia_sem_codigo": "The Special Meeting was held on April 20, 2027.",
+        },
+    }
+    assunto = assuntos[fonte][caso]
+    sha_ata = None
+    if via != "ipe":
+        cvm = fonte == "cvm"
+        url = (
+            "https://dados.cvm.gov.br/doc/ata265.txt" if cvm
+            else "https://www.sec.gov/Archives/edgar/data/1010101/000101010127000001/ata.htm"
+        )
+        dv = pdocs.registrar_versao(
+            cp, emissor=sujeito.removeprefix("empresa:"), documento="ATA-265", documento_tipo="IPE" if cvm else "8-K",
+            conteudo=assunto.encode(), publicado_em=dia_b, periodo_fim=dia_b, periodo_tipo="eventual", url=url,
+        )
+        sha_ata = dv.artefato_sha256
+    if fonte == "cvm":
+        assunto_ipe = assunto if via == "ipe" else "Ata da AGE"
+        corpo = _zip_ipe_csv([
+            f";Emissora Sintética;5410;{dia_b};Assembleia;Ata;;{assunto_ipe};{dia_b};AP;ATA-265;1;",
+        ])
+        transporte = httpx.MockTransport(lambda req: httpx.Response(200, content=corpo))
+        if via == "m7_cvm":
+            monkeypatch.setattr(comandos.mnot, "cliente", lambda: httpx.Client(transport=transporte))
+
+        def coletar():
+            if via == "m7_cvm":
+                assert gcli.main([
+                    "catalisadores", "coletar", "--ipe", "--emissor-ipe", "cvm:5410",
+                    "--ano", "2026", "--hoje", hoje.isoformat(),
+                ]) == 0
+                return json.loads(capsys.readouterr().out)["ipe"]
+            with httpx.Client(transport=transporte) as cli:
+                return fontes.coletar_ipe(ct, cli, ano=2026, emissores={"cvm:5410"}, cp=cp, cm=cm, hoje=hoje)
+    else:
+        monkeypatch.setenv("INVESTIR_SEC_UA", "Investir Teste agenda@investir.local")
+        sub = {"filings": {"recent": {
+            "form": ["8-K"], "filingDate": [dia_b.isoformat()], "reportDate": [dia_b.isoformat()],
+            "accessionNumber": ["0001010101-27-000001"], "items": [["5.07"]],
+        }}}
+
+        def coletar():
+            with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, json=sub))) as cli:
+                return fontes.coletar_sec(ct, cp, ciks={"0001010101"}, client=cli, hoje=hoje)
+
+    assert coletar()["ocorridos"] >= 1
+    antes_b = calendario.detalhe(ct, id_b, hoje=hoje)["historico_estados"]
+
+    def reconciliar_cli():
+        assert gcli.main(["catalisadores", "reconciliar", "--hoje", hoje.isoformat()]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    esperado = caso in {"data_civil", "id_especifico", "mesmo_dia_codigo"}
+    res = reconciliar_cli()
+    assert [r["catalisador"] for r in res["detalhes"]] == ([id_a] if esperado else [])
+    det_a = calendario.detalhe(ct, id_a, hoje=hoje)
+    det_b = calendario.detalhe(ct, id_b, hoje=hoje)
+    assert det_b["status_exibicao"] == "Vencido, sem confirmação"
+    assert det_b["historico_estados"] == antes_b
+    if esperado:
+        prova = det_a["evidencia_resumo"]
+        assert det_a["estado"] == "ocorrido"
+        assert assunto in prova["trecho"] and prova["trecho_conferido"]
+        assert prova["publicado_em"] == dia_b.isoformat()
+        if not mesmo_dia:
+            with pytest.raises(ValueError, match="identidade desta assembleia"):
+                calendario.mudar_estado(ct, id_b, "ocorrido", prova["id"], "teste")
+        if sha_ata:
+            assert prova["conteudo_sha256"] == sha_ata
+    else:
+        assert det_a["status_exibicao"] == "Vencido, sem confirmação"
+    estados = ct.execute("SELECT * FROM gc_estados ORDER BY id").fetchall()
+    assert coletar()["ocorridos"] == 0
+    assert reconciliar_cli()["reconciliados"] == 0
+    assert ct.execute("SELECT * FROM gc_estados ORDER BY id").fetchall() == estados
+
+
+@pytest.mark.parametrize(("trecho", "dia", "aceita"), [
+    ("AGE não ocorrerá em 24 de abril de 2027", date(2027, 4, 24), False),
+    ("Special Meeting will not take place on April 24, 2027", date(2027, 4, 24), False),
+    ("AGE adiada de 24 de abril de 2027", date(2027, 4, 24), False),
+    ("Special Meeting postponed from April 24, 2027", date(2027, 4, 24), False),
+    ("AGE marcada para 24 de abril de 2028", date(2027, 4, 24), False),
+    ("Special Meeting scheduled for April 24, 2028", date(2027, 4, 24), False),
+    ("Special Meeting scheduled for April 24 2028", date(2027, 4, 24), False),
+    ("AGE marcada para 24 de abril", date(2027, 4, 24), False),
+    ("Calendário de eventos para 2028\nAGE marcada para 24 de abril", date(2028, 4, 24), True),
+    ("Calendário de eventos para 2027\nAGE marcada para 24 de abril de 2028", date(2027, 4, 24), False),
+    ("Calendário de eventos para 2027\nAGE marcada para 24 abr. de 2028", date(2027, 4, 24), False),
+    ("2028 Meeting Calendar\nSpecial Meeting scheduled for April 24", date(2028, 4, 24), True),
+    ("AGE não ocorrerá em 24 de abril de 2027 e ocorrerá em 28 de abril de 2027", date(2027, 4, 28), True),
+    ("AGE não ocorrerá em 24 de abril de 2027, ocorrerá em 28 de abril de 2027", date(2027, 4, 28), True),
+    ("Special Meeting postponed from April 24, 2027 to April 28, 2027", date(2027, 4, 28), True),
+    ("Special Meeting scheduled for April 24 2028", date(2028, 4, 24), True),
+])
+def test_confirmacao_direta_respeita_ano_e_vigencia_da_data(env_cat, trecho, dia, aceita):
+    ct, cp = env_cat["ct"], env_cat["cp"]
+    ev = _ev_oficial(ct, cp, trecho=trecho, dt=date(2027, 2, 1))
+    cat = modelo.Catalisador(
+        sujeito="empresa:cvm:5410", tipo="assembleia", descricao="Reunião",
+        data_inicio=dia, data_fim=dia, precisao="dia", origem="ipe",
+    )
+    if aceita:
+        cid = calendario.registrar(ct, cat, "confirmado", ev, "teste")
+        assert calendario.detalhe(ct, cid)["comprovado"]
+    else:
+        with pytest.raises(ValueError, match="trecho|data"):
+            calendario.registrar(ct, cat, "confirmado", ev, "teste")
+
+
+@pytest.mark.parametrize(("fonte", "trecho", "esperado"), [
+    ("cvm", "AGE não ocorrerá em 24 de abril de 2027", None),
+    ("sec", "Special Meeting will not take place on April 24, 2027", None),
+    ("cvm", "AGE adiada de 24 de abril de 2027", None),
+    ("sec", "Special Meeting postponed from April 24, 2027", None),
+    ("cvm", "Calendário de eventos de 2027\nAGE marcada para 24 de abril de 2028", "2028-04-24"),
+    ("sec", "Calendar of events for 2027\nSpecial Meeting scheduled for April 24 2028", "2028-04-24"),
+    ("cvm", "AGE não ocorrerá em 24 de abril de 2027 e ocorrerá em 28 de abril de 2027", "2027-04-28"),
+    ("sec", "Special Meeting was postponed from April 24, 2027 to April 28, 2027", "2027-04-28"),
+])
+def test_coleta_m7_respeita_ano_e_vigencia_da_data(env_cat, fonte, trecho, esperado):
+    from investir.pesquisa import documentos as pdocs
+
+    ct, cp = env_cat["ct"], env_cat["cp"]
+    cvm = fonte == "cvm"
+    dv = pdocs.registrar_versao(
+        cp, emissor="cvm:5410" if cvm else "sec:0001010101",
+        documento="Doc-265", documento_tipo="IPE" if cvm else "8-K", conteudo=trecho.encode(),
+        url=("https://dados.cvm.gov.br/doc/265.txt" if cvm else
+             "https://www.sec.gov/Archives/edgar/data/1010101/000101010127000001/265.htm"),
+        publicado_em=date(2027, 2, 1), periodo_fim=date(2027, 2, 1), periodo_tipo="eventual",
+    )
+    r = fontes.coletar_documentos_m7(ct, cp, provedores=(fonte,), hoje=date(2027, 3, 1))
+    if esperado is None:
+        assert r["confirmados"] == 0 and not r["ids"]
+        assert r["lacunas"]
+    else:
+        assert r["confirmados"] == 1
+        det = calendario.detalhe(ct, r["ids"][0])
+        assert det["data_inicio"] == esperado and det["comprovado"]
+        assert det["evidencia_resumo"]["conteudo_sha256"] == dv.artefato_sha256

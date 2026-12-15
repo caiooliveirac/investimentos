@@ -15,16 +15,21 @@ from .modelo import (
     FONTES_OFICIAIS_CONFIRMACAO,
     FUSO_PAINEL,
     Catalisador,
+    CorrespondenciaAssembleia,
+    OcorrenciaAssembleia,
     SinalRevisao,
     agora_painel,
+    ano_calendario_documental,
     cancelamento_negado,
     chave_tempo_publicacao_utc,
+    correspondencia_assembleia,
     formatar_intervalo,
     hoje_painel,
     interpretar_evento_chave,
     normalizar_publicado_em,
     normalizar_sujeito_filtro,
     normalizar_temporalidade,
+    ocorrencia_assembleia,
     parse_instante_iso,
     regra_inferido_valida,
     trecho_sustenta_cancelamento,
@@ -527,6 +532,37 @@ def registrar(
     return cid
 
 
+def prova_realizacao_assembleia(
+    c: sqlite3.Connection, evidencia: str | None, sujeito: str, ticker: str | None, *, ate: date | None = None,
+) -> OcorrenciaAssembleia | None:
+    ev = tev.obter(c, evidencia) if evidencia else None
+    if (
+        ev is None or ev.fonte not in FONTES_OFICIAIS_CONFIRMACAO or not ev.trecho_conferido
+        or not ev.conteudo_sha256 or (ate is not None and ev.publicado_em > ate)
+    ):
+        return None
+    return ocorrencia_assembleia(
+        ev.trecho, publicado_em=ev.publicado_em, sujeito=sujeito, ticker=ticker,
+        localizador=ev.localizador, url=ev.url,
+        emissores_conhecidos=_emissores_conhecidos_terminal(c),
+    )
+
+
+def identificar_assembleia_alvo(
+    c: sqlite3.Connection, alvo: sqlite3.Row | dict, evento_chave: str, prova: OcorrenciaAssembleia,
+) -> CorrespondenciaAssembleia | None:
+    ev_agenda = tev.obter(c, alvo["evidencia"]) if alvo["evidencia"] else None
+    dia_civil = (
+        date.fromisoformat(alvo["data_inicio"])
+        if alvo["precisao"] == "dia" and alvo["data_inicio"] == alvo["data_fim"] else None
+    )
+    return correspondencia_assembleia(
+        prova, descricao=alvo["descricao"], evento_chave=evento_chave,
+        trecho_agenda=ev_agenda.trecho if ev_agenda and ev_agenda.trecho_conferido else "",
+        dia_civil=dia_civil,
+    )
+
+
 def mudar_estado(
     c: sqlite3.Connection,
     catalisador: str,
@@ -538,7 +574,8 @@ def mudar_estado(
     """Acrescenta nova transição em `gc_estados` validando exigência de evidência (ADR 004 §6.2 e §6.3)."""
     preparar(c)
     row = c.execute(
-        "SELECT id, sujeito, ticker, tipo, descricao, regra, precisao, data_inicio, data_fim, origem FROM gc_catalisadores WHERE id = ?",
+        """SELECT id, sujeito, ticker, tipo, descricao, regra, precisao, data_inicio, data_fim, origem, evidencia
+           FROM gc_catalisadores WHERE id = ?""",
         (catalisador,),
     ).fetchone()
     if row is None:
@@ -562,6 +599,10 @@ def mudar_estado(
         descricao=row["descricao"],
         evento_chave=evento_chave,
     )
+    if estado == "ocorrido" and row["tipo"] == "assembleia":
+        prova = prova_realizacao_assembleia(c, evidencia, row["sujeito"], row["ticker"])
+        if prova is None or identificar_assembleia_alvo(c, row, evento_chave, prova) not in {"codigo", "data"}:
+            raise ValueError("estado 'ocorrido' exige prova oficial da identidade desta assembleia")
     if estado == "invalidado":
         est_atual = c.execute(
             "SELECT estado FROM gc_estados WHERE catalisador = ? ORDER BY id DESC LIMIT 1",
@@ -1639,10 +1680,7 @@ def _trecho_sustenta(
     emissores_conhecidos: dict[str, set[str]] | None = None,
 ) -> bool:
     """O trecho escreve o dia especificamente para o evento (data completa ou dia+mês em calendário oficial)."""
-    return trecho_sustenta_evento(
-        ev.trecho,
-        ini,
-        fim,
+    contexto = dict(
         publicado_em=ev.publicado_em,
         sujeito=sujeito,
         ticker=ticker,
@@ -1653,6 +1691,18 @@ def _trecho_sustenta(
         url=getattr(ev, "url", "") or "",
         emissores_conhecidos=emissores_conhecidos,
     )
+    if trecho_sustenta_evento(ev.trecho, ini, fim, **contexto):
+        return True
+    if ev.fonte != "bcb" or sujeito != "macro:copom":
+        return False
+    # As evidências do Copom recortam a linha da reunião. Busca o ano no calendário original,
+    # inclusive para linhas legadas, conferindo o hash em vez de presumir pelo ano de publicação.
+    try:
+        texto = tev.texto_do(ev.armazem, ev.conteudo_sha256)
+    except (KeyError, ValueError, OSError, sqlite3.Error):
+        return False
+    ano = ano_calendario_documental(texto)
+    return ano is not None and trecho_sustenta_evento(ev.trecho, ini, fim, ano_calendario=ano, **contexto)
 
 
 def _evidencia_resumo(c: sqlite3.Connection, ev_id: str | None, doc_versao_id: str | None = None) -> dict[str, Any] | None:
@@ -1948,15 +1998,19 @@ def detalhe(
     item["historico_estados"] = hist_estados
 
     # Substituições diretas (`substitui`) + encadeamento aditivo (`gc_revisoes`, inclusive chegada fora de ordem)
+    def _substituto(row: sqlite3.Row) -> dict[str, Any]:
+        novo = _enriquecer(c, row, hoje_ef)
+        campos = ("id", "data_inicio", "data_fim", "precisao", "descricao", "confirmacao_sem_prova")
+        return {campo: novo[campo] for campo in campos}
+
     substituido_por: list[dict[str, Any]] = []
     vistos_sub: set[str] = set()
     for r in c.execute(
-        "SELECT id, data_inicio, data_fim, precisao, descricao FROM gc_catalisadores WHERE substitui = ? ORDER BY registrado_em ASC",
+        "SELECT * FROM gc_catalisadores WHERE substitui = ? ORDER BY registrado_em ASC",
         (catalisador_id,),
     ).fetchall():
-        d = dict(r)
-        substituido_por.append(d)
-        vistos_sub.add(d["id"])
+        substituido_por.append(_substituto(r))
+        vistos_sub.add(r["id"])
 
     historico_revisoes: list[dict[str, Any]] = []
     substitui_anteriores: list[str] = [item["substitui"]] if item.get("substitui") else []
@@ -1987,11 +2041,11 @@ def detalhe(
                 and rd["tipo_transicao"] in ("remarcacao", "revisao_anterior", "remarcacao_oficina")
             ):
                 nr = c.execute(
-                    "SELECT id, data_inicio, data_fim, precisao, descricao FROM gc_catalisadores WHERE id = ?",
+                    "SELECT * FROM gc_catalisadores WHERE id = ?",
                     (rd["catalisador_novo"],),
                 ).fetchone()
                 if nr is not None:
-                    substituido_por.append(dict(nr))
+                    substituido_por.append(_substituto(nr))
                     vistos_sub.add(nr["id"])
             if (
                 rd["catalisador_novo"] == catalisador_id
@@ -2014,6 +2068,10 @@ def detalhe(
     ev_ids.discard(None)
     item["evidencias_detalhe"] = {eid: ev.model_dump(mode="json") for eid in sorted(ev_ids) if (ev := tev.obter(c, eid))}
     return item
+
+
+def mensagem_sem_prova(sujeito: str) -> str:
+    return f"Sem prova da data · {sujeito}. O documento oficial não escreve esse dia para o evento."
 
 
 def proximos_eventos(
@@ -2110,7 +2168,11 @@ def proximos_eventos(
             }
         for lac in rod["lacunas"]:
             if isinstance(lac, dict):
-                lacunas_rodadas.append(dict(lac) | {"rodada_id": rod["id"], "registrada_em": rod["ts"]})
+                lacuna = dict(lac)
+                if lacuna.get("codigo") in {"confirmacao_recusada", "data_negada_sem_confirmacao"}:
+                    lacuna["mensagem"] = mensagem_sem_prova(lacuna.get("sujeito") or fonte_nome)
+                    lacuna.pop("documento", None)
+                lacunas_rodadas.append(lacuna | {"rodada_id": rod["id"], "registrada_em": rod["ts"]})
         if rod["status"] in ("indisponivel", "bloqueada") and not rod["lacunas"]:
             lacunas_rodadas.append({
                 "fonte": fonte_nome,
@@ -2177,10 +2239,7 @@ def proximos_eventos(
             "codigo": "confirmacao_sem_prova",
             "sujeito": item.get("sujeito") or "",
             "catalisador": item["id"],
-            "mensagem": (
-                f"{item.get('ticker') or item.get('sujeito')}: {item['intervalo_fmt']} registrado como confirmado, "
-                "mas o documento oficial não escreve esse dia; fica fora dos próximos até nova prova."
-            ),
+            "mensagem": mensagem_sem_prova(item.get("ticker") or item["sujeito"]),
         })
 
     n_total_registros = len(enriquecidos)

@@ -4288,7 +4288,7 @@ def test_aceite_req4_8k_negando_data_nunca_exibe_confirmado_no_painel_nem_histor
     det = painel.get(f"/catalisadores/{cid_neg}", params={"hoje": hoje.isoformat()})
     assert det.status_code == 200
     cab = det.text.split('<section class="cabeca">', 1)[1].split("</section>", 1)[0]
-    assert "Q4 earnings 8-K negado" in cab and "sec:0000789019" in cab and "Sem prova da data" in cab
+    assert "<h1>Resultado</h1>" in cab and "sec:0000789019" in cab and "Sem prova da data" in cab
     hist = det.text.split("<h2>Histórico de estados</h2>", 1)[1].split("</section>", 1)[0]
     assert '<span class="pilula alerta">Sem prova da data</span>' in hist
     assert "Confirmado" not in hist
@@ -4298,3 +4298,125 @@ def test_aceite_req4_8k_negando_data_nunca_exibe_confirmado_no_painel_nem_histor
     assert lista.text.count("<table ") == lista.text.count('<div class="tabela-rolagem rolavel"><table ')
     _sem_ordem(lista.text)
     _sem_ordem(det.text)
+
+
+@pytest.mark.parametrize("com_proximos", [False, True])
+def test_catalisadores_data_legada_recusada_no_access_cli_e_voz(cliente, chave, monkeypatch, capsys, com_proximos):
+    from contextlib import closing
+    from datetime import datetime
+
+    from investir.gestoras import cli as gcli
+    from investir.gestoras.catalisadores import banco as gcal, modelo
+    from investir.pesquisa import artefatos, banco as pbanco
+    from investir.terminal import banco as tbanco, evidencia as tev, investigacoes
+    from investir.terminal.modelo import EvidenciaEntrada
+
+    agora = datetime.fromisoformat("2027-04-01T09:00:00-03:00")
+    hoje = agora.date().isoformat()
+    monkeypatch.setattr(gcal, "agora_painel", lambda ref=None: agora)
+    legado, recusada = "k265265265265265", "2027-04-24"
+    desc = "Special Meeting de 24 abr 2027"
+    trecho = "Special Meeting will not take place on April 24, 2027."
+    sujeito = "empresa:sec:0001010101"
+
+    with closing(tbanco.conectar()) as ct, closing(pbanco.conectar()) as cp:
+        gcal.preparar(ct)
+
+        def prova(texto, nome):
+            sha = artefatos.registrar(
+                cp, f"https://www.sec.gov/Archives/edgar/data/1010101/265/{nome}.txt",
+                "sec", texto.encode(), tipo="text/plain",
+            )
+            ev = tev.registrar(ct, EvidenciaEntrada(
+                fonte="sec", sha256=sha, localizador=f"8-K {nome}", publicado_em=agora.date(),
+                as_of=agora.date(), trecho=texto), c_pesq=cp)
+            assert ev.trecho_conferido
+            return ev
+
+        ev = prova(trecho, "arquivo-265")
+        ct.execute(
+            """INSERT INTO gc_catalisadores (id, sujeito, ticker, tipo, descricao, data_inicio, data_fim,
+               precisao, origem, regra, evidencia, impacto, autor, registrado_em)
+               VALUES (?,?,'SINT','assembleia',?,?,?,'dia','sec','',?,?,'teste',?)""",
+            (legado, sujeito, desc, recusada, recusada, ev.id, f"Impacto em {recusada}", agora.isoformat()),
+        )
+        ct.execute(
+            "INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor) VALUES (?,?,?,?,?,?)",
+            (legado, agora.isoformat(), "confirmado", ev.id, f"Nota histórica com {recusada}", "teste"),
+        )
+        ct.commit()
+        esperados = []
+        if com_proximos:
+            gcal.registrar_rodada(
+                ct, tipo="coleta", fonte="sec", status="parcial", resumo={},
+                lacunas=[{
+                    "tipo": "falta_de_prova", "codigo": "confirmacao_recusada", "sujeito": sujeito,
+                    "documento": f"8-K {recusada}", "mensagem": f"Trecho não escreve {recusada} para o evento.",
+                }],
+            )
+            texto = "Special Meeting will not take place on May 1, 2027, but will be held on May 10, 2027."
+            confirmada = date(2027, 5, 10)
+            assert modelo.trecho_sustenta_evento(texto, confirmada, confirmada, tipo="assembleia")
+            esperados.append(gcal.registrar(ct, modelo.Catalisador(
+                sujeito=sujeito, ticker="SINT", tipo="assembleia", descricao="Assembleia remarcada",
+                data_inicio=confirmada, data_fim=confirmada, precisao="dia", origem="sec",
+            ), "confirmado", prova(texto, "remarcacao").id, "teste"))
+            esperados.append(gcal.registrar(ct, modelo.Catalisador(
+                sujeito=sujeito, ticker="SINT", tipo="checagem", descricao="Prazo de acompanhamento",
+                data_inicio=date(2027, 5, 18), data_fim=date(2027, 5, 18), precisao="dia",
+                origem="falsificador", regra="checar_ate",
+            ), "inferido", None, "teste"))
+        antes = list(ct.iterdump())
+
+        cab = h(token(chave))
+        detalhe = f"/catalisadores/{legado}"
+        for rota in ("/catalisadores", "/catalisadores?estado=confirmado", detalhe):
+            assert cliente.get(rota).status_code == 403
+
+        def pagina(rota, **params):
+            r = cliente.get(rota, params={"hoje": hoje, **params}, headers=cab)
+            assert r.status_code == 200
+            return r.text
+
+        lista = pagina("/catalisadores", janela="todos")
+        det = pagina(detalhe)
+        filtrada = pagina("/catalisadores", janela="todos", estado="confirmado")
+        assert "<h1>Catalisadores</h1>" in lista and f'href="{detalhe}"' in lista
+        assert lista.index("<h1>Catalisadores</h1>") < lista.index("<strong>Sem prova da data.</strong>")
+        assert lista.index("<strong>Sem prova da data.</strong>") < lista.index("<h2>Próximos</h2>")
+        assert lista.index("<h2>Próximos</h2>") < lista.index("<h2>Agenda")
+        assert "Sem prova da data" in lista and "Sem prova da data" in det
+        assert ev.conteudo_sha256[:16] in det and f'/evidencia/{ev.id}' in det
+        assert legado not in filtrada
+        if com_proximos:
+            assert "<h2>Próximos</h2>" in lista and "10 mai 2027" in filtrada and "18 mai 2027" in lista
+
+        assert gcli.main(["catalisadores", "listar", "--estado", "confirmado", "--de", hoje, "--ate", "2027-06-01"]) == 0
+        assert [x["id"] for x in json.loads(capsys.readouterr().out)] == esperados[:1]
+        assert gcli.main(["catalisadores", "proximos", "--hoje", hoje]) == 0
+        proximos = json.loads(capsys.readouterr().out)
+        voz = investigacoes.resumo_para_voz(ct, None, hoje)
+        assert proximos["contadores"]["confirmacoes_sem_prova"] == 1
+        assert [x["id"] for x in proximos["eventos"]] == esperados
+        assert [e["id"] for e in voz["catalisadores"]["eventos"]] == esperados
+        assert "Sem prova da data" in voz["fala"]
+        assert len(voz["fala"]) <= 400 and voz["fala"].endswith("Não é recomendação.")
+        if com_proximos:
+            assert [(e["estado"], e["data"]) for e in voz["catalisadores"]["eventos"]] == [
+                ("Confirmado", "10 mai 2027"), ("Inferido", "18 mai 2027"),
+            ]
+            assert "Confirmado 10 mai 2027" in voz["fala"]
+            assert "Inferido 18 mai 2027" in voz["fala"]
+        else:
+            assert voz["catalisadores"]["situacao"] == "sem_prova"
+            assert len(voz["catalisadores"]["lacunas"]) == 1
+
+        for superficie in (lista, det, filtrada, json.dumps(proximos), json.dumps(voz)):
+            for data in (recusada, "24 abr 2027", "24/04/2027", "April 24, 2027"):
+                assert data not in superficie
+
+        assert gcli.main(["catalisadores", "ver", legado]) == 0
+        auditoria = json.loads(capsys.readouterr().out)
+        assert auditoria["estado"] == "confirmado" and auditoria["status_exibicao"] == "Sem prova da data"
+        assert auditoria["data_inicio"] == recusada and auditoria["evidencia_resumo"]["trecho"] == trecho
+        assert list(ct.iterdump()) == antes

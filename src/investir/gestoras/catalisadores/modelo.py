@@ -6,7 +6,7 @@ import calendar
 import hashlib
 import re
 from datetime import UTC, date, datetime, timedelta, timezone
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 from zoneinfo import ZoneInfo
 
 from pydantic import Field, model_validator
@@ -138,23 +138,23 @@ def parse_intervalos_texto(texto: str) -> list[tuple[date, date, Precisao]]:
             achados.append((a, ini, fim, prec))
 
     # 1. Dia exato: "15 de maio de 2027", "15/05/2027", "2027-05-15", "November 19, 2026", "19 November 2026"
-    for m in re.finditer(rf"(?<!\d)(\d{{1,2}})\s+DE\s+({_MESES_PAT})\s+DE\s+(\d{{4}})(?!\d)", norm):
+    for m in re.finditer(rf"(?<!\d)(\d{{1,2}})(?:º|O)?\s+DE\s+({_MESES_PAT})\.?\s+(?:DE\s+)?(\d{{4}})(?!\d)", norm):
         try:
             d = date(int(m.group(3)), _MESES_MAP[m.group(2)], int(m.group(1)))
             _registrar(m.start(), m.end(), d, d, "dia")
         except ValueError:
             pass
-    for m in re.finditer(rf"(?<![A-Z])({_MESES_PAT})\.?\s+(\d{{1,2}})(?:ST|ND|RD|TH)?,\s*(\d{{4}})(?!\d)", norm):
+    for m in re.finditer(rf"(?<![A-Z])({_MESES_PAT})\.?\s+(\d{{1,2}})(?:ST|ND|RD|TH)?(?:,\s*|\s+)(\d{{4}})(?!\d)", norm):
         try:
             d = date(int(m.group(3)), _MESES_MAP[m.group(1)], int(m.group(2)))
             _registrar(m.start(), m.end(), d, d, "dia")
         except ValueError:
             pass
-    for m in re.finditer(rf"(?<!\d)(\d{{1,2}})\s+({_MESES_PAT})\.?\s+(\d{{4}})(?!\d)", norm):
-        if m.group(2) == "OUT":
+    for m in re.finditer(rf"(?<!\d)(\d{{1,2}})(?:º|O|ST|ND|RD|TH)?\s+({_MESES_PAT})\.?\s+(DE\s+|OF\s+)?(\d{{4}})(?!\d)", norm):
+        if m.group(2) == "OUT" and not m.group(3):
             continue
         try:
-            d = date(int(m.group(3)), _MESES_MAP[m.group(2)], int(m.group(1)))
+            d = date(int(m.group(4)), _MESES_MAP[m.group(2)], int(m.group(1)))
             _registrar(m.start(), m.end(), d, d, "dia")
         except ValueError:
             pass
@@ -164,7 +164,7 @@ def parse_intervalos_texto(texto: str) -> list[tuple[date, date, Precisao]]:
             _registrar(m.start(), m.end(), d, d, "dia")
         except ValueError:
             pass
-    for m in re.finditer(r"(?<!\d)(\d{2})/(\d{2})/(\d{4})(?!\d)", norm):
+    for m in re.finditer(r"(?<!\d)(\d{1,2})/(\d{1,2})/(\d{4})(?!\d)", norm):
         try:
             d = date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
             _registrar(m.start(), m.end(), d, d, "dia")
@@ -548,7 +548,7 @@ _CANCELAMENTO_RE = re.compile(
 _REMARCACAO_RE = re.compile(
     r"\b(?:remarcad[oa]s?|remarca[cç][aã]o|reagendad[oa]s?|reagendamento|adiad[oa]s?|adiamento|"
     r"altera[cç][aã]o\s+de\s+data|nova\s+data|retifica[cç][aã]o|reapresenta[cç][aã]o|"
-    r"rescheduled|postponed\s+to|moved\s+to|new\s+date|revised\s+date|amended\s+calendar)\b",
+    r"rescheduled|postponed\s+(?:to|from)|moved\s+(?:to|from)|new\s+date|revised\s+date|amended\s+calendar)\b",
     re.IGNORECASE,
 )
 _TELECONF_RE = re.compile(
@@ -559,8 +559,8 @@ _DIVULGACAO_RES_RE = re.compile(
     r"\b(?:divulga[cç][aã]o|resultado|resultados|itr|dfp|earnings|release|demonstra[cç][oõ]es\s+financeiras|10-q|10-k|20-f)\b",
     re.IGNORECASE,
 )
-_AGO_RE = re.compile(r"\b(?:ago|assembleia\s+geral\s+ordin[aá]ria|annual\s+meeting)\b", re.IGNORECASE)
-_AGE_RE = re.compile(r"\b(?:age|assembleia\s+geral\s+extraordin[aá]ria|special\s+meeting)\b", re.IGNORECASE)
+_AGO_RE = re.compile(r"\b(?:ago|agm|assembleia\s+geral\s+ordin[aá]ria|annual\s+(?:general\s+)?meeting)\b", re.IGNORECASE)
+_AGE_RE = re.compile(r"\b(?:age|egm|assembleia\s+geral\s+extraordin[aá]ria|special\s+meeting|extraordinary\s+general\s+meeting)\b", re.IGNORECASE)
 _INVESTOR_DAY_RE = re.compile(r"\b(?:investor\s+day|dia\s+do\s+investidor|encontro\s+anual\s+com\s+investidores)\b", re.IGNORECASE)
 
 _STOP_EVENTO = frozenset({
@@ -663,28 +663,6 @@ def trecho_expressa_dia(trecho: str, data_inicio: date, data_fim: date) -> bool:
     return data_inicio in dias and data_fim in dias
 
 
-_MESES_NOMES_DIA: dict[int, tuple[str, ...]] = {}
-for _nome, _num in _MESES_MAP.items():
-    _MESES_NOMES_DIA.setdefault(_num, ())
-    _MESES_NOMES_DIA[_num] = _MESES_NOMES_DIA[_num] + (_nome,)
-
-
-def trecho_escreve_dia_e_mes(trecho: str, dia: date) -> bool:
-    """Diz se o trecho escreve literalmente o dia e o mês ("8 e 9 de dezembro", "December 9").
-
-    Usado só quando o ano vem do próprio documento oficial (calendário anual): o dia continua
-    precisando estar escrito no trecho, não é deduzido de mês, trimestre ou competência.
-    """
-    norm = sem_acento(trecho or "").upper()
-    nomes = "|".join(sorted(_MESES_NOMES_DIA.get(dia.month, ()), key=len, reverse=True))
-    if not nomes:
-        return False
-    d = dia.day
-    pt = rf"(?<!\d)0?{d}(?:º|O)?\s+(?:DE\s+)?(?:{nomes})\b"
-    en = rf"\b(?:{nomes})\.?\s+0?{d}(?:ST|ND|RD|TH)?(?!\d)"
-    return bool(re.search(pt, norm) or re.search(en, norm))
-
-
 def _slug_curto(texto: str, max_len: int = 64) -> str:
     s = re.sub(r"[^a-z0-9]+", "-", sem_acento(texto or "").lower()).strip("-")
     return s[:max_len].rstrip("-")
@@ -716,10 +694,7 @@ def _extrair_periodo_ref(texto: str) -> str | None:
     if m_fy:
         return m_fy.group(1)
     # Remove datas exatas antes de buscar um ano isolado de referência (evita confundir o ano da data agendada)
-    sem_datas = re.sub(r"\b\d{2}/\d{2}/\d{4}\b|\b\d{4}-\d{2}-\d{2}\b", " ", norm)
-    sem_datas = re.sub(rf"\b\d{{1,2}}\s+DE\s+(?:{_MESES_PAT})\s+DE\s+\d{{4}}\b", " ", sem_datas)
-    sem_datas = re.sub(rf"\b(?:{_MESES_PAT})\.?\s+\d{{1,2}}(?:ST|ND|RD|TH)?,\s*\d{{4}}\b", " ", sem_datas)
-    sem_datas = re.sub(rf"\b\d{{1,2}}\s+(?:{_MESES_PAT})\.?\s+\d{{4}}\b", " ", sem_datas)
+    sem_datas = _DATA_EXATA_RE.sub(" ", norm)
     m_ano = re.search(r"\b(20\d{2})\b", sem_datas)
     if m_ano:
         return m_ano.group(1)
@@ -727,17 +702,57 @@ def _extrair_periodo_ref(texto: str) -> str | None:
 
 
 # ------------------------------------------------------------------ Validação de pertencimento do dia ao evento
-_MESES_PAT_CI = "|".join(sorted(_MESES_MAP, key=len, reverse=True))
+_MESES_PAT_CI = _MESES_PAT.replace("MARCO", "MAR[CÇ]O")
 _DATA_EXATA_PAT = (
     r"(?:"
     r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))?"
     r"|\d{1,2}/\d{1,2}/\d{4}"
-    rf"|\d{{1,2}}\s+de\s+(?:{_MESES_PAT_CI})\s+de\s+\d{{4}}"
-    rf"|(?:{_MESES_PAT_CI})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?,\s*\d{{4}}"
-    rf"|\d{{1,2}}\s+(?:{_MESES_PAT_CI})\.?\s+\d{{4}}"
+    rf"|\d{{1,2}}(?:º|o)?\s+de\s+(?:{_MESES_PAT_CI})\.?\s+(?:de\s+)?\d{{4}}"
+    rf"|(?:{_MESES_PAT_CI})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,\s*|\s+)\d{{4}}"
+    rf"|\d{{1,2}}(?:º|o|st|nd|rd|th)?\s+(?:{_MESES_PAT_CI})\.?\s+(?:(?:de|of)\s+)?\d{{4}}"
     r")"
 )
-_DATA_EXATA_RE = re.compile(_DATA_EXATA_PAT, re.IGNORECASE)
+_DATA_EXATA_RE = re.compile(rf"(?<!\w){_DATA_EXATA_PAT}(?!\d)", re.IGNORECASE)
+
+_DIA_MES_PAT = (
+    rf"(?:\b(?P<dia_pt>\d{{1,2}})(?:º|o)?\s+(?:de\s+)?(?P<mes_pt>{_MESES_PAT_CI})\b"
+    rf"|\b(?P<mes_en>{_MESES_PAT_CI})\.?\s+(?P<dia_en>\d{{1,2}})(?:st|nd|rd|th)?\b)"
+)
+_DIA_MES_RE = re.compile(_DIA_MES_PAT, re.IGNORECASE)
+_ANO_CALENDARIO_RE = re.compile(
+    r"(?:\b(?:CALENDARIO|CALENDAR)\b[^.\n;|:]{0,60}?(?:\b(?:PARA|DE|EM|FOR|IN)\s+|\s+)"
+    r"(?P<depois>(?:19|20)\d{2})(?=\s*(?:[:.\-–—]|$))"
+    r"|^\s*(?P<antes>(?:19|20)\d{2})\s+[A-Z ]{0,40}\bCALENDAR\b)"
+)
+
+
+def ano_calendario_documental(texto: str) -> int | None:
+    """Reconhece um ano expresso no cabeçalho do calendário oficial."""
+    # Datas completas, competência e ano de publicação não são cabeçalhos anuais.
+    anos = set()
+    for linha in texto.splitlines():
+        norm = sem_acento(linha).upper()
+        m = _ANO_CALENDARIO_RE.search(_DATA_EXATA_RE.sub(" ", norm))
+        if m:
+            ano = m["depois"] or m["antes"]
+            if set(re.findall(r"\b(?:19|20)\d{2}\b", norm)) == {ano}:
+                anos.add(int(ano))
+    return next(iter(anos)) if len(anos) == 1 else None
+
+
+def dias_com_ano_documental(clausula_limpa: str, ano_calendario: int | None) -> list[date]:
+    """Resolve menções sem ano só quando o calendário do próprio documento fixa esse ano."""
+    if ano_calendario is None:
+        return []
+    sem_completas = _DATA_EXATA_RE.sub(" ", clausula_limpa)
+    dias = []
+    for m in _DIA_MES_RE.finditer(sem_completas):
+        mes = _MESES_MAP[sem_acento(m["mes_pt"] or m["mes_en"])]
+        try:
+            dias.append(date(ano_calendario, mes, int(m["dia_pt"] or m["dia_en"])))
+        except ValueError:
+            continue
+    return dias
 
 _META_PROTOCOLO_RE = re.compile(
     r"(?:^|\|\s*|;\s*|\n)"
@@ -751,13 +766,19 @@ _DATA_ANTERIOR_CLAUSULA_RE = re.compile(
     r"em\s+substitui[cç][aã]o\s+[aà]|substituindo|previously|originally|formerly|in\s+lieu\s+of|instead\s+of|"
     r"rather\s+than|replacing)\b"
     r"[^.;|\n]{0,55}?"
-    + _DATA_EXATA_PAT,
+    rf"(?:{_DATA_EXATA_PAT}|{_DIA_MES_PAT})",
     re.IGNORECASE,
 )
 
 _DE_X_PARA_Y_RE = re.compile(
-    rf"\b(?P<prep>de|do\s+dia|from)\s+(?:o\s+dia\s+)?(?P<ant>{_DATA_EXATA_PAT})\s+"
-    rf"(?P<dest>para(?:\s+o\s+dia)?|to)\s+(?P<nova>{_DATA_EXATA_PAT})",
+    rf"\b(?:de|do\s+dia|from)\s+(?:o\s+dia\s+)?(?:{_DATA_EXATA_PAT}|{_DIA_MES_PAT})\s+"
+    rf"(?P<dest>para(?:\s+o\s+dia)?|to)(?=\s+{_DATA_EXATA_PAT})",
+    re.IGNORECASE,
+)
+
+_ORIGEM_REMARCACAO_RE = re.compile(
+    rf"\b((?:adiad[oa]|reagendad[oa]|remarcad[oa])\s+(?:de|do\s+dia)|"
+    rf"(?:postponed|rescheduled|moved|delayed)\s+from)\s+(?:{_DATA_EXATA_PAT}|{_DIA_MES_PAT})",
     re.IGNORECASE,
 )
 
@@ -780,15 +801,12 @@ _ROTULO_PUB_PASSADO_RE = re.compile(
 )
 
 # ------------------------------------------------------------------ Detecção e remoção de datas expressamente negadas
-_DIA_MES_NEG_RE = re.compile(
-    rf"(?:\b\d{{1,2}}(?:º|o)?\s+de\s+(?:{_MESES_PAT_CI})\b|\b(?:{_MESES_PAT_CI})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?!\d))",
-    re.IGNORECASE,
-)
-
 _SUBSEG_CONTRASTE_RE = re.compile(
     r"(\s*;\s*"
     r"|\s*,?\s+\b(?:instead(?!\s+of\b)|however|rather(?!\s+than\b)|whereas|while|but|mas(?:\s+sim)?|por[eé]m|contudo|todavia|e\s+sim|em\s+vez\s+disso|ao\s+inv[eé]s\s+disso)\b"
     r"|\s*,?\s+\b(?:and|e)\s+(?=(?:will\s+(?!not\b)|remains\b|is\s+(?:scheduled|set|confirmed)\b|it\s+(?:will|is|remains)\b|the\s+company\s+will\b|ser[aá]\s+(?:realizad[oa]|divulgad[oa]|em\b|no\s+dia\b)|ocorrer[aá]\b|acontecer[aá]\b|realizar[aá]\b|divulgar[aá]\b|est[aá]\s+(?:marcad[oa]|agendad[oa]|confirmad[oa])|mantid[oa]\b|permanece\b))"
+    r"|\s*,\s*(?=(?:will\s+(?!not\b)|ocorrer[aá]\b|acontecer[aá]\b|"
+    r"ser[aá]\s+realizad[oa]\b|(?:a\s+)?nova\s+data\b|(?:the\s+)?new\s+date\b))"
     r")",
     re.IGNORECASE,
 )
@@ -843,7 +861,7 @@ _NEGACAO_DATA_RE = re.compile(
     r"|"
     # PT: não realizará/ocorrerá/divulgará/agendou/marcou/planeja/pretende/prevê/há/haverá/será/está/é/foi...
     rf"\bn[aã]o{_ADV_NEG}\s+(?:"
-    r"realizar[aá]|ocorrer[aá]|acontecer[aá]|divulgar[aá]|publicar[aá]|apresentar[aá]|convocar[aá]|"
+    r"realizar[aá]|ocorrer[aá]|ocorreu|acontecer[aá]|aconteceu|divulgar[aá]|publicar[aá]|apresentar[aá]|convocar[aá]|"
     r"agend(?:ou|ar[aá]|a\b)|marc(?:ou|ar[aá]|a\b)|confirm(?:ou|ar[aá]|a\b)|defin(?:iu|ir[aá]|e\b)|"
     r"program(?:ou|ar[aá]|a\b)|fix(?:ou|ar[aá]|a\b)|estabelec(?:eu|er[aá]|e\b)|planeja|pretende|prev[eê]|espera|ter[aá]\s+lugar|"
     rf"(?:h[aá]|haver[aá]|existe|existir[aá])\s+(?!(?:qualquer\s+|nenhum[a]?\s+)?{_TERMOS_REV_NEG_PT}\b)"
@@ -854,7 +872,7 @@ _NEGACAO_DATA_RE = re.compile(
     r"ser[aá]\s+(?:realizad[oa]|divulgad[oa]|publicad[oa]|apresentad[oa]|efetuad[oa]|pag[oa]|em\b|no\s+dia\b|na\s+data\b|para\b)|"
     r"est[aá]\s+(?:marcad[oa]|agendad[oa]|previst[oa]|programad[oa]|confirmad[oa]|definid[oa])|"
     r"[eé]\s+(?:em\b|no\s+dia\b|na\s+data\b|para\b|(?:a\s+)?data\b)|"
-    r"foi\s+(?:marcad[oa]|agendad[oa]|previst[oa]|programad[oa]|confirmad[oa]|definid[oa])|"
+    r"foi\s+(?:realizad[oa]|marcad[oa]|agendad[oa]|previst[oa]|programad[oa]|confirmad[oa]|definid[oa])|"
     r"em\b|no\s+dia\b|na\s+data\b)"
     r"|"
     # PT: nenhum(a)/inexiste ... marcada/agendada/prevista/para/em
@@ -875,7 +893,7 @@ def _subsegmento_nega_data(seg: str) -> bool:
     """Diz se o sub-segmento nega expressamente o agendamento/realização de um evento numa data."""
     if not seg or not seg.strip():
         return False
-    if not (_DATA_EXATA_RE.search(seg) or _DIA_MES_NEG_RE.search(seg)):
+    if not (_DATA_EXATA_RE.search(seg) or _DIA_MES_RE.search(seg)):
         return False
     return bool(_NEGACAO_DATA_RE.search(seg))
 
@@ -886,7 +904,7 @@ def _apagar_datas_subsegmento(seg: str) -> str:
     out = _EN_INSTANTE_RE.sub(" ", out)
     out = _PT_INSTANTE_RE.sub(" ", out)
     out = _DATA_EXATA_RE.sub(" ", out)
-    out = _DIA_MES_NEG_RE.sub(" ", out)
+    out = _DIA_MES_RE.sub(" ", out)
     return out
 
 
@@ -926,7 +944,7 @@ _PROVENTO_EVT_RE = re.compile(
 )
 _ASSEMBLEIA_EVT_RE = re.compile(
     r"\b(?:ago|age|agm|egm|assembleia(?:\s+geral)?|annual\s+(?:general\s+)?meeting|"
-    r"special\s+meeting|shareholders?\s+meeting|stockholders?\s+meeting)\b",
+    r"special\s+meeting|extraordinary\s+general\s+meeting|shareholders?\s+meeting|stockholders?\s+meeting)\b",
     re.IGNORECASE,
 )
 _GUIDANCE_EVT_RE = re.compile(
@@ -1193,7 +1211,8 @@ def _limpar_datas_nao_vigentes(clausula: str, *, publicado_em: date | None = Non
     # Remove datas expressamente negadas (EN e PT), preservando negação de cancelamento/adiamento e contrastes afirmados
     s = remover_datas_negadas(s)
     # Remove data de origem X em "de X para Y" / "from X to Y", mantendo "para Y" / "to Y"
-    s = _DE_X_PARA_Y_RE.sub(lambda m: f" {m.group('dest')} {m.group('nova')}", s)
+    s = _DE_X_PARA_Y_RE.sub(r" \g<dest>", s)
+    s = _ORIGEM_REMARCACAO_RE.sub(r"\1 ", s)
     # Remove datas explicitamente marcadas como anteriores/substituídas
     s = _DATA_ANTERIOR_CLAUSULA_RE.sub(" ", s)
     # Remove dateline inicial ("São Paulo, 05 de novembro de 2026 - ...") sem afetar frases de evento ("AGE realizada hoje, 05/11/2026")
@@ -1640,6 +1659,118 @@ def _emissor_compativel(
     return True
 
 
+_CODIGO_ASSEMBLEIA_RE = re.compile(
+    r"\b(?:meeting\s+(?:id|identifier)|(?:id|identificador|c[oó]digo)\s+d[oa]\s+(?:assembleia|evento))"
+    r"\s*[:=#]\s*([a-z0-9][a-z0-9._/-]{0,79})",
+    re.IGNORECASE,
+)
+_ATA_ASSEMBLEIA_RE = re.compile(r"\b(?:ata\s+d[aoe]|minutes\s+of)\s+", re.IGNORECASE)
+_REALIZACAO_ASSEMBLEIA_RE = re.compile(
+    r"\b(?:realizad[ao]|realizou-se|ocorreu|(?:was|were)\s+held|took\s+place|"
+    r"held(?=\s+(?:on\b|its\b|the\b)))\b",
+    re.IGNORECASE,
+)
+_FUTURO_ASSEMBLEIA_RE = re.compile(
+    r"\b(?:ser[aá]|a\s+ser|previst[ao]|convocad[ao]|scheduled|to\s+be|will|would|shall)\b",
+    re.IGNORECASE,
+)
+_DIA_REALIZACAO_ASSEMBLEIA_RE = re.compile(
+    rf"(?:{_REALIZACAO_ASSEMBLEIA_RE.pattern}\s+(?:em|no\s+dia|on)\s+|"
+    r"\b(?:ago|age|agm|egm|assembleia\s+geral\s+(?:ordin[aá]ria|extraordin[aá]ria))\s+d[eo]\s+)"
+    + _DATA_EXATA_PAT + rf"|^\s*(?:em|no\s+dia|on)\s+{_DATA_EXATA_PAT}[,\s]+"
+    rf"(?:(?:the|a)\s+)?(?:{_ASSEMBLEIA_EVT_RE.pattern}\s+{_REALIZACAO_ASSEMBLEIA_RE.pattern}"
+    r"|(?:(?:the\s+company|a\s+companhia|we)\s+)?(?:held|realizou(?:-se)?))",
+    re.IGNORECASE,
+)
+
+
+def assembleia_realizada_na_clausula(clausula: str) -> bool:
+    """Reconhece uma ata ou afirmação passada de realização expressa junto à assembleia."""
+    return bool(
+        _ASSEMBLEIA_EVT_RE.search(clausula)
+        and (_ATA_ASSEMBLEIA_RE.search(clausula) or _afirma(_REALIZACAO_ASSEMBLEIA_RE, clausula))
+        and not _FUTURO_ASSEMBLEIA_RE.search(clausula)
+        and not _NEGACAO_DATA_RE.search(clausula)
+        and detectar_sinal_revisao(clausula) == "normal"
+    )
+
+
+def _codigos_assembleia(texto: str) -> set[str]:
+    return {m[1].rstrip(".").casefold() for m in _CODIGO_ASSEMBLEIA_RE.finditer(texto)}
+
+
+class OcorrenciaAssembleia(NamedTuple):
+    subtipo: str
+    codigo: str | None
+    dia_civil: date | None
+    trecho: str
+
+
+def ocorrencia_assembleia(
+    texto: str, *,
+    publicado_em: date,
+    sujeito: str,
+    ticker: str | None = None,
+    localizador: str = "",
+    url: str = "",
+    emissores_conhecidos: dict[str, set[str]] | None = None,
+) -> OcorrenciaAssembleia | None:
+    """Identifica realização com subtipo e código específico ou dia civil literal, sem usar a data de protocolo."""
+    if not _emissor_compativel(
+        sujeito=sujeito, ticker=ticker, descricao="", trecho=texto, localizador=localizador, url=url,
+        emissores_conhecidos=emissores_conhecidos,
+    ):
+        return None
+
+    ocorrencias = {}
+    for clausula in segmentar_clausulas_evento(texto):
+        if not assembleia_realizada_na_clausula(clausula):
+            continue
+        subtipos = _perfil_texto_evento(clausula)["subtipos"]
+        codigos = _codigos_assembleia(clausula)
+        limpa = _limpar_datas_nao_vigentes(clausula)
+        dias = {ini for ini, fim, prec in parse_intervalos_texto(limpa) if prec == "dia" and ini == fim}
+        if len(subtipos) != 1 or len(codigos) > 1 or len(dias) > 1:
+            return None
+        dia = next(iter(dias), None)
+        if dia is not None and (dia > publicado_em or not _DIA_REALIZACAO_ASSEMBLEIA_RE.search(limpa)):
+            return None
+        codigo = next(iter(codigos), None)
+        if dia is not None or codigo is not None:
+            ocorrencias[next(iter(subtipos)), codigo, dia] = clausula
+
+    if len(ocorrencias) != 1:
+        return None
+    (subtipo, codigo, dia), trecho = next(iter(ocorrencias.items()))
+    return OcorrenciaAssembleia(subtipo, codigo, dia, trecho)
+
+
+CorrespondenciaAssembleia = Literal["codigo", "data", "conflito_codigo", "conflito_data"]
+
+
+def correspondencia_assembleia(
+    ocorrencia: OcorrenciaAssembleia,
+    *,
+    descricao: str,
+    evento_chave: str,
+    trecho_agenda: str,
+    dia_civil: date | None,
+) -> CorrespondenciaAssembleia | None:
+    subtipo, codigo, dia, _ = ocorrencia
+    perfil = _perfil_texto_evento(f"{descricao}\n{trecho_agenda}", evento_chave=evento_chave)
+    if perfil["categoria"] != "assembleia" or perfil["subtipos"] != {subtipo}:
+        return None
+    codigos = _codigos_assembleia(f"{descricao}\n{trecho_agenda}")
+    mesmo_dia = dia is not None and dia == dia_civil
+    if codigo and codigo in codigos:
+        if len(codigos) > 1 or (dia is not None and dia_civil is not None and not mesmo_dia):
+            return "conflito_codigo"
+        return "codigo"
+    if mesmo_dia:
+        return "conflito_data" if len(codigos) > 1 or (codigo and codigos) else "data"
+    return None
+
+
 def trecho_sustenta_evento(
     trecho: str,
     data_inicio: date,
@@ -1654,6 +1785,7 @@ def trecho_sustenta_evento(
     localizador: str = "",
     url: str = "",
     emissores_conhecidos: dict[str, set[str]] | None = None,
+    ano_calendario: int | None = None,
 ) -> bool:
     """Verifica se o trecho oficial sustenta o dia declarado especificamente para este evento.
 
@@ -1697,7 +1829,7 @@ def trecho_sustenta_evento(
     if not clausulas:
         return False
 
-    ano_pub = publicado_em.year if publicado_em is not None else None
+    ano_documental = ano_calendario_documental(trecho) if ano_calendario is None else ano_calendario
 
     for cl in clausulas:
         if detectar_sinal_revisao(cl) == "cancelamento":
@@ -1707,8 +1839,8 @@ def trecho_sustenta_evento(
             continue
 
         dia_bate = trecho_expressa_dia(cl_limpa, data_inicio, data_fim)
-        if not dia_bate and ano_pub is not None and data_inicio == data_fim and data_inicio.year in (ano_pub, ano_pub + 1):
-            dia_bate = trecho_escreve_dia_e_mes(cl_limpa, data_inicio)
+        if not dia_bate and data_inicio == data_fim:
+            dia_bate = data_inicio in dias_com_ano_documental(cl_limpa, ano_documental)
         if not dia_bate:
             continue
 
