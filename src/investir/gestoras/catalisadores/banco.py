@@ -21,10 +21,13 @@ from .modelo import (
     chave_tempo_publicacao_utc,
     formatar_intervalo,
     hoje_painel,
+    interpretar_evento_chave,
     normalizar_publicado_em,
+    normalizar_sujeito_filtro,
     normalizar_temporalidade,
     parse_instante_iso,
     regra_inferido_valida,
+    trecho_sustenta_cancelamento,
     trecho_sustenta_evento,
 )
 
@@ -234,7 +237,56 @@ def _emissores_conhecidos_terminal(c: sqlite3.Connection) -> dict[str, set[str]]
                 _add(r["empresa"], str(r["ticker"]).upper())
     except sqlite3.OperationalError:
         pass
+    try:
+        for r in c.execute("SELECT DISTINCT sujeito, ticker FROM gc_catalisadores").fetchall():
+            if r["sujeito"] and str(r["sujeito"]).startswith("empresa:") and r["ticker"]:
+                _add(r["sujeito"], str(r["ticker"]).upper())
+    except sqlite3.OperationalError:
+        pass
     return mapa
+
+
+def _validar_prova_cancelamento(
+    c: sqlite3.Connection,
+    evidencia: str | None,
+    *,
+    sujeito: str = "",
+    ticker: str | None = None,
+    tipo: str = "",
+    descricao: str = "",
+    evento_chave: str = "",
+) -> None:
+    """Exige evidência de fonte oficial (com SHA-256 e trecho conferido) que afirme cancelamento específico do evento."""
+    if not evidencia:
+        raise ValueError("cancelamento exige evidência documental oficial (nunca sem prova)")
+    ev = tev.obter(c, evidencia)
+    if ev is None:
+        raise ValueError(f"evidência inexistente: {evidencia}")
+    if ev.fonte not in FONTES_OFICIAIS_CONFIRMACAO:
+        raise ValueError(
+            f"cancelamento exige evidência de fonte oficial ({sorted(FONTES_OFICIAIS_CONFIRMACAO)}), "
+            f"não '{ev.fonte}'"
+        )
+    if not ev.trecho_conferido or not ev.conteudo_sha256:
+        raise ValueError(
+            f"cancelamento exige evidência oficial com trecho conferido e SHA-256 ({evidencia})"
+        )
+    if cancelamento_negado(ev.trecho or ""):
+        raise ValueError("o trecho oficial nega o cancelamento; a data vigente não é retirada")
+    if not trecho_sustenta_cancelamento(
+        ev.trecho or "",
+        sujeito=sujeito,
+        ticker=ticker,
+        tipo=tipo,
+        descricao=descricao,
+        evento_chave=evento_chave,
+        localizador=getattr(ev, "localizador", "") or "",
+        url=getattr(ev, "url", "") or "",
+        emissores_conhecidos=_emissores_conhecidos_terminal(c),
+    ):
+        raise ValueError(
+            f"evidência {evidencia} não apresenta prova documental específica de cancelamento para este evento"
+        )
 
 
 def _validar_estado_evidencia(
@@ -486,7 +538,7 @@ def mudar_estado(
     """Acrescenta nova transição em `gc_estados` validando exigência de evidência (ADR 004 §6.2 e §6.3)."""
     preparar(c)
     row = c.execute(
-        "SELECT id, sujeito, ticker, tipo, descricao, regra, precisao, data_inicio, data_fim FROM gc_catalisadores WHERE id = ?",
+        "SELECT id, sujeito, ticker, tipo, descricao, regra, precisao, data_inicio, data_fim, origem FROM gc_catalisadores WHERE id = ?",
         (catalisador,),
     ).fetchone()
     if row is None:
@@ -510,6 +562,24 @@ def mudar_estado(
         descricao=row["descricao"],
         evento_chave=evento_chave,
     )
+    if estado == "invalidado":
+        est_atual = c.execute(
+            "SELECT estado FROM gc_estados WHERE catalisador = ? ORDER BY id DESC LIMIT 1",
+            (catalisador,),
+        ).fetchone()
+        eh_oficial = row["origem"] in ("ipe", "sec", "ri", "setorial") or (
+            est_atual is not None and est_atual["estado"] == "confirmado"
+        )
+        if eh_oficial:
+            _validar_prova_cancelamento(
+                c,
+                evidencia,
+                sujeito=row["sujeito"],
+                ticker=row["ticker"],
+                tipo=row["tipo"],
+                descricao=row["descricao"],
+                evento_chave=evento_chave,
+            )
     with gravar(c):
         c.execute(
             """INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor)
@@ -828,13 +898,26 @@ def registrar_revisao(
         _validar_estado_evidencia(c, estado="invalidado", evidencia=evidencia, regra="")
         if not chave:
             raise ValueError("cancelamento por revisão exige evento_chave estável")
-        ev_canc_obj = tev.obter(c, evidencia) if evidencia else None
-        if ev_canc_obj is not None and cancelamento_negado(ev_canc_obj.trecho or ""):
-            raise ValueError("o trecho oficial nega o cancelamento; a data vigente não é retirada")
+        info_ch = interpretar_evento_chave(chave)
+        suj_ch = (cat.sujeito if cat is not None else "") or info_ch["sujeito"]
+        tk_ch = cat.ticker if cat is not None else None
+        tipo_ch = (cat.tipo if cat is not None else "") or info_ch["tipo"]
+        desc_ch = cat.descricao if cat is not None else ""
         ord_canc = _chave_ordem(pub_iso, versao_fonte, publicado_em_ts=pub_ts_iso, por_versao=por_versao)
         with gravar(c):
             membros = _carregar_membros_chave(c, chave, por_versao=por_versao)
-            cancelados: list[str] = []
+            if tk_ch is None:
+                tk_ch = next((m.get("ticker") for m in membros if m.get("ticker")), None)
+            _validar_prova_cancelamento(
+                c,
+                evidencia,
+                sujeito=suj_ch,
+                ticker=tk_ch,
+                tipo=tipo_ch,
+                descricao=desc_ch,
+                evento_chave=chave,
+            )
+            elegiveis: list[dict[str, Any]] = []
             for m in membros:
                 if m["estado"] in ("ocorrido", "invalidado") or m["substituido"] or m["retirado"]:
                     continue
@@ -845,22 +928,34 @@ def registrar_revisao(
                     and not m.get("publicado_em_efetivo") and not m.get("publicado_em_ts_efetivo")
                 )
                 if inferido_sem_pub or ord_canc[:2] >= ord_m[:2]:
-                    nota_c = nota or f"Evento cancelado oficialmente ({pub_ts_iso or pub_iso or 'sem data de publicação'})"
-                    mudar_estado(c, m["id"], "invalidado", evidencia, autor, nota=nota_c)
-                    _inserir_revisao(
+                    _validar_prova_cancelamento(
                         c,
+                        evidencia,
+                        sujeito=m["sujeito"],
+                        ticker=m.get("ticker"),
+                        tipo=m["tipo"],
+                        descricao=m["descricao"],
                         evento_chave=chave,
-                        catalisador_anterior=m["id"],
-                        catalisador_novo=None,
-                        tipo_transicao="cancelamento",
-                        publicado_em=pub_iso,
-                        publicado_em_ts=pub_ts_iso,
-                        versao_fonte=versao_fonte,
-                        evidencia=evidencia,
-                        nota=nota_c,
-                        autor=autor,
                     )
-                    cancelados.append(m["id"])
+                    elegiveis.append(m)
+            cancelados: list[str] = []
+            for m in elegiveis:
+                nota_c = nota or f"Evento cancelado oficialmente ({pub_ts_iso or pub_iso or 'sem data de publicação'})"
+                mudar_estado(c, m["id"], "invalidado", evidencia, autor, nota=nota_c)
+                _inserir_revisao(
+                    c,
+                    evento_chave=chave,
+                    catalisador_anterior=m["id"],
+                    catalisador_novo=None,
+                    tipo_transicao="cancelamento",
+                    publicado_em=pub_iso,
+                    publicado_em_ts=pub_ts_iso,
+                    versao_fonte=versao_fonte,
+                    evidencia=evidencia,
+                    nota=nota_c,
+                    autor=autor,
+                )
+                cancelados.append(m["id"])
             if not cancelados:
                 _inserir_revisao(
                     c,
@@ -1691,16 +1786,71 @@ def _enriquecer(
     ]
     d["tem_vinculo"] = bool(d["vinculos"])
 
+    d["comprovado"] = bool(estado_atual == "confirmado" and not d["confirmacao_sem_prova"])
+
     if incluir_evidencia_resumo:
         ev_res = _evidencia_resumo(c, d["evidencia_vigente"], d["documento_versao_id"])
         d["evidencia_resumo"] = ev_res
         d["comprovado"] = bool(
-            estado_atual == "confirmado"
+            d["comprovado"]
             and ev_res is not None
             and ev_res["fonte"] in FONTES_OFICIAIS_CONFIRMACAO
-            and not d["confirmacao_sem_prova"]
         )
     return d
+
+
+def _classificar_filtro_sujeitos(sujeitos: Sequence[str] | None) -> tuple[set[str], set[str]]:
+    """Separa identidades explícitas normalizadas (`empresa:cvm:<int>`, `empresa:sec:<cik10>`, etc.) de tickers puros."""
+    explicitos: set[str] = set()
+    tickers: set[str] = set()
+    for item in sujeitos or ():
+        norm, eh_exp = normalizar_sujeito_filtro(item)
+        if not norm:
+            continue
+        if eh_exp:
+            explicitos.add(norm)
+        else:
+            tickers.add(norm)
+    return explicitos, tickers
+
+
+def _linha_casa_filtro_sujeitos(
+    sujeito: str | None,
+    ticker: str | None,
+    explicitos: set[str],
+    tickers: set[str],
+) -> bool:
+    if not explicitos and not tickers:
+        return True
+    suj_norm, _ = normalizar_sujeito_filtro(sujeito or "")
+    if suj_norm and suj_norm in explicitos:
+        return True
+    if tickers:
+        tk_norm = (ticker or "").strip().upper()
+        if tk_norm and tk_norm in tickers:
+            return True
+        if (sujeito or "").strip().upper() in tickers:
+            return True
+    return False
+
+
+def _lacuna_casa_filtro_sujeitos(
+    lac_sujeito: str | None,
+    explicitos: set[str],
+    tickers: set[str],
+) -> bool:
+    if lac_sujeito is None:
+        return True
+    if not explicitos and not tickers:
+        return True
+    lac_norm, lac_exp = normalizar_sujeito_filtro(str(lac_sujeito))
+    if not lac_norm:
+        return False
+    if lac_norm in explicitos:
+        return True
+    if tickers and not lac_exp and lac_norm in tickers:
+        return True
+    return False
 
 
 def calendario(
@@ -1732,18 +1882,19 @@ def calendario(
             WHERE k.data_fim >= ? AND k.data_inicio <= ?
         """
     params: list[Any] = [de.isoformat(), ate.isoformat()]
-    if sujeitos:
-        lista = list(sujeitos)
-        marc = ",".join("?" * len(lista))
-        sql += f" AND (k.sujeito IN ({marc}) OR k.ticker IN ({marc}))"
-        params.extend(lista)
-        params.extend(s.upper() for s in lista)
     sql += " ORDER BY k.data_inicio ASC, k.data_fim ASC, k.id ASC"
     rows = c.execute(sql, params).fetchall()
+    if sujeitos:
+        explicitos, tickers = _classificar_filtro_sujeitos(sujeitos)
+        rows = [r for r in rows if _linha_casa_filtro_sujeitos(r["sujeito"], r["ticker"], explicitos, tickers)]
     out = [_enriquecer(c, r, hoje_ef) for r in rows]
     if estados:
         permitidos = set(estados)
-        out = [x for x in out if x["estado"] in permitidos]
+        out = [
+            x for x in out
+            if x["estado"] in permitidos
+            and not (x["estado"] == "confirmado" and x.get("confirmacao_sem_prova"))
+        ]
     return out
 
 
@@ -1762,13 +1913,39 @@ def detalhe(
         return None
     hoje_ef = hoje if hoje is not None else hoje_painel(agora_ref)
     item = _enriquecer(c, row, hoje_ef, incluir_evidencia_resumo=True)
-    item["historico_estados"] = [
-        dict(r)
-        for r in c.execute(
-            "SELECT id, ts, estado, evidencia, nota, autor FROM gc_estados WHERE catalisador = ? ORDER BY id ASC",
-            (catalisador_id,),
-        ).fetchall()
-    ]
+    hist_estados: list[dict[str, Any]] = []
+    for r in c.execute(
+        "SELECT id, ts, estado, evidencia, nota, autor FROM gc_estados WHERE catalisador = ? ORDER BY id ASC",
+        (catalisador_id,),
+    ).fetchall():
+        h = dict(r)
+        est_h = h["estado"]
+        if est_h == "confirmado":
+            ev_h = h["evidencia"] or item["evidencia"]
+            sust = _data_sustentada(
+                c,
+                ev_h,
+                item["data_inicio"],
+                item["data_fim"],
+                sujeito=item["sujeito"],
+                ticker=item.get("ticker"),
+                tipo=item["tipo"],
+                descricao=item["descricao"],
+                evento_chave=item.get("evento_chave") or "",
+            )
+            h["confirmacao_sem_prova"] = not sust
+            h["comprovado"] = bool(sust)
+            h["status_exibicao"] = "Confirmado" if sust else "Sem prova da data"
+        else:
+            h["confirmacao_sem_prova"] = False
+            h["comprovado"] = False
+            h["status_exibicao"] = {
+                "inferido": "Inferido",
+                "ocorrido": "Ocorrido",
+                "invalidado": "Invalidado",
+            }.get(est_h, est_h)
+        hist_estados.append(h)
+    item["historico_estados"] = hist_estados
 
     # Substituições diretas (`substitui`) + encadeamento aditivo (`gc_revisoes`, inclusive chegada fora de ordem)
     substituido_por: list[dict[str, Any]] = []
@@ -1904,16 +2081,10 @@ def proximos_eventos(
     if not tabelas_existem(c):
         return _vazio("tabelas_ausentes")
 
-    sql = "SELECT * FROM gc_catalisadores"
-    params: list[Any] = []
+    rows = c.execute("SELECT * FROM gc_catalisadores ORDER BY data_inicio ASC, data_fim ASC, id ASC").fetchall()
+    explicitos_suj, tickers_suj = _classificar_filtro_sujeitos(sujeitos)
     if sujeitos:
-        lista = list(sujeitos)
-        marc = ",".join("?" * len(lista))
-        sql += f" WHERE (sujeito IN ({marc}) OR ticker IN ({marc}))"
-        params.extend(lista)
-        params.extend(s.upper() for s in lista)
-    sql += " ORDER BY data_inicio ASC, data_fim ASC, id ASC"
-    rows = c.execute(sql, params).fetchall()
+        rows = [r for r in rows if _linha_casa_filtro_sujeitos(r["sujeito"], r["ticker"], explicitos_suj, tickers_suj)]
 
     enriquecidos = [_enriquecer(c, r, hoje_ef, incluir_evidencia_resumo=True) for r in rows]
 
@@ -1952,9 +2123,9 @@ def proximos_eventos(
             })
 
     if sujeitos:
-        suj_norm = set(sujeitos) | {s.upper() for s in sujeitos}
         lacunas_rodadas = [
-            lac for lac in lacunas_rodadas if lac.get("sujeito") is None or lac.get("sujeito") in suj_norm
+            lac for lac in lacunas_rodadas
+            if _lacuna_casa_filtro_sujeitos(lac.get("sujeito"), explicitos_suj, tickers_suj)
         ]
 
     # Contagem histórica e separação estrita de próximos vs vencidos vs encerrados

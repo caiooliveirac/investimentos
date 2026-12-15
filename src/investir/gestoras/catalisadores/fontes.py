@@ -38,8 +38,10 @@ from .modelo import (
     Precisao,
     SinalRevisao,
     chave_evento_estavel,
+    contem_data_negada,
     detectar_sinal_revisao,
     hoje_painel,
+    limpar_datas_nao_vigentes,
     normalizar_publicado_em,
     parse_instante_iso,
     parse_instante_texto,
@@ -47,6 +49,7 @@ from .modelo import (
     parse_intervalos_texto,
     segmentar_clausulas_evento,
     trecho_expressa_dia,
+    trecho_sustenta_cancelamento,
     trecho_sustenta_evento,
 )
 
@@ -529,16 +532,19 @@ def _escolher_intervalo_texto(
     sinal: SinalRevisao,
     instante: str | None = None,
 ) -> tuple[date, date, Precisao] | None:
+    texto_limpo = limpar_datas_nao_vigentes(texto, publicado_em=publicado_em)
     if instante:
-        try:
-            _, _, dia_fonte, _, _ = parse_instante_iso(instante)
-            return dia_fonte, dia_fonte, "dia"
-        except ValueError:
-            pass
-    intervalos = parse_intervalos_texto(texto)
+        inst_limpo = parse_instante_texto(texto_limpo)
+        if inst_limpo:
+            try:
+                _, _, dia_fonte, _, _ = parse_instante_iso(inst_limpo)
+                return dia_fonte, dia_fonte, "dia"
+            except ValueError:
+                pass
+    intervalos = parse_intervalos_texto(texto_limpo)
     if not intervalos:
         return None
-    sem_anteriores = parse_intervalos_texto(_DATA_ANTERIOR_RE.sub(" ", texto))
+    sem_anteriores = parse_intervalos_texto(_DATA_ANTERIOR_RE.sub(" ", texto_limpo))
     if sem_anteriores and len(sem_anteriores) < len(intervalos):
         intervalos = sem_anteriores
     futuros = [it for it in intervalos if it[1] >= publicado_em]
@@ -550,7 +556,7 @@ def _escolher_intervalo_texto(
     depois_da_publicacao = [it for it in mais_precisos if it[0] > publicado_em]
     if depois_da_publicacao and len(depois_da_publicacao) < len(mais_precisos):
         mais_precisos = depois_da_publicacao
-    if len(mais_precisos) >= 2 and (_DE_PARA_RE.search(texto) or sinal == "remarcacao"):
+    if len(mais_precisos) >= 2 and (_DE_PARA_RE.search(texto_limpo) or sinal == "remarcacao"):
         return mais_precisos[-1]
     return mais_precisos[0]
 
@@ -613,7 +619,8 @@ def _extrair_eventos_documento(
             })
             continue
 
-        instante = parse_instante_texto(trecho)
+        trecho_limpo = limpar_datas_nao_vigentes(trecho, publicado_em=publicado_em)
+        instante = parse_instante_texto(trecho_limpo)
         escolhido = _escolher_intervalo_texto(trecho, publicado_em=publicado_em, sinal=sinal, instante=instante)
         if escolhido is None:
             continue
@@ -753,7 +760,19 @@ def coletar_documentos_m7(
         )
 
         if not extraidos:
-            if row["documento_tipo"] in ("IPE", "8-K"):
+            if contem_data_negada(texto):
+                res["lacunas"].append({
+                    "fonte": row["provedor"],
+                    "tipo": "falta_de_prova",
+                    "codigo": "data_negada_sem_confirmacao",
+                    "sujeito": suj,
+                    "documento": doc_rotulo,
+                    "mensagem": (
+                        f"Documento oficial {doc_rotulo} ({sha[:12]}) nega expressamente data de evento "
+                        "e não comprova outra data futura; falta de prova para confirmação."
+                    ),
+                })
+            elif row["documento_tipo"] in ("IPE", "8-K"):
                 res["lacunas"].append({
                     "fonte": row["provedor"],
                     "tipo": "sem_data_evento",
@@ -793,21 +812,32 @@ def coletar_documentos_m7(
                 continue
 
             if item["sinal"] == "cancelamento":
-                r_rev = calendario.registrar_revisao(
-                    c,
-                    None,
-                    estado="invalidado",
-                    evidencia=ev.id,
-                    autor=autor,
-                    evento_chave=item["evento_chave"],
-                    publicado_em=pub_dt,
-                    publicado_em_ts=pub_ts,
-                    versao_fonte=v_fonte,
-                    nota=f"Cancelamento comprovado em {doc_rotulo} (SHA-256 {sha[:12]})",
-                    documento_versao_id=row["id"],
-                    origem_detalhe=f"m7_{row['documento_tipo'].lower()}",
-                    sinal_revisao="cancelamento",
-                )
+                try:
+                    r_rev = calendario.registrar_revisao(
+                        c,
+                        None,
+                        estado="invalidado",
+                        evidencia=ev.id,
+                        autor=autor,
+                        evento_chave=item["evento_chave"],
+                        publicado_em=pub_dt,
+                        publicado_em_ts=pub_ts,
+                        versao_fonte=v_fonte,
+                        nota=f"Cancelamento comprovado em {doc_rotulo} (SHA-256 {sha[:12]})",
+                        documento_versao_id=row["id"],
+                        origem_detalhe=f"m7_{row['documento_tipo'].lower()}",
+                        sinal_revisao="cancelamento",
+                    )
+                except ValueError as exc:
+                    res["lacunas"].append({
+                        "fonte": row["provedor"],
+                        "tipo": "falta_de_prova",
+                        "codigo": "cancelamento_sem_prova_especifica",
+                        "sujeito": suj,
+                        "documento": doc_rotulo,
+                        "mensagem": f"Cláusula de cancelamento em {doc_rotulo} ({sha[:12]}) recusada por falta de prova específica: {exc}",
+                    })
+                    continue
                 if r_rev["acao"] == "cancelado":
                     res["cancelados"] += 1
                 continue
@@ -824,24 +854,35 @@ def coletar_documentos_m7(
                 impacto=f"Data oficial comprovada em {doc_rotulo} (SHA-256 {sha[:12]}).",
                 ref=f"m7:{row['id']}:{idx}",
             )
-            r_rev = calendario.registrar_revisao(
-                c,
-                cat,
-                estado="confirmado",
-                evidencia=ev.id,
-                autor=autor,
-                evento_chave=item["evento_chave"],
-                publicado_em=pub_dt,
-                publicado_em_ts=pub_ts,
-                versao_fonte=v_fonte,
-                nota=f"Comprovado em {doc_rotulo} (SHA-256 {sha[:12]})",
-                instante_origem=item["instante_origem"],
-                documento_versao_id=row["id"],
-                origem_detalhe=f"m7_{row['documento_tipo'].lower()}",
-                sinal_revisao=item["sinal"],
-                permitir_remarcacao_implicita=True,
-                vinculos_novos=vincs,
-            )
+            try:
+                r_rev = calendario.registrar_revisao(
+                    c,
+                    cat,
+                    estado="confirmado",
+                    evidencia=ev.id,
+                    autor=autor,
+                    evento_chave=item["evento_chave"],
+                    publicado_em=pub_dt,
+                    publicado_em_ts=pub_ts,
+                    versao_fonte=v_fonte,
+                    nota=f"Comprovado em {doc_rotulo} (SHA-256 {sha[:12]})",
+                    instante_origem=item["instante_origem"],
+                    documento_versao_id=row["id"],
+                    origem_detalhe=f"m7_{row['documento_tipo'].lower()}",
+                    sinal_revisao=item["sinal"],
+                    permitir_remarcacao_implicita=True,
+                    vinculos_novos=vincs,
+                )
+            except ValueError as exc:
+                res["lacunas"].append({
+                    "fonte": row["provedor"],
+                    "tipo": "falta_de_prova",
+                    "codigo": "confirmacao_recusada",
+                    "sujeito": suj,
+                    "documento": doc_rotulo,
+                    "mensagem": f"Trecho de {doc_rotulo} ({sha[:12]}) não sustenta confirmação da data: {exc}",
+                })
+                continue
             acao = r_rev["acao"]
             if acao == "novo":
                 res["confirmados"] += 1
@@ -1146,24 +1187,35 @@ def coletar_ipe(
 
         if modo == "calendario":
             sinal = detectar_sinal_revisao(assunto)
-            instante = parse_instante_texto(assunto)
+            instante = parse_instante_texto(limpar_datas_nao_vigentes(assunto, publicado_em=dt_entrega))
             parsed = _escolher_intervalo_texto(assunto, publicado_em=dt_entrega, sinal=sinal, instante=instante)
             chave_ev = chave_evento_estavel(suj, tipo_cat, assunto)
 
             if sinal == "cancelamento" and chave_ev:
-                r_rev = calendario.registrar_revisao(
-                    c,
-                    None,
-                    estado="invalidado",
-                    evidencia=ev.id,
-                    autor="gestoras.catalisadores.ipe",
-                    evento_chave=chave_ev,
-                    publicado_em=dt_entrega,
-                    publicado_em_ts=dt_entrega_ts,
-                    versao_fonte=versao_ipe,
-                    nota=f"Cancelado via CVM IPE protocolo {protocolo}: {assunto[:200]}",
-                    sinal_revisao="cancelamento",
-                )
+                try:
+                    r_rev = calendario.registrar_revisao(
+                        c,
+                        None,
+                        estado="invalidado",
+                        evidencia=ev.id,
+                        autor="gestoras.catalisadores.ipe",
+                        evento_chave=chave_ev,
+                        publicado_em=dt_entrega,
+                        publicado_em_ts=dt_entrega_ts,
+                        versao_fonte=versao_ipe,
+                        nota=f"Cancelado via CVM IPE protocolo {protocolo}: {assunto[:200]}",
+                        sinal_revisao="cancelamento",
+                    )
+                except ValueError as exc:
+                    lacunas.append({
+                        "fonte": "cvm",
+                        "tipo": "falta_de_prova",
+                        "codigo": "cancelamento_sem_prova_especifica",
+                        "sujeito": suj,
+                        "protocolo": protocolo,
+                        "mensagem": f"Cancelamento em CVM IPE {protocolo} recusado por falta de prova específica: {exc}",
+                    })
+                    continue
                 if r_rev["acao"] == "cancelado":
                     cancelados += 1
                 continue
@@ -1184,23 +1236,34 @@ def coletar_ipe(
                     impacto="Evento oficial declarado no Calendário de Eventos Corporativos (CVM IPE).",
                     ref=f"ipe-cal:{protocolo}",
                 )
-                r_rev = calendario.registrar_revisao(
-                    c,
-                    cat,
-                    estado="confirmado",
-                    evidencia=ev.id,
-                    autor="gestoras.catalisadores.ipe",
-                    evento_chave=chave_ev or "",
-                    publicado_em=dt_entrega,
-                    publicado_em_ts=dt_entrega_ts,
-                    versao_fonte=versao_ipe,
-                    nota=f"CVM IPE protocolo {protocolo} (v{versao_ipe})",
-                    instante_origem=instante,
-                    origem_detalhe="ipe_calendario",
-                    sinal_revisao=sinal,
-                    permitir_remarcacao_implicita=True,
-                    vinculos_novos=vincs,
-                )
+                try:
+                    r_rev = calendario.registrar_revisao(
+                        c,
+                        cat,
+                        estado="confirmado",
+                        evidencia=ev.id,
+                        autor="gestoras.catalisadores.ipe",
+                        evento_chave=chave_ev or "",
+                        publicado_em=dt_entrega,
+                        publicado_em_ts=dt_entrega_ts,
+                        versao_fonte=versao_ipe,
+                        nota=f"CVM IPE protocolo {protocolo} (v{versao_ipe})",
+                        instante_origem=instante,
+                        origem_detalhe="ipe_calendario",
+                        sinal_revisao=sinal,
+                        permitir_remarcacao_implicita=True,
+                        vinculos_novos=vincs,
+                    )
+                except ValueError as exc:
+                    lacunas.append({
+                        "fonte": "cvm",
+                        "tipo": "falta_de_prova",
+                        "codigo": "confirmacao_recusada",
+                        "sujeito": suj,
+                        "protocolo": protocolo,
+                        "mensagem": f"Assunto CVM IPE {protocolo} não sustenta confirmação da data: {exc}",
+                    })
+                    continue
                 acao = r_rev["acao"]
                 if acao == "novo":
                     confirmados += 1
@@ -1260,6 +1323,7 @@ def coletar_ipe(
                     })
 
             confirmou_por_doc = False
+            doc_negou_data = False
             if doc_achado is not None and cp is not None:
                 sha_doc, doc_vid = doc_achado
                 try:
@@ -1272,6 +1336,8 @@ def coletar_ipe(
                         tipo_padrao=tipo_cat,
                         publicado_em=dt_entrega,
                     )
+                    if not evts_doc and contem_data_negada(texto_doc):
+                        doc_negou_data = True
                     for e_idx, ed in enumerate(evts_doc):
                         ev_doc = tev.registrar(
                             c,
@@ -1289,21 +1355,32 @@ def coletar_ipe(
                         if not ev_doc.trecho_conferido:
                             continue
                         if ed["sinal"] == "cancelamento":
-                            r_rev = calendario.registrar_revisao(
-                                c,
-                                None,
-                                estado="invalidado",
-                                evidencia=ev_doc.id,
-                                autor="gestoras.catalisadores.ipe",
-                                evento_chave=ed["evento_chave"],
-                                publicado_em=dt_entrega,
-                                publicado_em_ts=dt_entrega_ts,
-                                versao_fonte=versao_ipe,
-                                nota=f"Cancelamento comprovado em documento CVM IPE {protocolo} (SHA-256 {sha_doc[:12]})",
-                                documento_versao_id=doc_vid,
-                                origem_detalhe="ipe_documento",
-                                sinal_revisao="cancelamento",
-                            )
+                            try:
+                                r_rev = calendario.registrar_revisao(
+                                    c,
+                                    None,
+                                    estado="invalidado",
+                                    evidencia=ev_doc.id,
+                                    autor="gestoras.catalisadores.ipe",
+                                    evento_chave=ed["evento_chave"],
+                                    publicado_em=dt_entrega,
+                                    publicado_em_ts=dt_entrega_ts,
+                                    versao_fonte=versao_ipe,
+                                    nota=f"Cancelamento comprovado em documento CVM IPE {protocolo} (SHA-256 {sha_doc[:12]})",
+                                    documento_versao_id=doc_vid,
+                                    origem_detalhe="ipe_documento",
+                                    sinal_revisao="cancelamento",
+                                )
+                            except ValueError as exc:
+                                lacunas.append({
+                                    "fonte": "cvm",
+                                    "tipo": "falta_de_prova",
+                                    "codigo": "cancelamento_sem_prova_especifica",
+                                    "sujeito": suj,
+                                    "protocolo": protocolo,
+                                    "mensagem": f"Cláusula de cancelamento no documento CVM IPE {protocolo} recusada: {exc}",
+                                })
+                                continue
                             if r_rev["acao"] == "cancelado":
                                 cancelados += 1
                                 confirmou_por_doc = True
@@ -1320,24 +1397,35 @@ def coletar_ipe(
                             impacto=f"Data oficial comprovada em documento CVM IPE {protocolo} (SHA-256 {sha_doc[:12]}).",
                             ref=f"ipe-doc:{protocolo}:{e_idx}",
                         )
-                        r_rev = calendario.registrar_revisao(
-                            c,
-                            cat_doc,
-                            estado="confirmado",
-                            evidencia=ev_doc.id,
-                            autor="gestoras.catalisadores.ipe",
-                            evento_chave=ed["evento_chave"],
-                            publicado_em=dt_entrega,
-                            publicado_em_ts=dt_entrega_ts,
-                            versao_fonte=versao_ipe,
-                            nota=f"Documento oficial CVM IPE {protocolo} (SHA-256 {sha_doc[:12]})",
-                            instante_origem=ed["instante_origem"],
-                            documento_versao_id=doc_vid,
-                            origem_detalhe="ipe_documento",
-                            sinal_revisao=ed["sinal"],
-                            permitir_remarcacao_implicita=True,
-                            vinculos_novos=vincs,
-                        )
+                        try:
+                            r_rev = calendario.registrar_revisao(
+                                c,
+                                cat_doc,
+                                estado="confirmado",
+                                evidencia=ev_doc.id,
+                                autor="gestoras.catalisadores.ipe",
+                                evento_chave=ed["evento_chave"],
+                                publicado_em=dt_entrega,
+                                publicado_em_ts=dt_entrega_ts,
+                                versao_fonte=versao_ipe,
+                                nota=f"Documento oficial CVM IPE {protocolo} (SHA-256 {sha_doc[:12]})",
+                                instante_origem=ed["instante_origem"],
+                                documento_versao_id=doc_vid,
+                                origem_detalhe="ipe_documento",
+                                sinal_revisao=ed["sinal"],
+                                permitir_remarcacao_implicita=True,
+                                vinculos_novos=vincs,
+                            )
+                        except ValueError as exc:
+                            lacunas.append({
+                                "fonte": "cvm",
+                                "tipo": "falta_de_prova",
+                                "codigo": "confirmacao_recusada",
+                                "sujeito": suj,
+                                "protocolo": protocolo,
+                                "mensagem": f"Trecho do documento CVM IPE {protocolo} recusado para confirmação: {exc}",
+                            })
+                            continue
                         confirmou_por_doc = True
                         if r_rev["acao"] == "novo":
                             confirmados += 1
@@ -1361,17 +1449,30 @@ def coletar_ipe(
 
             if not confirmou_por_doc:
                 ignorados_sem_data += 1
-                lacunas.append({
-                    "fonte": "cvm",
-                    "tipo": "falta_de_prova",
-                    "codigo": "ipe_sem_data_evento",
-                    "sujeito": suj,
-                    "protocolo": protocolo,
-                    "mensagem": (
-                        f"Protocolo CVM IPE {protocolo} ({tk or suj}) informa apenas competência/entrega sem data "
-                        "explícita de evento no assunto nem documento oficial datado conferido."
-                    ),
-                })
+                if doc_negou_data or contem_data_negada(assunto):
+                    lacunas.append({
+                        "fonte": "cvm",
+                        "tipo": "falta_de_prova",
+                        "codigo": "data_negada_sem_confirmacao",
+                        "sujeito": suj,
+                        "protocolo": protocolo,
+                        "mensagem": (
+                            f"Protocolo CVM IPE {protocolo} ({tk or suj}) nega expressamente data de evento "
+                            "e não comprova outra data futura; falta de prova para confirmação."
+                        ),
+                    })
+                else:
+                    lacunas.append({
+                        "fonte": "cvm",
+                        "tipo": "falta_de_prova",
+                        "codigo": "ipe_sem_data_evento",
+                        "sujeito": suj,
+                        "protocolo": protocolo,
+                        "mensagem": (
+                            f"Protocolo CVM IPE {protocolo} ({tk or suj}) informa apenas competência/entrega sem data "
+                            "explícita de evento no assunto nem documento oficial datado conferido."
+                        ),
+                    })
         else:
             # Entrega realizada -> estado 'ocorrido'
             cat = Catalisador(
@@ -1410,25 +1511,36 @@ def coletar_ipe(
                 tipo_alvo = _classificar_tipo_texto(assunto, padrao=tipo_cat)
                 chave_canc = chave_evento_estavel(suj, tipo_alvo, assunto)
                 if chave_canc:
-                    r_rev = calendario.registrar_revisao(
-                        c,
-                        None,
-                        estado="invalidado",
-                        evidencia=ev.id,
-                        autor="gestoras.catalisadores.ipe",
-                        evento_chave=chave_canc,
-                        publicado_em=dt_entrega,
-                        publicado_em_ts=dt_entrega_ts,
-                        versao_fonte=versao_ipe,
-                        nota=f"Cancelamento oficial ({protocolo}): {assunto[:200]}",
-                        sinal_revisao="cancelamento",
-                    )
-                    if r_rev["acao"] == "cancelado":
-                        cancelados += 1
+                    try:
+                        r_rev = calendario.registrar_revisao(
+                            c,
+                            None,
+                            estado="invalidado",
+                            evidencia=ev.id,
+                            autor="gestoras.catalisadores.ipe",
+                            evento_chave=chave_canc,
+                            publicado_em=dt_entrega,
+                            publicado_em_ts=dt_entrega_ts,
+                            versao_fonte=versao_ipe,
+                            nota=f"Cancelamento oficial ({protocolo}): {assunto[:200]}",
+                            sinal_revisao="cancelamento",
+                        )
+                    except ValueError as exc:
+                        lacunas.append({
+                            "fonte": "cvm",
+                            "tipo": "falta_de_prova",
+                            "codigo": "cancelamento_sem_prova_especifica",
+                            "sujeito": suj,
+                            "protocolo": protocolo,
+                            "mensagem": f"Cancelamento em CVM IPE {protocolo} recusado por falta de prova específica: {exc}",
+                        })
+                    else:
+                        if r_rev["acao"] == "cancelado":
+                            cancelados += 1
             elif sinal_ent == "remarcacao":
                 tipo_alvo = _classificar_tipo_texto(assunto, padrao=tipo_cat)
                 chave_rem = chave_evento_estavel(suj, tipo_alvo, assunto)
-                inst_rem = parse_instante_texto(assunto)
+                inst_rem = parse_instante_texto(limpar_datas_nao_vigentes(assunto, publicado_em=dt_entrega))
                 nova_dt = _escolher_intervalo_texto(assunto, publicado_em=dt_entrega, sinal="remarcacao", instante=inst_rem)
                 if chave_rem and nova_dt is not None and nova_dt[2] == "dia" and nova_dt[1] >= dt_entrega:
                     ev_rem_limpa = tev.registrar(
@@ -1456,28 +1568,39 @@ def coletar_ipe(
                         impacto=f"Remarcação oficial declarada em {protocolo} (CVM IPE).",
                         ref=f"ipe-rem:{protocolo}",
                     )
-                    r_rev = calendario.registrar_revisao(
-                        c,
-                        cat_rem,
-                        estado="confirmado",
-                        evidencia=ev_rem_limpa.id,
-                        autor="gestoras.catalisadores.ipe",
-                        evento_chave=chave_rem,
-                        publicado_em=dt_entrega,
-                        publicado_em_ts=dt_entrega_ts,
-                        versao_fonte=versao_ipe,
-                        nota=f"Remarcação oficial CVM IPE {protocolo}",
-                        instante_origem=inst_rem,
-                        origem_detalhe="ipe_remarcacao",
-                        sinal_revisao="remarcacao",
-                        vinculos_novos=vincs,
-                    )
-                    if r_rev["acao"] == "remarcado":
-                        remarcados += 1
-                        ids.append(r_rev["id"])
-                    elif r_rev["acao"] == "novo":
-                        confirmados += 1
-                        ids.append(r_rev["id"])
+                    try:
+                        r_rev = calendario.registrar_revisao(
+                            c,
+                            cat_rem,
+                            estado="confirmado",
+                            evidencia=ev_rem_limpa.id,
+                            autor="gestoras.catalisadores.ipe",
+                            evento_chave=chave_rem,
+                            publicado_em=dt_entrega,
+                            publicado_em_ts=dt_entrega_ts,
+                            versao_fonte=versao_ipe,
+                            nota=f"Remarcação oficial CVM IPE {protocolo}",
+                            instante_origem=inst_rem,
+                            origem_detalhe="ipe_remarcacao",
+                            sinal_revisao="remarcacao",
+                            vinculos_novos=vincs,
+                        )
+                    except ValueError as exc:
+                        lacunas.append({
+                            "fonte": "cvm",
+                            "tipo": "falta_de_prova",
+                            "codigo": "confirmacao_recusada",
+                            "sujeito": suj,
+                            "protocolo": protocolo,
+                            "mensagem": f"Remarcação em CVM IPE {protocolo} recusada por falta de prova: {exc}",
+                        })
+                    else:
+                        if r_rev["acao"] == "remarcado":
+                            remarcados += 1
+                            ids.append(r_rev["id"])
+                        elif r_rev["acao"] == "novo":
+                            confirmados += 1
+                            ids.append(r_rev["id"])
 
             if tipo_cat == "resultado" and dt_ref is not None and _RESULTADO_RE.search(f"{l.get('Tipo', '')} {assunto}"):
                 ant = ult_periodico.get((suj, tk))
@@ -2188,6 +2311,20 @@ def anexar_oficial(
             raise ValueError(
                 "cancelamento exige trecho oficial que afirme o cancelamento; "
                 "cancelamento negado ou ausente no trecho não retira a data vigente"
+            )
+        if not trecho_sustenta_cancelamento(
+            trecho,
+            sujeito=sujeito,
+            ticker=ticker,
+            tipo=tipo,
+            descricao=descricao,
+            evento_chave=chave_previa,
+            url=url or "",
+            emissores_conhecidos=calendario._emissores_conhecidos_terminal(c),
+        ):
+            raise ValueError(
+                "cancelamento exige trecho oficial específico que afirme o cancelamento deste evento "
+                "(mesmo emissor e identidade compatível)"
             )
     else:
         if precisao != "dia":

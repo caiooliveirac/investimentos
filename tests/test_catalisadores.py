@@ -2632,3 +2632,489 @@ def test_aceite_req2_comprovacao_dia_e_reconvocacao_temporal(env_cat):
     with pytest.raises(sqlite3.IntegrityError, match="só acréscimo"):
         ct.execute("DELETE FROM gc_catalisadores")
     ct.rollback()
+
+
+# ------------------------------------------------------------------ Issue #259 (REQ-2, REQ-4 e apoio REQ-3)
+def test_req2_cancelamento_exige_prova_especifica_por_identidade(env_cat):
+    """REQ-2: cancelamento exige prova documental oficial específica da identidade afetada."""
+    from investir.pesquisa import documentos as pdocs
+
+    ct, cp, cm = env_cat["ct"], env_cat["cp"], env_cat["cm"]
+    ct.execute("INSERT INTO nos VALUES ('empresa:cvm:5410','empresa','WEG S.A.','BR','cvm:5410','[\"WEGE3\"]',0,'','2026-10-01T00:00:00+00:00')")
+    ct.execute("INSERT INTO nos VALUES ('empresa:cvm:19739','empresa','Localiza Rent a Car S.A.','BR','cvm:19739','[\"RENT3\"]',0,'','2026-10-01T00:00:00+00:00')")
+    ct.commit()
+
+    chave_div = "ev:empresa:cvm:5410:resultado:divulgacao:3T2026"
+    chave_ago = "ev:empresa:cvm:5410:assembleia:ago:2026"
+    chave_age_cap = "ev:empresa:cvm:5410:assembleia:age:aumento-capital-social"
+
+    ev_div = _ev_oficial(ct, cp, trecho="WEG S.A. - Divulgacao de Resultados 3T26 marcada para 12/11/2026", dt=date(2026, 10, 1))
+    ev_ago = _ev_oficial(ct, cp, trecho="WEG S.A. - AGO 2026 convocada para 20/11/2026", dt=date(2026, 10, 1))
+    ev_age = _ev_oficial(ct, cp, trecho="WEG S.A. - AGE Aumento de Capital Social convocada para 25/11/2026", dt=date(2026, 10, 1))
+
+    r_div = calendario.registrar_revisao(
+        ct,
+        modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado",
+            descricao="Divulgacao de Resultados 3T26",
+            data_inicio=date(2026, 11, 12), data_fim=date(2026, 11, 12),
+            precisao="dia", origem="ipe", ref="req2-div-3t26",
+        ),
+        estado="confirmado", evidencia=ev_div, autor="teste",
+        evento_chave=chave_div, publicado_em=date(2026, 10, 1), versao_fonte="1",
+        vinculos_novos=[("oficina:10", "gatilho")],
+    )
+    r_ago = calendario.registrar_revisao(
+        ct,
+        modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="assembleia",
+            descricao="AGO 2026",
+            data_inicio=date(2026, 11, 20), data_fim=date(2026, 11, 20),
+            precisao="dia", origem="ipe", ref="req2-ago-2026",
+        ),
+        estado="confirmado", evidencia=ev_ago, autor="teste",
+        evento_chave=chave_ago, publicado_em=date(2026, 10, 1), versao_fonte="1",
+    )
+    r_age = calendario.registrar_revisao(
+        ct,
+        modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="assembleia",
+            descricao="AGE Aumento de Capital Social",
+            data_inicio=date(2026, 11, 25), data_fim=date(2026, 11, 25),
+            precisao="dia", origem="ipe", ref="req2-age-cap",
+        ),
+        estado="confirmado", evidencia=ev_age, autor="teste",
+        evento_chave=chave_age_cap, publicado_em=date(2026, 10, 1), versao_fonte="1",
+    )
+
+    # 1. Rejeições contra divulgação 3T26: sem afirmação, negado, genérico, não oficial, outro emissor, outro evento, outro período, multi-evento
+    ev_gest = _ev_gestora(ct, cp, trecho="Divulgacao de Resultados 3T26 cancelada", dt=date(2026, 10, 10))
+    ev_nao_conf = tev.registrar(
+        ct,
+        EvidenciaEntrada(
+            fonte="cvm", sha256=tev.obter(ct, ev_div).conteudo_sha256,
+            localizador="p. 1", publicado_em=date(2026, 10, 10), as_of=date(2026, 10, 10),
+            trecho="Divulgacao de Resultados 3T26 cancelada (nao existe no doc)",
+        ),
+        c_pesq=cp,
+    ).id
+    assert not tev.obter(ct, ev_nao_conf).trecho_conferido
+
+    invalidos_div = [
+        ("sem afirmação", _ev_oficial(ct, cp, trecho="WEG S.A. - Comunicado sobre Divulgacao de Resultados 3T26", dt=date(2026, 10, 10))),
+        ("cancelamento negado", _ev_oficial(ct, cp, trecho="A Divulgacao de Resultados 3T26 nao foi cancelada", dt=date(2026, 10, 10))),
+        ("genérico sem evento", _ev_oficial(ct, cp, trecho="WEG S.A. - Evento cancelado por decisao da administracao", dt=date(2026, 10, 10))),
+        ("sem efeito genérico", _ev_oficial(ct, cp, trecho="Comunicado tornado sem efeito pela diretoria", dt=date(2026, 10, 10))),
+        ("fonte não oficial", ev_gest),
+        ("trecho não conferido", ev_nao_conf),
+        ("outro emissor (ticker)", _ev_oficial(ct, cp, trecho="RENT3 - Cancelamento da Divulgacao de Resultados 3T26", dt=date(2026, 10, 10))),
+        ("outro emissor (razão)", _ev_oficial(ct, cp, trecho="LOCALIZA RENT A CAR S.A. - Cancelamento da Divulgacao de Resultados 3T26", dt=date(2026, 10, 10))),
+        ("outro evento: teleconferência", _ev_oficial(ct, cp, trecho="WEG S.A. - Teleconferencia 3T26 cancelada", dt=date(2026, 10, 10))),
+        ("outro período: 2T26", _ev_oficial(ct, cp, trecho="WEG S.A. - Cancelamento da Divulgacao de Resultados 2T26", dt=date(2026, 10, 10))),
+        ("multi-evento (sentenças)", _ev_oficial(ct, cp, trecho="Teleconferencia 3T26 cancelada. Divulgacao de Resultados 3T26 mantida para 12/11/2026.", dt=date(2026, 10, 10))),
+        ("multi-evento (mesma frase)", _ev_oficial(ct, cp, trecho="Divulgacao de Resultados 3T26 mantida para 12/11/2026 e Teleconferencia 3T26 cancelada", dt=date(2026, 10, 10))),
+    ]
+    for rotulo, ev_bad in invalidos_div:
+        with pytest.raises(ValueError, match="cancelamento|fonte oficial|trecho conferido|nega"):
+            calendario.registrar_revisao(
+                ct, None, estado="invalidado", evidencia=ev_bad, autor="teste",
+                evento_chave=chave_div, publicado_em=date(2026, 10, 10), versao_fonte="2",
+                sinal_revisao="cancelamento",
+            ), rotulo
+        with pytest.raises(ValueError, match="cancelamento|fonte oficial|trecho conferido|nega"):
+            calendario.mudar_estado(ct, r_div["id"], "invalidado", ev_bad, "teste", nota=rotulo), rotulo
+
+    # 2. Rejeições entre AGO e AGE / AGE de assuntos distintos
+    ev_canc_age_cisao = _ev_oficial(ct, cp, trecho="WEG S.A. - Cancelamento da AGE de Cisao Parcial", dt=date(2026, 10, 10))
+    ev_canc_ago = _ev_oficial(ct, cp, trecho="WEG S.A. - Cancelamento da AGO 2026", dt=date(2026, 10, 10))
+    with pytest.raises(ValueError):
+        calendario.registrar_revisao(
+            ct, None, estado="invalidado", evidencia=ev_canc_age_cisao, autor="teste",
+            evento_chave=chave_ago, publicado_em=date(2026, 10, 10), sinal_revisao="cancelamento",
+        )
+    with pytest.raises(ValueError):
+        calendario.registrar_revisao(
+            ct, None, estado="invalidado", evidencia=ev_canc_age_cisao, autor="teste",
+            evento_chave=chave_age_cap, publicado_em=date(2026, 10, 10), sinal_revisao="cancelamento",
+        )
+    with pytest.raises(ValueError):
+        calendario.registrar_revisao(
+            ct, None, estado="invalidado", evidencia=ev_canc_ago, autor="teste",
+            evento_chave=chave_age_cap, publicado_em=date(2026, 10, 10), sinal_revisao="cancelamento",
+        )
+
+    # Nenhum evento foi invalidado pelas tentativas inválidas
+    for cid in (r_div["id"], r_ago["id"], r_age["id"]):
+        assert calendario.detalhe(ct, cid, hoje=date(2026, 10, 15))["estado"] == "confirmado"
+
+    # 3. Cancelamento específico da divulgação 3T26 é aceito, mantém histórico e permite reconvocação posterior
+    ev_canc_div_ok = _ev_oficial(ct, cp, trecho="WEG S.A. - Cancelamento da Divulgacao de Resultados 3T26", dt=date(2026, 10, 12))
+    rc = calendario.registrar_revisao(
+        ct, None, estado="invalidado", evidencia=ev_canc_div_ok, autor="teste",
+        evento_chave=chave_div, publicado_em=date(2026, 10, 12), versao_fonte="2",
+        sinal_revisao="cancelamento",
+    )
+    assert rc["acao"] == "cancelado" and rc["cancelados"] == [r_div["id"]]
+    det_inv = calendario.detalhe(ct, r_div["id"], hoje=date(2026, 10, 15))
+    assert det_inv["estado"] == "invalidado" and det_inv["status_exibicao"] == "Invalidado"
+    assert any(h["estado"] == "confirmado" for h in det_inv["historico_estados"])
+    assert any(h["estado"] == "invalidado" for h in det_inv["historico_estados"])
+    assert any(r["tipo_transicao"] == "cancelamento" for r in det_inv["historico_revisoes"])
+    # AGO e AGE do mesmo emissor permanecem confirmados
+    assert calendario.detalhe(ct, r_ago["id"], hoje=date(2026, 10, 15))["estado"] == "confirmado"
+    assert calendario.detalhe(ct, r_age["id"], hoje=date(2026, 10, 15))["estado"] == "confirmado"
+
+    # Reconvocação posterior da divulgação 3T26 prevalece com vínculos preservados
+    ev_reconv = _ev_oficial(ct, cp, trecho="WEG S.A. - Reconvocacao da Divulgacao de Resultados 3T26 para 18/11/2026", dt=date(2026, 10, 15))
+    r_reconv = calendario.registrar_revisao(
+        ct,
+        modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="WEGE3", tipo="resultado",
+            descricao="Divulgacao de Resultados 3T26",
+            data_inicio=date(2026, 11, 18), data_fim=date(2026, 11, 18),
+            precisao="dia", origem="ipe", ref="req2-div-3t26-reconv",
+        ),
+        estado="confirmado", evidencia=ev_reconv, autor="teste",
+        evento_chave=chave_div, publicado_em=date(2026, 10, 15), versao_fonte="3",
+    )
+    assert r_reconv["acao"] == "novo" and r_reconv["vigente_id"] == r_reconv["id"]
+    det_rec = calendario.detalhe(ct, r_reconv["id"], hoje=date(2026, 10, 16))
+    assert det_rec["estado"] == "confirmado" and det_rec["comprovado"] is True
+    assert any(v["alvo"] == "oficina:10" for v in det_rec["vinculos"])
+
+    # 4. Coletor M7 não aborta diante de documento com cláusula de cancelamento de outro emissor -> registra lacuna
+    pdocs.registrar_versao(
+        cp,
+        emissor="cvm:5410",
+        documento="IPE-AMBIG-1",
+        documento_tipo="IPE",
+        conteudo=b"RENT3 - Cancelamento da AGO 2026.",
+        url="https://dados.cvm.gov.br/doc/ipe_ambig_1.txt",
+        publicado_em=date(2026, 10, 20),
+        periodo_fim=date(2026, 10, 20),
+        periodo_tipo="eventual",
+        versao_fonte="v1",
+        titulo="Comunicado ambíguo",
+    )
+    r_m7 = fontes.coletar_documentos_m7(ct, cp, sujeitos={"empresa:cvm:5410"}, cm=cm, hoje=date(2026, 10, 21), provedores=("cvm",))
+    assert r_m7["cancelados"] == 0
+    assert any(l["tipo"] == "falta_de_prova" and l["codigo"] == "cancelamento_sem_prova_especifica" for l in r_m7["lacunas"])
+    assert calendario.detalhe(ct, r_ago["id"], hoje=date(2026, 10, 21))["estado"] == "confirmado"
+
+    # 5. anexar_oficial rejeita cancelamento genérico ou de outro evento
+    doc_anx = env_cat["tmp"] / "anexo_canc_req2.txt"
+    doc_anx.write_text("Evento cancelado.\nTeleconferencia 3T26 cancelada.\n", encoding="utf-8")
+    for trecho_ruim in ("Evento cancelado.", "Teleconferencia 3T26 cancelada."):
+        with pytest.raises(ValueError, match="cancelamento"):
+            fontes.anexar_oficial(
+                ct, origem="ri", fonte_evidencia="ri", sujeito="empresa:cvm:5410", ticker="WEGE3",
+                tipo="resultado", descricao="Divulgacao de Resultados 3T26",
+                data_inicio=date(2026, 11, 18), data_fim=date(2026, 11, 18), precisao="dia",
+                trecho=trecho_ruim, publicado_em=date(2026, 10, 20),
+                arquivo=doc_anx, url="https://ri.weg.net/comunicado", cp=cp,
+                evento_chave=chave_div, sinal_revisao="cancelamento",
+            )
+    assert calendario.detalhe(ct, r_reconv["id"], hoje=date(2026, 10, 21))["estado"] == "confirmado"
+
+    # 6. Coletor IPE não aborta se um fato relevante cita cancelamento de outro emissor ou nega data
+    zip_ipe_259 = _zip_ipe_csv([
+        "84.429.695/0001-11;WEG S.A.;005410;2026-10-22;Fato Relevante;;;RENT3 - Cancelamento da AGO 2026;2026-10-22;AP;IPE-259-1;1;",
+        "84.429.695/0001-11;WEG S.A.;005410;2026-10-22;Calendário de Eventos Corporativos;Calendário Anual;;A companhia nao realizara a assembleia em 28/11/2026;2026-10-22;AP;IPE-259-2;1;",
+    ])
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=zip_ipe_259))) as cli:
+        r_ipe_259 = fontes.coletar_ipe(ct, cli, ano=2026, emissores={"cvm:5410"}, cp=cp, cm=cm, hoje=date(2026, 10, 23), inferir_proximo=False)
+    assert r_ipe_259["cancelados"] == 0 and r_ipe_259["confirmados"] == 0
+    assert any(l["codigo"] == "cancelamento_sem_prova_especifica" for l in r_ipe_259["lacunas"])
+    assert any(l["codigo"] == "data_negada_sem_confirmacao" for l in r_ipe_259["lacunas"])
+    assert calendario.detalhe(ct, r_ago["id"], hoje=date(2026, 10, 23))["estado"] == "confirmado"
+
+
+def test_req4_data_expressamente_negada_8k_nunca_vira_confirmado_motor_e_cli(env_cat, capsys):
+    """REQ-4: data expressamente negada em 8-K/IPE não confirma na coleta, no banco nem na CLI (proximos, listar, ver)."""
+    from investir.pesquisa import documentos as pdocs
+
+    ct, cp, cm = env_cat["ct"], env_cat["cp"], env_cat["cm"]
+    cik = "0000789019"
+    suj_sec = f"empresa:sec:{cik}"
+    cp.execute(
+        "INSERT INTO emissores VALUES (?,?,?,?,?,?,?,?)",
+        (f"sec:{cik}", "MICROSOFT CORP", "US", "USD", None, cik, json.dumps(["MSFT"]), "Software"),
+    )
+    cp.commit()
+
+    # 1. Testes diretos de modelo: negações EN/PT bloqueadas; negação de cancelamento e contrastes preservados
+    frases_negadas = [
+        "The Company has not scheduled an earnings release for November 19, 2026.",
+        "The Company will not hold its annual meeting on November 19, 2026.",
+        "No earnings call is scheduled for November 19, 2026.",
+        "The annual meeting is not on November 19, 2026.",
+        "The Company does not plan to release Q3 earnings on November 19, 2026.",
+        "The Company does not intend to host an earnings call on November 19, 2026.",
+        "A companhia não realizará a assembleia em 19/11/2026.",
+        "Não há teleconferência marcada para 19/11/2026.",
+        "A divulgação de resultados não ocorrerá em 19/11/2026.",
+    ]
+    for frase in frases_negadas:
+        assert modelo.contem_data_negada(frase), frase
+        assert not modelo.trecho_sustenta_evento(
+            frase, date(2026, 11, 19), date(2026, 11, 19),
+            publicado_em=date(2026, 10, 15), sujeito=suj_sec, ticker="MSFT",
+        ), frase
+
+    # Controle positivo: negação de cancelamento/adiamento CONTINUA confirmando a data vigente
+    for frase_ok in (
+        "The annual meeting has not been cancelled and will be held on November 19, 2026.",
+        "The Q3 2026 earnings release has not been cancelled; it remains scheduled for November 19, 2026.",
+        "A AGO 2026 não será cancelada e ocorrerá em 19/11/2026.",
+        "Sem adiamento, a divulgação de resultados 3T26 ocorre em 19/11/2026.",
+    ):
+        assert modelo.trecho_sustenta_evento(
+            frase_ok, date(2026, 11, 19), date(2026, 11, 19),
+            publicado_em=date(2026, 10, 15),
+        ), frase_ok
+
+    # Controle positivo: frases de contraste descartam data negada e preservam a afirmada
+    for frase_contr in (
+        "The Company will not hold its annual meeting on November 10, 2026; instead, it will hold the meeting on November 19, 2026.",
+        "The Company will not hold its annual meeting on November 10, 2026, but will hold it on November 19, 2026.",
+        "A companhia não realizará a AGO 2026 em 10/11/2026, mas sim em 19/11/2026.",
+    ):
+        assert not modelo.trecho_sustenta_evento(
+            frase_contr, date(2026, 11, 10), date(2026, 11, 10),
+            publicado_em=date(2026, 10, 15), tipo="assembleia", descricao="AGO 2026",
+        ), frase_contr
+        assert modelo.trecho_sustenta_evento(
+            frase_contr, date(2026, 11, 19), date(2026, 11, 19),
+            publicado_em=date(2026, 10, 15), tipo="assembleia", descricao="AGO 2026",
+        ), frase_contr
+
+    # 2. 8-K negando expressamente data via coletar_sec / coletar_documentos_m7 -> 0 confirmados e lacuna de falta de prova
+    sub_json = json.dumps({
+        "cik": cik,
+        "name": "MICROSOFT CORP",
+        "tickers": ["MSFT"],
+        "fiscalYearEnd": "0630",
+        "category": "Large accelerated filer",
+        "filings": {
+            "recent": {
+                "form": ["8-K"],
+                "filingDate": ["2026-10-15"],
+                "reportDate": ["2026-10-15"],
+                "accessionNumber": ["0000789019-26-000901"],
+                "items": [["8.01"]],
+                "acceptanceDateTime": ["2026-10-15T16:30:00-04:00"],
+            }
+        },
+    }).encode("utf-8")
+    partefatos.registrar(cp, psec.SUBMISSIONS.format(cik=cik), "sec", sub_json, tipo="application/json")
+
+    texto_8k_negado = (
+        "Form 8-K · Item 8.01 Other Events.\n"
+        "The Company has not scheduled an earnings release for November 19, 2026.\n"
+        "No earnings call is scheduled for November 19, 2026."
+    )
+    dv_neg = pdocs.registrar_versao(
+        cp,
+        emissor=f"sec:{cik}",
+        documento="8-K-NEG-259",
+        documento_tipo="8-K",
+        conteudo=texto_8k_negado.encode("utf-8"),
+        url="https://www.sec.gov/Archives/edgar/data/789019/000078901926000901/d8k.htm",
+        publicado_em=date(2026, 10, 15),
+        periodo_fim=date(2026, 10, 15),
+        periodo_tipo="eventual",
+        versao_fonte="v1",
+        titulo="Form 8-K clarification",
+    )
+
+    r_sec = fontes.coletar_sec(ct, cp, ciks={cik}, offline=True, hoje=date(2026, 10, 16), cm=cm)
+    assert r_sec["confirmados"] == 0
+    assert any(
+        lac["tipo"] == "falta_de_prova" and lac["codigo"] == "data_negada_sem_confirmacao" and lac["sujeito"] == suj_sec
+        for lac in r_sec["lacunas"]
+    )
+    assert calendario.calendario(ct, de=date(2026, 11, 1), ate=date(2026, 11, 30), estados=["confirmado"], hoje=date(2026, 10, 16)) == []
+
+    # 3. Registro forçado/legado no SQLite com estado='confirmado' apontando para o 8-K que nega a data
+    ev_neg = tev.registrar(
+        ct,
+        EvidenciaEntrada(
+            fonte="sec",
+            sha256=dv_neg.artefato_sha256,
+            localizador="8-K-NEG-259 · Item 8.01",
+            publicado_em=date(2026, 10, 15),
+            as_of=date(2026, 10, 15),
+            trecho="The Company has not scheduled an earnings release for November 19, 2026.",
+        ),
+        c_pesq=cp,
+        offline=True,
+    )
+    assert ev_neg.trecho_conferido
+    cid_for = "k999999999999259"
+    ct.execute(
+        """INSERT INTO gc_catalisadores
+           (id, sujeito, ticker, tipo, descricao, data_inicio, data_fim, precisao, origem,
+            regra, evidencia, impacto, medida, substitui, autor, registrado_em)
+           VALUES (?, ?, 'MSFT', 'resultado', 'Q1 2027 earnings release', '2026-11-19', '2026-11-19',
+                   'dia', 'sec', '', ?, 'Legado forcado', NULL, NULL, 'legado', '2026-10-15T17:00:00+00:00')""",
+        (cid_for, suj_sec, ev_neg.id),
+    )
+    ct.execute(
+        """INSERT INTO gc_estados (catalisador, ts, estado, evidencia, nota, autor)
+           VALUES (?, '2026-10-15T17:00:00+00:00', 'confirmado', ?, 'legado', 'legado')""",
+        (cid_for, ev_neg.id),
+    )
+    ct.commit()
+
+    # Banco: calendario, proximos_eventos e detalhe separam confirmação de falta de prova
+    lista_all = calendario.calendario(ct, de=date(2026, 11, 1), ate=date(2026, 11, 30), hoje=date(2026, 10, 16))
+    assert len(lista_all) == 1
+    assert lista_all[0]["id"] == cid_for
+    assert lista_all[0]["confirmacao_sem_prova"] is True
+    assert lista_all[0]["comprovado"] is False
+    assert lista_all[0]["status_exibicao"] == "Sem prova da data"
+
+    lista_conf = calendario.calendario(
+        ct, de=date(2026, 11, 1), ate=date(2026, 11, 30), estados=["confirmado"], hoje=date(2026, 10, 16)
+    )
+    assert lista_conf == []
+
+    det = calendario.detalhe(ct, cid_for, hoje=date(2026, 10, 16))
+    assert det["confirmacao_sem_prova"] is True
+    assert det["comprovado"] is False
+    assert det["status_exibicao"] == "Sem prova da data"
+    assert len(det["historico_estados"]) == 1
+    assert det["historico_estados"][0]["confirmacao_sem_prova"] is True
+    assert det["historico_estados"][0]["comprovado"] is False
+    assert det["historico_estados"][0]["status_exibicao"] == "Sem prova da data"
+
+    # CLI: proximos, listar (--estado confirmado e geral) e ver nunca reportam 'Confirmado' para o registro negado
+    capsys.readouterr()
+    assert gcli.main(["catalisadores", "proximos", "--hoje", "2026-10-16", "--sujeito", suj_sec]) == 0
+    out_prox_raw = capsys.readouterr().out
+    out_prox = json.loads(out_prox_raw)
+    assert out_prox["eventos"] == []
+    assert out_prox["contadores"]["confirmados"] == 0
+    assert out_prox["contadores"]["confirmacoes_sem_prova"] == 1
+    assert any(l["codigo"] == "confirmacao_sem_prova" and l["catalisador"] == cid_for for l in out_prox["lacunas"])
+    assert "Confirmado" not in out_prox_raw
+
+    assert gcli.main([
+        "catalisadores", "listar", "--de", "2026-11-01", "--ate", "2026-11-30",
+        "--sujeito", suj_sec, "--estado", "confirmado",
+    ]) == 0
+    out_ls_conf = json.loads(capsys.readouterr().out)
+    assert out_ls_conf == []
+
+    assert gcli.main([
+        "catalisadores", "listar", "--de", "2026-11-01", "--ate", "2026-11-30", "--sujeito", suj_sec,
+    ]) == 0
+    out_ls_raw = capsys.readouterr().out
+    out_ls = json.loads(out_ls_raw)
+    assert len(out_ls) == 1
+    assert out_ls[0]["confirmacao_sem_prova"] is True and out_ls[0]["comprovado"] is False
+    assert out_ls[0]["status_exibicao"] == "Sem prova da data"
+    assert "Confirmado" not in out_ls_raw
+
+    assert gcli.main(["catalisadores", "ver", cid_for]) == 0
+    out_ver_raw = capsys.readouterr().out
+    out_ver = json.loads(out_ver_raw)
+    assert out_ver["confirmacao_sem_prova"] is True and out_ver["comprovado"] is False
+    assert out_ver["status_exibicao"] == "Sem prova da data"
+    assert out_ver["historico_estados"][0]["status_exibicao"] == "Sem prova da data"
+    assert "Confirmado" not in out_ver_raw
+
+    # 4. Controle positivo: 8-K que nega cancelamento e confirma data via coletar_sec
+    texto_8k_ok = (
+        "Form 8-K · Item 8.01 Other Events.\n"
+        "The annual meeting has not been cancelled and will be held on November 24, 2026."
+    )
+    pdocs.registrar_versao(
+        cp,
+        emissor=f"sec:{cik}",
+        documento="8-K-OK-259",
+        documento_tipo="8-K",
+        conteudo=texto_8k_ok.encode("utf-8"),
+        url="https://www.sec.gov/Archives/edgar/data/789019/000078901926000902/d8k.htm",
+        publicado_em=date(2026, 10, 20),
+        periodo_fim=date(2026, 10, 20),
+        periodo_tipo="eventual",
+        versao_fonte="v1",
+        titulo="Form 8-K confirmation",
+    )
+    r_sec_ok = fontes.coletar_sec(ct, cp, ciks={cik}, offline=True, hoje=date(2026, 10, 21), cm=cm)
+    assert r_sec_ok["confirmados"] == 1
+    cid_ok = r_sec_ok["ids"][0]
+    det_ok = calendario.detalhe(ct, cid_ok, hoje=date(2026, 10, 21))
+    assert det_ok["estado"] == "confirmado" and det_ok["comprovado"] is True
+    assert det_ok["status_exibicao"] == "Confirmado" and det_ok["data_inicio"] == "2026-11-24"
+    assert det_ok["historico_estados"][-1]["status_exibicao"] == "Confirmado"
+
+    assert gcli.main([
+        "catalisadores", "listar", "--de", "2026-11-01", "--ate", "2026-11-30",
+        "--sujeito", suj_sec, "--estado", "confirmado",
+    ]) == 0
+    out_ls_ok = json.loads(capsys.readouterr().out)
+    assert [x["id"] for x in out_ls_ok] == [cid_ok]
+
+
+def test_req3_filtro_por_identidade_explicita_nao_mistura_emissores_mesmo_ticker(env_cat):
+    """REQ-3 (apoio no banco): identidade explícita normaliza emissor e nunca puxa outro emissor pelo ticker."""
+    ct, cp = env_cat["ct"], env_cat["cp"]
+
+    ev_br = _ev_oficial(ct, cp, fonte="cvm", trecho="WEG S.A. - AGO 2027 marcada para 2027-04-28", dt=date(2026, 10, 1))
+    ev_us = _ev_oficial(ct, cp, fonte="sec", trecho="ACME US CORP - Annual meeting on April 29, 2027", dt=date(2026, 10, 1))
+
+    cid_br = calendario.registrar(
+        ct,
+        modelo.Catalisador(
+            sujeito="empresa:cvm:5410", ticker="DUPX", tipo="assembleia",
+            descricao="AGO 2027 BR", data_inicio=date(2027, 4, 28), data_fim=date(2027, 4, 28),
+            precisao="dia", origem="ipe", ref="dup-br",
+        ),
+        "confirmado", ev_br, "teste",
+    )
+    cid_us = calendario.registrar(
+        ct,
+        modelo.Catalisador(
+            sujeito="empresa:sec:0000789019", ticker="DUPX", tipo="assembleia",
+            descricao="Annual meeting 2027 US", data_inicio=date(2027, 4, 29), data_fim=date(2027, 4, 29),
+            precisao="dia", origem="sec", ref="dup-us",
+        ),
+        "confirmado", ev_us, "teste",
+    )
+    calendario.registrar_rodada(
+        ct,
+        tipo="coleta",
+        fonte="ipe",
+        status="parcial",
+        resumo={},
+        lacunas=[
+            {"fonte": "cvm", "tipo": "falta_de_prova", "codigo": "lac_br", "sujeito": "empresa:cvm:005410", "mensagem": "Lacuna BR"},
+            {"fonte": "sec", "tipo": "falta_de_prova", "codigo": "lac_us", "sujeito": "empresa:sec:789019", "mensagem": "Lacuna US"},
+        ],
+        autor="teste",
+    )
+
+    hoje = date(2026, 10, 15)
+    # Identidade explícita CVM (com zeros à esquerda ou prefixo curto) -> só BR
+    for filtro_br in (["empresa:cvm:005410"], ["empresa:cvm:5410"], ["cvm:005410"], ["cvm:5410"]):
+        prox_br = calendario.proximos_eventos(ct, sujeitos=filtro_br, hoje=hoje, horizonte_dias=365)
+        assert [e["id"] for e in prox_br["eventos"]] == [cid_br], filtro_br
+        assert [l["codigo"] for l in prox_br["lacunas"]] == ["lac_br"], filtro_br
+        cal_br = calendario.calendario(ct, de=date(2027, 4, 1), ate=date(2027, 5, 1), sujeitos=filtro_br, hoje=hoje)
+        assert [e["id"] for e in cal_br] == [cid_br], filtro_br
+
+    # Identidade explícita SEC (sem zeros à esquerda ou prefixo curto) -> só US
+    for filtro_us in (["empresa:sec:789019"], ["empresa:sec:0000789019"], ["sec:789019"], ["sec:0000789019"]):
+        prox_us = calendario.proximos_eventos(ct, sujeitos=filtro_us, hoje=hoje, horizonte_dias=365)
+        assert [e["id"] for e in prox_us["eventos"]] == [cid_us], filtro_us
+        assert [l["codigo"] for l in prox_us["lacunas"]] == ["lac_us"], filtro_us
+        cal_us = calendario.calendario(ct, de=date(2027, 4, 1), ate=date(2027, 5, 1), sujeitos=filtro_us, hoje=hoje)
+        assert [e["id"] for e in cal_us] == [cid_us], filtro_us
+
+    # Ticker puro continua buscando todos os emissores com aquele ticker
+    prox_tk = calendario.proximos_eventos(ct, sujeitos=["DUPX"], hoje=hoje, horizonte_dias=365)
+    assert {e["id"] for e in prox_tk["eventos"]} == {cid_br, cid_us}
+    cal_tk = calendario.calendario(ct, de=date(2027, 4, 1), ate=date(2027, 5, 1), sujeitos=["DUPX"], hoje=hoje)
+    assert {e["id"] for e in cal_tk} == {cid_br, cid_us}
