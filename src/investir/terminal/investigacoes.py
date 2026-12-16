@@ -489,34 +489,6 @@ _SITUACAO_VOZ = {
 
 _EMISSOR_EXPLICITO_RE = re.compile(r"^(?:empresa:)?(cvm|sec):([0-9]+)$", re.IGNORECASE)
 
-_NEGACAO_DATA_RE = re.compile(
-    r"(?:"
-    r"\b(?:will|would|shall|does|did|do)\s+not\s+(?:report|release|announce|hold|host|convene|occur|"
-    r"take\s+place|happen|publish|file|issue|disclose|deliver)\b"
-    r"|\b(?:won't|will\s+not|does\s+not|did\s+not|cannot|can't)\s+(?:be\s+)?"
-    r"(?:held|hosted|convened|released|announced|reported|published|filed|scheduled|occurring|taking\s+place)\b"
-    r"|\b(?:has|have|had)\s+not\s+(?:yet\s+)?(?:scheduled|set|fixed|confirmed|announced|determined|established)\b"
-    r"|\bno\s+(?:date|earnings\s+release|conference\s+call|meeting)\s+(?:has\s+been\s+)?"
-    r"(?:scheduled|set|confirmed|announced|determined)\b"
-    r"|\bnot\s+(?:scheduled|set|confirmed|expected|planned)\s+"
-    r"(?:for|on|to\s+(?:occur|be\s+held|take\s+place|report|release|announce))\b"
-    r"|\bn[aã]o\s+(?:ser[aá]\s+(?:realizad[oa]|divulgad[oa]|publicad[oa]|feit[oa]|mantid[oa])|"
-    r"ocorrer[aá]|acontecer[aá]|divulgar[aá]|publicar[aá]|realizar[aá]|"
-    r"est[aá]\s+(?:marcad[oa]|agendad[oa]|previst[oa]|confirmad[oa])|"
-    r"foi\s+(?:marcad[oa]|agendad[oa]|definid[oa]|confirmad[oa])|h[aá]\s+data)\b"
-    r"|\bsem\s+data\s+(?:definida|marcada|confirmada|prevista)\b"
-    r")",
-    re.IGNORECASE,
-)
-
-
-def _trecho_nega_data_evento(trecho: str | None) -> bool:
-    """Defesa em profundidade: detecta negação explícita da data/agendamento do evento no trecho."""
-    if not isinstance(trecho, str) or not trecho.strip():
-        return False
-    return bool(_NEGACAO_DATA_RE.search(trecho))
-
-
 def _sujeito_canonico_emissor(valor) -> str | None:
     """Normaliza `cvm:<n>`, `sec:<cik>` ou `empresa:<cvm|sec>:...` para o sujeito canônico."""
     if not isinstance(valor, str):
@@ -568,27 +540,6 @@ def _sujeitos_investigacao(res: dict) -> list[str]:
     return vistos
 
 
-def _evento_confirmado_sem_prova(c, ev: dict) -> bool:
-    """Defesa em profundidade: recusa item marcado como confirmado sem prova literal ou com data negada."""
-    if ev.get("confirmacao_sem_prova") or ev.get("status_exibicao") == "Sem prova da data":
-        return True
-    if ev.get("estado") != "confirmado":
-        return False
-    if ev.get("comprovado") is False:
-        return True
-    ev_res = ev.get("evidencia_resumo")
-    trecho = (ev_res.get("trecho") if isinstance(ev_res, dict) else None) or ""
-    if not trecho:
-        ev_id = ev.get("evidencia_vigente") or ev.get("evidencia")
-        if ev_id and c is not None:
-            try:
-                ev_obj = evidencia.obter(c, ev_id)
-                trecho = (getattr(ev_obj, "trecho", None) if ev_obj is not None else None) or ""
-            except sqlite3.Error:
-                trecho = ""
-    return _trecho_nega_data_evento(trecho)
-
-
 def _linha_evento_voz(ev: dict) -> dict:
     if ev.get("confirmacao_sem_prova") or (
         ev.get("estado") == "confirmado" and ev.get("comprovado") is False
@@ -600,7 +551,8 @@ def _linha_evento_voz(ev: dict) -> dict:
             estado = "Confirmado"
         elif estado == "inferido":
             estado = "Inferido"
-    data = ev.get("intervalo_fmt") or ev.get("data_inicio") or ""
+    sem_prova = estado == "Sem prova da data"
+    data = "" if sem_prova else ev.get("intervalo_fmt") or ev.get("data_inicio") or ""
     origem = _ORIGEM_VOZ.get(ev.get("origem") or "", ev.get("origem") or "fonte não declarada")
     sujeito = ev.get("ticker") or ev.get("sujeito") or ""
     return {
@@ -609,7 +561,7 @@ def _linha_evento_voz(ev: dict) -> dict:
         "data": data,
         "fonte": origem,
         "sujeito": sujeito,
-        "descricao": _curto(ev.get("descricao") or "", 80),
+        "descricao": "" if sem_prova else _curto(ev.get("descricao") or "", 80),
     }
 
 
@@ -639,21 +591,7 @@ def _catalisadores_voz(c, sujeitos: list[str] | None) -> dict:
             "fala_eventos": [],
             "fala_lacuna": "",
         }
-    eventos = []
-    lacunas_sem_prova: list[dict] = []
-    for ev in prox.get("eventos") or []:
-        if _evento_confirmado_sem_prova(c, ev):
-            alvo = ev.get("ticker") or ev.get("sujeito") or "evento"
-            quando_ev = ev.get("intervalo_fmt") or ev.get("data_inicio") or ""
-            lacunas_sem_prova.append({
-                "mensagem": _curto(
-                    f"{alvo}: {quando_ev} sem prova da data no documento oficial; fora dos próximos.",
-                    160,
-                ),
-                "fonte": ev.get("origem") or None,
-            })
-            continue
-        eventos.append(_linha_evento_voz(ev))
+    eventos = [_linha_evento_voz(ev) for ev in prox.get("eventos") or []]
     lacunas = []
     for lac in prox.get("lacunas") or []:
         if not isinstance(lac, dict):
@@ -661,9 +599,6 @@ def _catalisadores_voz(c, sujeitos: list[str] | None) -> dict:
         msg = lac.get("mensagem") or lac.get("tipo")
         if msg:
             lacunas.append({"mensagem": _curto(str(msg), 160), "fonte": lac.get("fonte")})
-    for lac in lacunas_sem_prova:
-        if lac["mensagem"] not in {x["mensagem"] for x in lacunas}:
-            lacunas.append(lac)
     vencidos = prox.get("vencidos_sem_confirmacao") or []
     if vencidos:
         lacunas.append({
@@ -671,11 +606,6 @@ def _catalisadores_voz(c, sujeitos: list[str] | None) -> dict:
             "fonte": None,
         })
     situacao = prox.get("situacao") or "sem_dados"
-    if lacunas_sem_prova:
-        if not eventos and not vencidos:
-            situacao = "sem_prova"
-        elif situacao == "ok":
-            situacao = "parcial"
     # Cada evento falado leva estado, data, fonte e sujeito; a primeira lacuna de fonte vai à parte,
     # para que o corte de 400 caracteres nunca a derrube (ver `_montar_fala`).
     partes = [
@@ -704,9 +634,8 @@ def _montar_fala(blocos: dict, eventos: list[str] | None = None, situacao: str =
                  lacuna_calendario: str = "") -> str:
     """Fala de até 400 caracteres em que lacunas e o aviso final nunca são cortados.
 
-    Ordem de sacrifício quando não cabe: segundo evento, depois o texto narrativo (o que mudou, por que
-    importa, o que investigar). A lacuna da investigação, a primeira lacuna de fonte do calendário, o
-    primeiro evento (estado, data, fonte) e "Não é recomendação." permanecem.
+    Encurta a abertura para acomodar dois eventos. Preserva espaço para a abertura,
+    a lacuna da investigação, a primeira lacuna do calendário e "Não é recomendação.".
     """
     cabeca = (
         f"{_curto(blocos['o_que_mudou'], 90)}. Importa: {_curto(blocos['por_que_importa'], 80)}. "
@@ -722,14 +651,13 @@ def _montar_fala(blocos: dict, eventos: list[str] | None = None, situacao: str =
             return " " + _frase("Catalisadores: " + "; ".join(eventos[:n]))
         return " " + _frase(situacao) if situacao else ""
 
-    fixo = len(lac_inv) + len(lac_cal) + len(sufixo)
+    disponivel = _LIMITE_FALA - len(lac_inv) - len(lac_cal) - len(sufixo)
+    espaco_calendario = disponivel - _CABECA_MINIMA
     cat = _cat(2)
-    if len(cabeca) + len(cat) + fixo <= _LIMITE_FALA:
-        return cabeca + lac_inv + cat + lac_cal + sufixo
-    cat = _cat(1)
-    disponivel = _LIMITE_FALA - fixo
-    if len(cat) > disponivel - _CABECA_MINIMA:
-        cat = " " + _curto(cat.strip(), max(1, disponivel - _CABECA_MINIMA - 1))
+    if len(cat) > espaco_calendario:
+        cat = _cat(1)
+    if len(cat) > espaco_calendario:
+        cat = " " + _curto(cat.strip(), max(1, espaco_calendario - 1))
     cabeca = _curto(cabeca, disponivel - len(cat))
     return cabeca + lac_inv + cat + lac_cal + sufixo
 

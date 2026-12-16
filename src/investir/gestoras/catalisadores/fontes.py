@@ -28,6 +28,7 @@ from ...mercado import noticias as mnot
 from ...pesquisa import artefatos as partefatos, documentos as pdocs, sec as psec
 from ...radar.base import sem_acento
 from ...terminal import evidencia as tev, falsificadores as tfals
+from ...terminal.banco import gravar
 from ...terminal.modelo import DocumentoSEC, EvidenciaEntrada
 from ...teses import evidencia as tevid, oficina
 from ...teses.modelo import Medida
@@ -37,18 +38,21 @@ from .modelo import (
     Catalisador,
     Precisao,
     SinalRevisao,
+    ano_calendario_documental,
+    assembleia_realizada_na_clausula,
     chave_evento_estavel,
     contem_data_negada,
     detectar_sinal_revisao,
+    dias_com_ano_documental,
     hoje_painel,
     limpar_datas_nao_vigentes,
     normalizar_publicado_em,
+    ocorrencia_assembleia,
     parse_instante_iso,
     parse_instante_texto,
     parse_intervalo_texto,
     parse_intervalos_texto,
     segmentar_clausulas_evento,
-    trecho_expressa_dia,
     trecho_sustenta_cancelamento,
     trecho_sustenta_evento,
 )
@@ -149,7 +153,8 @@ _PROVENTO_RE = re.compile(
     re.I,
 )
 _ASSEMBLEIA_RE = re.compile(
-    r"\b(?:ago|age|assembleia\s+geral|annual\s+meeting|special\s+meeting|stockholders?\s+meeting|shareholders?\s+meeting)\b",
+    r"\b(?:ago|age|agm|egm|assembleia\s+geral|annual\s+(?:general\s+)?meeting|extraordinary\s+general\s+meeting|"
+    r"special\s+meeting|stockholders?\s+meeting|shareholders?\s+meeting)\b",
     re.I,
 )
 _RESULTADO_RE = re.compile(
@@ -163,15 +168,6 @@ _EVENTO_DOC_RE = re.compile(
     r"earnings|conference\s+call|annual\s+meeting|special\s+meeting|dividend|record\s+date|payment\s+date|"
     r"remarcad[oa]|remarca[cç][aã]o|reagendad[oa]|adiad[oa]|cancelad[oa]|cancelamento|desconvoca[cç][aã]o|"
     r"rescheduled|postponed|cancel(?:led|ed|lation)|withdrawn)\b",
-    re.I,
-)
-_DE_PARA_RE = re.compile(r"\b(?:de|from)\b.{1,40}\b(?:para|to)\b", re.I)
-# Data citada como a antiga ("anteriormente prevista para 10/11/2026", "originally scheduled for
-# November 10, 2026") não é a data do evento revisado: sai antes de escolher o intervalo.
-_DATA_ANTERIOR_RE = re.compile(
-    r"\b(?:anteriormente|originalmente|inicialmente|previamente|antes\s+marcad[oa]|previously|originally|formerly)\b"
-    r"[^.;|]{0,40}?"
-    r"(?:\d{1,2}/\d{1,2}/\d{2,4}|\d{4}-\d{2}-\d{2}|\d{1,2}\s+de\s+[A-Za-zçÇ]+\s+de\s+\d{4}|[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?,\s*\d{4})",
     re.I,
 )
 
@@ -531,6 +527,7 @@ def _escolher_intervalo_texto(
     publicado_em: date,
     sinal: SinalRevisao,
     instante: str | None = None,
+    ano_calendario: int | None = None,
 ) -> tuple[date, date, Precisao] | None:
     texto_limpo = limpar_datas_nao_vigentes(texto, publicado_em=publicado_em)
     if instante:
@@ -542,11 +539,11 @@ def _escolher_intervalo_texto(
             except ValueError:
                 pass
     intervalos = parse_intervalos_texto(texto_limpo)
+    if not any(prec == "dia" for _, _, prec in intervalos):
+        ano = ano_calendario if ano_calendario is not None else ano_calendario_documental(texto)
+        intervalos.extend((d, d, "dia") for d in dias_com_ano_documental(texto_limpo, ano))
     if not intervalos:
         return None
-    sem_anteriores = parse_intervalos_texto(_DATA_ANTERIOR_RE.sub(" ", texto_limpo))
-    if sem_anteriores and len(sem_anteriores) < len(intervalos):
-        intervalos = sem_anteriores
     futuros = [it for it in intervalos if it[1] >= publicado_em]
     base = futuros or intervalos
     melhor_rank = min(_ORDEM_PRECISAO.get(it[2], 9) for it in base)
@@ -556,7 +553,7 @@ def _escolher_intervalo_texto(
     depois_da_publicacao = [it for it in mais_precisos if it[0] > publicado_em]
     if depois_da_publicacao and len(depois_da_publicacao) < len(mais_precisos):
         mais_precisos = depois_da_publicacao
-    if len(mais_precisos) >= 2 and (_DE_PARA_RE.search(texto_limpo) or sinal == "remarcacao"):
+    if sinal == "remarcacao":
         return mais_precisos[-1]
     return mais_precisos[0]
 
@@ -591,9 +588,13 @@ def _extrair_eventos_documento(
 
     eventos: list[dict[str, Any]] = []
     vistos: set[tuple[str, str, str, str]] = set()
+    # Quando a cláusula depende de um cabeçalho anual, a evidência leva o contexto literal junto.
+    ano_documental = ano_calendario_documental(texto) if len(texto) <= 1200 else None
 
     for trecho in candidatos_texto:
-        if not _EVENTO_DOC_RE.search(trecho):
+        if assembleia_realizada_na_clausula(trecho):
+            continue
+        if not (_EVENTO_DOC_RE.search(trecho) or _ASSEMBLEIA_RE.search(trecho)):
             continue
         sinal = detectar_sinal_revisao(trecho)
         tipo_cat = _classificar_tipo_texto(trecho, padrao=tipo_padrao)
@@ -621,7 +622,8 @@ def _extrair_eventos_documento(
 
         trecho_limpo = limpar_datas_nao_vigentes(trecho, publicado_em=publicado_em)
         instante = parse_instante_texto(trecho_limpo)
-        escolhido = _escolher_intervalo_texto(trecho, publicado_em=publicado_em, sinal=sinal, instante=instante)
+        escolhido = _escolher_intervalo_texto(trecho, publicado_em=publicado_em, sinal=sinal,
+                                             instante=instante, ano_calendario=ano_documental)
         if escolhido is None:
             continue
         d_ini, d_fim, prec = escolhido
@@ -645,7 +647,8 @@ def _extrair_eventos_documento(
             "precisao": prec,
             "instante_origem": instante,
             "evento_chave": chave or "",
-            "trecho": trecho[:1000],
+            "trecho": texto if ano_documental is not None and d_ini in dias_com_ano_documental(trecho_limpo, ano_documental)
+            else trecho,
         })
     return eventos
 
@@ -683,6 +686,7 @@ def coletar_documentos_m7(
     calendario.preparar(c)
     res: dict[str, Any] = {
         "documentos_lidos": 0,
+        "ocorridos": 0,
         "confirmados": 0,
         "remarcados": 0,
         "cancelados": 0,
@@ -751,6 +755,37 @@ def coletar_documentos_m7(
 
         res["documentos_lidos"] += 1
         texto = tev.extrair_texto(bruto)
+        ocorreu = None
+        if row["documento_tipo"] in ("IPE", "8-K"):
+            ocorreu = ocorrencia_assembleia(texto, publicado_em=pub_dt, sujeito=suj, ticker=tk, url=row["url"])
+        if ocorreu is not None:
+            dia, trecho = ocorreu.dia_civil, ocorreu.trecho
+            origem = "sec" if row["provedor"] == "sec" else "ipe"
+            autor_oc = f"gestoras.catalisadores.{origem}.m7"
+            ev_oc = tev.registrar(
+                c,
+                EvidenciaEntrada(fonte=row["provedor"], sha256=sha,
+                                 localizador=f"{doc_rotulo} · {em} · {row['id']} · realização",
+                                 publicado_em=pub_dt, as_of=as_of_ev, trecho=trecho),
+                c_pesq=cp, offline=True,
+            )
+            if ev_oc.trecho_conferido:
+                rotulo_oc = doc_rotulo if dia is not None else f"Entrega de {doc_rotulo}"
+                cat_oc = Catalisador(
+                    sujeito=suj, ticker=tk, tipo="assembleia", descricao=f"{rotulo_oc}: {trecho}"[:500],
+                    data_inicio=dia or pub_dt, data_fim=dia or pub_dt, precisao="dia", origem=origem,
+                    ref=f"m7:realizacao:{row['id']}",
+                )
+                existia = c.execute("SELECT 1 FROM gc_catalisadores WHERE id=?", (cat_oc.calcular_id(),)).fetchone()
+                cid = calendario.registrar(
+                    c, cat_oc, "ocorrido", ev_oc.id, autor_oc, publicado_em=pub_dt, publicado_em_ts=pub_ts,
+                    versao_fonte=v_fonte, documento_versao_id=row["id"], origem_detalhe="m7_realizacao_assembleia",
+                )
+                for alvo, papel in vincs:
+                    calendario.vincular(c, cid, alvo, papel, autor_oc)
+                if not existia:
+                    res["ocorridos"] += 1
+                    res["ids"].append(cid)
         tipo_padrao = "resultado" if row["documento_tipo"] in ("10-Q", "10-K", "20-F", "ITR", "DFP") else "evento_corporativo"
         extraidos = _extrair_eventos_documento(
             texto,
@@ -772,7 +807,7 @@ def coletar_documentos_m7(
                         "e não comprova outra data futura; falta de prova para confirmação."
                     ),
                 })
-            elif row["documento_tipo"] in ("IPE", "8-K"):
+            elif ocorreu is None and row["documento_tipo"] in ("IPE", "8-K"):
                 res["lacunas"].append({
                     "fonte": row["provedor"],
                     "tipo": "sem_data_evento",
@@ -1030,6 +1065,7 @@ def coletar_ipe(
     calendario.preparar(c)
     vazio = {
         "ano": ano,
+        "sujeitos_cvm": [],
         "confirmados": 0,
         "remarcados": 0,
         "cancelados": 0,
@@ -1646,6 +1682,7 @@ def coletar_ipe(
 
     return {
         "ano": ano,
+        "sujeitos_cvm": sorted({suj for _, suj, _, _, _ in linhas_filtradas if suj.startswith("empresa:cvm:")}),
         "confirmados": confirmados,
         "remarcados": remarcados,
         "cancelados": cancelados,
@@ -1884,6 +1921,7 @@ def coletar_sec(
             provedores=("sec",),
         )
         confirmados += r_m7["confirmados"]
+        ocorridos += r_m7["ocorridos"]
         remarcados += r_m7["remarcados"]
         cancelados += r_m7["cancelados"]
         duplicados += r_m7["duplicados"]
@@ -2336,7 +2374,7 @@ def anexar_oficial(
             raise ValueError(
                 "o trecho oficial afirma cancelamento; anexe com sinal de cancelamento em vez de confirmar a data"
             )
-        if not trecho_expressa_dia(trecho, data_inicio, data_fim) or not trecho_sustenta_evento(
+        if not trecho_sustenta_evento(
             trecho,
             data_inicio,
             data_fim,
@@ -2486,7 +2524,7 @@ def reconciliar(
     cp: sqlite3.Connection | None = None,
     cm: sqlite3.Connection | None = None,
 ) -> dict[str, Any]:
-    """Liga entregas oficiais (`ocorrido` de `ipe`/`sec`) a catalisadores abertos do mesmo sujeito e tipo.
+    """Liga entregas oficiais a catalisadores abertos e registra a rodada de reconciliação.
 
     Nunca marca catalisador vencido sem evidência como `ocorrido` nem `invalidado` (ADR 004 §6.2 regra 5).
     Usa o dia do painel em `America/Bahia` como corte padrão.
@@ -2498,6 +2536,22 @@ def reconciliar(
     if c_oficina is not None:
         res_oficina = da_oficina(c, c_oficina, cp=cp, cm=cm)
 
+    with gravar(c):
+        resultado = _reconciliar_entregas(c, hoje_ef)
+        if res_oficina is not None:
+            resultado["oficina"] = res_oficina
+        calendario.registrar_rodada(
+            c,
+            tipo="reconciliacao",
+            fonte="reconciliacao",
+            status="ok",
+            resumo={k: v for k, v in resultado.items() if k != "detalhes"},
+            autor="gestoras.catalisadores.reconciliacao",
+        )
+    return resultado
+
+
+def _reconciliar_entregas(c: sqlite3.Connection, hoje_ef: date) -> dict[str, Any]:
     todos = calendario.calendario(c, de=date(2000, 1, 1), ate=date(2045, 12, 31), hoje=hoje_ef)
     corrigidos = set()
     for x in todos:
@@ -2525,11 +2579,25 @@ def reconciliar(
         for x in todos
         if x["estado"] in ("confirmado", "inferido") and not x.get("substituido") and not x.get("retirado")
     ]
+    alvos_assembleia, encerrados = calendario.assembleias_da_agenda(c, todos)
     entregas = [
         x
         for x in todos
         if x["estado"] == "ocorrido" and x["origem"] in ("ipe", "sec") and x["evidencia_vigente"]
+        and (x["tipo"] != "assembleia" or x["id"] not in encerrados)
     ]
+    atas_por_alvo = {}
+    for ent in entregas:
+        if ent["tipo"] != "assembleia" or ent["sujeito"] not in alvos_assembleia:
+            continue
+        prova = calendario.prova_realizacao_assembleia(
+            c, ent["evidencia_vigente"], ent["sujeito"], ent["ticker"], ate=hoje_ef,
+        )
+        if prova is None:
+            continue
+        alvo = calendario.alvo_da_ata(c, alvos_assembleia[ent["sujeito"]], prova)
+        if alvo is not None:
+            atas_por_alvo.setdefault(alvo, ent)
 
     reconciliados: list[dict[str, Any]] = []
     vencidos_sem_confirmacao = 0
@@ -2546,8 +2614,8 @@ def reconciliar(
         fim_ab = date.fromisoformat(ab["data_fim"])
         eh_prazo_reg = (ab.get("regra") or "").startswith("prazo_regulatorio")
         forma_ab = _forma_periodica(ab.get("descricao") or "")
-        casou = None
-        for ent in entregas:
+        casou = atas_por_alvo.get(ab["id"])
+        for ent in (() if ab["tipo"] == "assembleia" else entregas):
             if ent["id"] == ab["id"] or ent["sujeito"] != ab["sujeito"]:
                 continue
             if ent["tipo"] != ab["tipo"]:
@@ -2594,7 +2662,7 @@ def reconciliar(
         elif ab["vencido_sem_confirmacao"]:
             vencidos_sem_confirmacao += 1
 
-    resultado: dict[str, Any] = {
+    return {
         "hoje": hoje_ef.isoformat(),
         "abertos_avaliados": len(abertos),
         "reconciliados": len(reconciliados),
@@ -2602,14 +2670,3 @@ def reconciliar(
         "vencidos_sem_confirmacao": vencidos_sem_confirmacao,
         "detalhes": reconciliados,
     }
-    if res_oficina is not None:
-        resultado["oficina"] = res_oficina
-    calendario.registrar_rodada(
-        c,
-        tipo="reconciliacao",
-        fonte="reconciliacao",
-        status="ok",
-        resumo={k: v for k, v in resultado.items() if k != "detalhes"},
-        autor="gestoras.catalisadores.reconciliacao",
-    )
-    return resultado

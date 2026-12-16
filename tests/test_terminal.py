@@ -1131,7 +1131,7 @@ def test_cli_e_voz_herdam_reconvocacao_prova_por_evento_e_inferido(base, capsys,
     voz = investigacoes.resumo_para_voz(ct, None, "2000-01-01")
     ev_voz = voz["catalisadores"]["eventos"]
     assert len(voz["fala"]) <= 400 and voz["fala"].endswith("Não é recomendação.")
-    # Com lacuna de fonte na fala, o corte de 400 sacrifica o 2º evento (ver `_montar_fala`): o 1º é o reconvocado.
+    # O evento reconvocado continua na fala com a lacuna e o limite de 400 caracteres.
     assert f"Confirmado {modelo.formatar_intervalo(dia, dia, 'dia')}" in voz["fala"]
     assert "Lacuna do calendário" in voz["fala"]
     assert "legada" not in json.dumps(voz, ensure_ascii=False)

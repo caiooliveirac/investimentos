@@ -145,12 +145,13 @@ def _cmd_coletar(args: argparse.Namespace) -> int:
                             )
                         suj_cvm = {s for s in escopo["sujeitos"] if s.startswith("empresa:cvm:")} | {
                             f"empresa:cvm:{x}" for x in escopo["cvm_ids"]
-                        }
+                        } | set(r_ipe.pop("sujeitos_cvm", ()))
                         if suj_cvm:
                             r_m7_cvm = fontes.coletar_documentos_m7(
                                 c, cp, sujeitos=suj_cvm, c_oficina=co, cm=cm, hoje=hoje_ef, provedores=("cvm",)
                             )
                             r_ipe["confirmados"] += r_m7_cvm["confirmados"]
+                            r_ipe["ocorridos"] += r_m7_cvm["ocorridos"]
                             r_ipe["remarcados"] += r_m7_cvm["remarcados"]
                             r_ipe["cancelados"] += r_m7_cvm["cancelados"]
                             r_ipe["duplicados"] += r_m7_cvm["duplicados"]

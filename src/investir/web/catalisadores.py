@@ -24,7 +24,6 @@ from ..gestoras.teses import banco as gtbanco
 from ..pesquisa import banco as pbanco
 from ..terminal import banco as tbanco
 from ..terminal import evidencia as tev
-from ..terminal.investigacoes import _trecho_nega_data_evento
 from ..teses.modelo import Medida
 from . import dados, paginas
 from .paginas import e, quando
@@ -204,11 +203,15 @@ _SEPARADOR = re.compile(r"\s*\|\|+\s*")
 
 def _desc(item: dict) -> str:
     """Descrição sem o separador `||` que o IPE da CVM usa entre campos."""
+    if item.get("confirmacao_sem_prova"):
+        return TIPO_ROTULO.get(item["tipo"], "Catalisador")
     return _SEPARADOR.sub(" · ", item.get("descricao") or "").strip(" ·")
 
 
 def _impacto(item: dict) -> str:
     """Impacto; para checagens de falsificador, refeito da medida para mostrar o limiar legível."""
+    if item.get("confirmacao_sem_prova"):
+        return ""
     m = item.get("medida")
     if item.get("origem") == "falsificador" and m:
         try:
@@ -361,7 +364,6 @@ def _alvo_html(v: dict, teses_nomes: dict[str, str], sustentados: dict | None = 
 def _anexar_documento(c: sqlite3.Connection, item: dict) -> None:
     ev_id = item.get("evidencia_vigente") or item.get("evidencia")
     doc = None
-    trecho = ""
     if ev_id:
         try:
             ev = tev.obter(c, ev_id)
@@ -369,7 +371,6 @@ def _anexar_documento(c: sqlite3.Connection, item: dict) -> None:
             ev = None
         if ev is not None:
             publicado = getattr(ev, "publicado_em", None)
-            trecho = getattr(ev, "trecho", "") or ""
             doc = {
                 "id": ev.id,
                 "fonte": ev.fonte,
@@ -379,14 +380,6 @@ def _anexar_documento(c: sqlite3.Connection, item: dict) -> None:
                 "publicado_em": publicado.isoformat() if hasattr(publicado, "isoformat") else (publicado or None),
             }
     item["documento"] = doc
-    if (
-        item.get("estado") == "confirmado"
-        and not item.get("confirmacao_sem_prova")
-        and _trecho_nega_data_evento(trecho)
-    ):
-        item["confirmacao_sem_prova"] = True
-        item["status_exibicao"] = "Sem prova da data"
-        item["vencido_sem_confirmacao"] = False
 
 
 def _selo_estado(item: dict) -> tuple[str, str]:
@@ -398,24 +391,11 @@ def _selo_estado(item: dict) -> tuple[str, str]:
     return ESTADOS_ROTULO.get(item["estado"], (item["estado"], "neutra"))
 
 
-def _selo_historico_estado(det: dict, h: dict, evs_detalhe: dict) -> tuple[str, str]:
+def _selo_historico_estado(h: dict) -> tuple[str, str]:
     """Rótulo e tom de cada linha do histórico de estados (nunca exibe "Confirmado" sem prova)."""
     if h.get("confirmacao_sem_prova") or h.get("status_exibicao") == "Sem prova da data":
         return "Sem prova da data", "alerta"
     estado = h.get("estado") or ""
-    if estado == "confirmado":
-        ev_id = h.get("evidencia") or det.get("evidencia")
-        ev_obj = evs_detalhe.get(ev_id) if ev_id else None
-        trecho = (ev_obj.get("trecho") if isinstance(ev_obj, dict) else "") or ""
-        if _trecho_nega_data_evento(trecho):
-            return "Sem prova da data", "alerta"
-        if "confirmacao_sem_prova" not in h:
-            if det.get("confirmacao_sem_prova") and (
-                not h.get("evidencia") or h.get("evidencia") == det.get("evidencia_vigente")
-            ):
-                return "Sem prova da data", "alerta"
-            if not ev_id:
-                return "Sem prova da data", "alerta"
     rot, tom = ESTADOS_ROTULO.get(estado, (estado, "neutra"))
     if h.get("status_exibicao"):
         rot = str(h["status_exibicao"])
@@ -445,11 +425,13 @@ def _prova_html(item: dict) -> str:
         )
         if doc.get("sha"):
             partes.append(f'<div class="tr-nota">SHA-256 {e(str(doc["sha"])[:16])}</div>')
-        if doc.get("localizador"):
+        if doc.get("localizador") and not item.get("confirmacao_sem_prova"):
             partes.append(f'<div class="tr-nota">{e(doc["localizador"])}</div>')
     elif item.get("evidencia_vigente"):
         ev_id = item["evidencia_vigente"]
         partes.append(f'<a class="tr-ev" href="/evidencia/{e(ev_id)}">{e(str(ev_id)[:8])}</a>')
+    if item.get("confirmacao_sem_prova"):
+        return "".join(partes) or '<span class="mudo">sem documento</span>'
     versao = item.get("documento_versao_id")
     if versao:
         partes.append(f'<div class="tr-nota">documento {e(versao)}</div>')
@@ -703,11 +685,6 @@ async def tela(request: Request) -> Response:
             sustentados = _sustentados(c)
             for item in todos:
                 _anexar_documento(c, item)
-            if estado_q == "confirmado":
-                todos = [
-                    x for x in todos
-                    if not x.get("confirmacao_sem_prova") and x.get("status_exibicao") != "Sem prova da data"
-                ]
         except sqlite3.OperationalError:
             return _vazio(request, "As tabelas de catalisadores não estão disponíveis para leitura.")
         except sqlite3.Error:
@@ -720,7 +697,7 @@ async def tela(request: Request) -> Response:
             for x in todos
             if alvo in (x.get("sujeito") or "").lower()
             or alvo in (x.get("ticker") or "").lower()
-            or alvo in (x.get("descricao") or "").lower()
+            or alvo in _desc(x).lower()
         ]
     else:
         itens = todos
@@ -772,11 +749,6 @@ async def tela(request: Request) -> Response:
         f"<p><strong>{len(vencidos)}</strong> vencido(s) sem confirmação oficial; "
         f"{n_inf} inferido(s) por regra declarada; {n_conf} confirmado(s) em documento oficial"
         + (f"; {n_desc} revisão(ões) substituída(s) ou retirada(s), só no histórico" if n_desc else "")
-        + (
-            f"; {n_sem_prova} registro(s) sem prova da data no documento, fora dos próximos"
-            if n_sem_prova
-            else ""
-        )
         + ".</p>"
     )
 
@@ -804,7 +776,8 @@ async def tela(request: Request) -> Response:
         if x["vencido_sem_confirmacao"]:
             selos += " " + _pil("Vencido, sem confirmação", "alerta", "Prazo encerrado sem evidência oficial de ocorrência")
         prec_nota = ""
-        if x["precisao"] != "dia" or x["data_inicio"] != x["data_fim"]:
+        intervalo = "—" if x["confirmacao_sem_prova"] else x["intervalo_fmt"]
+        if not x["confirmacao_sem_prova"] and (x["precisao"] != "dia" or x["data_inicio"] != x["data_fim"]):
             prec_nota = f'<div class="tr-nota">intervalo · precisão {e(x["precisao"])}</div>'
 
         origem_txt = ORIGEM_ROTULO.get(x["origem"], x["origem"])
@@ -817,7 +790,7 @@ async def tela(request: Request) -> Response:
 
         linhas_html.append(
             f'<tr>'
-            f'<td class="tr-nowrap"><b>{e(x["intervalo_fmt"])}</b>{prec_nota}</td>'
+            f'<td class="tr-nowrap"><b>{e(intervalo)}</b>{prec_nota}</td>'
             f'<td>{_sujeito_html(x, indice)}</td>'
             f'<td><a href="/catalisadores/{e(x["id"])}">{e(_desc(x))}</a> '
             f'<span class="tr-tk">{e(tipo_txt)}</span>{impacto_html}</td>'
@@ -881,7 +854,7 @@ async def tela(request: Request) -> Response:
         if x.get("confirmacao_sem_prova") and not x.get("substituido") and not x.get("retirado"):
             if x["id"] not in cids_lacuna:
                 lacunas_vis.append(
-                    f"{_nome(x)}: {x['intervalo_fmt']} sem prova da data no documento oficial; fora dos próximos."
+                    gcal.mensagem_sem_prova(_nome(x))
                 )
                 cids_lacuna.add(x["id"])
     lac_html = ""
@@ -891,15 +864,20 @@ async def tela(request: Request) -> Response:
         f'<p class="aviso-parcial" role="status">{e(texto_sit)}</p>{lac_html}'
         if texto_sit or lac_html else ""
     )
+    aviso_datas = (
+        f'<p class="aviso-parcial" role="status"><strong>Sem prova da data.</strong> '
+        f'{n_sem_prova} registro(s) fora de Próximos.</p>' if n_sem_prova else ""
+    )
 
     corpo = f"""<section class="cabeca"><div><p class="data">Calendário verificável · referência {_dia(hoje)}</p>
 <h1>Catalisadores</h1>
 <p class="sub">Eventos de IPE/CVM, SEC EDGAR, RI oficial, agenda macro (Copom, IPCA, PIB), teses de gestoras e prazos de falsificadores.
 Intervalos preservam a precisão da fonte; prazos vencidos sem documento oficial ficam marcados sem alterar o estado.</p></div></section>
+{aviso_datas}
+{bloco_prox}
 {_nota_sinal()}
 {bloco_sit}
 {quatro}
-{bloco_prox}
 <form class="tr-busca" method="get" action="/catalisadores" role="search">
 <label for="cat-sujeito">Filtrar por empresa, estado ou janela</label>
 <div><input id="cat-sujeito" name="sujeito" value="{e(sujeito_q)}" maxlength="80" placeholder="WEGE3, RENT3, NVDA, ITR, assembleia…">
@@ -912,7 +890,9 @@ Intervalos preservam a precisão da fonte; prazos vencidos sem documento oficial
     return _pagina(request, "Catalisadores", corpo)
 
 
-def _citacao_ev(ev: dict) -> str:
+def _citacao_ev(ev: dict, *, mostrar_trecho: bool) -> str:
+    if not mostrar_trecho:
+        return f'<p><a href="/evidencia/{e(ev["id"])}">Consultar evidência {e(ev["id"])}</a></p>'
     url = ev.get("url")
     url_ok = url and urlsplit(url).scheme in {"http", "https"}
     url_html = (
@@ -969,12 +949,13 @@ async def detalhe(request: Request) -> Response:
             )
 
     rot_est, tom_est = _selo_estado(det)
+    sem_prova = det["confirmacao_sem_prova"]
     selos = _pil(rot_est, tom_est)
     if det["vencido_sem_confirmacao"]:
         selos += " " + _pil("Vencido, sem confirmação", "alerta")
 
     medida_txt = "—"
-    if det.get("medida"):
+    if det.get("medida") and not sem_prova:
         m = det["medida"]
         try:
             medida_txt = e(Medida.model_validate(m).texto())
@@ -986,24 +967,28 @@ async def detalhe(request: Request) -> Response:
     if det.get("substitui"):
         partes_sub.append(f'substitui <a href="/catalisadores/{e(det["substitui"])}">{e(det["substitui"])}</a>')
     for novo in det.get("substituido_por") or []:
+        intervalo_novo = ""
+        if not sem_prova and not novo.get("confirmacao_sem_prova"):
+            intervalo_novo = f' ({e(formatar_intervalo(novo["data_inicio"], novo["data_fim"], novo["precisao"]))})'
         partes_sub.append(
-            f'remarcado para <a href="/catalisadores/{e(novo["id"])}">{e(novo["id"])} '
-            f'({e(formatar_intervalo(novo["data_inicio"], novo["data_fim"], novo["precisao"]))})</a>'
+            f'remarcado para <a href="/catalisadores/{e(novo["id"])}">{e(novo["id"])}{intervalo_novo}</a>'
         )
     if partes_sub:
         subst_html = " · ".join(partes_sub)
 
-    janela_txt = (
-        f'<b>{e(det["intervalo_fmt"])}</b> ({e(det["data_inicio"])} a {e(det["data_fim"])} · precisão {e(det["precisao"])})'
-    )
-    if det.get("data_painel_inicio") and (
-        det.get("data_painel_inicio") != det["data_inicio"] or det.get("data_painel_fim") != det["data_fim"]
-    ):
-        janela_txt += (
-            f'<div class="tr-nota">painel America/Bahia: {e(det["data_painel_inicio"])} a {e(det["data_painel_fim"])}</div>'
+    janela_txt = "—"
+    if not sem_prova:
+        janela_txt = (
+            f'<b>{e(det["intervalo_fmt"])}</b> ({e(det["data_inicio"])} a {e(det["data_fim"])} · precisão {e(det["precisao"])})'
         )
-    if det.get("instante_origem"):
-        janela_txt += f'<div class="tr-nota">instante na fonte: {e(det["instante_origem"])}</div>'
+        if det.get("data_painel_inicio") and (
+            det.get("data_painel_inicio") != det["data_inicio"] or det.get("data_painel_fim") != det["data_fim"]
+        ):
+            janela_txt += (
+                f'<div class="tr-nota">painel America/Bahia: {e(det["data_painel_inicio"])} a {e(det["data_painel_fim"])}</div>'
+            )
+        if det.get("instante_origem"):
+            janela_txt += f'<div class="tr-nota">instante na fonte: {e(det["instante_origem"])}</div>'
     status_escrito = det.get("status_exibicao") or ESTADOS_ROTULO.get(det["estado"], (det["estado"],))[0]
     meta_itens = [
         ("Empresa / sujeito", _sujeito_html(det, indice)),
@@ -1015,11 +1000,13 @@ async def detalhe(request: Request) -> Response:
         ("Impacto esperado", e(_impacto(det) or "—")),
         ("Medida verificável", medida_txt),
         ("Remarcações", subst_html),
-        ("Registrado por", f'{e(det["autor"])} em {quando(det["registrado_em"])}'),
+        ("Registrado por", e(det["autor"]) if sem_prova else f'{e(det["autor"])} em {quando(det["registrado_em"])}'),
     ]
     meta_dl = '<dl class="tr-dl">' + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in meta_itens) + "</dl>"
 
-    evs_html = "".join(_citacao_ev(ev) for ev in (det.get("evidencias_detalhe") or {}).values())
+    evs_html = "".join(
+        _citacao_ev(ev, mostrar_trecho=not sem_prova) for ev in (det.get("evidencias_detalhe") or {}).values()
+    )
     if not evs_html:
         evs_html = '<p class="mudo">Sem evidência textual anexada (catalisador inferido por prazo regulatório ou checagem de falsificador).</p>'
 
@@ -1033,13 +1020,12 @@ async def detalhe(request: Request) -> Response:
             return "—"
         return f'<a class="tr-ev" href="/evidencia/{e(ev_id)}">{e(ev_id[:8])}</a>'
 
-    evs_detalhe = det.get("evidencias_detalhe") or {}
     hist_rows = "".join(
         f'<tr><td>#{h["id"]}</td>'
-        f'<td>{_pil(*_selo_historico_estado(det, h, evs_detalhe))}</td>'
-        f'<td class="tr-nowrap">{quando(h["ts"])}</td>'
+        f'<td>{_pil(*_selo_historico_estado(h))}</td>'
+        f'<td class="tr-nowrap">{"—" if sem_prova else quando(h["ts"])}</td>'
         f'<td>{_ev_cel(h.get("evidencia"))}</td>'
-        f'<td>{e(h.get("nota") or "—")}</td>'
+        f'<td>{e("—" if sem_prova else h.get("nota") or "—")}</td>'
         f'<td>{e(h["autor"])}</td></tr>'
         for h in det["historico_estados"]
     )
@@ -1056,9 +1042,10 @@ async def detalhe(request: Request) -> Response:
         ant_html = f'<a href="/catalisadores/{e(ant)}">{e(ant)}</a>' if ant else "—"
         novo_html = f'<a href="/catalisadores/{e(novo)}">{e(novo)}</a>' if novo else "—"
         rev_rows.append(
-            f'<tr><td>{e(tipo)}</td><td>{quando(rev.get("ts"))}</td><td>{e(rev.get("publicado_em") or "—")}</td>'
+            f'<tr><td>{e(tipo)}</td><td>{"—" if sem_prova else quando(rev.get("ts"))}</td>'
+            f'<td>{e("—" if sem_prova else rev.get("publicado_em") or "—")}</td>'
             f'<td>{ant_html}</td><td>{novo_html}</td><td>{_ev_cel(rev.get("evidencia"))}</td>'
-            f'<td>{e(rev.get("nota") or "—")}</td></tr>'
+            f'<td>{e("—" if sem_prova else rev.get("nota") or "—")}</td></tr>'
         )
     if rev_rows:
         rev_tabela = (
@@ -1071,12 +1058,13 @@ async def detalhe(request: Request) -> Response:
         rev_tabela = '<p class="mudo">Nenhuma revisão de data, cancelamento ou retirada além do histórico de estados.</p>'
 
     ident_cab = _ident_cabecalho(det, indice)
+    intervalo_cab = "" if sem_prova else f' · {e(det["intervalo_fmt"])}'
     corpo = f"""<p class="tr-voltar"><a href="/catalisadores">← Catalisadores</a></p>
-<section class="cabeca"><div><p class="data">Catalisador {e(cid)} · {e(det["intervalo_fmt"])} · {e(ident_cab)}</p>
+<section class="cabeca"><div><p class="data">Catalisador {e(cid)}{intervalo_cab} · {e(ident_cab)}</p>
 <h1>{e(_desc(det))}</h1><p>{selos}</p></div></section>
 {_nota_sinal()}
 <section class="bloco"><div class="bloco-topo"><h2>Detalhes</h2></div>{meta_dl}</section>
-<section class="bloco"><div class="bloco-topo"><h2>Evidências</h2><p>Documentos e trechos literais que sustentam este catalisador.</p></div>{evs_html}</section>
+<section class="bloco"><div class="bloco-topo"><h2>Evidências</h2></div>{evs_html}</section>
 <section class="bloco"><div class="bloco-topo"><h2>Teses e temas vinculados</h2></div>{_lista(vinc_lista, "Nenhum vínculo sustentado.")}</section>
 <section class="bloco"><div class="bloco-topo"><h2>Histórico de revisões</h2><p>Remarcações, cancelamentos e prazos retirados continuam consultáveis.</p></div>{rev_tabela}</section>
 <section class="bloco"><div class="bloco-topo"><h2>Histórico de estados</h2><p>Só de acréscimo: cada confirmação, ocorrência ou invalidação entra como linha nova.</p></div>{hist_tabela}</section>
