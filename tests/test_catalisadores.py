@@ -3326,3 +3326,64 @@ def test_coleta_m7_respeita_ano_e_vigencia_da_data(env_cat, fonte, trecho, esper
         det = calendario.detalhe(ct, r["ids"][0])
         assert det["data_inicio"] == esperado and det["comprovado"]
         assert det["evidencia_resumo"]["conteudo_sha256"] == dv.artefato_sha256
+
+
+def _registrar_emissor_com_ticker(env_cat, *, sujeito, ticker, ref, dia, fonte):
+    ct, cp = env_cat["ct"], env_cat["cp"]
+    ev = _ev_oficial(ct, cp, fonte=fonte, trecho=f"{ticker} - AGO marcada para {dia.isoformat()}", dt=date(2026, 10, 1))
+    return calendario.registrar(
+        ct,
+        modelo.Catalisador(
+            sujeito=sujeito, ticker=ticker, tipo="assembleia", descricao=f"AGO {ticker}",
+            data_inicio=dia, data_fim=dia, precisao="dia", origem="ipe" if fonte == "cvm" else "sec", ref=ref,
+        ),
+        "confirmado", ev, "teste",
+    )
+
+
+def test_filtro_por_ticker_inequivoco_preserva_lacunas_de_rodada(env_cat):
+    """#268: ticker puro que mapeia para um só emissor canônico mantém as lacunas de rodada dele, sem vazar outro."""
+    ct = env_cat["ct"]
+    _registrar_emissor_com_ticker(env_cat, sujeito="empresa:cvm:5410", ticker="WEGE3", ref="wg", dia=date(2027, 4, 28), fonte="cvm")
+    _registrar_emissor_com_ticker(env_cat, sujeito="empresa:sec:0000789019", ticker="MSFT", ref="ms", dia=date(2027, 4, 29), fonte="sec")
+    calendario.registrar_rodada(
+        ct, tipo="coleta", fonte="ipe", status="parcial", resumo={}, autor="teste",
+        lacunas=[
+            {"fonte": "cvm", "tipo": "falta_de_prova", "codigo": "documento_sem_data", "sujeito": "empresa:cvm:5410", "mensagem": "sem data WEG"},
+            {"fonte": "cvm", "tipo": "falta_de_prova", "codigo": "data_negada_sem_confirmacao", "sujeito": "empresa:cvm:5410",
+             "mensagem": "negou 2027-05-30", "documento": "doc-negado-weg"},
+            {"fonte": "sec", "tipo": "falta_de_prova", "codigo": "documento_sem_data", "sujeito": "empresa:sec:0000789019", "mensagem": "sem data MSFT"},
+        ],
+    )
+    prox = calendario.proximos_eventos(ct, sujeitos=["WEGE3"], hoje=date(2026, 10, 15), horizonte_dias=365)
+    por_codigo = {l["codigo"]: l for l in prox["lacunas"]}
+    assert set(por_codigo) == {"documento_sem_data", "data_negada_sem_confirmacao"}
+    assert all(l["sujeito"] == "empresa:cvm:5410" for l in prox["lacunas"])
+    neg = por_codigo["data_negada_sem_confirmacao"]
+    assert "2027-05-30" not in json.dumps(neg, ensure_ascii=False)
+    assert "documento" not in neg
+
+    prox_us = calendario.proximos_eventos(ct, sujeitos=["MSFT"], hoje=date(2026, 10, 15), horizonte_dias=365)
+    assert [l["sujeito"] for l in prox_us["lacunas"]] == ["empresa:sec:0000789019"]
+
+
+def test_filtro_por_ticker_ambiguo_nao_mistura_lacunas_de_rodada(env_cat):
+    """#268: ticker duplicado entre emissores não expande lacunas; identidade explícita segue soberana."""
+    ct = env_cat["ct"]
+    _registrar_emissor_com_ticker(env_cat, sujeito="empresa:cvm:5410", ticker="DUPX", ref="d1", dia=date(2027, 4, 28), fonte="cvm")
+    _registrar_emissor_com_ticker(env_cat, sujeito="empresa:sec:0000789019", ticker="DUPX", ref="d2", dia=date(2027, 4, 29), fonte="sec")
+    calendario.registrar_rodada(
+        ct, tipo="coleta", fonte="ipe", status="parcial", resumo={}, autor="teste",
+        lacunas=[
+            {"fonte": "cvm", "tipo": "falta_de_prova", "codigo": "lac_br", "sujeito": "empresa:cvm:5410", "mensagem": "BR"},
+            {"fonte": "sec", "tipo": "falta_de_prova", "codigo": "lac_us", "sujeito": "empresa:sec:0000789019", "mensagem": "US"},
+        ],
+    )
+    hoje = date(2026, 10, 15)
+    amb = calendario.proximos_eventos(ct, sujeitos=["DUPX"], hoje=hoje, horizonte_dias=365)
+    assert amb["lacunas"] == []
+    exp = calendario.proximos_eventos(ct, sujeitos=["empresa:cvm:5410"], hoje=hoje, horizonte_dias=365)
+    assert [l["codigo"] for l in exp["lacunas"]] == ["lac_br"]
+    # ticker ambíguo + identidade explícita: só a explícita entra
+    misto = calendario.proximos_eventos(ct, sujeitos=["DUPX", "empresa:sec:789019"], hoje=hoje, horizonte_dias=365)
+    assert [l["codigo"] for l in misto["lacunas"]] == ["lac_us"]
