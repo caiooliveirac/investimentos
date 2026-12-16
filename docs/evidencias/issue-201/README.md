@@ -121,6 +121,30 @@ Medido no commit `68003f5`, usuário sem privilégio, sem navegador, sem rede re
 | `uv run pytest -q` | 1137 passed, 1 skipped, 1 warning, 415,48 s |
 | `git diff --check`; `python3 scripts/checar_pr.py --base origin/main` e `--base origin/mission/201` | 0 ocorrências (exit 0) |
 
+## Rodada r6/r7 (`#265` e `#268`) · matriz consolidada
+
+Candidato de código da #268: `97bc46c` sobre `fd07044` (`#265`, `origin/mission/201`). Usuário sem privilégio, sem navegador, sem rede real. Saídas em `docs/evidencias/issue-268/` (e `issue-265/`).
+
+| Requisito | Código | Teste | Resultado |
+| --- | --- | --- | --- |
+| REQ-1 piloto de software | `setorial.py:428`, `:468`, `:484` | `tests/test_pesquisa.py`, `tests/test_terminal_descoberta.py` (seções acima) | atendido |
+| REQ-2 calendário com prova e histórico | `banco.py` (`registrar_revisao`, `proximos_eventos`), `fontes.py` | `tests/test_catalisadores.py` | atendido |
+| REQ-3 `/catalisadores`, voz, sem mistura de emissores | `banco.py:_classificar_filtro_sujeitos`, `_lacuna_casa_filtro_sujeitos`; `web/catalisadores.py` | `test_req3_filtro_por_identidade_explicita_nao_mistura_emissores_mesmo_ticker`, `test_filtro_por_ticker_inequivoco_preserva_lacunas_de_rodada`, `test_filtro_por_ticker_ambiguo_nao_mistura_lacunas_de_rodada` | atendido |
+| REQ-4 piloto BR/EUA fora do menu sem tese | `docs/evidencias/issue-247/reproduzir_req4.py` | saída `req4.txt`: `REQ-4 OK` (exit 0) | atendido |
+| REQ-A1 reconciliação só da assembleia correspondente (#265) | `fontes.py`, `banco.py` | `test_reconciliacao_prova_identidade_da_assembleia` | atendido (`docs/evidencias/issue-265/`) |
+| REQ-A2 data negada/recusada sanitizada (#265) | `banco.py` (`mensagem_sem_prova` em `proximos_eventos`) | `test_catalisadores_data_legada_recusada_no_access_cli_e_voz`; novo teste da #268 confere que a lacuna sanitizada sobrevive ao filtro por ticker sem vazar a data | atendido |
+
+Correção da #268 (`banco.py`, `_resolver_tickers_inequivocos` e `_lacuna_casa_filtro_sujeitos`): ticker puro só passa a casar lacunas de rodada quando mapeia para exatamente um sujeito `empresa:cvm:`/`empresa:sec:` em `gc_catalisadores` ou `nos` (leitura, tolera `nos` ausente). Ticker duplicado entre emissores não é expandido; identidade explícita não muda.
+
+| Comando | Resultado |
+| --- | --- |
+| `uv run pytest -q tests/test_catalisadores.py` | 100 passed, 1 warning |
+| `uv run python docs/evidencias/issue-247/reproduzir_req4.py` | `REQ-4 OK` (exit 0) |
+| `uv run pytest -q` | 1212 passed, 1 skipped, 1 warning, 565,25 s (`pytest-completo.txt`) |
+| `git diff --check`; `python3 scripts/checar_pr.py --base origin/main` | ver `docs/evidencias/issue-268/checagens.txt` |
+
+O aceite operacional em produção **aguarda operador** (ver o fim deste documento).
+
 ## Para o operador conferir (sem captura de tela)
 
 - `/catalisadores`: data, selo Confirmado / Inferido / `Vencido, sem confirmação`, fonte (`CVM IPE`, `SEC EDGAR`), SHA-256, links só onde existe alvo.
