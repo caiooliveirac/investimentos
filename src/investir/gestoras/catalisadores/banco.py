@@ -1937,10 +1937,54 @@ def _linha_casa_filtro_sujeitos(
     return False
 
 
+def _resolver_tickers_inequivocos(c: sqlite3.Connection, tickers: set[str]) -> set[str]:
+    """Mapeia ticker puro para o sujeito canônico (`empresa:cvm:`/`empresa:sec:`) só se for inequívoco.
+
+    Somente leitura; tolera `nos` ausente. Ticker que aponta para 2+ emissores distintos
+    (ou para nenhum) não é expandido, para não misturar lacunas de emissores diferentes.
+    """
+    if not tickers:
+        return set()
+    achados: dict[str, set[str]] = {t: set() for t in tickers}
+
+    def _canon(valor: str | None) -> str | None:
+        norm, exp = normalizar_sujeito_filtro(valor or "")
+        if exp and norm.startswith(("empresa:cvm:", "empresa:sec:")):
+            return norm
+        return None
+
+    try:
+        for r in c.execute("SELECT sujeito, ticker FROM gc_catalisadores WHERE ticker IS NOT NULL"):
+            tk = (r[1] or "").strip().upper()
+            canon = _canon(r[0])
+            if tk in achados and canon:
+                achados[tk].add(canon)
+    except sqlite3.Error:
+        pass
+    if _tabela_existe(c, "nos"):
+        try:
+            for r in c.execute("SELECT emissor, tickers FROM nos WHERE tipo='empresa' AND emissor IS NOT NULL"):
+                canon = _canon(f"empresa:{r[0]}")
+                if not canon:
+                    continue
+                try:
+                    lista = json.loads(r[1] or "[]")
+                except (TypeError, ValueError):
+                    continue
+                for tk in lista if isinstance(lista, list) else []:
+                    tk_n = str(tk).strip().upper()
+                    if tk_n in achados:
+                        achados[tk_n].add(canon)
+        except sqlite3.Error:
+            pass
+    return {next(iter(v)) for v in achados.values() if len(v) == 1}
+
+
 def _lacuna_casa_filtro_sujeitos(
     lac_sujeito: str | None,
     explicitos: set[str],
     tickers: set[str],
+    resolvidos: set[str] | None = None,
 ) -> bool:
     if lac_sujeito is None:
         return True
@@ -1952,6 +1996,8 @@ def _lacuna_casa_filtro_sujeitos(
     if lac_norm in explicitos:
         return True
     if tickers and not lac_exp and lac_norm in tickers:
+        return True
+    if resolvidos and lac_exp and lac_norm in resolvidos:
         return True
     return False
 
@@ -2194,6 +2240,7 @@ def proximos_eventos(
 
     rows = c.execute("SELECT * FROM gc_catalisadores ORDER BY data_inicio ASC, data_fim ASC, id ASC").fetchall()
     explicitos_suj, tickers_suj = _classificar_filtro_sujeitos(sujeitos)
+    resolvidos_suj = _resolver_tickers_inequivocos(c, tickers_suj)
     if sujeitos:
         rows = [r for r in rows if _linha_casa_filtro_sujeitos(r["sujeito"], r["ticker"], explicitos_suj, tickers_suj)]
 
@@ -2240,7 +2287,7 @@ def proximos_eventos(
     if sujeitos:
         lacunas_rodadas = [
             lac for lac in lacunas_rodadas
-            if _lacuna_casa_filtro_sujeitos(lac.get("sujeito"), explicitos_suj, tickers_suj)
+            if _lacuna_casa_filtro_sujeitos(lac.get("sujeito"), explicitos_suj, tickers_suj, resolvidos_suj)
         ]
 
     # Contagem histórica e separação estrita de próximos vs vencidos vs encerrados
